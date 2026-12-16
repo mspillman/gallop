@@ -59,8 +59,11 @@ TWO_PI = tl.constexpr(6.283185307179586)
 PI = tl.constexpr(3.141592653589793)
 
 
+# Triton resolves annotations during kernel code generation. Annotate JIT
+# parameters with tl.tensor (a Triton-owned type) so the annotation is valid in
+# kernel scope while retaining the repository's type-annotation contract.
 @triton.jit
-def _reduce_phase(x: Any) -> Any:
+def _reduce_phase(x: tl.tensor) -> tl.tensor:
     """Reduce a phase to [-pi, pi) before the fast (SFU) trig intrinsics.
 
     __nv_fast_cosf/__nv_fast_sinf are only accurate over a reduced range; the
@@ -72,13 +75,13 @@ def _reduce_phase(x: Any) -> Any:
 
 
 @triton.jit
-def _fast_cos(x: Any) -> Any:
+def _fast_cos(x: tl.tensor) -> tl.tensor:
     """Fast approximate cosine after reducing the phase to [-pi, pi)."""
     return libdevice.fast_cosf(_reduce_phase(x))
 
 
 @triton.jit
-def _fast_sin(x: Any) -> Any:
+def _fast_sin(x: tl.tensor) -> tl.tensor:
     """Fast approximate sine after reducing the phase to [-pi, pi)."""
     return libdevice.fast_sinf(_reduce_phase(x))
 
@@ -285,15 +288,15 @@ def _static_tensors(affine: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.
 
 @triton.jit
 def _fallback_forward_kernel(
-    coords_ptr: Any,      # (n_atoms_asym, 3, n_samples)
-    affine_ptr: Any,      # (n_symops, 4, 4)
-    hkl_ptr: Any,         # (3, n_refl)
-    prefix_ptr: Any,      # (n_cell, n_refl) full-cell prefix, fac already folded in
-    rep_ptr: Any,         # (n_used,) operator indices to sum over
-    psi_ptr: Any,         # (n_refl,) half the inversion phase (zeros when none)
-    A_ptr: Any, B_ptr: Any,    # (n_refl, n_samples) each; B only used when acentric
-    I_ptr: Any,           # (n_samples, n_refl) intensities, written in the epilogue
-    n_atoms_asym: Any, n_refl: Any, n_samples: Any, n_used: Any,
+    coords_ptr: tl.tensor,      # (n_atoms_asym, 3, n_samples)
+    affine_ptr: tl.tensor,      # (n_symops, 4, 4)
+    hkl_ptr: tl.tensor,         # (3, n_refl)
+    prefix_ptr: tl.tensor,      # (n_cell, n_refl) full-cell prefix, fac already folded in
+    rep_ptr: tl.tensor,         # (n_used,) operator indices to sum over
+    psi_ptr: tl.tensor,         # (n_refl,) half the inversion phase (zeros when none)
+    A_ptr: tl.tensor, B_ptr: tl.tensor,    # (n_refl, n_samples) each; B only used when acentric
+    I_ptr: tl.tensor,           # (n_samples, n_refl) intensities, written in the epilogue
+    n_atoms_asym: tl.tensor, n_refl: tl.tensor, n_samples: tl.tensor, n_used: tl.tensor,
     CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
     BLOCK_S: tl.constexpr, BLOCK_R: tl.constexpr,
 ) -> None:
@@ -363,10 +366,10 @@ def _fallback_forward_kernel(
 
 @triton.jit
 def _fallback_backward_kernel(
-    coords_ptr: Any, affine_ptr: Any, hkl_ptr: Any, prefix_ptr: Any, rep_ptr: Any, psi_ptr: Any, fac_ptr: Any,
-    A_ptr: Any, B_ptr: Any, gt_ptr: Any,
-    grad_ptr: Any,        # (n_atoms_asym, 3, n_samples)
-    n_atoms_asym: Any, n_refl: Any, n_samples: Any, n_symops: Any, n_used: Any,
+    coords_ptr: tl.tensor, affine_ptr: tl.tensor, hkl_ptr: tl.tensor, prefix_ptr: tl.tensor, rep_ptr: tl.tensor, psi_ptr: tl.tensor, fac_ptr: tl.tensor,
+    A_ptr: tl.tensor, B_ptr: tl.tensor, gt_ptr: tl.tensor,
+    grad_ptr: tl.tensor,        # (n_atoms_asym, 3, n_samples)
+    n_atoms_asym: tl.tensor, n_refl: tl.tensor, n_samples: tl.tensor, n_symops: tl.tensor, n_used: tl.tensor,
     CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
     BLOCK_S: tl.constexpr, BLOCK_A: tl.constexpr,
 ) -> None:

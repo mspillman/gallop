@@ -54,8 +54,11 @@ DEFAULT_BLOCK_S = int(os.environ.get("GALLOP_TRITON_BLOCK", "128"))
 # ---------------------------------------------------------------------------
 # forward kernel
 # ---------------------------------------------------------------------------
+# Triton resolves annotations during kernel code generation. Annotate JIT
+# parameters with tl.tensor (a Triton-owned type) so the annotation is valid in
+# kernel scope while retaining the repository's type-annotation contract.
 @triton.jit
-def _quat_to_A(qa: Any, qb: Any, qc: Any, qd: Any, Linv_ptr: Any) -> Any:
+def _quat_to_A(qa: tl.tensor, qb: tl.tensor, qc: tl.tensor, qd: tl.tensor, Linv_ptr: tl.tensor) -> "tuple[tl.tensor, ...]":
     """Per-sample quaternion -> rotation matrix -> A = R @ Linv.
 
     Replaces the PyTorch rot prep (normalise, quaternion->R formula, batched
@@ -101,13 +104,13 @@ def _quat_to_A(qa: Any, qb: Any, qc: Any, qd: Any, Linv_ptr: Any) -> Any:
 
 @triton.jit
 def zm_forward_kernel(
-    D2_ptr: Any, slot_ptr: Any,
-    bond_ptr: Any, angle_ptr: Any, tors_ptr: Any,
-    torsions_ptr: Any,
-    quat_ptr: Any, Linv_ptr: Any, t_ptr: Any,
-    pos_ptr: Any,
-    out_ptr: Any,
-    n_atoms: Any, n_samples: Any, n_tors: Any, ASTRIDE: Any,
+    D2_ptr: tl.tensor, slot_ptr: tl.tensor,
+    bond_ptr: tl.tensor, angle_ptr: tl.tensor, tors_ptr: tl.tensor,
+    torsions_ptr: tl.tensor,
+    quat_ptr: tl.tensor, Linv_ptr: tl.tensor, t_ptr: tl.tensor,
+    pos_ptr: tl.tensor,
+    out_ptr: tl.tensor,
+    n_atoms: tl.tensor, n_samples: tl.tensor, n_tors: tl.tensor, ASTRIDE: tl.tensor,
     WRITE_OUT: tl.constexpr, ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ) -> None:
     """Fused Triton forward kernel for the per-sample NeRF chain and rigid transform."""
@@ -205,7 +208,7 @@ def zm_forward_kernel(
 
 
 @triton.jit
-def _store_out(out_ptr: Any, i: Any, n_atoms: Any, n_samples: Any, offs: Any, ox: Any, oy: Any, oz: Any, mask: Any,
+def _store_out(out_ptr: tl.tensor, i: tl.tensor, n_atoms: tl.tensor, n_samples: tl.tensor, offs: tl.tensor, ox: tl.tensor, oy: tl.tensor, oz: tl.tensor, mask: tl.tensor,
                ATOM_MAJOR: tl.constexpr) -> None:
     """Write one atom's transformed coordinates.
 
@@ -233,11 +236,11 @@ def _store_out(out_ptr: Any, i: Any, n_atoms: Any, n_samples: Any, offs: Any, ox
 # ---------------------------------------------------------------------------
 @triton.jit
 def zm_backward_kernel(
-    D2_ptr: Any, slot_ptr: Any, bond_ptr: Any, angle_ptr: Any, tors_ptr: Any,
-    torsions_ptr: Any, quat_ptr: Any, Linv_ptr: Any,
-    pos_ptr: Any, gpos_ptr: Any, gout_ptr: Any,
-    gquat_ptr: Any, gt_ptr: Any, gphi_ptr: Any,
-    n_atoms: Any, n_samples: Any, n_tors: Any, ASTRIDE: Any,
+    D2_ptr: tl.tensor, slot_ptr: tl.tensor, bond_ptr: tl.tensor, angle_ptr: tl.tensor, tors_ptr: tl.tensor,
+    torsions_ptr: tl.tensor, quat_ptr: tl.tensor, Linv_ptr: tl.tensor,
+    pos_ptr: tl.tensor, gpos_ptr: tl.tensor, gout_ptr: tl.tensor,
+    gquat_ptr: tl.tensor, gt_ptr: tl.tensor, gphi_ptr: tl.tensor,
+    n_atoms: tl.tensor, n_samples: tl.tensor, n_tors: tl.tensor, ASTRIDE: tl.tensor,
     GOUT_ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ) -> None:
     """Fused Triton reverse sweep computing coordinate, torsion, quaternion and translation gradients."""
@@ -466,9 +469,9 @@ def zm_backward_kernel(
 
 
 @triton.jit
-def _rigid_grad_epilogue(a00: Any, a01: Any, a02: Any, a10: Any, a11: Any, a12: Any, a20: Any, a21: Any, a22: Any,
-                         s0: Any, s1: Any, s2: Any, qa: Any, qb: Any, qc: Any, qd: Any, Linv_ptr: Any,
-                         gquat_ptr: Any, gt_ptr: Any, offs: Any, mask: Any) -> None:
+def _rigid_grad_epilogue(a00: tl.tensor, a01: tl.tensor, a02: tl.tensor, a10: tl.tensor, a11: tl.tensor, a12: tl.tensor, a20: tl.tensor, a21: tl.tensor, a22: tl.tensor,
+                         s0: tl.tensor, s1: tl.tensor, s2: tl.tensor, qa: tl.tensor, qb: tl.tensor, qc: tl.tensor, qd: tl.tensor, Linv_ptr: tl.tensor,
+                         gquat_ptr: tl.tensor, gt_ptr: tl.tensor, offs: tl.tensor, mask: tl.tensor) -> None:
     """Accumulated dL9/translation sums -> quaternion and translation gradients.
 
     Shared by the chain backward and the rigid-transform backward: the rigid
@@ -677,10 +680,10 @@ class _FusedChain(torch.autograd.Function):
 # ---------------------------------------------------------------------------
 @triton.jit
 def rigid_forward_kernel(
-    cart_ptr: Any,       # (n_atoms, 3) shared Cartesian coordinates
-    quat_ptr: Any, Linv_ptr: Any, t_ptr: Any,
-    out_ptr: Any,
-    n_atoms: Any, n_samples: Any,
+    cart_ptr: tl.tensor,       # (n_atoms, 3) shared Cartesian coordinates
+    quat_ptr: tl.tensor, Linv_ptr: tl.tensor, t_ptr: tl.tensor,
+    out_ptr: tl.tensor,
+    n_atoms: tl.tensor, n_samples: tl.tensor,
     ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ) -> None:
     """Triton kernel applying quaternion rotation and translation to rigid-body coordinates."""
@@ -708,10 +711,10 @@ def rigid_forward_kernel(
 
 @triton.jit
 def rigid_backward_kernel(
-    cart_ptr: Any, quat_ptr: Any, Linv_ptr: Any,
-    gout_ptr: Any,
-    gquat_ptr: Any, gt_ptr: Any,
-    n_atoms: Any, n_samples: Any, ASTRIDE: Any,
+    cart_ptr: tl.tensor, quat_ptr: tl.tensor, Linv_ptr: tl.tensor,
+    gout_ptr: tl.tensor,
+    gquat_ptr: tl.tensor, gt_ptr: tl.tensor,
+    n_atoms: tl.tensor, n_samples: tl.tensor, ASTRIDE: tl.tensor,
     GOUT_ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ) -> None:
     """Triton kernel computing quaternion and translation gradients for a rigid body."""

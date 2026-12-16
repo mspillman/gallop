@@ -60,3 +60,46 @@ def test_active_functions_have_docstrings_and_type_annotations() -> None:
     for path in _python_files():
         problems.extend(_missing_rules(path))
     assert not problems, "Code-rule violations:\n" + "\n".join(problems)
+
+
+def _triton_jit_annotation_problems(path: Path) -> list[str]:
+    """List @triton.jit functions whose annotations are not valid in kernel scope."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        is_jit = any(
+            "triton.jit" in ast.unparse(decorator)
+            for decorator in node.decorator_list
+        )
+        if not is_jit:
+            continue
+        arguments = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+        if node.args.vararg is not None:
+            arguments.append(node.args.vararg)
+        if node.args.kwarg is not None:
+            arguments.append(node.args.kwarg)
+        annotations: list[ast.expr | None] = [arg.annotation for arg in arguments]
+        annotations.append(node.returns)
+        for annotation in annotations:
+            if annotation is None:
+                continue
+            if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+                continue
+            text = ast.unparse(annotation)
+            if text == "None" or text == "tl.tensor" or text == "tl.constexpr":
+                continue
+            problems.append(
+                f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: "
+                f"invalid Triton kernel annotation {text!r}"
+            )
+    return problems
+
+
+def test_triton_jit_functions_use_triton_scope_annotations() -> None:
+    """Triton JIT annotations must use tl.* or quoted types, never typing names."""
+    problems: list[str] = []
+    for path in _python_files():
+        problems.extend(_triton_jit_annotation_problems(path))
+    assert not problems, "Triton annotation violations:\n" + "\n".join(problems)

@@ -131,11 +131,12 @@ for label, cfg in CASES.items():
     # ---- check 3: general fallback kernel vs dedicated space-group branch
     ref_centric = intensities.intensities_from_full_cell_contents(
         frac_all, hkl, full_prefix, True)
-    allowed = ref_centric > 1e-8 * max(float(ref_centric.max().item()), 1e-30)
+    threshold = 1e-8 * max(float(ref_centric.max().item()), 1e-30)
+    allowed = (ref_centric > threshold).any(dim=0)
     branch = intensities.calculate_intensities(
         coords0, hkl, full_prefix, asym_prefix, ns, affine, True, sg)
     fallback = mine(coords0, hkl, full_prefix, affine, True)
-    mask = torch.from_numpy(allowed)
+    mask = allowed
     branch_err = rel_max(branch[:, mask], fallback[:, mask])
     branch_ok = branch_err <= BRANCH_GATE
     print(f"  [branch vs fallback] {'PASS' if branch_ok else 'FAIL'}: "
