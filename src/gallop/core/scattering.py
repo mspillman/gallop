@@ -4,7 +4,8 @@ The functions in this module extract the scattering-factor work previously
 embedded in :class:`gallop.core.crystal.Crystal`.  They operate on a crystal
 object (providing lattice, symmetry and atom/fragment state) and return the
 computed arrays without storing transient scattering intermediates on the
-crystal.
+crystal. Scattering tables are loaded once per radiation class and cached, and
+the intensity prefix is assembled with vectorised NumPy operations.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -19,6 +21,11 @@ import pymatgen as pmg
 import pymatgen.core
 
 logger = logging.getLogger(__name__)
+
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(__file__))
+_XRAY_SCATTERING_FILE = "atomic_scattering_params.json"
+_NEUTRON_SCATTERING_FILE = "neutron_scattering_length.json"
+_REFLECTION_CHUNK_SIZE = 1024
 
 
 atomic_numbers = {
@@ -275,6 +282,23 @@ def get_coords_occus_elements(
     )
 
 
+@lru_cache(maxsize=2)
+def _load_scattering_table(is_neutron: bool) -> dict[str, Any]:
+    """Load and cache a scattering-parameter table for one radiation class.
+
+    Args:
+        is_neutron: Whether to load neutron scattering lengths rather than the
+            X-ray/electron atomic scattering parameter coefficients.
+
+    Returns:
+        Parsed JSON mapping from element symbol to its scattering parameters.
+    """
+    file_name = _NEUTRON_SCATTERING_FILE if is_neutron else _XRAY_SCATTERING_FILE
+    with open(os.path.join(_PACKAGE_DIR, file_name), encoding="utf-8") as handle:
+        table: dict[str, Any] = json.load(handle)
+    return table
+
+
 def get_coeffs_dwfactors_occus(
     crystal: Any,
     dummy_structure: Any,
@@ -283,6 +307,9 @@ def get_coeffs_dwfactors_occus(
     from_cif: bool,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Look up atomic scattering coefficients, occupancies and Debye-Waller factors.
+
+    The selected scattering table is loaded once per radiation class and
+    cached for subsequent calls.
 
     Args:
         crystal: Crystal carrying radiation type and hydrogen-absorption flags.
@@ -300,17 +327,8 @@ def get_coeffs_dwfactors_occus(
         ValueError: If an element has no scattering coefficients in the
             selected JSON table.
     """
-    package_dir = os.path.dirname(os.path.dirname(__file__))
-    if "neutron" in crystal.radiation:
-        scattering_factor_file = os.path.join(
-            package_dir, "neutron_scattering_length.json"
-        )
-    else:
-        scattering_factor_file = os.path.join(
-            package_dir, "atomic_scattering_params.json"
-        )
-    with open(scattering_factor_file) as handle:
-        scattering_params = json.load(handle)
+    is_neutron = "neutron" in crystal.radiation
+    scattering_params = _load_scattering_table(is_neutron)
 
     if (
         not from_cif
@@ -330,7 +348,7 @@ def get_coeffs_dwfactors_occus(
                 (not from_cif)
                 and crystal.ignore_H_atoms
                 and crystal.absorb_H_Z_increase
-                and "neutron" not in crystal.radiation
+                and not is_neutron
             ):
                 assert n_H_connected_expanded is not None
                 zs.append(sp.Z + n_H_connected_expanded[i])
@@ -341,7 +359,7 @@ def get_coeffs_dwfactors_occus(
                     (not from_cif)
                     and crystal.ignore_H_atoms
                     and crystal.absorb_H_Z_increase
-                    and "neutron" not in crystal.radiation
+                    and not is_neutron
                 ):
                     assert n_H_connected_expanded is not None
                     new_Z = sp.Z + n_H_connected_expanded[i]
@@ -353,7 +371,7 @@ def get_coeffs_dwfactors_occus(
                     "Unable to calculate intensity calculation prefix arrays; "
                     "there are no scattering coefficients for: %s." % sp.symbol
                 ) from no_key
-            if "neutron" in crystal.radiation:
+            if is_neutron:
                 coeffs.append([c])
             else:
                 coeffs.append(c)
@@ -435,26 +453,26 @@ def generate_intensity_calculation_prefix(
         )
     )
     s2 = (g_hkl / 2) ** 2
-    dw_correction = []
-    for x in s2:
-        dw_correction.append(np.exp(-1 * dwfactors * x))
+    dw_array = np.exp(-1 * dwfactors[None, :] * s2[:, None]).astype(float)
     if "neutron" in crystal.radiation:
         fs_arr = np.tile(coeffs, (1, s2.shape[0])).T
     else:
-        fs_parts: list[np.ndarray] = []
-        for x in s2:
-            fs_parts.append(
-                zs
-                - 41.78214
-                * x
-                * np.sum(coeffs[:, :, 0] * np.exp(-coeffs[:, :, 1] * x), axis=1)
+        fs_arr = np.empty((s2.shape[0], zs.shape[0]), dtype=np.float64)
+        is_electron = "electron" in crystal.radiation
+        for start in range(0, s2.shape[0], _REFLECTION_CHUNK_SIZE):
+            stop = min(start + _REFLECTION_CHUNK_SIZE, s2.shape[0])
+            s2_chunk = s2[start:stop]
+            fs_chunk = zs[None, :] - 41.78214 * s2_chunk[:, None] * np.sum(
+                coeffs[None, :, :, 0]
+                * np.exp(-coeffs[None, :, :, 1] * s2_chunk[:, None, None]),
+                axis=2,
             )
-        fs_arr = np.array(fs_parts)
-        if "electron" in crystal.radiation:
-            prefactor = 0.023934
-            fs_arr = prefactor * (zs.reshape(1, -1) - fs_arr) / s2.reshape(-1, 1)
-    dw_array = np.array(dw_correction).astype(float)
-    prefix = np.empty_like(fs_arr)
+            if is_electron:
+                prefactor = 0.023934
+                fs_chunk = (
+                    prefactor * (zs.reshape(1, -1) - fs_chunk) / s2_chunk.reshape(-1, 1)
+                )
+            fs_arr[start:stop] = fs_chunk
     if (
         crystal.ignore_H_atoms
         and crystal.absorb_H_occu_increase
@@ -463,12 +481,9 @@ def generate_intensity_calculation_prefix(
         raise ValueError(
             "attached hydrogen counts are required for occupancy absorption"
         )
-    for i in range(fs_arr.shape[0]):
-        for j in range(fs_arr.shape[1]):
-            if crystal.ignore_H_atoms and crystal.absorb_H_occu_increase:
-                assert n_H_connected_expanded is not None
-                new_occu = (1 + n_H_connected_expanded[j]) / zs[j]
-                prefix[i][j] = fs_arr[i][j] * occus[j] * dw_array[i][j] * new_occu
-            else:
-                prefix[i][j] = fs_arr[i][j] * occus[j] * dw_array[i][j]
+    prefix = (fs_arr * occus[None, :]) * dw_array
+    if crystal.ignore_H_atoms and crystal.absorb_H_occu_increase:
+        assert n_H_connected_expanded is not None
+        new_occu = (1 + n_H_connected_expanded) / zs
+        prefix = prefix * new_occu[None, :]
     return prefix
