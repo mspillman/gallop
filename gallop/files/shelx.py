@@ -22,8 +22,8 @@ def get_shelx_data(filename, hklfile):
         - pymatgen Space group
 
     Args:
-        insfile (str): Filename for *.ins containing unit cell and SG info
-        hklfile (str): Filename for *.hkl containing peak info in HKLF 4 format
+        filename (str): Path to the SHELX .ins or CIF file with cell and space-group info.
+        hklfile (str or None): Path to the .hkl file; derived from filename if None.
 
     Returns:
         dict: A dictionary with the required information
@@ -66,6 +66,7 @@ def get_shelx_data(filename, hklfile):
 
 
 def get_data_from_ins(filename):
+    """Read cell, space group and wavelength from a SHELX .ins file."""
     wavelength = None
     with open(filename) as insfile:
         for line in insfile:
@@ -80,6 +81,7 @@ def get_data_from_ins(filename):
     return space_group, cell, wavelength
 
 def get_data_from_cif(filename):
+    """Read cell, space-group number and wavelength from a minimal CIF."""
     wavelength = None
     with open(filename) as cif:
         for line in cif:
@@ -108,6 +110,7 @@ def get_data_from_cif(filename):
 
 
 def get_data_from_hkl(filename):
+    """Read HKLF4 hkl, intensity and esd arrays, skipping terminator rows."""
     hkl = []
     I = []
     sigma = []

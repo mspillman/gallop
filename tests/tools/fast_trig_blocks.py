@@ -51,6 +51,7 @@ asymg = asym.clone().requires_grad_(True)
 
 
 def timed(fn):
+    """Return the median CUDA-event wall time for repeated calls."""
     for _ in range(WARMUP):
         fn()
     torch.cuda.synchronize()
@@ -63,6 +64,7 @@ def timed(fn):
 
 
 def fwd(bs, br):
+    """Time the intensity forward pass for this block configuration."""
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
     return ti.calculate_fallback_intensities(
         asym, intt["hkl"], intt["intensity_calc_prefix_fs"],
@@ -70,6 +72,7 @@ def fwd(bs, br):
 
 
 def fwd_bwd(bs, br, sbb, ba):
+    """Time the intensity forward and backward pass for this block configuration."""
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
     ti.BLOCK_S_FBB, ti.BLOCK_A_FB = sbb, ba
     asymg.grad = None

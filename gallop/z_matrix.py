@@ -33,6 +33,7 @@ class Z_matrix(object):
     not give any errors with this class.
     """
     def __init__(self, filename=None, zmformat="DASH"):
+        """Load a Z-matrix, strip hydrogen atoms and prepare Cartesian and D2 data."""
         if filename is not None:
             # Read in the Z-matrix
             self.filename = filename
@@ -87,6 +88,7 @@ class Z_matrix(object):
                 self.coords_radians_no_H, self.torsion_refinable_indices_no_H)
 
     def __repr__(self):
+        """Summarise filename, atom count, refinable torsions and degrees of freedom."""
         file_info = "Filename: " + self.filename
         n_non_H_atoms = "\nNon-H atoms: " + str(len(self.elements_no_H))
         n_ref_torsions = "\nrefinable torsions: " + str(np.sum(
@@ -135,6 +137,7 @@ class Z_matrix(object):
             return dumpable
 
     def get_degrees_of_freedom(self):
+        """Set the external, internal and total degree-of-freedom counts for this fragment."""
         if len(self.elements) == 1:
             self.degrees_of_freedom = 3
             self.external_degrees_of_freedom = 3

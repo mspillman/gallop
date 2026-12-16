@@ -145,6 +145,7 @@ class Structure(object):
         self.prefix = None
 
     def __repr__(self):
+        """Return the structure name for display."""
         return self.name
 
     def to_json(self, return_json=True):
@@ -413,18 +414,20 @@ class Structure(object):
             all_occus, fractional_coords, just_asymmetric
 
     def get_coeffs_dwfactors_occus(self, dummy_structure, debye_waller_factors, n_H_connected_expanded, from_cif, just_asymmetric):
-        """_summary_
+        """Look up atomic scattering coefficients, occupancies and Debye-Waller factors for the expanded structure.
 
         Args:
-            dummy_structure (_type_): _description_
-            debye_waller_factors (_type_): _description_
-            n_H_connected_expanded (_type_): _description_
-            from_cif (_type_): _description_
-            just_asymmetric (_type_): _description_
-            radiation (_type_): _description_
+            dummy_structure: pymatgen Structure whose sites supply atomic numbers and occupancies.
+            debye_waller_factors (dict): per-element isotropic displacement parameters.
+            n_H_connected_expanded (array-like or None): attached hydrogen counts per expanded atom.
+            from_cif (bool): whether coordinates came from a CIF rather than Z-matrices.
+            just_asymmetric (bool): whether only the asymmetric-unit atoms are present.
+
+        Returns:
+            tuple: atomic numbers, scattering coefficients, occupancies and DW factors.
 
         Raises:
-            ValueError: _description_
+            ValueError: if an element has no scattering coefficients in the selected JSON table.
         """
         if "neutron" in self.radiation:
             scattering_factor_file = os.path.join(os.path.dirname(__file__),

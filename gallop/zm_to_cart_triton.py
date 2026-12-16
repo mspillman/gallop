@@ -2,7 +2,7 @@
 # Copyright (c) Mark Spillman.
 # Distributed under the terms of the GPL v3 License.
 """
-EXPERIMENTAL: fused Triton kernels for the Z-matrix -> Cartesian (NeRF) chain.
+Fused Triton kernels for the Z-matrix -> Cartesian (NeRF) chain.
 
 This is a drop-in replacement for gallop.zm_to_cart.get_asymmetric_coords that
 replaces the per-atom sequence of tiny PyTorch kernels (hundreds of launches per
@@ -28,7 +28,7 @@ How it works
 
 Only the chain and the rigid transform are fused. The quaternion -> rotation
 matrix -> L computation, and the corresponding backward, remain in PyTorch (they
-are per-sample, not per-atom). Fusing those too is the next step.
+are per-sample, not per-atom).
 
 Falls back to the reference implementation for anything it cannot handle:
 non-CUDA devices, non-float32, torsion shadowing, or refinable torsions defined
@@ -109,6 +109,7 @@ def zm_forward_kernel(
     n_atoms, n_samples, n_tors, ASTRIDE,
     WRITE_OUT: tl.constexpr, ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ):
+    """Fused Triton forward kernel for the per-sample NeRF chain and rigid transform."""
     pid = tl.program_id(0)
     offs = pid * BLOCK_S + tl.arange(0, BLOCK_S)
     mask = offs < n_samples
@@ -238,6 +239,7 @@ def zm_backward_kernel(
     n_atoms, n_samples, n_tors, ASTRIDE,
     GOUT_ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ):
+    """Fused Triton reverse sweep computing coordinate, torsion, quaternion and translation gradients."""
     pid = tl.program_id(0)
     offs = pid * BLOCK_S + tl.arange(0, BLOCK_S)
     mask = offs < n_samples
@@ -531,6 +533,7 @@ class _Fragment:
                  "n_tors", "_keepalive")
 
     def __init__(self, D2, slot, bond, angle, tors, n_tors, keepalive):
+        """Store cached fragment topology tensors."""
         self.D2 = D2
         self.slot = slot
         self.bond = bond
@@ -547,6 +550,7 @@ _MAX_CACHED = 8
 
 
 def _build_fragment(initial_D2, ref_indices, bond, angle, tors):
+    """Validate inputs and build the cached topology holder for one flexible fragment."""
     D2_all = initial_D2
     if D2_all.ndim != 3 or D2_all.shape[2] != 3:
         raise Unsupported("unexpected initial_D2 shape")
@@ -585,6 +589,7 @@ def _build_fragment(initial_D2, ref_indices, bond, angle, tors):
 
 
 def _get_fragment(key, initial_D2, ref_indices, bond, angle, tors):
+    """Return a cached fragment topology, building it on first use."""
     frag = _FRAGMENT_CACHE.get(key)
     if frag is not None:
         return frag
@@ -603,6 +608,7 @@ class _FusedChain(torch.autograd.Function):
     @staticmethod
     def forward(ctx, torsions, quat, t, Linv, D2, slot, bond, angle, tors,
                 n_atoms, n_tors, block_s, atom_major=False):
+        """Launch the fused forward chain kernel and cache state for backward."""
         n_samples = torsions.shape[0]
         device = torsions.device
         scratch = torch.empty((n_atoms, n_samples, 3), dtype=torch.float32,
@@ -629,6 +635,7 @@ class _FusedChain(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_out):
+        """Launch the fused backward chain kernel and return gradients for all inputs."""
         torsions, quat, Linv, scratch = ctx.saved_tensors
         D2, slot, bond, angle, tors = ctx.topology
         n_atoms, n_tors, block_s = ctx.n_atoms, ctx.n_tors, ctx.block_s
@@ -675,6 +682,7 @@ def rigid_forward_kernel(
     n_atoms, n_samples,
     ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ):
+    """Triton kernel applying quaternion rotation and translation to rigid-body coordinates."""
     pid = tl.program_id(0)
     offs = pid * BLOCK_S + tl.arange(0, BLOCK_S)
     mask = offs < n_samples
@@ -705,6 +713,7 @@ def rigid_backward_kernel(
     n_atoms, n_samples, ASTRIDE,
     GOUT_ATOM_MAJOR: tl.constexpr, BLOCK_S: tl.constexpr,
 ):
+    """Triton kernel computing quaternion and translation gradients for a rigid body."""
     pid = tl.program_id(0)
     offs = pid * BLOCK_S + tl.arange(0, BLOCK_S)
     mask = offs < n_samples
@@ -793,6 +802,7 @@ class _RigidTransform(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, cart, quat, t, Linv, atom_major=False):
+        """Run the fused rigid-body transform and save tensors for backward."""
         n_samples = quat.shape[0]
         n_atoms = cart.shape[0]
         device = cart.device
@@ -814,6 +824,7 @@ class _RigidTransform(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_out):
+        """Run the fused rigid-body backward kernel and return quaternion and translation gradients."""
         cart, quat, Linv = ctx.saved_tensors
         n_samples = quat.shape[0]
         n_atoms = cart.shape[0]
@@ -843,6 +854,7 @@ _ANNOUNCED = False
 
 
 def _announce():
+    """Print the one-time notice that the fused Triton ZM-to-Cart path is active."""
     global _ANNOUNCED
     if not _ANNOUNCED:
         _ANNOUNCED = True
@@ -959,11 +971,13 @@ def get_asymmetric_coords(external, internal, position, rotation, torsion,
 
 # imported lazily from the parent module to avoid a circular import at load time
 def _get_rotation_matrices(rot):
+    """Forward to gallop.zm_to_cart.get_rotation_matrices to avoid a circular import."""
     from gallop import zm_to_cart
     return zm_to_cart.get_rotation_matrices(rot)
 
 
 def _rotate_and_translate(cart_coords, R, translation, lattice_inv_matrix):
+    """Forward to gallop.zm_to_cart.rotate_and_translate to avoid a circular import."""
     from gallop import zm_to_cart
     return zm_to_cart.rotate_and_translate(cart_coords, R, translation,
                                            lattice_inv_matrix)

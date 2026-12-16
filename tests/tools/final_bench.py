@@ -30,10 +30,12 @@ CASES = {
 
 
 def is_oom(e):
+    """Return whether an exception indicates out-of-memory failure."""
     return isinstance(e, torch.OutOfMemoryError) or "out of memory" in str(e).lower()
 
 
 def bench(fn, warmup=3, reps=10):
+    """Return the median CUDA-event time for repeated calls."""
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
@@ -87,6 +89,7 @@ for label, (sdi, zms) in CASES.items():
             agree = f"{(out-ref).abs().max().item()/max(ref.abs().mean().item(),1e-30):.1e}"
 
             def g():
+                """Return the unweighted coordinate gradient for timing."""
                 c = coords0.clone().requires_grad_(True)
                 torch.autograd.grad(f(c).sum(), c)
 
@@ -105,6 +108,7 @@ for label, (sdi, zms) in CASES.items():
     w = torch.randn(N, device=DEV)
 
     def wg(f):
+        """Return the weighted coordinate gradient for timing."""
         c = coords0.clone().requires_grad_(True)
         return torch.autograd.grad((f(c) * w[:, None]).sum(), c)[0].detach()
 

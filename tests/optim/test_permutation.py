@@ -1,4 +1,4 @@
-"""Phase 2.6 permutation tests (PS-6) — synthetic fragments, CPU only.
+"""Permutation tests for identical fragments — synthetic fragments, CPU only.
 
 Detection accepts exactly-identical copies (same elements, connectivity,
 refinable torsions and internal geometry) and rejects same-connectivity copies
@@ -42,7 +42,7 @@ def _synthetic_fragment() -> SimpleNamespace:
 
 
 def test_detect_groups_accepts_identical_and_rejects_geometry_variant():
-    """PS-6: exact copies form S_2; same topology with different geometry is rejected."""
+    """Exact copies form an interchangeable pair; same topology with different geometry is rejected."""
     a = _synthetic_fragment()
     b = deepcopy(a)
     c = deepcopy(a)
@@ -57,7 +57,7 @@ def test_detect_groups_accepts_identical_and_rejects_geometry_variant():
 
 
 def test_detect_groups_rejects_element_or_connectivity_mismatch():
-    """PS-6: element sequence/connectivity differences are never interchangeable."""
+    """Element sequence and connectivity differences are never interchangeable."""
     a = _synthetic_fragment()
     other_element = deepcopy(a)
     other_element.elements_no_H[1] = "C"
@@ -69,6 +69,7 @@ def test_detect_groups_rejects_element_or_connectivity_mismatch():
 
 
 def _build_structure(data_dir, name: str, sdi: str, zms: list[str], copies: int):
+    """Build a Structure from repository example data with optional duplicate Z-matrices."""
     s = Structure(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
     for _ in range(copies):
@@ -79,6 +80,7 @@ def _build_structure(data_dir, name: str, sdi: str, zms: list[str], copies: int)
 
 
 def _make_swarm(s: Structure, seed: int = 1234):
+    """Seed RNG, build a small Swarm and return it with its initial position vector."""
     seed_everything(seed)
     sw = Swarm(s, n_particles=8, n_swarms=1)
     ext, internal = sw.get_initial_positions()
@@ -90,6 +92,7 @@ def _make_swarm(s: Structure, seed: int = 1234):
 
 @pytest.fixture
 def _perm_env(monkeypatch):
+    """Fixture pinning PSO layout and permutation environment flags."""
     monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
     monkeypatch.setenv("GALLOP_PSO_ASU", "1")
     monkeypatch.setenv("GALLOP_PSO_PERM", "0")
@@ -99,7 +102,7 @@ def _perm_env(monkeypatch):
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_permutation_minimal_image_noop_is_bit_identical(data_dir, _perm_env,
                                                          monkeypatch, wrap, case):
-    """PS-6: with no identical copies it returns exactly Swarm._minimal_image."""
+    """With no identical copies the permutation path returns exactly Swarm._minimal_image."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
     s = _build_structure(data_dir, name, sdi, zms, copies=1)
@@ -111,6 +114,7 @@ def test_permutation_minimal_image_noop_is_bit_identical(data_dir, _perm_env,
 
 
 def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs):
+    """Return column indices for one fragment's position, rotation and torsion blocks."""
     out = []
     pos = np.asarray(st["frags"][fi]["pos"])
     out.append(pos)
@@ -128,7 +132,7 @@ def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs):
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 def test_permutation_swap_invariance_identical_copies(data_dir, _perm_env,
                                                        monkeypatch, wrap):
-    """PS-6: swapping whole blocks of exact copies is repaired to <=1e-6."""
+    """Swapping whole blocks of exact copies is repaired to within 1e-6."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     # Two exact copies of the repo-owned Famotidine fragment (repo-owned data).
     s = _build_structure(data_dir, "Synthetic duplicate Famotidine",

@@ -88,17 +88,19 @@ class DASHCifWriter:
     def __init__(self, struct, symprec=None, significant_figures=8, sg_number=1,
                 comment=None, site_labels=None, PO=None, wavelength=None,
                 Z_prime=None,temperature=None):
-        """
+        """Initialise a CIF writer for a pymatgen Structure without standardising its setting.
+
         Args:
-            struct (Structure): structure to write
-            symprec (float): If not none, finds the symmetry of the structure
-                and writes the cif with symmetry information. Passes symprec
-                to the SpacegroupAnalyzer.
-            significant_figures (int): Specifies precision for formatting of
-                floats. Defaults to 8.
-            angle_tolerance (float): Angle tolerance for symmetry finding.
-                Passes angle_tolerance to the SpacegroupAnalyzer.
-                Used only if symprec is not None.
+            struct (Structure): pymatgen Structure to write.
+            symprec (float, optional): Symmetry tolerance passed to the space-group analyser.
+            significant_figures (int): Decimal places for floating-point formatting.
+            sg_number (int): Space-group number written into the CIF.
+            comment (str, optional): Free-text CIF header comment.
+            site_labels (list, optional): Explicit atom labels.
+            PO (array-like, optional): Preferred-orientation parameters.
+            wavelength (float, optional): Radiation wavelength.
+            Z_prime (int, optional): Number of formula units in the asymmetric unit.
+            temperature (float, optional): Refinement temperature.
         """
 
         format_str = "{:.%df}" % significant_figures
@@ -358,6 +360,7 @@ def save_CIF_of_best_result(Structure, result, start_time=None,
 
 def get_multiple_CIFs_from_trajectory(Structure, result, decimals=3,
         filename_root="plot"):
+    """Build one CIF text per trajectory frame for the best particle."""
     trajectory = result["trajectories"]
     best_particle = np.argmin(trajectory[-1][2])
 
@@ -415,6 +418,7 @@ def get_multiple_CIFs_from_trajectory(Structure, result, decimals=3,
 def save_animation_from_trajectory(result, Structure, cifs=None,
     just_full_cell=False, just_asymmetric_unit=False, filename_root="animation",
     interval=30, return_view=False, height=420, width=680):
+    """Write py3Dmol HTML animations of the best-particle trajectory."""
     if cifs is None:
         cifs = get_multiple_CIFs_from_trajectory(Structure, result)
     if just_full_cell:

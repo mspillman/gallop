@@ -270,6 +270,7 @@ def get_asymmetric_coords_from_numpy(Structure, external, internal,
 # - Fix issue with lists and type checking if JIT is used
 ##
 def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_connect, torsion_connect, refinable_torsion_indices, usejit=True):
+    """Generate Python source for an unrolled per-fragment NeRF ZM-to-Cart routine."""
     lines_D2 = ["def modify_D2_"+str(zm_number)+"(tors, D2, refinable_torsion_indices):\n"
             "\tcos_phi = torch.cos(tors)",
             "\tsin_phi = torch.sin(tors)",
@@ -311,6 +312,7 @@ def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_co
 
 
 def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
+    """Write a module of unrolled ZM-to-Cart routines for the current fragments."""
     position, rotation, torsion, initial_D2, zmatrices_degrees_of_freedom, \
         bond_connection, angle_connection, torsion_connection, \
         torsion_refinable_indices, init_cart_coords = input_tensors
@@ -397,9 +399,9 @@ def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
     return [header] + rotation_matrix + zm_to_cart_lines + lines
 
 
-# Rewritten code using f-strings with ChatGPT
 
 def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_connect, torsion_connect, refinable_torsion_indices, usejit=True):
+    """Generate Python source for an unrolled per-fragment NeRF ZM-to-Cart routine."""
     lines_D2 = [f"def modify_D2_{zm_number}(tors, D2, refinable_torsion_indices):",
                 f"\tcos_phi = torch.cos(tors)",
                 f"\tsin_phi = torch.sin(tors)",
@@ -441,6 +443,7 @@ def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_co
 
 
 def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
+    """Write a module of unrolled ZM-to-Cart routines for the current fragments."""
     position, rotation, torsion, initial_D2, zmatrices_degrees_of_freedom, bond_connection, angle_connection, torsion_connection, torsion_refinable_indices, init_cart_coords = input_tensors
     import os
 
@@ -537,15 +540,12 @@ def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
 
 
 # ---------------------------------------------------------------------------
-# EXPERIMENTAL / TEMPORARY: fused Triton implementation of the ZM -> Cartesian
-# chain. The kernels live in gallop/zm_to_cart_triton.py; this dispatcher is the
-# only change to existing code.
+# Fused Triton implementation of the ZM -> Cartesian chain. The kernels live in
+# gallop/zm_to_cart_triton.py; this dispatcher selects them when available and
+# falls back to the reference implementation otherwise.
 #
-#   GALLOP_TRITON=0 in the environment forces the original implementation.
+#   GALLOP_TRITON=0 in the environment forces the reference implementation.
 #   GALLOP_TRITON_BLOCK=<int> overrides the kernel block size (default 128).
-#
-# TO REVERT: delete gallop/zm_to_cart_triton.py, delete this block, and rename
-# _get_asymmetric_coords_reference back to get_asymmetric_coords.
 # ---------------------------------------------------------------------------
 _triton_unavailable_announced = False
 

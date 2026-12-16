@@ -56,7 +56,7 @@ def multiGPU(GPU, start, end, external, internal, structure_files,
 
 def minimise(iteration, struct, swarm, external, internal, GPU_split,
             minimiser_settings, pool=None, start_time=None):
-    """[summary]
+    """Run one local-minimisation batch on a worker process and return its result.
 
     Args:
         iteration (int): The current GALLOP iteration

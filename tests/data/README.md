@@ -21,8 +21,8 @@ synthetic fixtures created in the test suite.
 The external datasets used locally during the PSO/performance work
 (D-sorbitol, Ritonavir, Selexipag, CT-DMF2) are **not** part of this
 repository and must not be committed, packaged, or pushed. They are listed in
-`.gitignore` so an accidental local copy is not staged; the Phase 0 curation
-step was reverted out of the branch history. Local-only tools may point at
+`.gitignore` so an accidental local copy is not staged; they were never
+committed. Local-only tools may point at
 them when they exist on disk (e.g. in another checkout), but committed tests
 and fixtures must not depend on them or embed derived data from them —
 use the repo-owned examples or synthetic inputs.

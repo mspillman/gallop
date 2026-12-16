@@ -3,51 +3,26 @@
 # Distributed under the terms of the GPL v3 License.
 """Permutation (S_k) invariance for exactly-identical fragments.
 
-Why this exists
----------------
-The ASU comparison in ``swarm.py`` exploits the *space-group* orbit of each
-fragment placement: the crystal is unchanged by replacing a fragment's
-``(t, q)`` with ``(W t + w, W q)``, so a particle sitting on an equivalent image
-of the reference should feel no pull. That handles the ``(SG)^k`` factor of the
-full invariance group. It does not handle *permutation* of identical copies,
-which is the other factor of the wreath product ``S_k : (SG)^k``.
+The space-group minimal-image comparison accounts for replacing each fragment
+placement by an equivalent symmetry image, which handles the (SG)^k part of the
+invariance group. It does not handle swapping identical copies, which is the
+other factor S_k. With k identical copies a particle can label the copies
+differently from the reference; the social pull then drags crossed copies past
+each other and one crystal can be mistaken for several distinct solutions.
 
-The failure it fixes: with k identical copies a particle has a 1/k! chance of
-agreeing with the reference's labelling. When copies are crossed - particle copy
-B sitting where the reference's copy A is - the social pull drags both across
-each other, and one crystal gets counted as several distinct solutions.
+A block swap is chi-squared invariant only if the fragments are identical under
+the identity atom mapping: the same elements in the same order, the same
+connectivity, the same refinable-torsion set and the same internal geometry.
+"Molecule" or topology alone is not enough: copies with identical connectivity
+but different refined geometry cannot be swapped. Atom relabelling is also not
+exploited, because the parameterisation fixes each fragment's atom order and an
+atom correspondence that permutes atoms cannot be represented as a map on
+(t, q, torsions). Detection therefore compares exact internal geometry under the
+identity mapping.
 
-Exactness requirement (the load-bearing detail)
------------------------------------------------
-A block swap is chi-squared invariant **only if the fragments are identical
-under the identity atom mapping**: same elements in the same order, same
-connectivity, same refinable-torsion set, and the same *internal geometry*.
-
-Two traps this rules out:
-
-1. **"Same molecule" is not enough.** D-sorbitol is Z'=3: three fragments with
-   identical element sequences and connectivity, but refined to different shapes
-   (bond lengths 1.5357 / 1.5194 / 1.5332 A; internal interatomic distances
-   0.13-0.21 A apart). Swapping their blocks changes the crystal, so the
-   permutation must NOT be applied. Detection therefore compares internal
-   geometry, not topology or counts.
-2. **Isomorphism under a non-identity atom relabelling cannot be exploited.**
-   The parameterisation fixes each fragment's atom order, so an atom
-   correspondence that permutes atoms is not expressible as a map on
-   ``(t, q, torsions)``. Hence identity mapping only - no graph isomorphism.
-
-Measured cases: selexipag has two bit-identical copies (D2 difference exactly
-0.0) so S_2 applies; D-sorbitol must be rejected; verapamil has no repeated
-fragment and must be a strict no-op.
-
-Status
-------
-Wired into ``Swarm._minimal_image`` behind ``GALLOP_PSO_PERM`` (default **off**,
-via ``Swarm._minimal_image_dispatch``). Validated by
-``triton_kernels/permutation_check.py``: no-op bit-identical when there are no
-identical copies, swap invariance ~2e-15 in both WRAP layouts. Not adopted — it
-needs a multi-seed selexipag comparison; selexipag is the only packaged
-structure with identical fragments (sorbitol is rejected by detection).
+Wired into Swarm._minimal_image behind GALLOP_PSO_PERM (default off, via
+Swarm._minimal_image_dispatch). Tests in tests/optim/test_permutation.py cover
+detection, no-op bit-identity and swap invariance in both swarm vector layouts.
 """
 
 import itertools
@@ -57,15 +32,14 @@ import numpy as np
 # Weighting of the three incommensurable distance terms. The cost mixes turns
 # (translations), a sign-agnostic quaternion chord, and radians (torsions), so
 # the relative weighting is a modelling choice, not something derivable.
-# Exposed rather than hidden because it is the open question flagged in
-# PSO_ASU_notes.md. Equal weighting is arbitrary but unbiased between the two
-# representations, and is the thing to revisit if the assignment misbehaves.
+# Exposed rather than hidden because equal weighting is a modelling choice
+# between the two representations, to revisit if the assignment misbehaves.
 W_TRANS = 1.0
 W_QUAT = 1.0
 W_TORS = 1.0
 
 # Vectorised permutation enumeration is done for k up to this; cost is k! * n
-# temporaries. Z' is small in practice (sorbitol 3, selexipag 2). Above this the
+# temporaries. Z' is small in practice (typically 2-3). Above this the
 # assignment falls back to a per-particle Hungarian loop, which is correct but
 # slow, and is reported so a surprising k cannot pass silently.
 MAX_VECTORISED_K = 4
@@ -97,7 +71,9 @@ def _internal_geometry(zobj):
 
 
 def _signature(zobj):
+    """Return the element, connectivity and refinable-torsion signature of a fragment."""
     def arr(name):
+        """Return a flattened tuple view of a fragment connectivity attribute."""
         return tuple(np.asarray(getattr(zobj, name)).reshape(-1).tolist())
     raw_elements = getattr(zobj, "elements_no_H", None)
     return dict(
@@ -114,8 +90,8 @@ def _signature(zobj):
 def identical(a, b):
     """(verdict, reason) for interchangeability under the identity mapping.
 
-    The reason string exists so a caller or test can see *why* a pair was
-    rejected - which matters for sorbitol, where the rejection is subtle.
+    The reason string lets a caller or test see why a pair was rejected,
+    including same-connectivity copies whose refined internal geometry differs.
     """
     sa, sb = _signature(a), _signature(b)
     if not sa["elements"] or not sb["elements"]:
@@ -147,13 +123,14 @@ def identical(a, b):
 def detect_groups(zmatrices, verbose=False):
     """Groups of fragment indices that are exactly interchangeable (size >= 2).
 
-    Fragments that are the same molecule but not identically refined, such as
-    D-sorbitol's Z'=3, are deliberately excluded.
+    Fragments with the same molecule and connectivity but different refined
+    internal geometry are deliberately excluded.
     """
     n = len(zmatrices)
     parent = list(range(n))
 
     def find(i):
+        """Find the union-find representative for index i."""
         while parent[i] != i:
             parent[i] = parent[parent[i]]
             i = parent[i]
@@ -240,6 +217,7 @@ def _torsion_norm(a, b, wrap):
 
 
 def _torsion_cols(st, wrap):
+    """Slice covering the torsion columns in the current swarm vector layout."""
     n_pos, n_rot = st["n_pos"], st["n_rot"]
     return slice(n_pos + n_rot if wrap else 2 * n_pos + n_rot, None)
 

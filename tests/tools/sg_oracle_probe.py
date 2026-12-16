@@ -1,15 +1,11 @@
 # coding: utf-8
 # Copyright (c) Mark Spillman.
 # Distributed under the terms of the GPL v3 License.
-"""
-AUDIT EVIDENCE — NOT A TEST, NOT LIBRARY CODE.
-
-Throwaway probe used to validate the central claim of testing_plan.md §4.2/§4.2.1:
-that the hard-coded space-group branches in gallop.intensities.calculate_intensities
-agree with the generic symmetry-expansion fallback in the same module.
+"""Audit probe comparing the hard-coded space-group branches with the generic
+symmetry-expansion fallback in `gallop.intensities`.
 
 Run from the repository root:
-    .venv/bin/python sg_oracle_probe.py
+    .venv/bin/python tests/tools/sg_oracle_probe.py
 
 Method
 ------
@@ -17,7 +13,7 @@ For each space group:
   * affine matrices come from pymatgen SpaceGroup.from_int_number(n) — the same
     source Structure.get_affine_matrices() uses;
   * asymmetric coordinates and scattering factors are random (3 atoms), so the
-    IT equations are isolated from generate_intensity_calculation_prefix;
+    International Tables equations are isolated from prefix generation;
   * the full-cell prefix is built in the op-major / atom-minor order that
     Structure.get_expanded() and get_symmetry_equivalent_points() produce;
   * systematically-absent reflections are identified by the fallback itself over
@@ -26,22 +22,19 @@ For each space group:
   * calculate_intensities() is compared with get_symmetry_equivalent_points() +
     intensities_from_full_cell_contents() on the allowed reflection set.
 
-Result (torch 2.7.1+cu126, pymatgen, CPU, 2026-09-21)
------------------------------------------------------
+Observed behaviour
+------------------
   * 20 of the 22 hard-coded branches agree to <= ~1e-14 on allowed reflections.
   * SG 5  (C2)    agrees on allowed h+k even reflections, but returns non-zero
                   intensities for systematically absent h+k odd reflections.
-  * SG 88 (I4_1/a) disagrees on allowed reflections (rel. dev ~ 1).
-  * SG 148 (R-3)  disagrees on allowed reflections (rel. dev ~ 1): the branch is
-                  rhombohedral, the fallback uses pymatgen's hexagonal setting.
-                  The commented-out hexagonal expression does not reproduce the
-                  fallback either.
+  * SG 88 (I4_1/a) disagrees on allowed reflections (relative deviation ~ 1).
+  * SG 148 (R-3)  disagrees on allowed reflections (relative deviation ~ 1): the
+                  branch is rhombohedral, the fallback uses pymatgen's hexagonal
+                  setting. The commented-out hexagonal expression does not
+                  reproduce the fallback either.
 
-These results are recorded as defects D20-D22 in testing_plan.md §9, with pinning
-tests specified in §7.3 (INT-3a/3b/3c).
-
-Promoted to tests/tools/ (Phase 1.1). The verdict table it feeds lives in
-reconcile_sg.py.
+These behaviours are pinned in `tests/core/test_intensities.py`; the verdict
+table this probe informs lives in `tests/tools/reconcile_sg.py`.
 """
 
 import argparse
@@ -76,6 +69,7 @@ N_SAMPLES = 2
 
 
 def _t(array):
+    """Convert an array to a float torch tensor."""
     return torch.from_numpy(np.asarray(array, dtype=float))
 
 
@@ -165,6 +159,7 @@ def probe_hexagonal_form_for_R3(hkl_pool, rng):
 
 
 def main(argv=None) -> int:
+    """Compare hard-coded branches with the fallback and optionally write JSON."""
     parser = argparse.ArgumentParser(description="Compare the 22 hard-coded SG branches against the generic fallback.")
     parser.add_argument("--json", dest="json_path", default=None, help="write structured results JSON to this path")
     args = parser.parse_args(argv)

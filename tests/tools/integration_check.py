@@ -50,12 +50,14 @@ print(f"{name}: {len(s.zmatrices)} fragments, "
 
 
 def build():
+    """Build the input tensors and coordinate gradients for one backend mode."""
     ext = base["external"].detach().clone().requires_grad_(True)
     intn = base["internal"].detach().clone().requires_grad_(True)
     return dict(base, external=ext, internal=intn), ext, intn
 
 
 def run(use_triton):
+    """Run the chi-squared pipeline in one backend mode."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     zm, ext, intn = build()
     coords = zm_to_cart.get_asymmetric_coords(**zm)
@@ -65,10 +67,12 @@ def run(use_triton):
 
 
 def timed(use_triton, reps=20, warmup=5):
+    """Time one forward and backward iteration."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     zm, ext, intn = build()
 
     def step():
+        """Execute one forward/backward step."""
         o = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
         o.sum().backward()
         ext.grad = None

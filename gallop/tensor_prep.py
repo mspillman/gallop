@@ -242,12 +242,12 @@ def get_data_related_tensors(Structure, n_reflections, dtype, device,
     Get tensors about the PXRD data from the numpy arrays in the Structure
 
     Args:
-        Structure (class): GALLOP structure object
-        n_reflections ([type]): Number of reflections to consider for chi_2
-            calculation
-        dtype (torch dtype): dtype to use for tensors
-        device (torch device): device to move tensors to
-        verbose (bool, optional): [description]. Defaults to True.
+        Structure (Structure): GALLOP structure object.
+        n_reflections (int or None): Number of reflections to include in the
+            chi-squared calculation; None uses all available reflections.
+        dtype (torch.dtype): Data type for the returned tensors.
+        device (torch.device): Device to place the tensors on.
+        verbose (bool, optional): Print progress information. Defaults to True.
 
     Returns:
         dict: Dictionary of the tensors
@@ -488,6 +488,7 @@ def get_PO_tensors(Structure, PO_axis, n_reflections, n_samples, device, dtype):
 
 
 def get_restraint_tensors(Structure, dtype, device):
+    """Build tensors for active distance, angle and torsion restraints."""
     if Structure.ignore_H_atoms:
         distance_restraints = np.array(Structure.distance_restraints_no_H)
         angle_restraints = np.array(Structure.angle_restraints_no_H)
@@ -574,10 +575,11 @@ _PROFILE_TENSOR_CACHE_MAX = 4
 
 
 def get_profile_tensors(Structure, step, dtype, device):
+    """Build or retrieve cached tensors and algebraic constants for profile chi-squared."""
     # Get the Torch tensors we'll need for calculating the profile chisquared.
-    # The identity constants M,b,c,D are the expensive part (O(n_refl^2*n_pts)
-    # in float64, ~15 ms for selexipag) and are only built when the identity
-    # path is enabled, so GALLOP_PROFILE_IDENTITY=0 is a cost-neutral revert.
+    # The identity constants M,b,c,D are the expensive part O(n_refl^2*n_pts) in
+    # float64 and are only built when the identity path is enabled, so
+    # GALLOP_PROFILE_IDENTITY=0 avoids that cost when disabled.
     #
     # The cache lives on the Structure, is bounded (LRU, evicting the oldest
     # entry), and holds references to the source numpy arrays whose ids are in

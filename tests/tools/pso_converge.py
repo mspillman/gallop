@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PSO convergence protocol (PS-5 / Phase 1.5, manual release gate).
+"""PSO convergence protocol (manual release gate).
 
 Measures convergence non-regression between PSO flag configurations on the
 repository-owned examples:
@@ -12,13 +12,13 @@ repository-owned examples:
 It is recorded evidence, never a CI-gated test. Runs are seeds × examples ×
 arms; each cell is written resumable to JSON after every iteration. The real
 protocol is 100 subswarms × 1000 particles (the historical GALLOP protocol):
-launch it with enough time / GPU budget, and only after the T-D38 clamp verdict
-is known. A tiny CPU smoke path is provided for validating the tool itself
+launch it with enough time / GPU budget, and once the velocity-clamp behaviour
+has been decided. A tiny CPU smoke path is provided for validating the tool itself
 (no timing claims):
 
     .venv/bin/python tests/tools/pso_converge.py --smoke
 
-Real example (after the clamp verdict; adjust arms/thresholds as needed):
+Real example (adjust arms/thresholds as needed):
 
     .venv/bin/python tests/tools/pso_converge.py \\
         --datasets verap,fam --arms orig,new_q10 --seeds 1234,2345,3456 \\
@@ -124,6 +124,7 @@ _PERF_ENV_SMOKE = {
 
 
 def _git_sha() -> str | None:
+    """Return the current git commit SHA."""
     try:
         return subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=REPO,
@@ -133,6 +134,7 @@ def _git_sha() -> str | None:
 
 
 def _code_digest() -> str:
+    """Return a short digest of files the result depends on."""
     h = hashlib.sha256()
     for rel in ("gallop/optim/swarm.py", "gallop/optim/permutation.py",
                 "gallop/intensities_triton.py", "gallop/chi2.py",
@@ -145,6 +147,7 @@ def _code_digest() -> str:
 
 
 def _provenance() -> dict:
+    """Return a dictionary of run environment and code provenance."""
     import torch
     try:
         triton_version = __import__("triton").__version__
@@ -169,11 +172,13 @@ def _provenance() -> dict:
 
 def _cell_path(outdir: Path, dataset: str, arm: str, seed: int,
                n_particles: int, n_swarms: int, n_iters: int) -> Path:
+    """Return the result JSON path for one protocol cell."""
     return outdir / (f"{dataset}_{arm}_n{n_particles}_sw{n_swarms}"
                      f"_i{n_iters}_seed{seed}.json")
 
 
 def _first_crossing(values: list[float], threshold: float) -> int | None:
+    """Return the first iteration below a threshold, or None."""
     for i, v in enumerate(values):
         if v < threshold:
             return i
@@ -196,8 +201,8 @@ def run_cell(args: argparse.Namespace) -> int:
     if args.smoke:
         for k, v in _PERF_ENV_SMOKE.items():
             os.environ[k] = v
-        # >= verapamil n_reflections avoids the known local.py:774 small-N bug
-        # (n_particles < n_reflections) while staying a tiny CPU smoke run.
+        # N >= the number of Verapamil reflections avoids the known small-N bug
+        # in local.minimise (n_particles < n_reflections) while staying tiny.
         n_particles, n_swarms, n_iters = 256, 1, 1
         local_iters = 1
         device_name = "cpu"
@@ -274,11 +279,13 @@ def run_cell(args: argparse.Namespace) -> int:
     per_iter = []
 
     def _subswarm_chi2() -> list[float]:
+        """Return the current best chi-squared value per subswarm."""
         chi = swarm.best_chi_2
         return [float(chi[j * subswarm:(j + 1) * subswarm].min())
                 for j in range(n_swarms)]
 
     def _payload(complete: bool) -> dict:
+        """Build the result payload for the current cell state."""
         subs = _subswarm_chi2()
         return dict(
             protocol="pso_converge",
@@ -307,6 +314,7 @@ def run_cell(args: argparse.Namespace) -> int:
         )
 
     def _write(complete: bool) -> None:
+        """Atomically write the current result JSON."""
         tmp = out_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(_payload(complete), indent=1))
         os.replace(tmp, out_path)
@@ -350,6 +358,7 @@ def run_cell(args: argparse.Namespace) -> int:
 
 
 def _parse_csv(text: str, valid: list[str] | None = None) -> list[str]:
+    """Parse a comma-separated CLI option list."""
     items = [x.strip() for x in text.split(",") if x.strip()]
     if valid is not None:
         bad = [x for x in items if x not in valid]
@@ -359,6 +368,7 @@ def _parse_csv(text: str, valid: list[str] | None = None) -> list[str]:
 
 
 def main(argv=None) -> int:
+    """Parse CLI options and run the convergence protocol driver or one cell."""
     parser = argparse.ArgumentParser(description="PSO convergence protocol driver/cell.")
     parser.add_argument("--datasets", default="verap,fam",
                         help="comma-separated: verap,fam (repo-owned examples only)")

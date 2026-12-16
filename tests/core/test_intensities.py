@@ -1,10 +1,10 @@
-"""Phase 2.2 intensity-space-group oracle and defect pins (INT-3 family).
+"""Intensity space-group oracle and known-discrepancy pins.
 
 The generic symmetry-expansion fallback is the oracle for the hard-coded
 International Tables branches. Allowed reflections are derived from the
 fallback over three random coordinate sets (hand-written parity rules are
 incomplete). The 19 branches that agree exactly are tested for equality; SG 5,
-SG 88 and SG 148 are pinned as characterisation/known-defect tests (D20-D22).
+SG 88 and SG 148 are pinned as characterisation/known-discrepancy tests.
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def _branch_dispatch_env(monkeypatch):
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
+    """Return max|a-b| divided by max|b|."""
     scale = float(b.abs().max().item())
     return float((a - b).abs().max().item() / max(scale, 1e-30))
 
@@ -66,6 +67,7 @@ class _SyntheticZM:
     """Minimal Z-matrix-like carrier for structure-prefix generation (no H)."""
 
     def __init__(self, cartesian: np.ndarray, elements: list[str]):
+        """Store minimal Z-matrix attributes needed for prefix generation."""
         self.initial_cartesian_no_H = np.asarray(cartesian, dtype=float)
         self.elements_no_H = np.asarray(elements)
         self.n_H_connected = np.zeros(len(elements), dtype=int)
@@ -103,6 +105,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
         dtype=np.float64)
 
     def tensor(np_arr, dtype=torch.float64):
+        """Wrap an array as a torch tensor with the requested dtype."""
         return torch.as_tensor(np.asarray(np_arr), dtype=dtype)
 
     n_ops = len(space_group.symmetry_ops)
@@ -120,6 +123,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
 
 
 def _branch_and_fallback(case: dict):
+    """Evaluate the dedicated branch and generic fallback for one space-group case."""
     branch = I.calculate_intensities(*case["args"])
     fallback = I.intensities_from_full_cell_contents(
         I.get_symmetry_equivalent_points(
@@ -130,7 +134,7 @@ def _branch_and_fallback(case: dict):
 
 @pytest.mark.parametrize("sg", VERIFIED_EQUAL_SGS, ids=lambda s: f"SG{s}")
 def test_intensity_branch_matches_fallback_on_allowed_reflections(sg):
-    """INT-3: hard-coded branch equals generic fallback on allowed reflections."""
+    """The hard-coded branch equals the generic fallback on allowed reflections."""
     case = _sg_case(sg)
     mask = case["allowed"]
     assert mask.any()
@@ -142,14 +146,14 @@ def test_intensity_branch_matches_fallback_on_allowed_reflections(sg):
 
 @pytest.mark.parametrize("sg", FALLBACK_ONLY_SGS, ids=lambda s: f"SG{s}")
 def test_fallback_only_space_groups_match_reference(sg):
-    """INT-3: space groups without a dedicated branch use the generic fallback."""
+    """Space groups without a dedicated branch use the generic fallback."""
     case = _sg_case(sg)
     branch, fallback = _branch_and_fallback(case)
     assert _relative_max_error(branch, fallback) <= REL_GATE
 
 
 def test_intensity_sg5_allowed_reflections_match_fallback():
-    """INT-3a/D20: SG 5 agrees on allowed h+k even reflections."""
+    """SG 5 agrees with the fallback on allowed h+k even reflections."""
     case = _sg_case(5)
     mask = case["allowed"]
     assert mask.any()
@@ -159,12 +163,12 @@ def test_intensity_sg5_allowed_reflections_match_fallback():
 
 
 @pytest.mark.xfail(
-    reason="D20: SG 5 (C2) branch returns non-zero on systematically absent h+k odd reflections",
+    reason="SG 5 (C2) branch returns non-zero on systematically absent h+k odd reflections",
     strict=True,
 )
 @pytest.mark.xfail_bug
 def test_intensity_sg5_forbidden_reflections_are_zero():
-    """INT-3a/D20: pin the intended behaviour (zero on absent reflections)."""
+    """The intended behaviour is zero intensity on systematically absent reflections."""
     case = _sg_case(5)
     forbidden = ~case["allowed"]
     assert forbidden.any()
@@ -174,7 +178,7 @@ def test_intensity_sg5_forbidden_reflections_are_zero():
 
 @pytest.mark.characterisation
 def test_intensity_sg5_characterises_nonzero_forbidden_reflections():
-    """INT-3a/D20: record the current SG 5 systematic-absence leakage."""
+    """Record the current SG 5 systematic-absence leakage."""
     case = _sg_case(5)
     forbidden = ~case["allowed"]
     assert forbidden.any()
@@ -187,7 +191,7 @@ def test_intensity_sg5_characterises_nonzero_forbidden_reflections():
 
 @pytest.mark.characterisation
 def test_intensity_sg88_characterises_disagreement_on_allowed_reflections():
-    """INT-3b/D21: pin the current SG 88 disagreement (do not assert equality)."""
+    """Pin the current SG 88 disagreement on allowed reflections without asserting equality."""
     case = _sg_case(88)
     mask = case["allowed"]
     assert mask.any()
@@ -202,7 +206,7 @@ def test_intensity_sg88_characterises_disagreement_on_allowed_reflections():
 
 @pytest.mark.characterisation
 def test_intensity_sg148_characterises_rhombohedral_setting_mismatch():
-    """INT-3c/D22: SG 148 branch uses rhombohedral coordinates, fallback hexagonal."""
+    """SG 148 branch uses rhombohedral coordinates while the fallback uses hexagonal."""
     case = _sg_case(148)
     mask = case["allowed"]
     assert mask.any()

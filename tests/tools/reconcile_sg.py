@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Space-group branch reconciliation gate (Phase 1.4).
+"""Space-group branch reconciliation gate.
 
 The 22 hard-coded space-group branches in `gallop.intensities` and the generic
-symmetry-expansion fallback must either agree (within the adjudicated masks and
-tolerances) or have a documented, adjudicated disagreement (D20, D21, D22 —
-see `plans/testing_addendum.md` A.1 and `plans/testing_plan.md` §9).
+symmetry-expansion fallback must either agree (within the measured masks and
+tolerances) or have a documented accepted disagreement. SG 5 returns non-zero
+for systematically absent reflections, SG 88 disagrees on allowed reflections,
+and SG 148 uses rhombohedral coordinates while the fallback uses pymatgen's
+hexagonal setting.
 
 This file owns the verdict table. By design it **fails loudly** on any branch
 whose status is neither:
 
-  * ``verified_equal``               — branch and fallback agree;
-  * ``adjudicated:D20`` / ``:D21`` / ``:D22`` — disagreement is documented.
+  * ``verified_equal`` — branch and fallback agree on allowed reflections;
+  * ``known_discrepancy:sg5`` / ``sg88`` / ``sg148`` — discrepancy documented.
 
-Phase 1.1: skeleton + gate. Phase 1.4: branch-vs-fallback probe (with
-`GALLOP_COMPILE_INTENSITIES=0`) confirmed 19 branches agree exactly on allowed
-reflections and are recorded `verified_equal`; the behaviour of SG 5 (D20
-absence leakage), SG 88 (D21 disagreement on allowed reflections) and SG 148
-(D22 rhombohedral-vs-hexagonal setting) is pinned in
-`tests/core/test_intensities.py` (INT-3a–c) and those three remain pending
-maintainer adjudication. `tests/tools/sg_oracle_probe.py` remains for
-reproducing the branch-vs-fallback comparison.
+A branch-vs-fallback probe with `GALLOP_COMPILE_INTENSITIES=0` confirmed 19
+branches agree exactly on allowed reflections and are recorded
+`verified_equal`. SG 5, 88 and 148 are pinned in
+`tests/core/test_intensities.py` and remain pending a maintainer decision.
+`tests/tools/sg_oracle_probe.py` reproduces the branch-vs-fallback comparison.
 
 Usage:
     .venv/bin/python tests/tools/reconcile_sg.py [--list]
@@ -32,17 +31,16 @@ sys.path.insert(0, ROOT)
 
 from gallop.intensities import _COMPILED_SGS  # noqa: E402  (22 branch space groups)
 
-ADJUDICATED = {"D20", "D21", "D22"}
+KNOWN_DISCREPANCIES = {"sg5", "sg88", "sg148"}
 
-# sg_number -> "verified_equal" | "adjudicated:D2x" | "pending"
-# Filled from the Phase 1.4 branch-vs-fallback probe. SG 5, 88 and 148
-# deliberately stay pending until the maintainer adjudicates D20/D21/D22.
+# sg_number -> "verified_equal" | "known_discrepancy:<sg>" | "pending"
+# SG 5, 88 and 148 deliberately stay pending until a decision is recorded.
 VERDICTS: dict[int, str] = {
     1: "verified_equal",
     2: "verified_equal",
     3: "verified_equal",
     4: "verified_equal",
-    # 5: pending -- D20 (allowed agrees; non-zero on systematically absent)
+    # 5: pending -- allowed reflections agree; non-zero on systematically absent
     7: "verified_equal",
     9: "verified_equal",
     11: "verified_equal",
@@ -57,21 +55,23 @@ VERDICTS: dict[int, str] = {
     60: "verified_equal",
     61: "verified_equal",
     62: "verified_equal",
-    # 88: pending -- D21 (disagrees on allowed reflections)
+    # 88: pending -- disagrees on allowed reflections
     92: "verified_equal",
-    # 148: pending -- D22 (rhombohedral-vs-hexagonal setting)
+    # 148: pending -- rhombohedral branch vs hexagonal fallback setting
 }
 
 
-def is_adjudicated(status: str | None) -> bool:
+def is_resolved(status: str | None) -> bool:
+    """Return whether a branch status is an accepted verdict."""
     if status == "verified_equal":
         return True
-    if isinstance(status, str) and status.startswith("adjudicated:"):
-        return status.split(":", 1)[1] in ADJUDICATED
+    if isinstance(status, str) and status.startswith("known_discrepancy:"):
+        return status.split(":", 1)[1] in KNOWN_DISCREPANCIES
     return False
 
 
 def main(argv: list[str]) -> int:
+    """Print the verdict list or fail with the unresolved branch list."""
     if "--list" in argv:
         for sg in sorted(_COMPILED_SGS):
             print(f"SG {sg:3d}: {VERDICTS.get(sg, 'pending')}")
@@ -80,19 +80,19 @@ def main(argv: list[str]) -> int:
     problems = [
         f"SG {sg:3d}: {VERDICTS.get(sg, 'pending')}"
         for sg in sorted(_COMPILED_SGS)
-        if not is_adjudicated(VERDICTS.get(sg))
+        if not is_resolved(VERDICTS.get(sg))
     ]
     if problems:
         print(
-            "reconcile_sg: FAIL — space-group branches without an adjudicated "
+            "reconcile_sg: FAIL — space-group branches without a resolved "
             "verdict:\n  " + "\n  ".join(problems)
-            + "\nRecord 'verified_equal' or 'adjudicated:D2x' per branch after "
-              "the Phase 1.4 probe; see plans/testing_addendum.md A.1.",
+            + "\nRecord 'verified_equal' or a known-discrepancy verdict per "
+              "branch; see sg_oracle_probe.py and tests/core/test_intensities.py.",
             file=sys.stderr,
         )
         return 1
 
-    print(f"reconcile_sg: PASS — {len(_COMPILED_SGS)} branches adjudicated")
+    print(f"reconcile_sg: PASS — {len(_COMPILED_SGS)} branches resolved")
     return 0
 
 

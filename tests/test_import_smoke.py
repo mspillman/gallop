@@ -1,4 +1,4 @@
-"""Phase 2.0 import-layout smoke tests."""
+"""Import-layout smoke tests."""
 from __future__ import annotations
 
 import importlib

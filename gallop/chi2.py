@@ -30,7 +30,7 @@ def _calc_int_chisqd_reference(calculated_intensities, inverse_covariance_matrix
             obtained from the Pawley fit of the diffraction data
         observed_intensities (Tensor): Tensor of shape (n_peaks,) - observed
             intensities obtained by Pawley fit
-        sum_1_1 (Tensor): Pre-calculated first term of the scaling factor,
+        chisqd_scale_sum_1_1 (Tensor): Pre-calculated first term of the scaling factor,
             equivalent to:
             torch.mv(inverse_covariance_matrix, observed_intensities)
 
@@ -81,6 +81,7 @@ class _ProfChi2Identity(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, I, M, b, c, D, k, n_points):
+        """Evaluate profile chi-squared from precomputed dataset constants and save intermediates."""
         S = I @ b
         C = I @ c
         A = ((I @ M) * I).sum(dim=1)
@@ -92,6 +93,7 @@ class _ProfChi2Identity(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, g):
+        """Propagate gradients of the profile chi-squared identity with respect to calculated intensities."""
         I, M, b, c, S, A, C, k = ctx.saved_tensors
         n = ctx.n_points
         s = k / S
@@ -284,27 +286,23 @@ def get_chi2_from_CIF(Structure, n_reflections=None, include_dw_factors=True,
 
 
 # ---------------------------------------------------------------------------
-# EXPERIMENTAL / TEMPORARY: evaluate d^T A d without forming d or the second
-# quadratic form.
+# Intensity chi-squared evaluated directly from the quadratic form without
+# forming the residual difference vector:
 #
 #     d = obs - s*X
 #     d^T A d = obs^T A obs  -  2 s (obs^T A X)  +  s^2 (X^T A X)
 #
 # Both (obs^T A X) and (X^T A X) are already available as sum_1_2 and sum_2_2,
 # and obs^T A obs = obs . (A obs) = obs . chisqd_scale_sum_1_1 is a scalar. So
-# the second (N,n)@(n,n) GEMM disappears entirely, along with the (N,n) diff
-# tensor. This is exact for any A, symmetric or not: sum_1_2 is X^T A^T obs,
-# which equals obs^T A X.
+# the second (N,n)@(n,n) GEMM disappears along with the (N,n) diff tensor. This
+# is exact for any A, symmetric or not: sum_1_2 is X^T A^T obs, which equals
+# obs^T A X.
 #
-# There is a cancellation risk - the three terms are ~4.9e5 while chi2 is
-# ~1.9e3 - but it costs only ~2.4 of the 7 float32 digits. Measured at N=10000
-# on Verapamil: fwd+bwd 5.23 -> 1.16 ms (4.5x), max relative difference 2.2e-7,
-# and the ranking of the best 50 particles is identical.
+# The rearrangement subtracts larger terms than the residual itself, so some
+# float32 precision is lost compared with the direct form; the expected
+# agreement is verified by the chi-squared tests.
 #
 #   GALLOP_CHI2_IDENTITY=0   use the original formulation
-#
-# TO REVERT: delete this block and rename _calc_int_chisqd_reference back to
-# calc_int_chisqd.
 # ---------------------------------------------------------------------------
 # NOTE: deliberately NOT torch.jit.script'ed. The body is pure cuBLAS GEMM/GEMV
 # plus elementwise ops, which TorchScript does not fuse on CUDA - the wrapper
@@ -312,6 +310,7 @@ def get_chi2_from_CIF(Structure, n_reflections=None, include_dw_factors=True,
 # original is kept as the GALLOP_CHI2_IDENTITY=0 fallback.
 def _calc_int_chisqd_identity(calculated_intensities, inverse_covariance_matrix,
         observed_intensities, chisqd_scale_sum_1_1):
+    """Evaluate intensity chi-squared via the algebraically rearranged quadratic form."""
     sum_1_2 = torch.einsum("ij,j->i", calculated_intensities,
                            chisqd_scale_sum_1_1)
     sum_2_2 = (torch.mm(calculated_intensities, inverse_covariance_matrix)

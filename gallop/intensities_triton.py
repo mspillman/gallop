@@ -2,7 +2,7 @@
 # Copyright (c) Mark Spillman.
 # Distributed under the terms of the GPL v3 License.
 """
-EXPERIMENTAL: fused Triton kernels for the intensity calculation.
+Fused Triton kernels for the intensity calculation.
 
 A single kernel pair covers every space group, via the general P1/P-1
 structure-factor equation evaluated over the full cell contents:
@@ -13,8 +13,8 @@ structure-factor equation evaluated over the full cell contents:
 
 Why not per-space-group International Tables equations: they are faster in
 principle, but each needs a bespoke kernel or table entry to maintain, and the
-measured gain over this general kernel is now negative - see HANDOVER.md for
-the numbers. Two things recover the cost of generalising:
+gain over this general kernel is negative in practice. Two things recover
+the cost of generalising:
 
   * the symmetry expansion happens INSIDE the kernel, so the
     (n_samples, n_refl, n_cell_atoms) intermediates are never materialised
@@ -72,11 +72,13 @@ def _reduce_phase(x):
 
 @triton.jit
 def _fast_cos(x):
+    """Fast approximate cosine after reducing the phase to [-pi, pi)."""
     return libdevice.fast_cosf(_reduce_phase(x))
 
 
 @triton.jit
 def _fast_sin(x):
+    """Fast approximate sine after reducing the phase to [-pi, pi)."""
     return libdevice.fast_sinf(_reduce_phase(x))
 
 
@@ -140,12 +142,10 @@ def calculate_intensities(asymmetric_frac_coords, hkl, intensity_calc_prefix_fs,
 # ===========================================================================
 
 # Block sizes are tied to the trig path: the tile optimum depends on the
-# instruction mix. Measured at N=10,000 (triton_kernels/fast_trig_matrix.py),
-# accurate trig + the fast-trig tile is 0.70x on acentric groups - i.e. worse
-# than the §11 state - while fast trig + that same tile is 2.4-2.8x. So the
-# accurate path keeps its own §3.4 tuning rather than inheriting this one;
-# otherwise GALLOP_TRITON_FAST_TRIG=0 would be a performance regression, not a
-# revert.
+# instruction mix. The accurate path uses its own smaller forward sample block
+# rather than inheriting the fast-trig tile, so disabling fast trig does not
+# make the accurate path slower than the baseline. See
+# tests/tools/fast_trig_matrix.py for the measurements.
 BLOCK_S_FB = 128     # forward: samples per program (FAST_TRIG=1 set)
 BLOCK_R_FB = 16      # forward: reflections per program
 BLOCK_S_FBB = 128    # backward: samples per program
@@ -156,7 +156,7 @@ BLOCK_S_FBB_ACC = 128
 BLOCK_A_FB_ACC = 4
 
 # Tuning/testing override, "S_fwd,R_fwd,S_bwd,atoms_bwd"; wins over the
-# per-path defaults. Used by triton_kernels/fast_trig_matrix.py so blocks can
+# per-path defaults. Used by tests/tools/fast_trig_matrix.py so blocks can
 # be swept in a fresh process without editing source. Malformed values are
 # ignored rather than fatal.
 _BLOCKS_ENV = os.environ.get("GALLOP_TRITON_INT_BLOCKS", "")
@@ -296,6 +296,7 @@ def _fallback_forward_kernel(
     CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
     BLOCK_S: tl.constexpr, BLOCK_R: tl.constexpr,
 ):
+    """Triton kernel evaluating P1/P-1 intensities over symmetry-expanded cell atoms."""
     pid_s = tl.program_id(0)
     pid_r = tl.program_id(1)
     si = pid_s * BLOCK_S + tl.arange(0, BLOCK_S)
@@ -368,6 +369,7 @@ def _fallback_backward_kernel(
     CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
     BLOCK_S: tl.constexpr, BLOCK_A: tl.constexpr,
 ):
+    """Triton kernel computing coordinate gradients of the P1/P-1 intensity calculation."""
     pid_s = tl.program_id(0)
     pid_a = tl.program_id(1)
     si = pid_s * BLOCK_S + tl.arange(0, BLOCK_S)
@@ -450,6 +452,7 @@ class _FusedFallback(torch.autograd.Function):
     @staticmethod
     def forward(ctx, coords, hkl, full_prefix, affine, rep, psi, fac, prefixf,
                 centric, sample_major, fast_trig):
+        """Run the fused fallback forward kernel and save tensors for backward."""
         # coords: (n_samples, n_atoms, 3) when sample_major,
         #         (n_atoms, 3, n_samples) otherwise (already the internal layout)
         n_refl = hkl.shape[1]
@@ -484,6 +487,7 @@ class _FusedFallback(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_out):
+        """Run the fused fallback backward kernel and return the coordinate gradient."""
         coords_t, affine, hkl, fp, rep, psi, fac, A, B = ctx.saved_tensors
         grad_out = grad_out.contiguous()
         n_atoms_asym, _, n_samples = coords_t.shape

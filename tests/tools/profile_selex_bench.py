@@ -41,6 +41,7 @@ print(f"Selexipag: n_refl={R} n_points={P}  R*P={R*P/1e6:.2f}M  R^2={R*R/1e6:.2f
 
 
 def timed(fn, reps=20, warm=5):
+    """Return the median CUDA-event time for repeated calls."""
     for _ in range(warm):
         fn()
     torch.cuda.synchronize()
@@ -70,12 +71,14 @@ for N in (1, 10, 100, 1000):
 
     # intensity structure factors (backward w.r.t. coordinates)
     def int_calc():
+        """Time intensity calculation for the profile benchmark."""
         asym.grad = None
         intensities.calculate_intensities(asym, **intt).pow(2).sum().backward()
     t_ic = timed(int_calc)
 
     # intensity chi2 (default identity formulation)
     def int_chi():
+        """Time the profile chi-squared calculation."""
         x = I0.clone().requires_grad_(True)
         chi2.calc_int_chisqd(x, **t["chisqd_tensors"]).pow(2).sum().backward()
     t_ix = timed(int_chi)
@@ -83,6 +86,7 @@ for N in (1, 10, 100, 1000):
     # profile current
     os.environ["GALLOP_PROFILE_IDENTITY"] = "0"
     def pcur():
+        """Time the original profile chi-squared path."""
         x = I0.clone().requires_grad_(True)
         chi2.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
     t_pc = timed(pcur)
@@ -90,6 +94,7 @@ for N in (1, 10, 100, 1000):
     # profile identity
     os.environ["GALLOP_PROFILE_IDENTITY"] = "1"
     def pid():
+        """Time the profile chi-squared identity path."""
         x = I0.clone().requires_grad_(True)
         chi2.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
     t_pi = timed(pid)

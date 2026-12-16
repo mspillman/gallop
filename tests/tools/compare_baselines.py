@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare current code against the Phase 1.2/1.3 golden fixtures.
+"""Compare current code against the golden fixtures.
 
-The gates are the target_architecture section 10 tolerances. CUDA is
+The gates are the documented maximum-relative-error tolerances. CUDA is
 non-deterministic: fixtures are per-backend and comparisons are tolerance
 based, never bitwise across runs/devices. The only exact comparisons are input
 arrays and pure integer indices.
@@ -24,7 +24,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import generate_baselines as G  # noqa: E402  (stdlib/numpy only at import)
 
-# target_architecture section 10 gates (relative, max-denominator convention)
+# documented tolerance gates (relative, max-denominator convention)
 REL_GATES = {
     # suite A: chain + chi2
     "chain_coords": 1e-5,
@@ -69,6 +69,7 @@ EXACT_KEYS = {
 
 
 def rel_err(new, ref):
+    """Return max error relative to the reference magnitude."""
     new = np.asarray(new, dtype=np.float64)
     ref = np.asarray(ref, dtype=np.float64)
     if ref.shape != new.shape:
@@ -97,6 +98,7 @@ def _rank_check(old_id, new_id, old_rank, gate=1e-6):
 
 
 def compare_suite(stem, new_arrays, backend):
+    """Compare one recomputed suite against stored fixtures."""
     path = G.FIXTURES / f"{stem}.npz"
     if not path.exists():
         raise SystemExit(f"missing fixture {path}; run generate_baselines.py first")
@@ -154,6 +156,7 @@ def compare_suite(stem, new_arrays, backend):
 
 
 def _run_leaf(backend, dataset, suite):
+    """Run one backend/dataset/suite comparison."""
     G.configure_backend(backend)
     suites = list(G.SUITES) if suite == "all" else [suite]
     ok = True
@@ -164,6 +167,7 @@ def _run_leaf(backend, dataset, suite):
 
 
 def _run_all(backend, dataset, suite):
+    """Re-run comparisons in clean subprocesses."""
     args = [sys.executable, str(Path(__file__).resolve())]
     backends = ["reference", "fused"] if backend == "all" else [backend]
     datasets = list(G.CASES) if dataset == "all" else [dataset]
@@ -178,6 +182,7 @@ def _run_all(backend, dataset, suite):
 
 
 def main(argv=None):
+    """Parse CLI options and run the requested comparison."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")
     ap.add_argument("--dataset", choices=["verap", "fam", "all"], default="all")

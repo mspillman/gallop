@@ -18,6 +18,7 @@ from gallop import files
 
 
 def plot_swarms(chi_2, all_settings):
+    """Plot per-particle chi-squared values grouped by subswarm."""
     st.write("")
     st.write("")
     labels = np.ones_like(chi_2)
@@ -40,6 +41,7 @@ def plot_swarms(chi_2, all_settings):
     st.altair_chart(chart)
 
 def plot_structure(result, Structure, all_settings, i, hide_H=True, interval=30):
+    """Render the current best structure or trajectory animation in py3Dmol."""
     if hide_H:
         st.write(f"Iteration {i+1}. H hidden for clarity")
     else:
@@ -83,6 +85,7 @@ def plot_structure(result, Structure, all_settings, i, hide_H=True, interval=30)
 
 
 def plot_profile(struct, result, i):
+    """Plot observed and calculated profiles and residuals when DASH profile data is available."""
     if struct.source.lower() == "dash":
         if struct.ignore_H_atoms:
             st.write("Stats with H-atoms included:")

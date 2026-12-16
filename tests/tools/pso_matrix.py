@@ -55,6 +55,7 @@ PROTOCOLS = {
 
 
 def out_path(p, arm, seed):
+    """Return the result JSON path for one matrix cell."""
     return os.path.join(
         OUTDIR,
         f"{p['dataset']}_{arm}_n{p['n_particles']}_sw{p['n_swarms']}"
@@ -62,6 +63,7 @@ def out_path(p, arm, seed):
 
 
 def is_complete(path):
+    """Return whether a result JSON exists and is complete."""
     try:
         with open(path) as f:
             return bool(json.load(f).get("complete"))
@@ -83,6 +85,7 @@ def find_existing(p, arm, seed):
 
 
 def cells(stage):
+    """Yield dataset, protocol, arm and seed combinations for a stage."""
     stages = ["sorb", "selex"] if stage == "all" else [stage]
     for key in stages:
         p = PROTOCOLS[key]

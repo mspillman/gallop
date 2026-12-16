@@ -20,7 +20,7 @@ def get_data_from_GSAS_gpx(filename, percentage_cutoff_inv_cov=20):
         - pymatgen Space group
 
     Args:
-        filename (str): [description]
+        filename (str): Path to the GSAS project file (.gpx).
         percentage_cutoff_inv_cov (int, optional):  the minimum percentage
                         correlation to be included in the inverse
                         covariance matrix. Defaults to 20 to be

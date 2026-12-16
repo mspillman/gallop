@@ -1,8 +1,8 @@
-"""Phase 2.4/2.6 swarm tests: ASU placement helpers against both vector layouts.
+"""Swarm placement-helper tests against both vector layouts.
 
-Ported from the promoted CPU-only `asu_layout_check.py` (Phase 2.8). Covers
-smoke tests only for the reference behaviour; the full SW-1…13/PS family lands
-in the subsequent Phase 2 workstreams.
+These smoke-test the reference ASU placement behaviour in angle-space and
+sin/cos layouts; the broader optimiser and invariance suite lives alongside
+this file as it is added.
 """
 from __future__ import annotations
 
@@ -22,15 +22,18 @@ CASES = [
 
 
 def _unit(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    """Normalise vectors along the requested axis."""
     return x / np.maximum(np.linalg.norm(x, axis=axis, keepdims=True), 1e-12)
 
 
 def _quat_gap(a: np.ndarray, b: np.ndarray) -> float:
+    """Return the maximum quaternion-distance error between two arrays."""
     d = np.abs(np.einsum("nj,nj->n", _unit(a), _unit(b)))
     return float(np.abs(d - 1.0).max())
 
 
 def _build_swarm(data_dir, name: str, sdi: str, zms: list[str]):
+    """Build a seeded Swarm and return its initial external/internal arrays."""
     seed_everything(1234)
     s = Structure(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
@@ -44,6 +47,7 @@ def _build_swarm(data_dir, name: str, sdi: str, zms: list[str]):
 
 @pytest.fixture
 def _asu_env(monkeypatch):
+    """Fixture pinning ASU, quaternion and permutation environment flags."""
     monkeypatch.setenv("GALLOP_PSO_ASU", "1")
     monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
     monkeypatch.setenv("GALLOP_PSO_PERM", "0")
@@ -53,7 +57,7 @@ def _asu_env(monkeypatch):
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_asu_layout_decodes_and_roundtrips_placements(data_dir, _asu_env,
                                                       monkeypatch, wrap, case):
-    """SW-8/SW-10: decode/write helpers agree with both swarm vector layouts."""
+    """Decode and write helpers agree with both swarm vector layouts."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
     sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
@@ -82,7 +86,7 @@ def test_asu_layout_decodes_and_roundtrips_placements(data_dir, _asu_env,
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
         data_dir, _asu_env, monkeypatch, wrap, case):
-    """SW-10/SW-11: minimal image lands on particle; torsion block passes through."""
+    """The minimal image lands on the particle and leaves the torsion block unchanged."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
     sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
@@ -115,6 +119,7 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     mi = sw._minimal_image(ref, pos)
 
     def sign_aware(a, b):
+        """Return the max absolute difference after aligning quaternion signs."""
         a, b = np.array(a, float), np.array(b, float)
         if n_rot:
             flip = (a[:, off_q:n_place] * b[:, off_q:n_place]).sum(axis=1) < 0

@@ -1,8 +1,8 @@
 # GALLOP test suite
 
-Pytest is the test framework. Tests mirror the source tree: once Phase 4.1
-moves the package to `src/gallop/`, `src/gallop/<area>/<module>.py` is tested by
-`tests/<area>/test_<module>.py`. Package-root modules (`cli.py`, `__init__.py`)
+Pytest is the test framework. Tests mirror the source tree:
+`gallop/<area>/<module>.py` is tested by `tests/<area>/test_<module>.py`
+(or `src/gallop/...` if the package is moved to a src layout). Package-root modules (`cli.py`, `__init__.py`)
 get top-level tests. Shared infrastructure is deliberately **not** mirrored:
 `tests/data/` (synthetic inputs), `tests/fixtures/` (golden `.npz` arrays),
 `tests/baselines/` (golden metadata JSON) and `tests/tools/` (harness scripts).
@@ -55,10 +55,12 @@ on CPU-only runs. Prefer one small, focused test per behaviour; use
   contract, and domain behaviour so the code is understandable without
   `plans/`.
 * **Use plain domain language only.** Do not put internal plan IDs, defect
-  numbers, or phase/workstream labels (e.g. `SW-8`, `CH-6`, `INT-3a`, `PS-6`,
-  `DT-4`, `A.11`, `D20`, "Phase 2") in test names, docstrings, comments, or
-  READMEs. Refer to the actual crystal/optimiser behaviour (e.g. "SG 5
+  numbers, or phase/workstream labels in test names, docstrings, comments,
+  or READMEs. Refer to the actual crystal/optimiser behaviour (e.g. "SG 5
   systematic-absence leakage") instead.
+* The historical archive `tests/tools/repro/` is exempt from the
+  docstring/language rule: it is unmaintained reproduction material and is not
+  collected by pytest.
 * Pin suspected defects with both `@pytest.mark.xfail(..., strict=True)` and
   `@pytest.mark.xfail_bug`; `strict=True` turns an unexpected pass into a
   failure once the defect is fixed.
@@ -93,13 +95,12 @@ Do not silently widen a tolerance gate.
 
 1. **Unweighted gradient checks are banned.** Every gradient test must supply a
    non-uniform upstream gradient, e.g. seeded random values plus a zero row and
-   a negative row. A `.sum()` gradient check previously passed while the
-   acentric backward bug ignored `grad_out` entirely (HANDOVER §6).
+   a negative row. A `.sum()` gradient check can pass while a backward bug
+   ignores `grad_out`; always supply a non-uniform upstream gradient.
 2. **No bitwise equality across backends, devices, or runs.** CUDA reduction
    and GEMM ordering is non-deterministic; compare per-backend goldens with the
-   `plans/target_architecture.md` §10 tolerances. The only bitwise assertions
-   are pure layout permutations (DT-3) and exact reorderings of identical
-   inputs.
+   documented maximum-relative-error tolerances. The only bitwise assertions
+   are pure layout permutations and exact reorderings of identical inputs.
 3. **No trajectory-equality assertions for long optimiser runs.** Trajectories
    diverge over many iterations (expected chaos). `minimise` tests assert
    improvement/distributions, not exact trajectory matches.
@@ -110,7 +111,8 @@ Do not silently widen a tolerance gate.
    Numerical kernel changes are tolerance-equivalence-gated. Never relax a
    gate without maintainer sign-off.
 6. **Tolerance convention.** Report gradient error with both denominators:
-   `max|ref|` is the §10 convention; `mean|ref|` is typically much larger.
+   `max|ref|` is the documented maximum-relative-error convention;
+   `mean|ref|` is typically much larger.
 
 ## Fixture reuse rules
 

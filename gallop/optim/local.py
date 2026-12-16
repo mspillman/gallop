@@ -90,7 +90,7 @@ def adjust_lr_1_cycle(optimizer, iteration, low, high, final, num_iterations,
 
     Args:
         optimizer (pytorch optimizer): the optimizer object
-        iteration (int): current learning rate
+        iteration (int): Current optimiser iteration index.
         low (float): initial learning rate
         high (float): maximum learning rate
         final (float): the cooldown iterations at the end of the run
@@ -147,7 +147,7 @@ def get_loss(chi_2, restraint_penalty, loss, restraint_weight_type):
         restraint_weight_type (str): How to weight the restraint penalties
 
     Returns:
-        [type]: [description]
+        Tensor: Scalar loss combining chi-squared and any restraint penalty.
     """
     # PyTorch expects a single value for backwards pass.
     # Need a function to convert all of the chi_2 values into a scalar
@@ -195,33 +195,29 @@ def get_loss(chi_2, restraint_penalty, loss, restraint_weight_type):
 def find_learning_rate(Structure, external=None, internal=None,
     min_lr=-4, max_lr=np.log10(0.15), n_trials=200, minimiser_settings=None,
     plot=False, multiplication_factor=0.75, logplot=True, figsize=(10,6)):
-    """
-    See here: https://sgugger.github.io/the-1cycle-policy.html
-    In contrast to the advice in the article (which is for training neural
-    networks), in this work, it seems to work better to take the absolute
-    minimum point that is obtained.
+    """Sweep a log-spaced range of learning rates and return the best trial.
+
+    Runs the local minimiser once per trial rate and chooses the rate at the
+    lowest loss, optionally applying a multiplicative adjustment (and a further
+    reduction for constant schedules).
 
     Args:
-        min_lr (int, optional): Minimum (log10) learning rate to try.
-            Defaults to -4 (which is equivalent to 10^-4).
-        max_lr (int, optional): Maximum (log10) learning rate to try.
-            Defaults to log10(0.15).
-        n_trials (int, optional): Number of trials between min_lr and max_lr.
-            Defaults to 200.
-        multiplication_factor (float, optional): multiply the lowest points
-            in the learning rate curve by a fixed amount, e.g. 0.5 or 2.0 to
-            decrease and increase the learning rate respectively. Defaults to 1.
-        plot (bool, optional): Plot the curve of learning rate vs loss.
-            Defaults to True.
-        logplot (bool, optional): If plotting, use a logarithmic x-axis.
-            Defaults to True.
-        figsize (tuple, optional): The size of the figure. Defaults to (10,6)
+        Structure (Structure): GALLOP structure to optimise.
+        external (array-like, optional): Fixed external degrees of freedom.
+        internal (array-like, optional): Fixed internal degrees of freedom.
+        min_lr (float): Base-10 logarithm of the lowest learning rate to try.
+        max_lr (float): Base-10 logarithm of the highest learning rate to try.
+        n_trials (int): Number of log-spaced trial learning rates.
+        minimiser_settings (dict): Settings passed through to local.minimise.
+        plot (bool): Plot learning rate against loss.
+        multiplication_factor (float or None): Adjustment applied to the best
+            learning rate; None chooses an adjustment from the loss tail.
+        logplot (bool): Use a logarithmic x-axis when plotting.
+        figsize (tuple): Figure size for the diagnostic plot.
 
     Returns:
-        tuple: Tuple containing the trial learning rate values, the losses
-                obtained, the multiplication_factor and the learning rate
-                associated with the minimum loss value multiplied by the
-                multiplication_factor
+        tuple or None: Trial rates, losses, multiplication factor and adjusted
+        best learning rate; None if minimiser_settings is missing.
     """
 
     if minimiser_settings is not None:
@@ -275,6 +271,7 @@ def find_learning_rate(Structure, external=None, internal=None,
 
 def update_learning_rate(i,optimizer,learning_rate,learning_rate_schedule,
                 n_iterations,n_cooldown,b_bounds_1_cycle):
+    """Apply the selected learning-rate schedule for iteration i and return the current rate."""
     if learning_rate_schedule.lower() == "1cycle":
         lr = adjust_lr_1_cycle(optimizer, i, learning_rate/10,
                 learning_rate, n_iterations-n_cooldown, n_iterations,

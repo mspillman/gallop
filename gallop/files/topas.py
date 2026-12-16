@@ -40,14 +40,18 @@ def get_TOPAS_matrix(lines):
 
 def get_data_from_TOPAS_output(filename, percentage_cutoff_inv_cov=20):
     """
-    Note: This assumes that the only refined parameters in the Pawley refinement
-    are the peak intensities.
+    Read a TOPAS Pawley output file into hkl, intensity, inverse-covariance and cell data.
+
+    This assumes that the only refined parameters in the Pawley refinement are
+    the peak intensities.
+
     Args:
-        filename ([type]): [description]
-        percentage_cutoff_inv_cov (int, optional): [description]. Defaults to 20
+        filename (str): Path to the TOPAS output file.
+        percentage_cutoff_inv_cov (float): Minimum percentage correlation retained
+            in the inverse covariance matrix. Defaults to 20.
 
     Returns:
-        dict: A dictionary of the required information
+        dict: Parsed structure data, peak intensities, esds, lattice and space group.
     """
 
     lines = []

@@ -1,10 +1,9 @@
 """Shared pytest configuration and fixtures for GALLOP.
 
-Phase 2.0 scaffold. The repository currently has the package at the repository
-root (`gallop/`); Phase 4.1 moves it to `src/gallop/`. This file is written for
-both layouts so that tests keep importing the checkout under test rather than
-the shared virtualenv's editable install (which currently points at the main
-checkout, not this worktree).
+The package is currently at the repository root (`gallop/`); the loader works
+for either the root layout or a future `src/gallop/` layout so tests keep
+importing the checkout under test rather than an editable install from another
+checkout.
 """
 from __future__ import annotations
 
@@ -19,8 +18,8 @@ REPO_ROOT = TESTS_ROOT.parent
 _SRC_ROOT = REPO_ROOT / "src"
 
 # Make the checkout under test the first import location, then fail loudly if
-# an editable install elsewhere shadows it. Prefer `src/` once it exists so the
-# Phase 4.1 src-layout move needs no conftest edits.
+# an editable install elsewhere shadows it. Prefer `src/` when present so a
+# src-layout move needs no conftest edits.
 _PACKAGE_PATHS = [_SRC_ROOT, REPO_ROOT] if _SRC_ROOT.is_dir() else [REPO_ROOT]
 for _path in reversed(_PACKAGE_PATHS):
     _text = str(_path)
@@ -42,8 +41,8 @@ if not GALLOP_FILE.is_relative_to(REPO_ROOT):
 # survive the src-layout move.
 DATA_DIR = GALLOP_FILE.parent / "example_data"  # shipped example data
 TEST_DATA_DIR = TESTS_ROOT / "data"  # synthetic test inputs
-FIXTURES_DIR = TESTS_ROOT / "fixtures"  # golden npz arrays (Phase 1.2/1.3)
-BASELINES_DIR = TESTS_ROOT / "baselines"  # golden metadata (Phase 1.2/1.3)
+FIXTURES_DIR = TESTS_ROOT / "fixtures"  # golden npz arrays
+BASELINES_DIR = TESTS_ROOT / "baselines"  # golden metadata
 
 # Shared harness/benchmark scripts are not pytest tests. The repro archive
 # contains historical `test_*.py` scripts; keep the whole directory uncollected
@@ -53,6 +52,7 @@ collect_ignore = ["tools"]
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:
+    """Never collect scripts under tests/tools."""
     return Path(collection_path).resolve().is_relative_to(TESTS_TOOLS)
 
 _TRITON_PRESENT = importlib.util.find_spec("triton") is not None
@@ -60,6 +60,7 @@ _STREAMLIT_PRESENT = importlib.util.find_spec("streamlit") is not None
 
 
 def _cuda_available() -> bool:
+    """Return whether PyTorch reports a usable CUDA device."""
     try:
         import torch
     except Exception:  # pragma: no cover - torch is a core dependency
@@ -109,6 +110,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
+    """Return the repository root for tests that need repository files."""
     return REPO_ROOT
 
 

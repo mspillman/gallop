@@ -101,8 +101,7 @@ VARIANTS = {
                                "GALLOP_PSO_ASU": "1"}, vmax=3.0),
     "new_q100":      dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                                "GALLOP_PSO_ASU": "1"}, vmax=4.0),
-    # tighter than the original's effective clamp; the isolation sweep showed
-    # the curve still improving at 0.10 turn, so 0.05 locates the optimum
+    # tighter than the original effective clamp (below the 0.10-turn setting)
     "new_q05":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                                "GALLOP_PSO_ASU": "1"}, vmax=0.2),
     # permutation (S_k) arms: identical-copy assignment on top of the bundle
@@ -173,10 +172,8 @@ for k, v in cfg["env"].items():
 # ambient environment. The fused paths are numerically equivalent to the
 # reference paths; this only makes the recorded environment self-describing.
 # FAST_TRIG is the exception: it is a sanctioned approximation, but it is
-# equivalent to the reference within the target §10 gates (e2e chi2 ~3e-7 rel)
-# and both arms of any matrix run with the same setting, so the comparison is
-# unaffected. Note the sorbitol matrix was run at FAST_TRIG=0 and the selexipag
-# matrix at 1; each matrix is internally consistent.
+# equivalent to the reference within the documented tolerance gates, and both
+# arms of a matrix run with the same setting, so the comparison is unaffected.
 for k, v in (("GALLOP_TRITON", "1"),
              ("GALLOP_TRITON_INTENSITIES", "1"),
              ("GALLOP_CHI2_IDENTITY", "1"),
@@ -207,6 +204,7 @@ name, sdi, zms = DATASETS[dataset]
 
 
 def _git_sha():
+    """Return the current git commit SHA."""
     try:
         return subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=REPO,
@@ -218,8 +216,8 @@ def _git_sha():
 def _code_digest():
     """sha256 over the files whose state the result depends on.
 
-    All PSO changes are uncommitted, so git_sha alone cannot distinguish two
-    code states. This can.
+    The working tree can change without a new commit, so git_sha alone cannot
+    distinguish two code states. This can.
     """
     import hashlib as _h
     h = _h.sha256()
@@ -235,6 +233,7 @@ def _code_digest():
 
 
 def _provenance():
+    """Return a dictionary of run environment and code provenance."""
     try:
         triton_version = __import__("triton").__version__
     except Exception:
@@ -294,12 +293,14 @@ per_iter = []
 
 
 def _subswarm_chi2():
+    """Return the current best chi-squared value per subswarm."""
     chi = swarm.best_chi_2
     return [float(chi[j*subswarm:(j+1)*subswarm].min())
             for j in range(N_SWARMS)]
 
 
 def write_out(complete):
+    """Atomically write the current result JSON."""
     subs = _subswarm_chi2()
     out = dict(
         dataset=dataset, variant=variant, variant_legacy=variant_legacy,

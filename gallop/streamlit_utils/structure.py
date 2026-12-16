@@ -16,6 +16,7 @@ from .. import optim
 
 
 def get_name(all_settings, pawley_program, sdi, gpx, out, cif, ins):
+    """Derive the structure name from settings or the input filename."""
     name = all_settings["structure_name"]
     if name == "Enter_structure_name" or len(name) == 0:
         if pawley_program == "DASH":
@@ -35,6 +36,7 @@ def get_name(all_settings, pawley_program, sdi, gpx, out, cif, ins):
     return name
 
 def add_data(struct, all_settings, pawley_program, sdi, gpx, out, cif, ins, hkl):
+    """Load Pawley or SHELX data into the structure for the selected program."""
     if pawley_program == "DASH":
         struct.add_data(sdi, source="DASH",
                     percentage_cutoff=all_settings["percentage_cutoff"])
@@ -51,6 +53,7 @@ def add_data(struct, all_settings, pawley_program, sdi, gpx, out, cif, ins, hkl)
             struct.add_data(ins, hklfile=hkl, source="SHELX")
 
 def add_zmatrices(struct, zms, all_settings):
+    """Add Z-matrices, enforcing the hydrogen-atom torsion rule."""
     for z in sorted(zms):
         check = z_matrix.Z_matrix(z)
         if all_settings["ignore_H_atoms"] and not check.H_atom_torsion_defs:
@@ -67,6 +70,7 @@ def add_zmatrices(struct, zms, all_settings):
             struct.add_zmatrix(z)
 
 def get_minimiser_settings(struct, all_settings, use_profile, step):
+    """Build and override local-minimiser settings from the UI state."""
     minimiser_settings = optim.local.get_minimiser_settings(struct)
     minimiser_settings["streamlit"] = True
     minimiser_settings["include_dw_factors"] = \
@@ -160,6 +164,7 @@ def get_minimiser_settings(struct, all_settings, use_profile, step):
     return minimiser_settings
 
 def get_swarm(struct, all_settings):
+    """Construct a Swarm from the current UI settings."""
     n_particles = all_settings["swarm_size"]*all_settings["n_swarms"]
     if all_settings["inertia_type"] == "constant":
         inertia = all_settings["inertia"]
@@ -181,6 +186,7 @@ def get_swarm(struct, all_settings):
 
 def find_learning_rate(all_settings, minimiser_settings, struct,
                         external, internal):
+    """Run the learning-rate finder and display its diagnostic plot."""
     # Learning rate finder interface
     col1, col2 = st.columns(2)
     with col1:

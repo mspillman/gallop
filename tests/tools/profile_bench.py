@@ -40,6 +40,7 @@ CASES = {
 
 
 def timed(fn):
+    """Return the median CUDA-event time for repeated calls."""
     for _ in range(WARM):
         fn()
     torch.cuda.synchronize()
@@ -52,6 +53,7 @@ def timed(fn):
 
 
 def rel(a, b):
+    """Return max relative error against a reference array."""
     return ((a - b).abs().max() / max(b.abs().mean().item(), 1e-30)).item()
 
 
@@ -94,6 +96,7 @@ for label, (sdi, zms) in CASES.items():
     # --- elementwise stage on a precomputed profile matrix
     Pmat = torch.matmul(I, B)
     def elementwise():
+        """Evaluate the profile chi-squared elementwise formulation."""
         scale = k / Pmat.sum(dim=1).unsqueeze(1)
         return ((w * ((scale * Pmat - obs) ** 2)).sum(dim=1).reshape(-1, 1)
                 / (P - 2)).squeeze(1)
@@ -102,12 +105,14 @@ for label, (sdi, zms) in CASES.items():
     t_prof_f = timed(lambda: chi2.calc_prof_chisqd(I, B, k, w, prof))
     # --- full profile chi2 fwd+bwd
     def prof_fb():
+        """Time the profile chi-squared forward and backward pass."""
         x = I.clone().requires_grad_(True)
         chi2.calc_prof_chisqd(x, B, k, w, prof).pow(2).sum().backward()
     t_prof_fb = timed(prof_fb)
     # --- intensity fwd+bwd for reference
     asymg = asym.clone().requires_grad_(True)
     def int_fb():
+        """Time the intensity forward and backward pass."""
         asymg.grad = None
         intensities.calculate_intensities(asymg, **intt).pow(2).sum().backward()
     t_int_fb = timed(int_fb)
@@ -116,6 +121,7 @@ for label, (sdi, zms) in CASES.items():
     intn0 = t["zm"]["internal"].detach().clone().requires_grad_(True)
     zmg = dict(t["zm"], external=ext0, internal=intn0)
     def full_prof():
+        """Time the complete profile chi-squared pipeline."""
         ext0.grad = intn0.grad = None
         chi2.get_chi_2(zm=zmg, int_tensors=intt,
                        chisqd_tensors=t["chisqd_tensors"],
@@ -131,6 +137,7 @@ for label, (sdi, zms) in CASES.items():
 
     # --- algebraic identity: M = B W B^T, b = B 1, c = B (w*obs), D = obs^T W obs
     def identity(Ix=None, ww=None):
+        """Evaluate the profile chi-squared algebraic identity."""
         Iw = Ix if Ix is not None else I
         w_ = ww if ww is not None else w
         Bd = B.to(torch.float64) if Iw.dtype == torch.float64 else B

@@ -43,6 +43,7 @@ CASES = {
 
 
 def bench(fn, warmup=3, reps=10):
+    """Return the median CUDA-event time for repeated calls."""
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
@@ -67,6 +68,7 @@ def rel_max(a, b):
 
 
 def run(fast, coords, intt):
+    """Run the fused intensity path in one trig/block mode."""
     os.environ[FLAG] = "1" if fast else "0"
     return intensities_triton.calculate_fallback_intensities(
         coords, intt["hkl"], intt["intensity_calc_prefix_fs"],
@@ -100,6 +102,7 @@ for label, (sdi, zms) in CASES.items():
     w = torch.randn(N, device=DEV)
 
     def wgrad(is_fast):
+        """Return the weighted coordinate gradient for one call."""
         c = coords0.clone().requires_grad_(True)
         out = run(is_fast, c, intt)
         return torch.autograd.grad((out * w[:, None]).sum(), c)[0].detach()
@@ -117,6 +120,7 @@ for label, (sdi, zms) in CASES.items():
 
     # End-to-end chi2 through the real pipeline, both modes.
     def e2e(is_fast):
+        """Run the end-to-end chi-squared calculation for one mode."""
         os.environ[FLAG] = "1" if is_fast else "0"
         return chi2.get_chi_2(zm=t["zm"], int_tensors=intt,
                               chisqd_tensors=t["chisqd_tensors"])

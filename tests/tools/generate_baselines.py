@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Capture the pre-refactor golden fixtures for Phase 1.2 / 1.3.
+"""Capture the golden fixtures for the chain, intensity and minimise suites.
 
 Fixtures are small numerical snapshots (tests/fixtures/*.npz) plus metadata
-(tests/baselines/*.json), captured from the current code before the refactor:
+(tests/baselines/*.json), captured from the current code using repo-owned data:
 
   chain_*      suite A: chain forward + weighted gradients, per-iteration chi2
                and gradient norms (fixed DoF states), chi2-identity ranking,
@@ -17,8 +17,8 @@ CIFs under tests/data/cif only. External datasets are never used.
 
 Backends: reference = original implementation on CPU (all Triton/compile/identity
 flags off); fused = Triton chain + fused intensities + fast trig + identities on
-CUDA. Each fixture is per-backend and compared with tolerance gates (§10);
-CUDA is non-deterministic, so never compare bitwise across runs/devices.
+CUDA. Each fixture is per-backend and compared with tolerance gates; CUDA is
+non-deterministic, so never compare bitwise across runs/devices.
 
 Usage:
     .venv/bin/python tests/tools/generate_baselines.py [--backend reference|fused|all]
@@ -95,6 +95,7 @@ def configure_backend(backend):
 
 
 def _device(torch, backend):
+    """Select the torch device requested by the backend name."""
     if backend == "reference":
         return torch.device("cpu")
     if not torch.cuda.is_available():
@@ -103,6 +104,7 @@ def _device(torch, backend):
 
 
 def _load_structure(dataset):
+    """Load a repository example structure and its Z-matrices."""
     from gallop.structure import Structure
 
     case = CASES[dataset]
@@ -115,6 +117,7 @@ def _load_structure(dataset):
 
 
 def _load_cif_structure(dataset):
+    """Load a structure from the synthetic CIF inputs."""
     from gallop import files
     from gallop.structure import Structure
 
@@ -138,6 +141,7 @@ def _fixed_dofs(s, n, seed):
 
 
 def _weighted_grad(shape, seed):
+    """Create a seeded non-uniform upstream gradient."""
     rng = np.random.default_rng(seed)
     g = rng.standard_normal(shape).astype(np.float32)
     flat = g.reshape(-1)
@@ -147,6 +151,7 @@ def _weighted_grad(shape, seed):
 
 
 def _tensors(s, ext, internal, torch, dev, requires_grad):
+    """Gather tensors required for the fixture suite."""
     from gallop import tensor_prep
 
     return tensor_prep.get_all_required_tensors(
@@ -155,7 +160,9 @@ def _tensors(s, ext, internal, torch, dev, requires_grad):
 
 
 def _metadata(dataset, backend, suite, torch, triton_version, arrays, extra=None):
+    """Build fixture metadata including versions and environment."""
     def _sha():
+        """Return the current git commit SHA."""
         try:
             return subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
@@ -183,9 +190,9 @@ def _metadata(dataset, backend, suite, torch, triton_version, arrays, extra=None
         "array_dtypes": {k: str(np.asarray(v).dtype)
                          for k, v in sorted(arrays.items())},
         "notes": (
-            "Per-backend tolerance fixture (target_architecture section 10). "
+            "Per-backend tolerance fixture. "
             "CUDA is non-deterministic: never compare bitwise across devices/runs. "
-            "Generated from the pre-refactor code; repo-owned data only."),
+            "Generated from this repository using repo-owned data only."),
     }
     if extra:
         meta.update(extra)
@@ -193,6 +200,7 @@ def _metadata(dataset, backend, suite, torch, triton_version, arrays, extra=None
 
 
 def _save(stem, arrays, meta):
+    """Save fixture arrays and metadata to the baseline directories."""
     FIXTURES.mkdir(parents=True, exist_ok=True)
     BASELINES.mkdir(parents=True, exist_ok=True)
     np.savez(FIXTURES / f"{stem}.npz",
@@ -466,6 +474,7 @@ def _run_all(backend, dataset, suite):
 
 
 def main(argv=None):
+    """Parse CLI options and capture the requested golden fixtures."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")
     ap.add_argument("--dataset", choices=["verap", "fam", "all"], default="all")

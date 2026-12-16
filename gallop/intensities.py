@@ -42,8 +42,8 @@ def get_symmetry_equivalent_points(frac_coords, nsamples_ones, affine_matrices):
 @torch.jit.script
 def intensities_from_full_cell_contents(frac_all, hkl, intensity_calc_prefix_fs,
     centrosymmetric):
-    # type: (Tensor, Tensor, Tensor, bool) -> Tensor
     """
+    # type: (Tensor, Tensor, Tensor, bool) -> Tensor
     Fall back generic method for intensity calculation if the space group is not
     included in calculate_intensities
 
@@ -68,8 +68,8 @@ def intensities_from_full_cell_contents(frac_all, hkl, intensity_calc_prefix_fs,
 def _calculate_intensities_body(asymmetric_frac_coords, hkl, intensity_calc_prefix_fs,
         intensity_calc_prefix_fs_asymmetric, nsamples_ones, affine_matrices,
         centrosymmetric, space_group_number):
-    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, int) -> Tensor
     """
+    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, int) -> Tensor
     Calculate the intensities for a set of Miller indices and atomic fractional
     coordinates. For some space groups, an equation taken from the International
     Tables of Crystallography has been used to allow the structure factors to be
@@ -482,8 +482,8 @@ def _calculate_intensities_body(asymmetric_frac_coords, hkl, intensity_calc_pref
 
 @torch.jit.script
 def apply_MD_PO_correction(calculated_intensities, cosP, sinP, factor, eps=1e-12):
-    # type: (Tensor, Tensor, Tensor, Tensor, float) -> Tensor
     """
+    # type: (Tensor, Tensor, Tensor, Tensor, float) -> Tensor
     An implementation of March-Dollase preferred orientation correction, adapted
     from the GSAS-II source code.
 
@@ -510,22 +510,16 @@ def apply_MD_PO_correction(calculated_intensities, cosP, sinP, factor, eps=1e-12
 
 
 # ---------------------------------------------------------------------------
-# EXPERIMENTAL / TEMPORARY: fuse the intensity calculation with torch.compile.
+# Fused intensity calculation with torch.compile.
 #
 # The eager/scripted implementation materialises a
-# (n_samples, n_reflections, n_atoms) tensor - 327 MB at 10k samples, 252
-# reflections and 34 atoms - and touches it four times, so it already runs at
-# the memory roofline and the only way to speed it up is to fuse the
-# intermediate away. Inductor does that, and fuses the backward pass too, which
-# is why it is preferred over hand-written kernels for this stage.
-# Measured on the packaged examples: ~5x (SG 2) to ~15x (SG 14) for
-# forward+backward, with gradients agreeing to ~1e-5 relative.
+# (n_samples, n_reflections, n_atoms) tensor and touches it several times, so
+# it already runs near the memory roofline. Inductor fuses away the
+# intermediate (and the backward pass), making it the preferred compiled path
+# for the space groups with dedicated equations.
 #
 #   GALLOP_COMPILE_INTENSITIES=0   force the TorchScript implementation
 #   GALLOP_COMPILE_MODE=<mode>     inductor mode, e.g. reduce-overhead
-#
-# TO REVERT: delete this block and restore the @torch.jit.script decorator on
-# _calculate_intensities_body, renaming it back to calculate_intensities.
 # ---------------------------------------------------------------------------
 
 # Only space groups with a dedicated branch are compiled. The fall-back path
@@ -542,6 +536,7 @@ _triton_unavailable_announced = False
 
 
 def _space_group_number_from_call(args, kwargs):
+    """Extract space_group_number from positional or keyword intensity-call arguments."""
     if "space_group_number" in kwargs:
         return kwargs["space_group_number"]
     if len(args) >= 8:

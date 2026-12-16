@@ -1,8 +1,4 @@
-"""Phase 2.2 χ² tests: closed-form oracle, identity equivalence, profile cache.
-
-IDs covered here: CH-6 (profile-tensor cache key/staleness/eviction) and the
-A.11 profile-identity deltas (forward, weighted gradients, top-50 ranking).
-"""
+"""χ² tests: closed-form oracle, algebraic identity equivalence, and profile-tensor cache behaviour."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -15,14 +11,14 @@ from gallop import chi2, tensor_prep
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
-    """max|a-b| / max|b| (the target §10 max|ref| denominator)."""
+    """Return max|a-b| divided by max|b| (the documented max|ref| denominator)."""
     scale = float(b.abs().max().item())
     return float((a - b).abs().max().item() / max(scale, 1e-30))
 
 
 def _assert_top_k_ranking_preserved(ref: torch.Tensor, other: torch.Tensor,
                                     k: int = 50, tol_rel: float = 1e-6) -> None:
-    """Ranking gate with the target §10 rank-boundary tie rule."""
+    """Assert ranking preservation using the documented rank-boundary tie rule."""
     order = torch.argsort(ref)
     n = ref.numel()
     k = min(k, n)
@@ -50,6 +46,7 @@ def _nonuniform_grad_output(shape: tuple[int, ...], seed: int = 1234) -> torch.T
 
 @pytest.fixture
 def _chisqd_case():
+    """Fixture returning fixed intensity, covariance and observation arrays for chi-squared tests."""
     rng = np.random.default_rng(2026)
     n_particles, n_refl = 64, 24
     x = torch.from_numpy(rng.random((n_particles, n_refl), dtype=np.float32))
@@ -62,6 +59,7 @@ def _chisqd_case():
 
 def _eval_int_chisqd(monkeypatch: pytest.MonkeyPatch, x, a, obs, s11,
                      identity: bool):
+    """Evaluate intensity chi-squared and its weighted gradient with the identity flag set."""
     monkeypatch.setenv("GALLOP_CHI2_IDENTITY", "1" if identity else "0")
     xv = x.clone().requires_grad_(True)
     out = chi2.calc_int_chisqd(xv, a, obs, s11)
@@ -72,7 +70,7 @@ def _eval_int_chisqd(monkeypatch: pytest.MonkeyPatch, x, a, obs, s11,
 
 
 def test_int_chisqd_closed_form_matches_definition():
-    """CH-1: calc_int_chisqd matches the David et al. formula on a closed-form case."""
+    """calc_int_chisqd matches the David et al. formula on a closed-form case."""
     x = torch.tensor([[1.0, 2.0, 0.5, 1.5],
                       [0.2, 0.4, 1.1, 0.8]], dtype=torch.float64)
     a = torch.tensor([[2.0, 0.3, 0.0, 0.1],
@@ -94,7 +92,7 @@ def test_int_chisqd_closed_form_matches_definition():
 
 
 def test_int_chisqd_identity_matches_reference(_chisqd_case, monkeypatch):
-    """CH-2/CH-3: identity and original agree in value, weighted gradients and ranking."""
+    """Identity and original agree in value, weighted gradients and ranking."""
     x, a, obs, s11 = _chisqd_case
     ref, g_ref = _eval_int_chisqd(monkeypatch, x, a, obs, s11, identity=False)
     ident, g_ident = _eval_int_chisqd(monkeypatch, x, a, obs, s11, identity=True)
@@ -104,7 +102,7 @@ def test_int_chisqd_identity_matches_reference(_chisqd_case, monkeypatch):
 
 
 def test_int_chisqd_scale_invariance():
-    """CH-2: scaling observed/intensities by a common factor leaves χ² invariant."""
+    """Scaling the calculated intensities while obs and A stay fixed leaves χ² unchanged."""
     x = torch.tensor([[1.0, 2.0, 0.5, 1.5], [0.2, 0.4, 1.1, 0.8]], dtype=torch.float64)
     a = torch.eye(4, dtype=torch.float64)
     obs = torch.tensor([1.0, 0.5, 1.2, 0.7], dtype=torch.float64)
@@ -117,6 +115,7 @@ def test_int_chisqd_scale_invariance():
 
 
 def _profile_structure(seed: int = 7) -> SimpleNamespace:
+    """Return a minimal synthetic structure carrying profile arrays."""
     rng = np.random.default_rng(seed)
     n_refl, n_points = 12, 48
     baseline = rng.random((n_refl, n_points)).astype(np.float32)
@@ -131,7 +130,7 @@ def _profile_structure(seed: int = 7) -> SimpleNamespace:
 
 
 def test_profile_tensor_constants_and_lru_cache(monkeypatch):
-    """CH-6/A.11: constants match float64 accumulation; cache is LRU-bounded."""
+    """Constants match float64 accumulation and the cache is LRU-bounded."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
     pt = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
@@ -162,7 +161,7 @@ def test_profile_tensor_constants_and_lru_cache(monkeypatch):
 
 
 def test_profile_tensor_identity_flag_is_part_of_key(monkeypatch):
-    """CH-6: toggling GALLOP_PROFILE_IDENTITY cannot reuse an incompatible entry."""
+    """Toggling GALLOP_PROFILE_IDENTITY cannot reuse an incompatible cache entry."""
     s = _profile_structure()
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     on = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
@@ -176,7 +175,7 @@ def test_profile_tensor_identity_flag_is_part_of_key(monkeypatch):
 
 
 def test_profile_tensor_cache_not_stale_after_array_replacement(monkeypatch):
-    """CH-6: replacing profile/baseline arrays forces a fresh computation."""
+    """Replacing profile or baseline arrays forces a fresh computation."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
     first = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
@@ -191,6 +190,7 @@ def test_profile_tensor_cache_not_stale_after_array_replacement(monkeypatch):
 
 def _eval_profile_chisqd(monkeypatch: pytest.MonkeyPatch, s, intensities,
                          identity: bool):
+    """Evaluate profile chi-squared and its weighted gradient with the identity flag set."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1" if identity else "0")
     pt = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     iv = intensities.clone().requires_grad_(True)
@@ -201,7 +201,7 @@ def _eval_profile_chisqd(monkeypatch: pytest.MonkeyPatch, s, intensities,
 
 
 def test_profile_chisqd_identity_matches_original(monkeypatch):
-    """A.11/CH-4: profile identity agrees on values, weighted grads and ranking."""
+    """Profile identity agrees on values, weighted gradients and ranking."""
     rng = np.random.default_rng(11)
     s = _profile_structure(seed=13)
     intensities = torch.from_numpy(

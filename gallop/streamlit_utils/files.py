@@ -27,6 +27,7 @@ settings_labels = ["structure_name", "n_GALLOP_iters", "seed",
             "lr"]
 
 def get_files():
+    """Render file-source controls and return uploaded files, settings and parser selection."""
     # Upload files using uploader or select from examples
     col1, col2 = st.columns(2)
     with col1:
@@ -166,6 +167,7 @@ def get_files():
 
 
 def remove_uploaded_files(clear_files, uploaded_files):
+    """Delete uploaded temporary files when requested."""
     if clear_files:
         for u in uploaded_files:
             u.read()
@@ -179,6 +181,7 @@ def remove_uploaded_files(clear_files, uploaded_files):
                     print("Failed to remove file", name)
 
 def get_zipname(struct, all_settings, run):
+    """Create the dated results directory and return the archive path and display name."""
     now = datetime.datetime.now()
     current_time = str(now.strftime("%H-%M"))
     zipname = f'{struct.name}_run_{run+1}_{current_time}_\
@@ -197,6 +200,7 @@ def get_zipname(struct, all_settings, run):
     return zipname, filename
 
 def get_download_link(run, i, zipname, result, all_settings, filename, struct):
+    """Append result files to the run archive and render a download link."""
     if i == 0 and run == 0:
         zipObj = ZipFile(zipname, 'w')
         settings_file = struct.name+"_GALLOP_Settings.json"

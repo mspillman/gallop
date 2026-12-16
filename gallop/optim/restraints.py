@@ -12,8 +12,8 @@ def get_restraint_penalties(asymmetric_frac_coords, lattice_matrix, d_atoms,
                     distances, d_weights, a_atoms, cos_angles, a_weights,
                     t_atoms, sintorsions, costorsions, t_weights, restrain_d,
                     restrain_a, restrain_t):
-    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, bool, bool) -> Tensor
     """
+    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, bool, bool) -> Tensor
     Supply the asymmetric fractional coordinates and atoms associated with
         pre-defined distances, angles and torsions then calculate these values
         for the atom positions in cartesian coordinates. Assign a penalty to

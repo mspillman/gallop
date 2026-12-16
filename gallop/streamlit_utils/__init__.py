@@ -54,6 +54,7 @@ def improve_GPU_memory_use(struct, minimiser_settings):
 
 
 def sidebar():
+    """Render the sidebar reset control and return loaded settings."""
     all_settings, filename = settings.load_settings()
 
     all_settings = settings.get_all_settings(all_settings)
@@ -101,6 +102,7 @@ def sidebar():
 
 
 def display_info(struct, all_settings, minimiser_settings, pawley_program):
+    """Display structure, cell and degree-of-freedom information in Streamlit tables."""
     # Display info about GALLOP and the structure in collapsible tables
     st.markdown("**GALLOP and structure information**")
     if all_settings["device"] == "Auto":
@@ -174,6 +176,7 @@ def display_info(struct, all_settings, minimiser_settings, pawley_program):
 
 
 def browse_solved_zips():
+    """List and offer downloads for solved result archives under GALLOP_results."""
     # Very basic file browser, limited to zips in the "GALLOP_results" directory
     # into which all result CIFs are placed.
     # Gives download links, and displays the time the file was last modified.
@@ -232,6 +235,7 @@ def browse_solved_zips():
 
 
 def instructions():
+    """Render the help page and tutorial video."""
     with open("./help.md") as readme:
         lines = readme.readlines()
     readme.close()
@@ -241,6 +245,7 @@ def instructions():
 
 
 def get_itertext(i, all_settings):
+    """Build the status text describing special actions scheduled for iteration i."""
     itertext = "GALLOP iteration " + str(i+1)
     if ((i+1)%all_settings["global_update_freq"] == 0
             and i != 0 and all_settings["global_update"]):

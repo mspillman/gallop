@@ -4,14 +4,13 @@
 
 Four configurations, at N=2,000 and N=10,000, all four packaged datasets:
 
-  base      accurate trig, pre-fast-trig blocks (32,16,128,4) -> the §11 state
+  base      accurate trig, pre-fast-trig blocks (32,16,128,4) -> baseline configuration
   trig      fast trig,     pre-fast-trig blocks                -> trig only
   blocks    accurate trig, re-tuned blocks (128,16,128,8)      -> blocks only
-  shipped   fast trig,     re-tuned blocks                     -> both, as adopted
+  shipped   fast trig,     re-tuned blocks                     -> both enabled (current defaults)
 
 Every cell is a fresh process, so allocator state and JIT caching cannot leak
-between configurations. This replaces the earlier numbers, which were collected
-across several runs with different conventions and block sizes.
+between configurations.
 """
 import json
 import os
@@ -36,6 +35,7 @@ CONFIGS = [
 
 
 def run(case_set, n, fast, blocks):
+    """Run one timing cell in a fresh subprocess and load its result."""
     env = dict(os.environ)
     env["GALLOP_TRITON_FAST_TRIG"] = fast
     env["GALLOP_TRITON_INT_BLOCKS"] = blocks
@@ -68,11 +68,13 @@ with open(os.path.join(HERE, "fast_trig_matrix_results.json"), "w") as f:
 
 
 def cell(name, n, case, field):
+    """Read one named field from a matrix result cell."""
     r = results.get((name, n), {}).get(case)
     return None if r is None else r[field]
 
 
 def ratio(a, b):
+    """Format a timing ratio between two cells."""
     if not a or not b:
         return "  n/a"
     return f"{a/b:.2f}x"

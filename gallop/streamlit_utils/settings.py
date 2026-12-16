@@ -17,6 +17,7 @@ from .. import optim
 
 
 def get_options(value, options):
+    """Return the saved option first, warning if it is unknown."""
     if value in options:
         options.remove(value)
     else:
@@ -24,6 +25,7 @@ def get_options(value, options):
     return [value] + options
 
 def load_settings():
+    """Render the load-settings sidebar form and return the selected settings and filename."""
     with st.sidebar.expander(label="Load settings", expanded=False):
         with st.form(key="loadsettings"):
             filedir = os.path.dirname(gallop.__file__)
@@ -53,6 +55,7 @@ def load_settings():
     return all_settings, file
 
 def save_settings(all_settings, filename):
+    """Render the save-settings sidebar form and write the JSON file."""
     filedir = os.path.dirname(gallop.__file__)
     with st.sidebar.expander(label="Save settings", expanded=False):
         settings_name = st.text_input("Enter name to save",
@@ -75,6 +78,7 @@ def save_settings(all_settings, filename):
                 st.success("Saved")
 
 def general_settings(all_settings, loaded_values):
+    """Render and return the general run settings."""
     with st.sidebar.expander(label="General", expanded=False):
         standard, optional = st.tabs(["Standard", "Optional"])
         with standard:
@@ -121,6 +125,7 @@ def general_settings(all_settings, loaded_values):
     return all_settings
 
 def local_settings(all_settings, loaded_values):
+    """Render and return the local optimiser and restraint settings."""
     # Local optimiser settings
     with st.sidebar.expander(label="Local Optimiser", expanded=False):
         standard, advanced = st.tabs(["Standard","Advanced"])
@@ -354,6 +359,7 @@ def local_settings(all_settings, loaded_values):
     return all_settings
 
 def pso_settings(all_settings, loaded_values):
+    """Render and return the particle-swarm settings."""
     # Particle Swarm settings
     with st.sidebar.expander(label="Particle Swarm", expanded=False):
         standard, advanced = st.tabs(["Standard", "Advanced"])
@@ -445,6 +451,7 @@ def pso_settings(all_settings, loaded_values):
     return all_settings
 
 def get_all_settings(loaded_values):
+    """Collect all settings sections into one dictionary."""
     # Get GALLOP settings. Menu appears on the sidebar, with expandable sections
     # for general, local optimiser and particle swarm optimiser respectively.
     all_settings = {}

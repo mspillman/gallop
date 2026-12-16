@@ -55,6 +55,7 @@ arm_b = ALIASES.get(arm_b, arm_b)
 
 
 def load():
+    """Load complete benchmark result cells."""
     runs = {}
     # include the fast-trig-0 archive so the published tables are reproducible
     paths = glob.glob(os.path.join(OUTDIR, "*.json"))
@@ -82,6 +83,7 @@ def _is_haar(d):
 
 
 def _digest(d):
+    """Return the recorded initial-state digest."""
     return d.get("initial_state_digest")
 
 
@@ -123,6 +125,7 @@ def mannwhitney(a, b, name):
 
 
 def wilcox(a, b, name):
+    """Run a paired Wilcoxon signed-rank test for two arms."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     if len(a) < 2 or np.allclose(a, b):
         print(f"  {name}: insufficient variation (n={len(a)})")
