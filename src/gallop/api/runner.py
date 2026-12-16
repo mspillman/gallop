@@ -26,6 +26,7 @@ from gallop.core.backends import (
     run_cache_scope,
 )
 from gallop.core.crystal import Crystal
+from gallop.core.device import resolve_device
 from gallop.io.zmatrix import add_zmatrix, read_fragment
 from gallop.optim import local as local_optimiser
 from gallop.optim.seeding import seed_everything
@@ -157,21 +158,14 @@ class Runner:
 
     def _resolve_device(self) -> torch.device:
         """Resolve the configured run device into a concrete torch device."""
-        if self.settings.device == "auto":
-            return torch.device("cuda" if torch.cuda.is_available() else "cpu")
         if self.settings.device == "multi":
             division = self.settings.particle_division
             if not division:
                 raise ValueError("multi-device requires particle_division")
             if not torch.cuda.is_available():
                 raise ValueError("multi-device requires CUDA, but CUDA is unavailable")
-            return torch.device(f"cuda:{int(division[0][0])}")
-        requested = torch.device(self.settings.device)
-        if requested.type == "cuda" and not torch.cuda.is_available():
-            raise ValueError(
-                f"CUDA device {self.settings.device!r} requested but CUDA is unavailable"
-            )
-        return requested
+            return resolve_device(f"cuda:{int(division[0][0])}")
+        return resolve_device(self.settings.device)
 
     def _uses_multi_gpu(self) -> bool:
         """Return whether the run splits particles across multiple CUDA devices."""

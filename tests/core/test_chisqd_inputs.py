@@ -28,28 +28,17 @@ def test_zm_related_tensors_shapes_indices_and_dtypes(data_dir: Path) -> None:
     tensors = chisqd_inputs.get_zm_related_tensors(
         s, n_samples=6, dtype=torch.float64, device=torch.device("cpu")
     )
-    assert {
-        "position",
-        "rotation",
-        "torsion",
-        "initial_D2",
-        "zmatrices_degrees_of_freedom",
-        "bond_connection",
-        "angle_connection",
-        "torsion_connection",
-        "torsion_refinable_indices",
-        "nsamples_ones",
-        "init_cart_coords",
-    } <= set(tensors)
-    assert tensors["nsamples_ones"].shape == (6, 20, 1)
-    assert tensors["position"][0].tolist() == [0, 1, 2]
-    assert tensors["rotation"][0].tolist() == [3, 4, 5, 6]
-    assert tensors["torsion"][0].tolist() == list(range(7))
-    assert tensors["initial_D2"][0].shape == (6, 20, 3)
-    assert len(tensors["zmatrices_degrees_of_freedom"]) == 1
-    assert tensors["zmatrices_degrees_of_freedom"] == [14]
-    assert tensors["bond_connection"][0].dtype == torch.int64
-    assert tensors["torsion_refinable_indices"][0].dtype == torch.int64
+    assert isinstance(tensors, chisqd_inputs.ZmTensors)
+    assert tensors.nsamples_ones.shape == (6, 20, 1)
+    assert tensors.position[0].tolist() == [0, 1, 2]
+    assert tensors.rotation[0].tolist() == [3, 4, 5, 6]
+    assert tensors.torsion[0].tolist() == list(range(7))
+    assert tensors.initial_D2[0].shape == (6, 20, 3)
+    assert len(tensors.zmatrices_degrees_of_freedom) == 1
+    assert tensors.zmatrices_degrees_of_freedom == (14,)
+    assert tensors.bond_connection[0].dtype == torch.int64
+    assert tensors.torsion_refinable_indices[0].dtype == torch.int64
+    assert tensors.init_cart_coords == (None,)
     assert s.position_indices[0].tolist() == [0, 1, 2]
     assert s.rotation_indices[0].tolist() == [3, 4, 5, 6]
     assert s.torsion_indices[0].tolist() == list(range(7))
@@ -58,41 +47,40 @@ def test_zm_related_tensors_shapes_indices_and_dtypes(data_dir: Path) -> None:
 def test_data_related_tensors_shapes_and_reflection_slicing(data_dir: Path) -> None:
     """Reflection tensors transpose hkl, slice requested reflections and build chi-squared terms."""
     s = _famotidine(data_dir)
-    intensity_tensors, chisqd_tensors = chisqd_inputs.get_data_related_tensors(
+    tensors = chisqd_inputs.get_data_related_tensors(
         s,
         n_reflections=16,
         dtype=torch.float64,
         device=torch.device("cpu"),
         verbose=False,
     )
-    assert intensity_tensors["hkl"].shape == (3, 16)
-    assert intensity_tensors["lattice_inv_matrix"].shape == (3, 3)
-    assert chisqd_tensors["observed_intensities"].shape == (16,)
-    assert chisqd_tensors["inverse_covariance_matrix"].shape == (16, 16)
-    assert chisqd_tensors["chisqd_scale_sum_1_1"].shape == (16,)
+    assert isinstance(tensors, chisqd_inputs.ReflectionTensors)
+    assert tensors.hkl.shape == (3, 16)
+    assert tensors.hkl.is_contiguous()
+    assert tensors.lattice_inv.shape == (3, 3)
+    assert tensors.observed.shape == (16,)
+    assert tensors.inv_cov.shape == (16, 16)
+    assert tensors.chisqd_scale_sum_1_1.shape == (16,)
     assert torch.allclose(
-        chisqd_tensors["chisqd_scale_sum_1_1"],
-        chisqd_tensors["inverse_covariance_matrix"]
-        @ chisqd_tensors["observed_intensities"],
+        tensors.chisqd_scale_sum_1_1, tensors.inv_cov @ tensors.observed
     )
-    assert chisqd_tensors["chisqd_scale_sum_1_1"].dtype == torch.float64
-    assert chisqd_tensors["inverse_covariance_matrix"].shape[0] == 16
-    all_tensors, _ = chisqd_inputs.get_data_related_tensors(
+    assert tensors.chisqd_scale_sum_1_1.dtype == torch.float64
+    all_tensors = chisqd_inputs.get_data_related_tensors(
         s,
         n_reflections=None,
         dtype=torch.float32,
         device=torch.device("cpu"),
         verbose=False,
     )
-    assert all_tensors["hkl"].shape == (3, len(s.hkl))
-    clamped, _ = chisqd_inputs.get_data_related_tensors(
+    assert all_tensors.hkl.shape == (3, len(s.hkl))
+    clamped = chisqd_inputs.get_data_related_tensors(
         s,
         n_reflections=len(s.hkl) + 10,
         dtype=torch.float32,
         device=torch.device("cpu"),
         verbose=False,
     )
-    assert clamped["hkl"].shape == (3, len(s.hkl))
+    assert clamped.hkl.shape == (3, len(s.hkl))
     with pytest.raises(ValueError):
         chisqd_inputs.get_data_related_tensors(
             s,
@@ -108,7 +96,7 @@ def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(
 ) -> None:
     """Full tensor preparation returns the three top-level groups with consistent sample shapes."""
     s = _famotidine(data_dir)
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         s,
         n_samples=5,
         device=torch.device("cpu"),
@@ -117,16 +105,45 @@ def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(
         verbose=False,
         requires_grad=False,
     )
-    assert set(tensors) == {"zm", "int_tensors", "chisqd_tensors"}
-    assert tensors["zm"]["external"].shape == (5, 7)
-    assert tensors["zm"]["internal"].shape == (5, 7)
-    assert tensors["int_tensors"]["hkl"].shape == (3, 12)
-    assert tensors["int_tensors"]["intensity_calc_prefix_fs"].shape[0] == 12
-    assert tensors["chisqd_tensors"]["observed_intensities"].shape == (12,)
-    assert tensors["zm"]["external"].requires_grad is False
+    assert isinstance(inputs, chisqd_inputs.ChisqdInputs)
+    assert inputs.external is not None and inputs.internal is not None
+    assert inputs.external.shape == (5, 7)
+    assert inputs.internal.shape == (5, 7)
+    assert inputs.hkl.shape == (3, 12)
+    assert inputs.prefix_full.shape[0] == 12
+    assert inputs.observed.shape == (12,)
+    assert inputs.external.requires_grad is False
+    assert inputs.layout is chisqd_inputs.Layout.SAMPLE_MAJOR
     with pytest.raises(ValueError):
         empty = Crystal()
-        chisqd_inputs.get_all_required_tensors(empty, from_CIF=False)
+        chisqd_inputs.build_chisqd_inputs(empty, from_CIF=False)
+
+
+def test_normalise_chisqd_inputs_makes_hkl_contiguous_and_validates_fields(
+    data_dir: Path,
+) -> None:
+    """Normalisation makes transposed hkl contiguous and reports field-level shape errors."""
+    s = _famotidine(data_dir)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        s,
+        n_samples=2,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=8,
+        verbose=False,
+        requires_grad=False,
+    )
+    non_contiguous = inputs.hkl.t().contiguous().t()
+    assert not non_contiguous.is_contiguous()
+    normalised = chisqd_inputs.normalise_chisqd_inputs(
+        chisqd_inputs.replace(inputs, hkl=non_contiguous)
+    )
+    assert normalised.hkl.is_contiguous()
+    assert torch.equal(normalised.hkl, inputs.hkl)
+    with pytest.raises(ValueError, match="hkl: must have shape"):
+        chisqd_inputs.normalise_chisqd_inputs(
+            chisqd_inputs.replace(inputs, hkl=torch.zeros((2, 8)))
+        )
 
 
 def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:

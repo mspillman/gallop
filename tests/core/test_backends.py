@@ -28,7 +28,7 @@ def _cpu_problem(
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         structure,
         n_samples=n_samples,
         device=torch.device("cpu"),
@@ -36,7 +36,7 @@ def _cpu_problem(
         verbose=False,
         requires_grad=False,
     )
-    return structure, tensors["zm"], tensors["int_tensors"]
+    return structure, _geometry_from_inputs(inputs), _intensity_from_inputs(inputs)
 
 
 _GPU_DATASETS = {
@@ -61,7 +61,7 @@ def _gpu_problem(
     for zmat in zms:
         add_zmatrix(structure, str(data_dir / zmat), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         structure,
         n_samples=n_samples,
         device=torch.device("cuda"),
@@ -69,7 +69,87 @@ def _gpu_problem(
         verbose=False,
         requires_grad=True,
     )
-    return (structure, tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"])
+    return (
+        structure,
+        _geometry_from_inputs(inputs),
+        _intensity_from_inputs(inputs),
+        _chisqd_from_inputs(inputs),
+    )
+
+
+def _geometry_from_inputs(
+    inputs: chisqd_inputs.ChisqdInputs,
+) -> dict[str, Any]:
+    """Expose the explicit geometry keywords for a typed input bundle in tests."""
+    return {
+        "external": inputs.external,
+        "internal": inputs.internal,
+        "position": list(inputs.position),
+        "rotation": list(inputs.rotation),
+        "torsion": list(inputs.torsion),
+        "initial_D2": list(inputs.initial_D2),
+        "zmatrices_degrees_of_freedom": list(inputs.zmatrices_degrees_of_freedom),
+        "bond_connection": list(inputs.bond_connection),
+        "angle_connection": list(inputs.angle_connection),
+        "torsion_connection": list(inputs.torsion_connection),
+        "torsion_refinable_indices": list(inputs.torsion_refinable_indices),
+        "lattice_inv_matrix": inputs.lattice_inv,
+        "init_cart_coords": list(inputs.init_cart_coords),
+    }
+
+
+def _intensity_from_inputs(inputs: chisqd_inputs.ChisqdInputs) -> dict[str, Any]:
+    """Expose the explicit intensity keywords for a typed input bundle in tests."""
+    return {
+        "hkl": inputs.hkl,
+        "intensity_calc_prefix_fs": inputs.prefix_full,
+        "intensity_calc_prefix_fs_asymmetric": inputs.prefix_asym,
+        "nsamples_ones": inputs.nsamples_ones,
+        "affine_matrices": inputs.affine,
+        "centrosymmetric": inputs.centrosymmetric,
+        "space_group_number": inputs.space_group_number,
+    }
+
+
+def _chisqd_from_inputs(inputs: chisqd_inputs.ChisqdInputs) -> dict[str, Any]:
+    """Expose the explicit chi-squared keywords for a typed input bundle in tests."""
+    return {
+        "inverse_covariance_matrix": inputs.inv_cov,
+        "observed_intensities": inputs.observed,
+        "chisqd_scale_sum_1_1": inputs.chisqd_scale_sum_1_1,
+    }
+
+
+def _bundle_from_parts(
+    zm: dict[str, Any], intt: dict[str, Any], chit: dict[str, Any]
+) -> chisqd_inputs.ChisqdInputs:
+    """Assemble a typed input bundle from test-local explicit keyword dictionaries."""
+    return chisqd_inputs.ChisqdInputs(
+        external=zm["external"],
+        internal=zm["internal"],
+        hkl=intt["hkl"],
+        prefix_full=intt["intensity_calc_prefix_fs"],
+        prefix_asym=intt["intensity_calc_prefix_fs_asymmetric"],
+        affine=intt["affine_matrices"],
+        lattice_inv=zm["lattice_inv_matrix"],
+        observed=chit["observed_intensities"],
+        inv_cov=chit["inverse_covariance_matrix"],
+        chisqd_scale_sum_1_1=chit["chisqd_scale_sum_1_1"],
+        centrosymmetric=bool(intt["centrosymmetric"]),
+        space_group_number=int(intt["space_group_number"]),
+        nsamples_ones=intt["nsamples_ones"],
+        position=tuple(zm["position"]),
+        rotation=tuple(zm["rotation"]),
+        torsion=tuple(zm["torsion"]),
+        initial_D2=tuple(zm["initial_D2"]),
+        zmatrices_degrees_of_freedom=tuple(zm["zmatrices_degrees_of_freedom"]),
+        bond_connection=tuple(zm["bond_connection"]),
+        angle_connection=tuple(zm["angle_connection"]),
+        torsion_connection=tuple(zm["torsion_connection"]),
+        torsion_refinable_indices=tuple(zm["torsion_refinable_indices"]),
+        init_cart_coords=tuple(zm["init_cart_coords"]),
+        asymmetric_frac_coords=intt.get("asymmetric_frac_coords"),
+    )
 
 
 def _clone_zm(zm: dict[str, Any]) -> dict[str, Any]:
@@ -909,13 +989,11 @@ def test_fused_end_to_end_chisqd_matches_reference_and_ranking(
     """The fused chain/intensity pipeline matches reference chi-squared, weighted grads and top-50 ranking."""
     _structure, zm, intt, chit = _gpu_problem(data_dir, n_samples=64)
     fused_zm = _clone_zm(zm)
-    fused = chisqd.get_chisqd(
-        zm=fused_zm, int_tensors=intt, chisqd_tensors=chit, backend="fused"
-    )
+    fused = chisqd.get_chisqd(_bundle_from_parts(fused_zm, intt, chit), backend="fused")
 
     reference_zm = _clone_zm(zm)
     reference = chisqd.get_chisqd(
-        zm=reference_zm, int_tensors=intt, chisqd_tensors=chit, backend="reference"
+        _bundle_from_parts(reference_zm, intt, chit), backend="reference"
     )
     assert _rel_max(fused, reference) <= 1e-6
     weights = _nonuniform_weights(tuple(fused.shape), fused.device)
@@ -937,10 +1015,10 @@ def test_fused_n1_and_cif_chisqd_match_reference(
     """The fused path matches reference chi-squared for N=1 and for the CIF coordinate route."""
     _structure, zm, intt, chit = _gpu_problem(data_dir, n_samples=1)
     fused = chisqd.get_chisqd(
-        zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit, backend="fused"
+        _bundle_from_parts(_clone_zm(zm), intt, chit), backend="fused"
     )
     reference = chisqd.get_chisqd(
-        zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit, backend="reference"
+        _bundle_from_parts(_clone_zm(zm), intt, chit), backend="reference"
     )
     assert _rel_max(fused, reference) <= 1e-6
 
@@ -1077,7 +1155,7 @@ def test_fast_trig_kernel_matches_accurate_trig(
         grad_one = torch.autograd.grad((grad_one_out * weights_one).sum(), leaf_one)[0]
         with torch.no_grad():
             chisqd_fast = chisqd.get_chisqd(
-                zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit
+                _bundle_from_parts(_clone_zm(zm), intt, chit)
             )
         outcomes["fast" if fast else "accurate"] = (
             forward.detach(),

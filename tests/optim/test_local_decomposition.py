@@ -10,8 +10,47 @@ import pytest
 import torch
 
 from gallop.core import chisqd as chisqd_core
+from gallop.core import chisqd_inputs
 from gallop.optim import local
 from gallop.optim.settings import Settings
+
+
+def _bundle(
+    *,
+    external: torch.Tensor | None = None,
+    internal: torch.Tensor | None = None,
+    hkl: torch.Tensor | None = None,
+) -> chisqd_inputs.ChisqdInputs:
+    """Build a minimal typed input bundle for local-stage unit tests."""
+    ext = torch.zeros((2, 1)) if external is None else external
+    intn = torch.zeros((2, 1)) if internal is None else internal
+    reflections = torch.zeros((3, 2)) if hkl is None else hkl
+    n_refl = int(reflections.shape[1])
+    return chisqd_inputs.ChisqdInputs(
+        external=ext,
+        internal=intn,
+        hkl=reflections,
+        prefix_full=torch.ones((n_refl, 1)),
+        prefix_asym=torch.ones((n_refl, 1)),
+        affine=torch.eye(4).unsqueeze(0),
+        lattice_inv=torch.eye(3),
+        observed=torch.zeros(n_refl),
+        inv_cov=torch.eye(n_refl),
+        chisqd_scale_sum_1_1=torch.zeros(n_refl),
+        centrosymmetric=True,
+        space_group_number=1,
+        nsamples_ones=torch.ones((ext.shape[0], 1, 1)),
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
+    )
 
 
 def _base_config(**overrides: Any) -> local._MinimiseConfig:
@@ -199,23 +238,23 @@ def test_should_report_matches_progress_interval_rules() -> None:
 def test_iteration_geometry_inputs_expands_shadowed_torsions_without_mutating_source() -> (
     None
 ):
-    """Shadowed torsions are expanded into a new ZM dict and source tensors are unchanged."""
+    """Shadowed torsions are expanded into a new input bundle and source tensors stay unchanged."""
     source_internal = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
-    zm_tensors = {"internal": source_internal, "external": torch.zeros((2, 1))}
+    inputs = _bundle(internal=source_internal)
     permutations = torch.tensor([[1.0, 1.0], [1.0, -1.0]])
 
-    plain = local._iteration_geometry_inputs(zm_tensors, None, 2)
-    assert plain.zm_tensors is zm_tensors
+    plain = local._iteration_geometry_inputs(inputs, None, 2)
+    assert plain.tensors is inputs
     assert plain.expanded_internal is None
 
-    shadowed = local._iteration_geometry_inputs(zm_tensors, permutations, 2)
+    shadowed = local._iteration_geometry_inputs(inputs, permutations, 2)
     expected = torch.einsum("ij,ik->ikj", source_internal, permutations).reshape(
         source_internal.shape[0], source_internal.shape[1] * 2
     )
     assert shadowed.expanded_internal is not None
     assert torch.equal(shadowed.expanded_internal, expected)
-    assert shadowed.zm_tensors["internal"] is shadowed.expanded_internal
-    assert zm_tensors["internal"] is source_internal
+    assert shadowed.tensors.internal is shadowed.expanded_internal
+    assert inputs.internal is source_internal
     assert torch.equal(source_internal, torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
 
 
@@ -226,11 +265,12 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
     monkeypatch.setattr(
         local.backends, "chain_unavailable_reason", lambda **kwargs: None
     )
+    inputs = _bundle()
     auto_config = _base_config(settings=Settings(backend="auto"))
-    assert local._prefer_atom_major_layout({}, auto_config, None) is True
+    assert local._prefer_atom_major_layout(inputs, auto_config, None) is True
 
     reference_config = _base_config()
-    assert local._prefer_atom_major_layout({}, reference_config, None) is False
+    assert local._prefer_atom_major_layout(inputs, reference_config, None) is False
 
     restriction_configs = [
         _base_config(use_restraints=True),
@@ -238,8 +278,10 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
         _base_config(torsion_shadowing=True),
     ]
     for config in restriction_configs:
-        assert local._prefer_atom_major_layout({}, config, None) is False
-    assert local._prefer_atom_major_layout({}, reference_config, {"dummy": 1}) is False
+        assert local._prefer_atom_major_layout(inputs, config, None) is False
+    assert (
+        local._prefer_atom_major_layout(inputs, reference_config, {"dummy": 1}) is False
+    )
 
 
 def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
@@ -289,15 +331,12 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     monkeypatch.setattr(local.intensities, "apply_MD_PO_correction", fake_po)
     monkeypatch.setattr(local.chisqd_core, "calc_int_chisqd", fake_chisqd)
 
-    tensors = {
-        "int_tensors": {"hkl": torch.zeros((3, 2))},
-        "chisqd_tensors": {"observed_intensities": torch.zeros(2)},
-    }
+    inputs = _bundle()
     po_tensors = local._POTensors(
         cos_p=torch.ones(2), sin_p=torch.zeros(2), factor=torch.ones(2, 1)
     )
     auto_config = _base_config(settings=Settings(backend="auto"), include_PO=True)
-    chisqd, coords = local._evaluate_chisqd({}, tensors, None, po_tensors, auto_config)
+    chisqd, coords = local._evaluate_chisqd(inputs, None, po_tensors, auto_config)
     assert coords.shape == (2, 1, 3)
     assert torch.equal(chisqd, torch.tensor([1.0, 2.0]))
     assert calls["coords"].get("atom_major", False) is False
@@ -308,7 +347,7 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     # Plain fused-capable pass requests the atom-major fast path explicitly.
     calls.clear()
     plain_config = _base_config(settings=Settings(backend="auto"))
-    local._evaluate_chisqd({}, tensors, None, None, plain_config)
+    local._evaluate_chisqd(inputs, None, None, plain_config)
     assert calls["coords"]["atom_major"] is True
     assert calls["intensities"]["coords_sample_major"] is False
 
@@ -336,11 +375,11 @@ def test_asymmetric_and_intensities_falls_back_when_atom_major_is_unavailable(
     monkeypatch.setattr(local.geometry, "asymmetric_coords", fake_coords)
     monkeypatch.setattr(local.intensities, "calculate_intensities", fake_intensities)
     coords, calculated = local._asymmetric_and_intensities(
-        {}, {}, _base_config(), prefer_atom_major=True
+        _bundle(), _base_config(), prefer_atom_major=True
     )
     assert len(calls) == 2
     assert calls[0]["atom_major"] is True
-    assert "atom_major" not in calls[1]
+    assert calls[1]["atom_major"] is False
     assert coords.shape == (2, 1, 3)
     assert calculated.shape == (2, 3)
 
@@ -353,7 +392,32 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         "observed_intensities": torch.tensor([1.0, 2.0, 0.5]),
         "chisqd_scale_sum_1_1": torch.tensor([1.0, 2.0, 0.5]),
     }
-    intensity_result = local._intensities_to_chisqd(intensities, chisqd_tensors, None)
+    bundle = chisqd_inputs.ChisqdInputs(
+        external=torch.zeros((1, 1)),
+        internal=torch.zeros((1, 1)),
+        hkl=torch.zeros((3, 3)),
+        prefix_full=torch.ones((3, 1)),
+        prefix_asym=None,
+        affine=torch.eye(4).unsqueeze(0),
+        lattice_inv=torch.eye(3),
+        observed=chisqd_tensors["observed_intensities"],
+        inv_cov=chisqd_tensors["inverse_covariance_matrix"],
+        chisqd_scale_sum_1_1=chisqd_tensors["chisqd_scale_sum_1_1"],
+        centrosymmetric=True,
+        space_group_number=1,
+        nsamples_ones=torch.ones((1, 1, 1)),
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
+    )
+    intensity_result = local._intensities_to_chisqd(intensities, bundle, None)
     assert torch.allclose(
         intensity_result, chisqd_core.calc_int_chisqd(intensities, **chisqd_tensors)
     )

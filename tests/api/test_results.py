@@ -154,15 +154,33 @@ def test_get_chisqd_honours_per_domain_backend_overrides(
 
     monkeypatch.setattr(chisqd.geometry, "asymmetric_coords", fake_asym)
     monkeypatch.setattr(chisqd.intensities, "calculate_intensities", fake_int)
-    chisqd_tensors = {
-        "inverse_covariance_matrix": torch.eye(3, dtype=torch.float32),
-        "observed_intensities": torch.ones(3, dtype=torch.float32),
-        "chisqd_scale_sum_1_1": torch.ones(3, dtype=torch.float32),
-    }
+    inputs = chisqd_inputs.ChisqdInputs(
+        external=torch.zeros((2, 1), dtype=torch.float32),
+        internal=torch.zeros((2, 1), dtype=torch.float32),
+        hkl=torch.zeros((3, 3), dtype=torch.float32),
+        prefix_full=torch.ones((3, 1), dtype=torch.float32),
+        prefix_asym=None,
+        affine=torch.eye(4, dtype=torch.float32).unsqueeze(0),
+        lattice_inv=torch.eye(3, dtype=torch.float32),
+        observed=torch.ones(3, dtype=torch.float32),
+        inv_cov=torch.eye(3, dtype=torch.float32),
+        chisqd_scale_sum_1_1=torch.ones(3, dtype=torch.float32),
+        centrosymmetric=True,
+        space_group_number=1,
+        nsamples_ones=torch.ones((2, 1, 1), dtype=torch.float32),
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
+    )
     result = chisqd.get_chisqd(
-        zm={},
-        int_tensors={},
-        chisqd_tensors=chisqd_tensors,
+        inputs,
         geometry_backend="reference",
         intensities_backend="compile",
         allow_compile=False,
@@ -177,7 +195,7 @@ def test_backend_selection_from_config_without_environment(data_dir: Path) -> No
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         structure,
         n_samples=2,
         device=torch.device("cpu"),
@@ -190,13 +208,13 @@ def test_backend_selection_from_config_without_environment(data_dir: Path) -> No
     )
     assert settings.backend is Backend.REFERENCE
     reference = chisqd.get_chisqd(
-        **tensors,
+        inputs,
         backend=settings.backend,
         allow_compile=settings.allow_compile,
         compile_mode=settings.compile_mode,
         triton_block_s=settings.triton_block_s,
     )
-    manual = chisqd.get_chisqd(**tensors, backend="reference", allow_compile=False)
+    manual = chisqd.get_chisqd(inputs, backend="reference", allow_compile=False)
     assert torch.allclose(reference, manual, atol=1e-12)
     with pytest.raises(BackendUnavailableError):
-        chisqd.get_chisqd(**tensors, backend="fused")
+        chisqd.get_chisqd(inputs, backend="fused")

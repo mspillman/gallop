@@ -279,7 +279,7 @@ def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         structure,
         n_samples=4,
         device=torch.device("cpu"),
@@ -288,12 +288,41 @@ def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
         requires_grad=False,
         verbose=False,
     )
-    direct = chisqd.get_chisqd(**tensors, backend="reference")
-    asym = geometry.asymmetric_coords(**tensors["zm"], backend="reference")
-    calculated = intensities.calculate_intensities(
-        asym, backend="reference", **tensors["int_tensors"]
+    direct = chisqd.get_chisqd(inputs, backend="reference")
+    assert inputs.external is not None and inputs.internal is not None
+    asym = geometry.asymmetric_coords(
+        external=inputs.external,
+        internal=inputs.internal,
+        position=list(inputs.position),
+        rotation=list(inputs.rotation),
+        torsion=list(inputs.torsion),
+        initial_D2=list(inputs.initial_D2),
+        zmatrices_degrees_of_freedom=list(inputs.zmatrices_degrees_of_freedom),
+        bond_connection=list(inputs.bond_connection),
+        angle_connection=list(inputs.angle_connection),
+        torsion_connection=list(inputs.torsion_connection),
+        torsion_refinable_indices=list(inputs.torsion_refinable_indices),
+        lattice_inv_matrix=inputs.lattice_inv,
+        init_cart_coords=list(inputs.init_cart_coords),  # type: ignore[arg-type]
+        backend="reference",
     )
-    manual = chisqd.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
+    calculated = intensities.calculate_intensities(
+        asym,
+        hkl=inputs.hkl,
+        intensity_calc_prefix_fs=inputs.prefix_full,
+        intensity_calc_prefix_fs_asymmetric=inputs.prefix_asym,
+        nsamples_ones=inputs.nsamples_ones,
+        affine_matrices=inputs.affine,
+        centrosymmetric=inputs.centrosymmetric,
+        space_group_number=inputs.space_group_number,
+        backend="reference",
+    )
+    manual = chisqd.calc_int_chisqd(
+        calculated,
+        inverse_covariance_matrix=inputs.inv_cov,
+        observed_intensities=inputs.observed,
+        chisqd_scale_sum_1_1=inputs.chisqd_scale_sum_1_1,
+    )
     assert torch.allclose(direct, manual, atol=1e-10)
 
 
@@ -379,8 +408,31 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
     profile_args = chisqd_inputs.get_profile_tensors(
         s, 1, torch.float32, torch.device("cpu")
     )
-    result = chisqd.get_chisqd(
-        zm={}, int_tensors={}, chisqd_tensors={}, profile=profile_args
+    inputs = chisqd_inputs.ChisqdInputs(
+        external=torch.zeros((2, 1), dtype=torch.float32),
+        internal=torch.zeros((2, 1), dtype=torch.float32),
+        hkl=torch.zeros((3, 3), dtype=torch.float32),
+        prefix_full=torch.ones((3, 1), dtype=torch.float32),
+        prefix_asym=None,
+        affine=torch.eye(4, dtype=torch.float32).unsqueeze(0),
+        lattice_inv=torch.eye(3, dtype=torch.float32),
+        observed=torch.ones(3, dtype=torch.float32),
+        inv_cov=torch.eye(3, dtype=torch.float32),
+        chisqd_scale_sum_1_1=torch.ones(3, dtype=torch.float32),
+        centrosymmetric=True,
+        space_group_number=1,
+        nsamples_ones=torch.ones((2, 1, 1), dtype=torch.float32),
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
     )
+    result = chisqd.get_chisqd(inputs, profile=profile_args)
     expected = chisqd.calc_prof_chisqd(calculated, **profile_args)
     assert torch.allclose(result, expected, atol=1e-6)

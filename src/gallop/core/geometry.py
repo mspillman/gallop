@@ -172,9 +172,9 @@ def rotate_and_translate(
 def _get_asymmetric_coords_reference(
     external: Tensor,
     internal: Tensor,
-    position: list[list[int]],
-    rotation: list[list[int]],
-    torsion: list[list[int]],
+    position: list[Tensor],
+    rotation: list[Tensor],
+    torsion: list[Tensor],
     initial_D2: list[Tensor],
     zmatrices_degrees_of_freedom: list[int],
     bond_connection: list[Tensor],
@@ -182,7 +182,7 @@ def _get_asymmetric_coords_reference(
     torsion_connection: list[Tensor],
     torsion_refinable_indices: list[Tensor],
     lattice_inv_matrix: Tensor,
-    init_cart_coords: list[Tensor],
+    init_cart_coords: list[Tensor | None],
 ) -> Tensor:
     """
     Take in a set of external and internal degrees of freedom and generate the
@@ -299,8 +299,7 @@ def get_asymmetric_coords_from_numpy(
     if n_samples is None:
         n_samples = 1
 
-    # Load the tensors needed
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         Crystal,
         external=external,
         internal=internal,
@@ -308,12 +307,27 @@ def get_asymmetric_coords_from_numpy(
         device=device,
         dtype=dtype,
         verbose=verbose,
+        requires_grad=False,
     )
-
+    if inputs.external is None or inputs.internal is None:
+        raise ValueError("geometry requires external and internal coordinates")
     asymmetric_frac_coords = asymmetric_coords(
-        **tensors["zm"], backend=backend, triton_block_s=triton_block_s
+        external=inputs.external,
+        internal=inputs.internal,
+        position=list(inputs.position),
+        rotation=list(inputs.rotation),
+        torsion=list(inputs.torsion),
+        initial_D2=list(inputs.initial_D2),
+        zmatrices_degrees_of_freedom=list(inputs.zmatrices_degrees_of_freedom),
+        bond_connection=list(inputs.bond_connection),
+        angle_connection=list(inputs.angle_connection),
+        torsion_connection=list(inputs.torsion_connection),
+        torsion_refinable_indices=list(inputs.torsion_refinable_indices),
+        lattice_inv_matrix=inputs.lattice_inv,
+        init_cart_coords=list(inputs.init_cart_coords),
+        backend=backend,
+        triton_block_s=triton_block_s,
     )
-
     return asymmetric_frac_coords.detach().cpu().numpy()
 
 
@@ -331,9 +345,9 @@ _fused_disabled = False
 def asymmetric_coords(
     external: Tensor,
     internal: Tensor,
-    position: list[list[int]],
-    rotation: list[list[int]],
-    torsion: list[list[int]],
+    position: list[Tensor],
+    rotation: list[Tensor],
+    torsion: list[Tensor],
     initial_D2: list[Tensor],
     zmatrices_degrees_of_freedom: list[int],
     bond_connection: list[Tensor],
@@ -341,7 +355,7 @@ def asymmetric_coords(
     torsion_connection: list[Tensor],
     torsion_refinable_indices: list[Tensor],
     lattice_inv_matrix: Tensor,
-    init_cart_coords: list[Tensor],
+    init_cart_coords: list[Tensor | None],
     atom_major: bool = False,
     backend: str | backends.Backend | None = None,
     triton_block_s: int = 128,

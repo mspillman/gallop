@@ -82,6 +82,9 @@ def configure_backend(backend: str) -> None:
         sys.path.insert(0, str(REPO))
     if str(REPO / "src") not in sys.path:
         sys.path.insert(0, str(REPO / "src"))
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
 
 
 def _device(torch: ModuleType, backend: str) -> torch.device:
@@ -147,11 +150,11 @@ def _tensors(
     torch: ModuleType,
     dev: torch.device,
     requires_grad: bool,
-) -> dict[str, Any]:
-    """Gather tensors required for the fixture suite."""
+) -> Any:
+    """Build the typed input bundle required for the fixture suite."""
     from gallop.core import chisqd_inputs
 
-    return chisqd_inputs.get_all_required_tensors(
+    return chisqd_inputs.build_chisqd_inputs(
         s,
         external=ext,
         internal=internal,
@@ -244,7 +247,13 @@ def compute_chain(
     """Suite A: chain forward/grads, chisqd iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
-    from gallop.core import chisqd, intensities, geometry
+    from gallop.core import chisqd
+    from tool_bundle import (
+        chisqd_from_inputs,
+        geometry_from_inputs,
+        intensity_chisqd,
+        intensities_from_inputs,
+    )
 
     try:
         import triton
@@ -276,12 +285,14 @@ def compute_chain(
         if k == 0:
             arrays["chisqd_grad_out_0"] = w_np
         t = _tensors(s, e, i, torch, dev, requires_grad=True)
-        chi = chisqd.get_chisqd(**t, backend=backend, allow_compile=False)
+        chi = chisqd_from_inputs(t, backend=backend, allow_compile=False)
         chisqd_iters[k] = chi.detach().cpu().numpy()
         w = torch.from_numpy(w_np).to(dev)
         (chi * w).sum().backward()
-        ge = t["zm"]["external"].grad.detach()
-        gi = t["zm"]["internal"].grad.detach()
+        if t.external is None or t.internal is None:
+            raise AssertionError("fixture inputs require coordinates")
+        ge = t.external.grad.detach()
+        gi = t.internal.grad.detach()
         grad_norm_ext[k] = ge.norm().item()
         grad_norm_int[k] = gi.norm().item()
         if k == 0:
@@ -295,37 +306,33 @@ def compute_chain(
     # --- chain forward + weighted gradients (fixed state k=0) --------------
     e, i = iters_ext[0], iters_int[0]
     t = _tensors(s, e, i, torch, dev, requires_grad=True)
-    coords = geometry.asymmetric_coords(**t["zm"], backend=backend)
+    coords = geometry_from_inputs(t, backend=backend)
     arrays["chain_coords"] = coords.detach().cpu().numpy()
     go_np = _weighted_grad(tuple(coords.shape), SEED + 200)
     arrays["chain_grad_out"] = go_np
     go = torch.from_numpy(go_np).to(dev)
     (coords * go).sum().backward()
-    arrays["chain_grad_external"] = t["zm"]["external"].grad.cpu().numpy()
-    arrays["chain_grad_internal"] = t["zm"]["internal"].grad.cpu().numpy()
+    if t.external is None or t.internal is None:
+        raise AssertionError("fixture inputs require coordinates")
+    arrays["chain_grad_external"] = t.external.grad.cpu().numpy()
+    arrays["chain_grad_internal"] = t.internal.grad.cpu().numpy()
     with torch.no_grad():
-        X = intensities.calculate_intensities(
-            coords.detach(), backend=backend, allow_compile=False, **t["int_tensors"]
+        X = intensities_from_inputs(
+            t, coords.detach(), backend=backend, allow_compile=False
         ).detach()
     arrays["chisqd_input_intensities"] = X.cpu().numpy()
     del coords, go, t
 
     # --- chisqd identity vs original form on fixed calculated intensities -----
     t0 = _tensors(s, e, i, torch, dev, requires_grad=False)
-    ct = t0["chisqd_tensors"]
     X_dev = torch.from_numpy(arrays["chisqd_input_intensities"]).to(dev)
     with torch.no_grad():
-        id_vals = chisqd.calc_int_chisqd(
-            X_dev,
-            ct["inverse_covariance_matrix"],
-            ct["observed_intensities"],
-            ct["chisqd_scale_sum_1_1"],
-        )
+        id_vals = intensity_chisqd(t0, X_dev)
         orig_vals = chisqd._calc_int_chisqd_reference(
             X_dev,
-            ct["inverse_covariance_matrix"],
-            ct["observed_intensities"],
-            ct["chisqd_scale_sum_1_1"],
+            t0.inv_cov,
+            t0.observed,
+            t0.chisqd_scale_sum_1_1,
         )
     id_np = id_vals.detach().cpu().numpy().astype(np.float64)
     orig_np = orig_vals.detach().cpu().numpy().astype(np.float64)
@@ -338,7 +345,7 @@ def compute_chain(
     t1 = _tensors(s, e1, i1, torch, dev, requires_grad=False)
     with torch.no_grad():
         arrays["chisqd_n1"] = (
-            chisqd.get_chisqd(**t1, backend=backend, allow_compile=False)
+            chisqd_from_inputs(t1, backend=backend, allow_compile=False)
             .detach()
             .cpu()
             .numpy()
@@ -385,7 +392,11 @@ def compute_intensity(
     """Suite B: intensity forward/grads, non-contiguous hkl, CIF intensities."""
     configure_backend(backend)
     import torch
-    from gallop.core import chisqd, intensities, chisqd_inputs, geometry
+    from gallop.core import chisqd, chisqd_inputs
+    from tool_bundle import (
+        geometry_from_inputs,
+        intensities_from_inputs,
+    )
 
     try:
         import triton
@@ -399,11 +410,9 @@ def compute_intensity(
     e, i = _fixed_dofs(s, FIXED_N, SEED)
     arrays = {"external": e, "internal": i}
     t = _tensors(s, e, i, torch, dev, requires_grad=True)
-    coords = geometry.asymmetric_coords(**t["zm"], backend=backend)
+    coords = geometry_from_inputs(t, backend=backend)
     coords_leaf = coords.detach().clone().requires_grad_(True)
-    I = intensities.calculate_intensities(
-        coords_leaf, backend=backend, allow_compile=False, **t["int_tensors"]
-    )
+    I = intensities_from_inputs(t, coords_leaf, backend=backend, allow_compile=False)
     arrays["intensities"] = I.detach().cpu().numpy()
     go_np = _weighted_grad(tuple(I.shape), SEED + 300)
     arrays["intensity_grad_out"] = go_np
@@ -416,11 +425,9 @@ def compute_intensity(
     s_nc = _load_structure(dataset)
     s_nc.hkl = np.asfortranarray(s_nc.hkl)
     t = _tensors(s_nc, e, i, torch, dev, requires_grad=True)
-    coords = geometry.asymmetric_coords(**t["zm"], backend=backend)
+    coords = geometry_from_inputs(t, backend=backend)
     coords_leaf = coords.detach().clone().requires_grad_(True)
-    I = intensities.calculate_intensities(
-        coords_leaf, backend=backend, allow_compile=False, **t["int_tensors"]
-    )
+    I = intensities_from_inputs(t, coords_leaf, backend=backend, allow_compile=False)
     arrays["hkl_noncontig_intensities"] = I.detach().cpu().numpy()
     go_nc = torch.from_numpy(go_np).to(dev)
     (I * go_nc).sum().backward()
@@ -432,7 +439,7 @@ def compute_intensity(
     arrays["cif_frac_coords_no_H"] = np.asarray(
         s_cif.cif_frac_coords_no_H, dtype=np.float64
     )
-    t_cif = chisqd_inputs.get_all_required_tensors(
+    t_cif = chisqd_inputs.build_chisqd_inputs(
         s_cif,
         device=dev,
         dtype=torch.float32,
@@ -440,9 +447,14 @@ def compute_intensity(
         requires_grad=False,
         from_CIF=True,
     )
+    if t_cif.asymmetric_frac_coords is None:
+        raise AssertionError("CIF inputs require asymmetric coordinates")
     with torch.no_grad():
-        I_cif = intensities.calculate_intensities(
-            backend="reference", allow_compile=False, **t_cif["int_tensors"]
+        I_cif = intensities_from_inputs(
+            t_cif,
+            t_cif.asymmetric_frac_coords,
+            backend="reference",
+            allow_compile=False,
         )
     arrays["cif_intensities"] = I_cif.detach().cpu().numpy()
     arrays["cif_chisqd"] = np.asarray(
@@ -474,7 +486,11 @@ def compute_minimise(
     """Suite B: short local.minimise run and its final/best outputs."""
     configure_backend(backend)
     import torch
-    from gallop.core import intensities, chisqd_inputs, geometry
+    from gallop.core import chisqd_inputs
+    from tool_bundle import (
+        geometry_from_inputs,
+        intensities_from_inputs,
+    )
     from gallop.optim import local, seed_everything
 
     try:
@@ -537,7 +553,7 @@ def compute_minimise(
         }
     )
     # best coordinates and intensities (no optimiser involved)
-    t_best = chisqd_inputs.get_all_required_tensors(
+    t_best = chisqd_inputs.build_chisqd_inputs(
         s,
         external=best_ext[None, :],
         internal=best_int[None, :],
@@ -548,9 +564,9 @@ def compute_minimise(
         requires_grad=False,
     )
     with torch.no_grad():
-        coords = geometry.asymmetric_coords(**t_best["zm"], backend=backend)
-        I_best = intensities.calculate_intensities(
-            coords, backend=backend, allow_compile=False, **t_best["int_tensors"]
+        coords = geometry_from_inputs(t_best, backend=backend)
+        I_best = intensities_from_inputs(
+            t_best, coords, backend=backend, allow_compile=False
         )
     arrays["best_asymmetric_coords"] = coords[0].detach().cpu().numpy()
     arrays["best_intensities"] = I_best[0].detach().cpu().numpy()

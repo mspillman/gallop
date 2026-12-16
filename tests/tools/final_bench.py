@@ -19,9 +19,10 @@ sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, geometry, intensities
+from gallop.core import chisqd_inputs, intensities
 from gallop.core.backends import intensities_triton
 from gallop.io.zmatrix import add_zmatrix
+from tool_bundle import geometry_from_inputs
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -89,7 +90,7 @@ for label, (sdi, zms) in CASES.items():
     for z in zms:
         add_zmatrix(s, z)
     s.get_total_degrees_of_freedom(verbose=False)
-    t = chisqd_inputs.get_all_required_tensors(
+    t = chisqd_inputs.build_chisqd_inputs(
         s,
         n_samples=N,
         device=DEV,
@@ -97,17 +98,13 @@ for label, (sdi, zms) in CASES.items():
         verbose=False,
         requires_grad=True,
     )
-    intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
-    sg = int(intt["space_group_number"])
-    hkl = intt["hkl"]
-    fp, ap = (
-        intt["intensity_calc_prefix_fs"],
-        intt["intensity_calc_prefix_fs_asymmetric"],
-    )
-    aff, ns = intt["affine_matrices"], intt["nsamples_ones"]
-    cen = bool(intt["centrosymmetric"])
+    sg = int(t.space_group_number)
+    hkl = t.hkl
+    fp, ap = t.prefix_full, t.prefix_asym
+    aff, ns = t.affine, t.nsamples_ones
+    cen = bool(t.centrosymmetric)
     with torch.no_grad():
-        coords0 = geometry.asymmetric_coords(**base).detach()
+        coords0 = geometry_from_inputs(t).detach()
 
     impls = [
         (

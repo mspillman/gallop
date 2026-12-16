@@ -189,10 +189,77 @@ def calc_prof_chisqd(
     return prof_chisquared
 
 
+def _geometry_from_inputs(
+    inputs: chisqd_inputs.ChisqdInputs,
+    *,
+    atom_major: bool = False,
+    backend: str | None = None,
+    triton_block_s: int = 128,
+) -> Tensor:
+    """Run the geometry stage from a typed chisqd input bundle."""
+    if inputs.external is None or inputs.internal is None:
+        raise ValueError("geometry requires external and internal coordinates")
+    return geometry.asymmetric_coords(
+        external=inputs.external,
+        internal=inputs.internal,
+        position=list(inputs.position),
+        rotation=list(inputs.rotation),
+        torsion=list(inputs.torsion),
+        initial_D2=list(inputs.initial_D2),
+        zmatrices_degrees_of_freedom=list(inputs.zmatrices_degrees_of_freedom),
+        bond_connection=list(inputs.bond_connection),
+        angle_connection=list(inputs.angle_connection),
+        torsion_connection=list(inputs.torsion_connection),
+        torsion_refinable_indices=list(inputs.torsion_refinable_indices),
+        lattice_inv_matrix=inputs.lattice_inv,
+        init_cart_coords=list(inputs.init_cart_coords),
+        atom_major=atom_major,
+        backend=backend,
+        triton_block_s=triton_block_s,
+    )
+
+
+def _intensities_from_inputs(
+    inputs: chisqd_inputs.ChisqdInputs,
+    asymmetric_frac_coords: Tensor,
+    *,
+    coords_sample_major: bool = True,
+    backend: str | None = None,
+    allow_compile: bool = True,
+    compile_mode: str = "default",
+) -> Tensor:
+    """Run the intensity stage from a typed chisqd input bundle."""
+    return intensities.calculate_intensities(
+        asymmetric_frac_coords,
+        hkl=inputs.hkl,
+        intensity_calc_prefix_fs=inputs.prefix_full,
+        intensity_calc_prefix_fs_asymmetric=inputs.prefix_asym,
+        nsamples_ones=inputs.nsamples_ones,
+        affine_matrices=inputs.affine,
+        centrosymmetric=inputs.centrosymmetric,
+        space_group_number=inputs.space_group_number,
+        coords_sample_major=coords_sample_major,
+        backend=backend,
+        allow_compile=allow_compile,
+        compile_mode=compile_mode,
+    )
+
+
+def _intensity_chisqd_from_inputs(
+    inputs: chisqd_inputs.ChisqdInputs,
+    calculated_intensities: Tensor,
+) -> Tensor:
+    """Calculate intensity chi-squared from a typed input bundle."""
+    return calc_int_chisqd(
+        calculated_intensities,
+        inverse_covariance_matrix=inputs.inv_cov,
+        observed_intensities=inputs.observed,
+        chisqd_scale_sum_1_1=inputs.chisqd_scale_sum_1_1,
+    )
+
+
 def get_chisqd(
-    zm: dict[str, Any],
-    int_tensors: dict[str, Any],
-    chisqd_tensors: dict[str, Any],
+    inputs: chisqd_inputs.ChisqdInputs,
     profile: dict[str, Any] | None = None,
     backend: str | None = None,
     geometry_backend: str | None = None,
@@ -201,126 +268,75 @@ def get_chisqd(
     compile_mode: str = "default",
     triton_block_s: int = 128,
 ) -> Tensor:
-    """
-    Convenience function to get chisqd directly from external/internal rather
-    than performing the three steps required:
-    1. coords, 2. intensities, 3. chisqd
+    """Calculate chi-squared from a frozen :class:`ChisqdInputs` bundle.
 
-    The required arguments are produced and packaged into a dictionary by the
-    gallop.core.chisqd_inputs code
+    Runs geometry, intensity and chi-squared evaluation in sequence, choosing an
+    explicit geometry/intensity backend override when supplied.
 
     Args:
-        zm (dict) : A dictionary containing the following tensors:
-            external (Tensor): The external degrees of freedom
-            internal (Tensor): The internal degrees of freedom
-            position (list): List of tensors with the indices of the positional
-                degrees of freedom (dtype=torch.long)
-            rotation (list): List of tensors with the indices of the rotational
-                degrees of freedom (dtype=torch.long)
-            torsion (list): List of tensors with the indices of the torsional
-                degrees of freedom (dtype=torch.long)
-            initial_D2 (list): List of tensors of the initial_D2 matrices for
-                each ZM with >0 internal DOFs
-            zmatrices_degrees_of_freedom (list): List of ints of the total
-                number of degrees of freedom for each Z-matrix
-            bond_connection (list): List of tensors with the indices of the
-                bonded atoms obtained from the ZMs. Only for ZMs with > 0
-                torsions. (dtype=torch.long)
-            angle_connection (list): List of tensors with the indices of the
-                angle atoms obtained from the ZMs. Only for ZMs with > 0
-                torsions. (dtype=torch.long)
-            torsion_connection (list): List of tensors with the indices of the
-                torsion atoms obtained from the ZMs. Only for ZMs with > 0
-                torsions. (dtype=torch.long)
-            torsion_refinable_indices (list): List of tensors with the indices
-                of the refinable torsion angles obtained from the ZMs. Only for
-                ZMs with > 0 torsions. (dtype=torch.long)
-        int_tensors (dict) : A dictionary containing the following tensors:
-            lattice_inv_matrix (Tensor): Inverse of the lattice matrix
-                representation to convert Cartesian -> fractional coords
-            init_cart_coords (list): List of tensors with Cartesian coordinates
-                of rigid bodies (dtype=torch.long)
-            hkl (Tensor): The Miller indices of the reflections
-            intensity_calc_prefix_fs (Tensor): The atomic scattering factors,
-                occus and Debye-Waller factors (optional) for all atoms in the
-                unit cell
-            intensity_calc_prefix_fs_asymmetric (Tensor): The atomic scattering
-                factors, occus and Debye-Waller factors (optional) for atoms in
-                the asymmetric unit.
-            nsamples_ones (Tensor): A tensor of shape (n_samples, n_atoms, 1)
-                that is required for the fall-back method of intensity
-                calculation
-            affine_matrices (Tensor): A set of N 4x4 matrices obtained from the
-                space group used in the fall-back method of intensity
-                calculation, where N is the number of symmetry equivalent
-                positions in the unit cell.
-            centrosymmetric (bool): True if the space group is centrosymmetric
-            space_group_number (int): The number of the space group
-        chisqd_tensors (dict) : A dictionary containing the following tensors:
-            observed_intensities (Tensor): The observed intensities obtained
-                from a Pawley fit
-            chisqd_scale_sum_1_1 (Tensor): Pre-calculated term used in a scaling
-                factor in chisqd calculation
-            inverse_covariance_matrix (Tensor): The inverse_covariance_matrix
-                obtained from the Pawley fit
+        inputs: Frozen tensor bundle produced by
+            :func:`gallop.core.chisqd_inputs.build_chisqd_inputs`.
+        profile: Optional profile tensors/constants for profile chi-squared;
+            when omitted intensity chi-squared is evaluated.
+        backend: Convenience backend override applied to both stages.
+        geometry_backend: Optional geometry backend override.
+        intensities_backend: Optional intensity backend override.
+        allow_compile: Whether the compile intensity tier may be used.
+        compile_mode: ``torch.compile`` mode forwarded to intensities.
+        triton_block_s: Block size for the fused Triton geometry kernel.
 
     Returns:
-        Tensor: The chisqd values corresponding to the n_samples
+        Tensor of chi-squared values with one entry per sample.
     """
     geometry_choice = geometry_backend if geometry_backend is not None else backend
     intensity_choice = (
         intensities_backend if intensities_backend is not None else backend
     )
     if profile is None:
-        # Fused fast path: ask the ZM->Cart chain for the (n_atoms, 3, n_samples)
-        # layout the fused intensity kernels consume directly, which also saves
-        # two permute+contiguous copies per call (and makes the chain's output
-        # stores coalesced). If either fused path is unavailable, fall back to
-        # the reference-compatible sample-major flow.
         try:
-            asymmetric_frac_coords = geometry.asymmetric_coords(
-                **zm,
+            asymmetric_frac_coords = _geometry_from_inputs(
+                inputs,
                 atom_major=True,
                 backend=geometry_choice,
                 triton_block_s=triton_block_s,
             )
-            calculated_intensities = intensities.calculate_intensities(
+            calculated_intensities = _intensities_from_inputs(
+                inputs,
                 asymmetric_frac_coords,
                 coords_sample_major=False,
                 backend=intensity_choice,
                 allow_compile=allow_compile,
                 compile_mode=compile_mode,
-                **int_tensors,
             )
         except NotImplementedError:
-            asymmetric_frac_coords = geometry.asymmetric_coords(
-                **zm, backend=geometry_choice, triton_block_s=triton_block_s
+            asymmetric_frac_coords = _geometry_from_inputs(
+                inputs,
+                backend=geometry_choice,
+                triton_block_s=triton_block_s,
             )
-            calculated_intensities = intensities.calculate_intensities(
+            calculated_intensities = _intensities_from_inputs(
+                inputs,
                 asymmetric_frac_coords,
                 backend=intensity_choice,
                 allow_compile=allow_compile,
                 compile_mode=compile_mode,
-                **int_tensors,
             )
     else:
-        asymmetric_frac_coords = geometry.asymmetric_coords(
-            **zm, backend=geometry_choice, triton_block_s=triton_block_s
+        asymmetric_frac_coords = _geometry_from_inputs(
+            inputs,
+            backend=geometry_choice,
+            triton_block_s=triton_block_s,
         )
-
-        calculated_intensities = intensities.calculate_intensities(
+        calculated_intensities = _intensities_from_inputs(
+            inputs,
             asymmetric_frac_coords,
             backend=intensity_choice,
             allow_compile=allow_compile,
             compile_mode=compile_mode,
-            **int_tensors,
         )
     if profile is not None:
-        chisqd = calc_prof_chisqd(calculated_intensities, **profile)
-    else:
-        chisqd = calc_int_chisqd(calculated_intensities, **chisqd_tensors)
-
-    return chisqd
+        return calc_prof_chisqd(calculated_intensities, **profile)
+    return _intensity_chisqd_from_inputs(inputs, calculated_intensities)
 
 
 def get_chisqd_from_cif(
@@ -353,27 +369,26 @@ def get_chisqd_from_cif(
     Returns:
         numpy array: The chisqd value obtained from the CIF
     """
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         Crystal,
         device=device,
         dtype=dtype,
         n_reflections=n_reflections,
         verbose=False,
         include_dw_factors=include_dw_factors,
+        requires_grad=False,
         from_CIF=True,
     )
-
-    calculated_intensities = intensities.calculate_intensities(
+    if inputs.asymmetric_frac_coords is None:
+        raise ValueError("CIF inputs did not produce asymmetric coordinates")
+    calculated_intensities = _intensities_from_inputs(
+        inputs,
+        inputs.asymmetric_frac_coords,
         backend=backend,
         allow_compile=allow_compile,
         compile_mode=compile_mode,
-        **tensors["int_tensors"],
     )
-
-    chisqd = calc_int_chisqd(calculated_intensities, **tensors["chisqd_tensors"])
-
-    del tensors
-
+    chisqd = _intensity_chisqd_from_inputs(inputs, calculated_intensities)
     return chisqd.detach().cpu().numpy()
 
 

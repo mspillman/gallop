@@ -25,8 +25,15 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, geometry, intensities, chisqd
+from gallop.core import chisqd_inputs
 from gallop.io.zmatrix import add_zmatrix
+from tool_bundle import (
+    chisqd_from_inputs,
+    clone_coordinates,
+    geometry_from_inputs,
+    intensity_chisqd,
+    intensities_from_inputs,
+)
 
 DATA = os.path.join(ROOT, "src", "gallop", "example_data")
 
@@ -52,10 +59,9 @@ for z in zms:
 s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32
-tensors = chisqd_inputs.get_all_required_tensors(
+inputs = chisqd_inputs.build_chisqd_inputs(
     s, n_samples=N, device=device, dtype=dtype, verbose=False, requires_grad=True
 )
-zm, intt, chit = tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"]
 
 print(
     f"dataset={dataset} samples={N} n_fragments={len(s.zmatrices)} "
@@ -67,63 +73,59 @@ for i, z in enumerate(s.zmatrices):
         f"  fragment {i}: {z.filename.split('/')[-1]} atoms_no_H={len(z.elements_no_H)} "
         f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}"
     )
-print(
-    f"  asymmetric atoms (no H) = {zm['nsamples_ones'].shape[1] if 'nsamples_ones' in zm else 'n/a'}"
-)
+print(f"  asymmetric atoms (no H) = {inputs.nsamples_ones.shape[1]}")
 
 
 def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
     """Return (fn, grad_targets)."""
-    ext = zm["external"].detach().clone().requires_grad_(True)
-    intn = zm["internal"].detach().clone().requires_grad_(True)
-    zmg = dict(zm, external=ext, internal=intn)
+    zmg = clone_coordinates(inputs, requires_grad=True)
+    ext = zmg.external
+    intn = zmg.internal
 
     if stage == "zm_fwd":
-        return (lambda: geometry.asymmetric_coords(**zmg)), None
+        return (lambda: geometry_from_inputs(zmg)), None
     if stage == "zm_fwd_bwd":
 
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
-            out = geometry.asymmetric_coords(**zmg)
+            out = geometry_from_inputs(zmg)
             out.pow(2).sum().backward()
 
         return f, None
 
-    asym = geometry.asymmetric_coords(**zmg).detach().requires_grad_(True)
+    asym = geometry_from_inputs(zmg).detach().requires_grad_(True)
     if stage == "int_fwd":
-        return (lambda: intensities.calculate_intensities(asym, **intt)), None
+        return (lambda: intensities_from_inputs(zmg, asym)), None
     if stage == "int_fwd_bwd":
 
         def f() -> None:
             """Run the selected benchmark stage once."""
             asym.grad = None
-            c = intensities.calculate_intensities(asym, **intt)
+            c = intensities_from_inputs(zmg, asym)
             c.pow(2).sum().backward()
 
         return f, None
 
-    calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
+    calc = intensities_from_inputs(zmg, asym).detach().requires_grad_(True)
     if stage == "chi_fwd_bwd":
 
         def f() -> None:
             """Run the selected benchmark stage once."""
             calc.grad = None
-            c = chisqd.calc_int_chisqd(calc, **chit)
+            c = intensity_chisqd(zmg, calc)
             c.sum().backward()
 
         return f, None
 
     if stage == "full_fwd":
-        return (
-            lambda: chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
-        ), None
+        return (lambda: chisqd_from_inputs(zmg)), None
     if stage == "full_fwd_bwd":
 
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
-            c = chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
+            c = chisqd_from_inputs(zmg)
             c.sum().backward()
 
         return f, None

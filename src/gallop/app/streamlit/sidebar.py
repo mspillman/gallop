@@ -43,7 +43,7 @@ def improve_GPU_memory_use(
         n_swarms=1,
     )
     external, internal = swarm.get_initial_positions()
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         struct,
         external=external,
         internal=internal,
@@ -55,8 +55,8 @@ def improve_GPU_memory_use(
         include_dw_factors=run_settings.calculation.include_dw_factors,
         requires_grad=False,
     )
-    chisqd_result = chisqd.get_chisqd(**tensors)
-    del tensors, chisqd_result
+    chisqd_result = chisqd.get_chisqd(inputs)
+    del inputs, chisqd_result
 
 
 def sidebar() -> tuple[RunSettings, UIState, str]:

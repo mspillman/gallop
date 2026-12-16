@@ -118,9 +118,9 @@ BackendChoice = Backend | Literal["auto"]
 def chain_unavailable_reason(
     external: torch.Tensor,
     internal: torch.Tensor,
-    position: list[list[int]],
-    rotation: list[list[int]],
-    torsion: list[list[int]],
+    position: list[torch.Tensor],
+    rotation: list[torch.Tensor],
+    torsion: list[torch.Tensor],
     initial_D2: list[torch.Tensor],
     zmatrices_degrees_of_freedom: list[int],
     bond_connection: list[torch.Tensor],
@@ -128,7 +128,7 @@ def chain_unavailable_reason(
     torsion_connection: list[torch.Tensor],
     torsion_refinable_indices: list[torch.Tensor],
     lattice_inv_matrix: torch.Tensor,
-    init_cart_coords: list[torch.Tensor],
+    init_cart_coords: list[torch.Tensor | None],
     atom_major: bool = False,
 ) -> str | None:
     """Return why the fused ZM->Cart path cannot handle this input, or None if capable."""
@@ -180,9 +180,9 @@ def chain_unavailable_reason(
 def chain_capable(
     external: torch.Tensor,
     internal: torch.Tensor,
-    position: list[list[int]],
-    rotation: list[list[int]],
-    torsion: list[list[int]],
+    position: list[torch.Tensor],
+    rotation: list[torch.Tensor],
+    torsion: list[torch.Tensor],
     initial_D2: list[torch.Tensor],
     zmatrices_degrees_of_freedom: list[int],
     bond_connection: list[torch.Tensor],
@@ -190,7 +190,7 @@ def chain_capable(
     torsion_connection: list[torch.Tensor],
     torsion_refinable_indices: list[torch.Tensor],
     lattice_inv_matrix: torch.Tensor,
-    init_cart_coords: list[torch.Tensor],
+    init_cart_coords: list[torch.Tensor | None],
     atom_major: bool = False,
 ) -> bool:
     """Return whether the fused ZM->Cart path can handle the supplied input."""

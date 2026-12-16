@@ -28,8 +28,14 @@ sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, chisqd, geometry, intensities
+from gallop.core import chisqd_inputs, chisqd
 from gallop.io.zmatrix import add_zmatrix
+from tool_bundle import (
+    chisqd_from_inputs,
+    clone_coordinates,
+    geometry_from_inputs,
+    intensities_from_inputs,
+)
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
@@ -76,7 +82,7 @@ for label, (sdi, zms) in CASES.items():
     for z in zms:
         add_zmatrix(s, z)
     s.get_total_degrees_of_freedom(verbose=False)
-    t = chisqd_inputs.get_all_required_tensors(
+    t = chisqd_inputs.build_chisqd_inputs(
         s,
         n_samples=N,
         device=DEV,
@@ -90,11 +96,9 @@ for label, (sdi, zms) in CASES.items():
     w = pt["weights"]
     obs = prof[:, 1]
     k = pt["scale_numerator"]
-    intt = t["int_tensors"]
-
     with torch.no_grad():
-        asym = geometry.asymmetric_coords(**t["zm"]).detach()
-        I = intensities.calculate_intensities(asym, **intt).detach()
+        asym = geometry_from_inputs(t).detach()
+        I = intensities_from_inputs(t, asym).detach()
     R, P = B.shape
     nz = B.abs() > 1e-6
     per_row = nz.sum(dim=1)
@@ -140,20 +144,16 @@ for label, (sdi, zms) in CASES.items():
     def int_fb() -> None:
         """Time the intensity forward and backward pass."""
         asymg.grad = None
-        intensities.calculate_intensities(asymg, **intt).pow(2).sum().backward()
+        intensities_from_inputs(t, asymg).pow(2).sum().backward()
 
     t_int_fb = timed(int_fb)
     # --- full pipeline through get_chisqd with profile
-    ext0 = t["zm"]["external"].detach().clone().requires_grad_(True)
-    intn0 = t["zm"]["internal"].detach().clone().requires_grad_(True)
-    zmg = dict(t["zm"], external=ext0, internal=intn0)
+    zmg = clone_coordinates(t, requires_grad=True)
 
     def full_prof() -> None:
         """Time the complete profile chi-squared pipeline."""
-        ext0.grad = intn0.grad = None
-        chisqd.get_chisqd(
-            zm=zmg, int_tensors=intt, chisqd_tensors=t["chisqd_tensors"], profile=pt
-        ).pow(2).sum().backward()
+        zmg.external.grad = zmg.internal.grad = None
+        chisqd_from_inputs(zmg, profile=pt).pow(2).sum().backward()
 
     t_full = timed(full_prof)
 

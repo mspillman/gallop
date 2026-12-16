@@ -28,7 +28,14 @@ sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, geometry, intensities, chisqd
+from gallop.core import chisqd_inputs
+from tool_bundle import (
+    chisqd_from_inputs,
+    clone_coordinates,
+    geometry_from_inputs,
+    intensity_chisqd,
+    intensities_from_inputs,
+)
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -124,7 +131,7 @@ for key in keys:
     for z in zms:
         add_zmatrix(s, z)
     s.get_total_degrees_of_freedom(verbose=False)
-    t = chisqd_inputs.get_all_required_tensors(
+    t = chisqd_inputs.build_chisqd_inputs(
         s,
         n_samples=N,
         device=DEV,
@@ -132,46 +139,42 @@ for key in keys:
         verbose=False,
         requires_grad=True,
     )
-    intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
-    ext = base["external"].detach().clone().requires_grad_(True)
-    intn = base["internal"].detach().clone().requires_grad_(True)
-    zmg = dict(base, external=ext, internal=intn)
+    zmg = clone_coordinates(t, requires_grad=True)
+    ext, intn = zmg.external, zmg.internal
     with torch.no_grad():
-        asym = geometry.asymmetric_coords(**zmg).detach()
+        asym = geometry_from_inputs(zmg).detach()
 
-    int_f = timed(lambda: intensities.calculate_intensities(asym, **intt))
+    int_f = timed(lambda: intensities_from_inputs(zmg, asym))
 
     asymg = asym.clone().requires_grad_(True)
 
     def int_fb() -> None:
         """Run intensity forward and backward for timing."""
         asymg.grad = None
-        intensities.calculate_intensities(asymg, **intt).pow(2).sum().backward()
+        intensities_from_inputs(zmg, asymg).pow(2).sum().backward()
 
     int_fb = timed(int_fb)
 
     def chain_fb() -> None:
         """Run the ZM-to-Cart chain forward and backward for timing."""
         ext.grad = intn.grad = None
-        geometry.asymmetric_coords(**zmg).pow(2).sum().backward()
+        geometry_from_inputs(zmg).pow(2).sum().backward()
 
     chain = timed(chain_fb)
 
-    calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
+    calc = intensities_from_inputs(zmg, asym).detach().requires_grad_(True)
 
     def chi_fb() -> None:
         """Run chi-squared forward and backward for timing."""
         calc.grad = None
-        chisqd.calc_int_chisqd(calc, **chit).sum().backward()
+        intensity_chisqd(zmg, calc).sum().backward()
 
     chi = timed(chi_fb)
 
     def e2e() -> None:
         """Run the full optimiser-step pipeline for timing."""
         ext.grad = intn.grad = None
-        chisqd.get_chisqd(
-            zm=zmg, int_tensors=intt, chisqd_tensors=chit
-        ).sum().backward()
+        chisqd_from_inputs(zmg).sum().backward()
 
     e2e = timed(e2e)
 

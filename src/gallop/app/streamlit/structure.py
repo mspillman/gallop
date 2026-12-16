@@ -17,6 +17,7 @@ from gallop.api.results import run_settings_to_settings
 from gallop.config import RunSettings, UIState
 from gallop.io.zmatrix import add_zmatrix, read_fragment
 from gallop import optim
+from gallop.core.device import resolve_device
 
 
 def get_name(
@@ -179,19 +180,15 @@ def reflection_count(struct: Any, run_settings: RunSettings) -> int:
     return min(n_refs, len(struct.hkl))
 
 
-def minimiser_device(run_settings: RunSettings) -> torch.device | None:
-    """Translate the validated run device setting into a torch device or auto."""
+def minimiser_device(run_settings: RunSettings) -> torch.device:
+    """Translate the validated run device setting into a concrete torch device."""
     device = run_settings.run.device
-    if device == "auto":
-        return None
-    if device == "cpu":
-        return torch.device("cpu")
     if device == "multi":
         division = run_settings.run.particle_division
         if not division:
             raise ValueError("multi-device requires particle_division")
-        return torch.device(f"cuda:{int(division[0][0])}")
-    return torch.device(device)
+        return resolve_device(f"cuda:{int(division[0][0])}")
+    return resolve_device(device)
 
 
 def get_swarm(struct: Any, run_settings: RunSettings) -> Any:

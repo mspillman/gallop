@@ -13,7 +13,7 @@ the local-optimiser contract.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 import logging
 import time
@@ -24,6 +24,7 @@ import torch_optimizer as t_optim
 from gallop.core import backends
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
+from gallop.core.device import resolve_device
 from gallop.io.results import write_best_result_cif
 from gallop.result import RunResult
 from gallop.core import intensities
@@ -93,7 +94,7 @@ class _POTensors:
 class _PreparedRun:
     """Forward-run state produced by one-time tensor and optimiser setup."""
 
-    tensors: dict[str, Any]
+    tensors: chisqd_inputs.ChisqdInputs
     torsion_permutations: torch.Tensor | None
     profile_tensors: dict[str, Any] | None
     restraint_tensors: dict[str, Any] | None
@@ -103,9 +104,9 @@ class _PreparedRun:
 
 @dataclass(frozen=True, slots=True)
 class _GeometryInputs:
-    """Per-iteration ZM tensors prepared for the geometry calculation."""
+    """Per-iteration inputs prepared for the geometry calculation."""
 
-    zm_tensors: dict[str, Any]
+    tensors: chisqd_inputs.ChisqdInputs
     expanded_internal: torch.Tensor | None
 
 
@@ -396,17 +397,15 @@ def _resolve_config(
         else run_settings.backend
     )
     if device is not None:
-        resolved_device: torch.device | str = device
-    elif run_settings.device == "auto":
-        resolved_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        resolved_device = resolve_device(device)
     elif run_settings.device == "multi":
         if not run_settings.particle_division:
             raise ValueError("multi-device requires particle_division")
-        resolved_device = torch.device(
+        resolved_device = resolve_device(
             f"cuda:{int(run_settings.particle_division[0][0])}"
         )
     else:
-        resolved_device = torch.device(run_settings.device)
+        resolved_device = resolve_device(run_settings.device)
     resolved_dtype: torch.dtype = torch.float32 if dtype is None else dtype
     resolved_bounds = (
         {
@@ -494,11 +493,13 @@ def _initial_learning_rate(
 
 def _build_optimizer(
     config: _MinimiseConfig,
-    tensors: dict[str, Any],
+    tensors: chisqd_inputs.ChisqdInputs,
     po_factor: torch.Tensor | None,
 ) -> Any:
     """Construct or configure the torch-compatible optimizer for this run."""
-    trainable = [tensors["zm"]["external"], tensors["zm"]["internal"]]
+    if tensors.external is None or tensors.internal is None:
+        raise ValueError("optimisation requires external and internal coordinates")
+    trainable = [tensors.external, tensors.internal]
     requested = config.optimizer
     optimizer: Any
     if isinstance(requested, str):
@@ -606,7 +607,7 @@ def _prepare_run(
         if config.profile
         else None
     )
-    tensors = chisqd_inputs.get_all_required_tensors(
+    tensors = chisqd_inputs.build_chisqd_inputs(
         Crystal,
         external=external,
         internal=effective_internal,
@@ -618,7 +619,7 @@ def _prepare_run(
         include_dw_factors=config.include_dw_factors,
     )
     po_tensors = (
-        _make_po_tensors(Crystal, config, tensors["zm"]["external"].shape[0])
+        _make_po_tensors(Crystal, config, tensors.n_samples)
         if config.include_PO
         else None
     )
@@ -636,25 +637,27 @@ def _prepare_run(
 
 
 def _iteration_geometry_inputs(
-    zm_tensors: dict[str, Any],
+    tensors: chisqd_inputs.ChisqdInputs,
     torsion_permutations: torch.Tensor | None,
     z_prime: int,
 ) -> _GeometryInputs:
-    """Expand shadowed torsions into per-sample ZM tensors for one iteration."""
+    """Expand shadowed torsions into per-sample inputs for one iteration."""
     if torsion_permutations is None:
-        return _GeometryInputs(zm_tensors=zm_tensors, expanded_internal=None)
-    internal = zm_tensors["internal"]
+        return _GeometryInputs(tensors=tensors, expanded_internal=None)
+    if tensors.internal is None:
+        raise ValueError("torsion shadowing requires internal coordinates")
+    internal = tensors.internal
     expanded_internal = torch.einsum(
         "ij,ik->ikj", internal, torsion_permutations
     ).reshape(internal.shape[0], internal.shape[1] * z_prime)
     return _GeometryInputs(
-        zm_tensors={**zm_tensors, "internal": expanded_internal},
+        tensors=replace(tensors, internal=expanded_internal),
         expanded_internal=expanded_internal,
     )
 
 
 def _prefer_atom_major_layout(
-    zm_tensors: dict[str, Any],
+    tensors: chisqd_inputs.ChisqdInputs,
     config: _MinimiseConfig,
     profile_tensors: dict[str, Any] | None,
 ) -> bool:
@@ -666,78 +669,133 @@ def _prefer_atom_major_layout(
         or config.torsion_shadowing
     ):
         return False
-    unavailable_reason = backends.chain_unavailable_reason(**zm_tensors)
+    if tensors.external is None or tensors.internal is None:
+        return False
+    unavailable_reason = backends.chain_unavailable_reason(
+        external=tensors.external,
+        internal=tensors.internal,
+        position=list(tensors.position),
+        rotation=list(tensors.rotation),
+        torsion=list(tensors.torsion),
+        initial_D2=list(tensors.initial_D2),
+        zmatrices_degrees_of_freedom=list(tensors.zmatrices_degrees_of_freedom),
+        bond_connection=list(tensors.bond_connection),
+        angle_connection=list(tensors.angle_connection),
+        torsion_connection=list(tensors.torsion_connection),
+        torsion_refinable_indices=list(tensors.torsion_refinable_indices),
+        lattice_inv_matrix=tensors.lattice_inv,
+        init_cart_coords=list(tensors.init_cart_coords),
+    )
     resolved = backends.resolve_chain_backend(
         config.geometry_backend, unavailable_reason
     )
     return resolved is backends.Backend.FUSED
 
 
+def _geometry_stage(
+    tensors: chisqd_inputs.ChisqdInputs,
+    config: _MinimiseConfig,
+    *,
+    atom_major: bool = False,
+) -> torch.Tensor:
+    """Run the geometry stage for one forward pass."""
+    if tensors.external is None or tensors.internal is None:
+        raise ValueError("geometry requires external and internal coordinates")
+    return geometry.asymmetric_coords(
+        external=tensors.external,
+        internal=tensors.internal,
+        position=list(tensors.position),
+        rotation=list(tensors.rotation),
+        torsion=list(tensors.torsion),
+        initial_D2=list(tensors.initial_D2),
+        zmatrices_degrees_of_freedom=list(tensors.zmatrices_degrees_of_freedom),
+        bond_connection=list(tensors.bond_connection),
+        angle_connection=list(tensors.angle_connection),
+        torsion_connection=list(tensors.torsion_connection),
+        torsion_refinable_indices=list(tensors.torsion_refinable_indices),
+        lattice_inv_matrix=tensors.lattice_inv,
+        init_cart_coords=list(tensors.init_cart_coords),
+        atom_major=atom_major,
+        backend=config.geometry_backend,
+        triton_block_s=config.triton_block_s,
+    )
+
+
+def _intensity_stage(
+    tensors: chisqd_inputs.ChisqdInputs,
+    asymmetric_frac_coords: torch.Tensor,
+    config: _MinimiseConfig,
+    *,
+    coords_sample_major: bool = True,
+) -> torch.Tensor:
+    """Run the intensity stage for one forward pass."""
+    return intensities.calculate_intensities(
+        asymmetric_frac_coords,
+        hkl=tensors.hkl,
+        intensity_calc_prefix_fs=tensors.prefix_full,
+        intensity_calc_prefix_fs_asymmetric=tensors.prefix_asym,
+        nsamples_ones=tensors.nsamples_ones,
+        affine_matrices=tensors.affine,
+        centrosymmetric=tensors.centrosymmetric,
+        space_group_number=tensors.space_group_number,
+        coords_sample_major=coords_sample_major,
+        backend=config.intensity_backend,
+        allow_compile=config.allow_compile,
+        compile_mode=config.compile_mode,
+    )
+
+
 def _asymmetric_and_intensities(
-    zm_tensors: dict[str, Any],
-    int_tensors: dict[str, Any],
+    tensors: chisqd_inputs.ChisqdInputs,
     config: _MinimiseConfig,
     prefer_atom_major: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Run the ZM-to-Cart and intensity stages with an explicit coordinate layout."""
     if prefer_atom_major:
         try:
-            asymmetric_frac_coords = geometry.asymmetric_coords(
-                **zm_tensors,
-                atom_major=True,
-                backend=config.geometry_backend,
-                triton_block_s=config.triton_block_s,
-            )
-            calculated_intensities = intensities.calculate_intensities(
+            asymmetric_frac_coords = _geometry_stage(tensors, config, atom_major=True)
+            calculated_intensities = _intensity_stage(
+                tensors,
                 asymmetric_frac_coords,
+                config,
                 coords_sample_major=False,
-                backend=config.intensity_backend,
-                allow_compile=config.allow_compile,
-                compile_mode=config.compile_mode,
-                **int_tensors,
             )
             return asymmetric_frac_coords, calculated_intensities
         except NotImplementedError:
             logger.debug(
                 "fused atom-major layout unavailable; using sample-major layout"
             )
-    asymmetric_frac_coords = geometry.asymmetric_coords(
-        **zm_tensors,
-        backend=config.geometry_backend,
-        triton_block_s=config.triton_block_s,
-    )
-    calculated_intensities = intensities.calculate_intensities(
-        asymmetric_frac_coords,
-        backend=config.intensity_backend,
-        allow_compile=config.allow_compile,
-        compile_mode=config.compile_mode,
-        **int_tensors,
-    )
+    asymmetric_frac_coords = _geometry_stage(tensors, config)
+    calculated_intensities = _intensity_stage(tensors, asymmetric_frac_coords, config)
     return asymmetric_frac_coords, calculated_intensities
 
 
 def _intensities_to_chisqd(
     calculated_intensities: torch.Tensor,
-    chisqd_tensors: dict[str, Any],
+    tensors: chisqd_inputs.ChisqdInputs,
     profile_tensors: dict[str, Any] | None,
 ) -> torch.Tensor:
     """Convert calculated intensities into intensity or profile chi-squared."""
     if profile_tensors is not None:
         return chisqd_core.calc_prof_chisqd(calculated_intensities, **profile_tensors)
-    return chisqd_core.calc_int_chisqd(calculated_intensities, **chisqd_tensors)
+    return chisqd_core.calc_int_chisqd(
+        calculated_intensities,
+        inverse_covariance_matrix=tensors.inv_cov,
+        observed_intensities=tensors.observed,
+        chisqd_scale_sum_1_1=tensors.chisqd_scale_sum_1_1,
+    )
 
 
 def _evaluate_chisqd(
-    zm_tensors: dict[str, Any],
-    tensors: dict[str, Any],
+    tensors: chisqd_inputs.ChisqdInputs,
     profile_tensors: dict[str, Any] | None,
     po_tensors: _POTensors | None,
     config: _MinimiseConfig,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate chi-squared and asymmetric coordinates for one forward pass."""
-    prefer_atom_major = _prefer_atom_major_layout(zm_tensors, config, profile_tensors)
+    prefer_atom_major = _prefer_atom_major_layout(tensors, config, profile_tensors)
     asymmetric_frac_coords, calculated_intensities = _asymmetric_and_intensities(
-        zm_tensors, tensors["int_tensors"], config, prefer_atom_major
+        tensors, config, prefer_atom_major
     )
     if po_tensors is not None:
         calculated_intensities = intensities.apply_MD_PO_correction(
@@ -746,9 +804,7 @@ def _evaluate_chisqd(
             po_tensors.sin_p,
             po_tensors.factor,
         )
-    chisqd = _intensities_to_chisqd(
-        calculated_intensities, tensors["chisqd_tensors"], profile_tensors
-    )
+    chisqd = _intensities_to_chisqd(calculated_intensities, tensors, profile_tensors)
     return chisqd, asymmetric_frac_coords
 
 
@@ -855,7 +911,7 @@ def _run_forward_optimisation(
         )
 
         geometry_inputs = _iteration_geometry_inputs(
-            tensors["zm"],
+            tensors,
             prepared.torsion_permutations,
             config.Z_prime,
         )
@@ -864,8 +920,7 @@ def _run_forward_optimisation(
         # Forward pass - this gets a tensor of shape (n_samples, 1) with a
         # chisqd value for each set of external/internal DoFs.
         chisqd, asymmetric_frac_coords = _evaluate_chisqd(
-            geometry_inputs.zm_tensors,
-            tensors,
+            geometry_inputs.tensors,
             prepared.profile_tensors,
             prepared.po_tensors,
             config,
@@ -912,20 +967,24 @@ def _run_forward_optimisation(
                         config.run + 1, iteration, min_chisqd
                     )
                 )
+        if tensors.external is None or tensors.internal is None:
+            raise ValueError("optimisation requires external and internal coordinates")
         if config.save_trajectories:
             trajectories.append(
                 [
-                    tensors["zm"]["external"].detach().cpu().numpy(),
-                    tensors["zm"]["internal"].detach().cpu().numpy(),
+                    tensors.external.detach().cpu().numpy(),
+                    tensors.internal.detach().cpu().numpy(),
                     chisqd.detach().cpu().numpy(),
                     loss_value.detach().cpu().numpy(),
                 ]
             )
         if config.save_grad:
+            if tensors.external.grad is None or tensors.internal.grad is None:
+                raise RuntimeError("gradients were not populated")
             gradients.append(
                 [
-                    tensors["zm"]["external"].grad.detach().cpu().numpy(),
-                    tensors["zm"]["internal"].grad.detach().cpu().numpy(),
+                    tensors.external.grad.detach().cpu().numpy(),
+                    tensors.internal.grad.detach().cpu().numpy(),
                 ]
             )
         if iteration != config.n_iterations:
@@ -934,9 +993,11 @@ def _run_forward_optimisation(
             config.progress_callback(iteration, config.n_iterations, min_chisqd)
     if chisqd is None:
         raise ValueError("n_iterations must be at least 1")
+    if tensors.external is None or tensors.internal is None:
+        raise ValueError("optimisation requires external and internal coordinates")
     result = RunResult(
-        external=tensors["zm"]["external"].detach().cpu().numpy(),
-        internal=tensors["zm"]["internal"].detach().cpu().numpy(),
+        external=tensors.external.detach().cpu().numpy(),
+        internal=tensors.internal.detach().cpu().numpy(),
         chisqd=chisqd.detach().cpu().numpy(),
         iteration=config.run,
     )
@@ -966,30 +1027,50 @@ def _best_particle_reference(
     best_index = int(np.flatnonzero(best_mask)[0])
     ignore_H_setting = Crystal.ignore_H_atoms
     Crystal.ignore_H_atoms = False
-    best_tensors = chisqd_inputs.get_all_required_tensors(
+    best_inputs = chisqd_inputs.build_chisqd_inputs(
         Crystal,
         external=result.external[best_index].reshape(1, -1),
         internal=result.internal[best_index].reshape(1, -1),
         n_reflections=config.n_reflections,
         include_dw_factors=config.include_dw_factors,
         requires_grad=False,
-        device=torch.device("cpu"),
+        device=resolve_device("cpu"),
         verbose=False,
     )
     Crystal.ignore_H_atoms = ignore_H_setting
 
     with torch.no_grad():
+        if best_inputs.external is None or best_inputs.internal is None:
+            raise ValueError("best-particle calculation requires coordinates")
         best_asym = geometry.asymmetric_coords(
-            **best_tensors["zm"],
+            external=best_inputs.external,
+            internal=best_inputs.internal,
+            position=list(best_inputs.position),
+            rotation=list(best_inputs.rotation),
+            torsion=list(best_inputs.torsion),
+            initial_D2=list(best_inputs.initial_D2),
+            zmatrices_degrees_of_freedom=list(best_inputs.zmatrices_degrees_of_freedom),
+            bond_connection=list(best_inputs.bond_connection),
+            angle_connection=list(best_inputs.angle_connection),
+            torsion_connection=list(best_inputs.torsion_connection),
+            torsion_refinable_indices=list(best_inputs.torsion_refinable_indices),
+            lattice_inv_matrix=best_inputs.lattice_inv,
+            init_cart_coords=list(best_inputs.init_cart_coords),
             backend="reference",
             triton_block_s=config.triton_block_s,
         )
         best_intensities = intensities.calculate_intensities(
             best_asym,
+            hkl=best_inputs.hkl,
+            intensity_calc_prefix_fs=best_inputs.prefix_full,
+            intensity_calc_prefix_fs_asymmetric=best_inputs.prefix_asym,
+            nsamples_ones=best_inputs.nsamples_ones,
+            affine_matrices=best_inputs.affine,
+            centrosymmetric=best_inputs.centrosymmetric,
+            space_group_number=best_inputs.space_group_number,
             backend="reference",
             allow_compile=config.allow_compile,
             compile_mode=config.compile_mode,
-            **best_tensors["int_tensors"],
         )
         if po_tensors is not None:
             best_intensities = intensities.apply_MD_PO_correction(
@@ -1001,7 +1082,10 @@ def _best_particle_reference(
 
     if ignore_H_setting:
         chisqd_h = chisqd_core.calc_int_chisqd(
-            best_intensities, **best_tensors["chisqd_tensors"]
+            best_intensities,
+            inverse_covariance_matrix=best_inputs.inv_cov,
+            observed_intensities=best_inputs.observed,
+            chisqd_scale_sum_1_1=best_inputs.chisqd_scale_sum_1_1,
         )
         best_chisqd_with_h = float(chisqd_h.detach().cpu().numpy()[0])
     else:

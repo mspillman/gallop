@@ -59,7 +59,7 @@ def _initial_chisqd(
     structure: Crystal, external: np.ndarray, internal: np.ndarray
 ) -> np.ndarray:
     """Evaluate reference chi-squared values for the supplied degrees of freedom."""
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         structure,
         external=external,
         internal=internal,
@@ -70,7 +70,7 @@ def _initial_chisqd(
         verbose=False,
         requires_grad=False,
     )
-    return chisqd.get_chisqd(**tensors, backend="reference").detach().numpy()
+    return chisqd.get_chisqd(inputs, backend="reference").detach().numpy()
 
 
 def _rel_max(new: np.ndarray, ref: np.ndarray) -> float:
@@ -367,18 +367,20 @@ def test_minimise_restores_ignore_h_after_post_processing_failure(
 ) -> None:
     """A failure during post-loop intensity evaluation still restores ignore_H_atoms."""
     external, internal = _fixed_dofs(_famotidine)
-    original = local.chisqd_inputs.get_all_required_tensors
+    original = local.chisqd_inputs.build_chisqd_inputs
     calls = {"count": 0}
 
-    def failing_best_tensors(*args: object, **kwargs: object) -> dict[str, object]:
-        """Raise when post-loop best-particle tensors are requested."""
+    def failing_best_tensors(
+        *args: object, **kwargs: object
+    ) -> chisqd_inputs.ChisqdInputs:
+        """Raise when post-loop best-particle inputs are requested."""
         calls["count"] += 1
         if calls["count"] > 1:
             raise RuntimeError("post-loop failure")
-        return original(*args, **kwargs)
+        return original(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(
-        local.chisqd_inputs, "get_all_required_tensors", failing_best_tensors
+        local.chisqd_inputs, "build_chisqd_inputs", failing_best_tensors
     )
     _famotidine.ignore_H_atoms = True
     with pytest.raises(RuntimeError, match="post-loop failure"):

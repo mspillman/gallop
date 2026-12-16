@@ -14,6 +14,7 @@ import torch
 from gallop import optim
 from gallop.result import RunResult
 from gallop.core import crystal
+from gallop.core.device import resolve_device
 from gallop.core.crystal import Crystal
 from gallop.io.results import write_best_result_cif
 from gallop.optim.settings import Settings
@@ -84,7 +85,7 @@ def run_gpu_worker(task: GpuTask) -> GpuResult:
         external=task.external,
         internal=task.internal,
         settings=task.config.settings,
-        device=torch.device(f"cuda:{task.gpu}"),
+        device=resolve_device(f"cuda:{task.gpu}"),
         dtype=task.config.dtype,
         n_reflections=task.config.n_reflections,
         learning_rate=task.config.learning_rate,

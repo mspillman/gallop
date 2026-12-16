@@ -25,9 +25,10 @@ sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, geometry
+from gallop.core import chisqd_inputs
 from gallop.core.backends import intensities_triton as ti
 from gallop.io.zmatrix import add_zmatrix
+from tool_bundle import geometry_from_inputs
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -64,12 +65,11 @@ s.add_data(sdi, source="DASH")
 for z in zms:
     add_zmatrix(s, z)
 s.get_total_degrees_of_freedom(verbose=False)
-t = chisqd_inputs.get_all_required_tensors(
+t = chisqd_inputs.build_chisqd_inputs(
     s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False
 )
-intt = t["int_tensors"]
 with torch.no_grad():
-    asym = geometry.asymmetric_coords(**t["zm"]).detach()
+    asym = geometry_from_inputs(t).detach()
 asymg = asym.clone().requires_grad_(True)
 
 
@@ -94,10 +94,10 @@ def fwd(bs: int, br: int) -> torch.Tensor:
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
     return ti.calculate_fallback_intensities(
         asym,
-        intt["hkl"],
-        intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"],
-        bool(intt["centrosymmetric"]),
+        t.hkl,
+        t.prefix_full,
+        t.affine,
+        t.centrosymmetric,
     )
 
 
@@ -108,16 +108,16 @@ def fwd_bwd(bs: int, br: int, sbb: int, ba: int) -> None:
     asymg.grad = None
     ti.calculate_fallback_intensities(
         asymg,
-        intt["hkl"],
-        intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"],
-        bool(intt["centrosymmetric"]),
+        t.hkl,
+        t.prefix_full,
+        t.affine,
+        t.centrosymmetric,
     ).pow(2).sum().backward()
 
 
 print(
-    f"{target} N={N} fast_trig=ON n_refl={intt['hkl'].shape[1]} "
-    f"n_atoms={asym.shape[1]} acentric={not bool(intt['centrosymmetric'])}"
+    f"{target} N={N} fast_trig=ON n_refl={t.hkl.shape[1]} "
+    f"n_atoms={asym.shape[1]} acentric={not t.centrosymmetric}"
 )
 print(
     f"current defaults: S_R={ti.BLOCK_S_FB}x{ti.BLOCK_R_FB} "

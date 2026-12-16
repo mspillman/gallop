@@ -1195,9 +1195,9 @@ def _announce(block_s: int) -> None:
 def get_asymmetric_coords(
     external: torch.Tensor,
     internal: torch.Tensor,
-    position: list[list[int]],
-    rotation: list[list[int]],
-    torsion: list[list[int]],
+    position: list[torch.Tensor],
+    rotation: list[torch.Tensor],
+    torsion: list[torch.Tensor],
     initial_D2: list[torch.Tensor],
     zmatrices_degrees_of_freedom: list[int],
     bond_connection: list[torch.Tensor],
@@ -1205,7 +1205,7 @@ def get_asymmetric_coords(
     torsion_connection: list[torch.Tensor],
     torsion_refinable_indices: list[torch.Tensor],
     lattice_inv_matrix: torch.Tensor,
-    init_cart_coords: list[torch.Tensor],
+    init_cart_coords: list[torch.Tensor | None],
     atom_major: bool = False,
     block_s: int = DEFAULT_BLOCK_S,
 ) -> torch.Tensor:

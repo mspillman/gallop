@@ -72,6 +72,8 @@ def test_run_gpu_worker_restores_structure_and_returns_device_result(
 
     monkeypatch.setattr(multi_gpu.crystal, "Crystal", fake_crystal)
     monkeypatch.setattr(multi_gpu.optim.local, "minimise", fake_minimise)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(
         torch.cuda,
         "empty_cache",

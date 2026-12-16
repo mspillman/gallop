@@ -26,13 +26,20 @@ sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, geometry, intensities, chisqd
+from gallop.core import chisqd_inputs
 from gallop.core.backends.zmchain_triton import (
     _FusedChain,
     _fragment_cache_key,
     _get_fragment,
 )
 from gallop.io.zmatrix import add_zmatrix
+from tool_bundle import (
+    chisqd_from_inputs,
+    clone_coordinates,
+    geometry_from_inputs,
+    intensity_chisqd,
+    intensities_from_inputs,
+)
 
 DATA = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -64,10 +71,9 @@ for z in zms:
 s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32
-tensors = chisqd_inputs.get_all_required_tensors(
+t = chisqd_inputs.build_chisqd_inputs(
     s, n_samples=N, device=device, dtype=dtype, verbose=False, requires_grad=True
 )
-zm, intt, chit = tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"]
 
 print(
     f"dataset={dataset} samples={N} n_fragments={len(s.zmatrices)} "
@@ -78,45 +84,44 @@ for i, z in enumerate(s.zmatrices):
     print(
         f"  fragment {i}: {z.filename.split('/')[-1]} "
         f"atoms_no_H={len(z.elements_no_H)} "
-        f"dof={zm['zmatrices_degrees_of_freedom'][i]} "
+        f"dof={t.zmatrices_degrees_of_freedom[i]} "
         f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}"
     )
 
 # Pre-build fragment objects for the fused chain using the same hardened
 # cache key as the dispatcher.
 FRAGS = {}
-for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]):
+for i, dof in enumerate(t.zmatrices_degrees_of_freedom):
     if dof > 7:
         key = _fragment_cache_key(
             (
-                zm["initial_D2"][i],
-                zm["torsion_refinable_indices"][i],
-                zm["bond_connection"][i],
-                zm["angle_connection"][i],
-                zm["torsion_connection"][i],
+                t.initial_D2[i],
+                t.torsion_refinable_indices[i],
+                t.bond_connection[i],
+                t.angle_connection[i],
+                t.torsion_connection[i],
             )
         )
         FRAGS[i] = _get_fragment(
             key,
-            zm["initial_D2"][i],
-            zm["torsion_refinable_indices"][i],
-            zm["bond_connection"][i],
-            zm["angle_connection"][i],
-            zm["torsion_connection"][i],
+            t.initial_D2[i],
+            t.torsion_refinable_indices[i],
+            t.bond_connection[i],
+            t.angle_connection[i],
+            t.torsion_connection[i],
         )
 
-ext = zm["external"].detach().clone().requires_grad_(True)
-intn = zm["internal"].detach().clone().requires_grad_(True)
-zmg = dict(zm, external=ext, internal=intn)
+zmg = clone_coordinates(t, requires_grad=True)
+ext, intn = zmg.external, zmg.internal
 
 
 def rot_prep() -> list[tuple[torch.Tensor, torch.Tensor, int]]:
     """What remains on the PyTorch side: quaternion/translation slices."""
     outs = []
-    for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]):
+    for i, dof in enumerate(t.zmatrices_degrees_of_freedom):
         if dof > 7:
-            rot_in = ext[:, zm["rotation"][i]]
-            t_c = ext[:, zm["position"][i]].reshape(N, 3).contiguous()
+            rot_in = ext[:, t.rotation[i]]
+            t_c = ext[:, t.position[i]].reshape(N, 3).contiguous()
             outs.append((rot_in, t_c, i))
     return outs
 
@@ -153,14 +158,14 @@ def chain_fwd() -> torch.Tensor:
     """Time the ZM-to-Cart chain forward pass."""
     outs = []
     for q, t_c, i in _prep_cache:
-        torsions = intn[:, zm["torsion"][i]].contiguous()
+        torsions = intn[:, t.torsion[i]].contiguous()
         f = FRAGS[i]
         outs.append(
             _FusedChain.apply(
                 torsions,
                 q,
                 t_c,
-                zm["lattice_inv_matrix"],
+                t.lattice_inv,
                 f.D2,
                 f.slot,
                 f.bond,
@@ -189,44 +194,42 @@ results["zm chain fused (fwd+bwd)"] = timed(chain_fwd_bwd)
 
 # whole ZM->Cart + rotation/translation stage (atom-major output)
 results["asymmetric_coords am (fwd)"] = timed(
-    lambda: geometry.asymmetric_coords(**zmg, atom_major=True)
+    lambda: geometry_from_inputs(zmg, atom_major=True)
 )
 
 
 def zm_fwd_bwd() -> None:
     """Time the full coordinate-generation stage."""
     ext.grad = intn.grad = None
-    out = geometry.asymmetric_coords(**zmg, atom_major=True)
+    out = geometry_from_inputs(zmg, atom_major=True)
     out.pow(2).sum().backward()
 
 
 results["asymmetric_coords am (fwd+bwd)"] = timed(zm_fwd_bwd)
 
 # intensities
-asym = geometry.asymmetric_coords(**zmg).detach().requires_grad_(True)
-results["intensities (fwd)"] = timed(
-    lambda: intensities.calculate_intensities(asym, **intt)
-)
+asym = geometry_from_inputs(zmg).detach().requires_grad_(True)
+results["intensities (fwd)"] = timed(lambda: intensities_from_inputs(zmg, asym))
 
 
 def int_fwd_bwd() -> None:
     """Time the intensity forward and backward pass."""
     asym.grad = None
-    c = intensities.calculate_intensities(asym, **intt)
+    c = intensities_from_inputs(zmg, asym)
     c.pow(2).sum().backward()
 
 
 results["intensities (fwd+bwd)"] = timed(int_fwd_bwd)
 
 # chisqd
-calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
-results["chisqd (fwd)"] = timed(lambda: chisqd.calc_int_chisqd(calc, **chit))
+calc = intensities_from_inputs(zmg, asym).detach().requires_grad_(True)
+results["chisqd (fwd)"] = timed(lambda: intensity_chisqd(zmg, calc))
 
 
 def chi_fwd_bwd() -> None:
     """Time the chi-squared forward and backward pass."""
     calc.grad = None
-    c = chisqd.calc_int_chisqd(calc, **chit)
+    c = intensity_chisqd(zmg, calc)
     c.sum().backward()
 
 
@@ -238,7 +241,7 @@ results["chisqd (fwd+bwd)"] = timed(chi_fwd_bwd)
 def full_fwd_bwd() -> None:
     """Time the complete optimiser inner step."""
     ext.grad = intn.grad = None
-    c = chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
+    c = chisqd_from_inputs(zmg)
     c.sum().backward()
 
 
@@ -284,12 +287,11 @@ print(f"  {'residual (loss, backward glue)':38s} {resid:7.3f} ms")
 # --------------------------------------------------------------------------
 def run_loop(sync_every: int, iters: int) -> None:
     """Run a replica of the minimise inner loop for timing."""
-    e = zm["external"].detach().clone().requires_grad_(True)
-    n = zm["internal"].detach().clone().requires_grad_(True)
-    z = dict(zm, external=e, internal=n)
+    z = clone_coordinates(t, requires_grad=True)
+    e, n = z.external, z.internal
     o = torch.optim.Adam([e, n], lr=1e-2)
     for i in range(1, iters + 1):
-        chisqd_values = chisqd.get_chisqd(zm=z, int_tensors=intt, chisqd_tensors=chit)
+        chisqd_values = chisqd_from_inputs(z)
         L = chisqd_values.sum()
         L.backward()
         if sync_every and i % sync_every == 0:

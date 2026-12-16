@@ -65,19 +65,34 @@ def test_get_chisqd_from_cif_matches_manual_pipeline(
         backend="reference",
     )
     assert isinstance(out, np.ndarray)
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         s,
         device=torch.device("cpu"),
         dtype=torch.float64,
         n_reflections=16,
         verbose=False,
         include_dw_factors=True,
+        requires_grad=False,
         from_CIF=True,
     )
+    assert inputs.asymmetric_frac_coords is not None
     calculated = intensities.calculate_intensities(
-        backend="reference", **tensors["int_tensors"]
+        inputs.asymmetric_frac_coords,
+        hkl=inputs.hkl,
+        intensity_calc_prefix_fs=inputs.prefix_full,
+        intensity_calc_prefix_fs_asymmetric=inputs.prefix_asym,
+        nsamples_ones=inputs.nsamples_ones,
+        affine_matrices=inputs.affine,
+        centrosymmetric=inputs.centrosymmetric,
+        space_group_number=inputs.space_group_number,
+        backend="reference",
     )
-    expected = chisqd.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
+    expected = chisqd.calc_int_chisqd(
+        calculated,
+        inverse_covariance_matrix=inputs.inv_cov,
+        observed_intensities=inputs.observed,
+        chisqd_scale_sum_1_1=inputs.chisqd_scale_sum_1_1,
+    )
     assert np.allclose(out, expected.detach().cpu().numpy(), atol=1e-10)
     no_dw = chisqd.get_chisqd_from_cif(
         s,

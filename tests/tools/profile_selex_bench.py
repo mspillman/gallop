@@ -30,8 +30,9 @@ sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, chisqd, geometry, intensities
+from gallop.core import chisqd_inputs, chisqd
 from gallop.io.zmatrix import add_zmatrix
+from tool_bundle import geometry_from_inputs, intensity_chisqd, intensities_from_inputs
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -83,9 +84,9 @@ print(
     f"{'prof id':>10}{'id/cur':>8}{'prof id/int':>12}"
 )
 # Assigned per case and read by the timing callbacks inside the loop.
-asym = intt = I0 = t = None
+asym = I0 = t = None
 for N in (1, 10, 100, 1000):
-    t = chisqd_inputs.get_all_required_tensors(
+    t = chisqd_inputs.build_chisqd_inputs(
         s,
         n_samples=N,
         device=DEV,
@@ -93,17 +94,16 @@ for N in (1, 10, 100, 1000):
         verbose=False,
         requires_grad=True,
     )
-    intt = t["int_tensors"]
     with torch.no_grad():
-        asym_d = geometry.asymmetric_coords(**t["zm"]).detach()
-        I0 = intensities.calculate_intensities(asym_d, **intt).detach()
+        asym_d = geometry_from_inputs(t).detach()
+        I0 = intensities_from_inputs(t, asym_d).detach()
     asym = asym_d.clone().requires_grad_(True)
 
     # intensity structure factors (backward w.r.t. coordinates)
     def int_calc() -> None:
         """Time intensity calculation for the profile benchmark."""
         asym.grad = None
-        intensities.calculate_intensities(asym, **intt).pow(2).sum().backward()
+        intensities_from_inputs(t, asym).pow(2).sum().backward()
 
     t_ic = timed(int_calc)
 
@@ -111,7 +111,7 @@ for N in (1, 10, 100, 1000):
     def int_chi() -> None:
         """Time the profile chi-squared calculation."""
         x = I0.clone().requires_grad_(True)
-        chisqd.calc_int_chisqd(x, **t["chisqd_tensors"]).pow(2).sum().backward()
+        intensity_chisqd(t, x).pow(2).sum().backward()
 
     t_ix = timed(int_chi)
 
