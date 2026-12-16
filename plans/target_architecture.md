@@ -130,6 +130,15 @@ normalisation function at the boundary, plus a permanent regression test.
    vocabulary. Where an existing name fails this test, the Phase 4 rename is
    the moment to fix it rather than document around it — e.g. `chi2` → `chisqd`
    (the functions and `chisqd_tensors` already used the right spelling).
+   **Docstrings and self-contained language.** Every function and method —
+   including tests, fixtures, helpers, and nested functions — has a
+   substantive docstring describing its purpose and contract. Names,
+   docstrings, comments, and user-facing docs use plain domain language and
+   must not require internal plan documents to understand: no plan IDs
+   (`T-Dn`, `Dn`, `F**`, `SW-8`, `CH-6`, `INT-3a`, `PS-6`, `DT-x`, `A.11`) or
+   phase/workstream numbers in code or tests. Describe the domain behaviour
+   directly (e.g. "SG 5 systematic-absence leakage"). Plan documents keep IDs
+   only for coordination.
 7. **Registries for parsers, not for SG kernels.** Rev 3's registry principle
    is narrowed: input formats get a registry (F19 stands); space groups
    explicitly do **not** (HANDOVER proved the table a liability).

@@ -45,14 +45,20 @@ Use `triton` (not bare `gpu`) for fused-path tests. A test marked `triton` or
 on CPU-only runs. Prefer one small, focused test per behaviour; use
 `@pytest.mark.parametrize` over backend/dataset/flag modes instead of loops.
 
-## Naming and traceability
+## Naming and documentation
 
 * File: `test_<module>.py` (mirrors `gallop/<area>/<module>.py`).
 * Test: `test_<behaviour>[_<condition>]` — e.g.
   `test_chisqd_identity_matches_original`, `test_restraint_pull_zero_at_target`.
-* Put the testing-plan ID or defect number in the docstring (e.g. `CH-1`,
-  `ST-16`, `OL-6`, `PS-6`, `D31`) so coverage can be audited against
-  `plans/testing_plan.md` / `plans/testing_addendum.md`.
+* **Every function and method has a substantive docstring**, including tests,
+  fixtures, helpers, and nested functions. Docstrings describe the purpose,
+  contract, and domain behaviour so the code is understandable without
+  `plans/`.
+* **Use plain domain language only.** Do not put internal plan IDs, defect
+  numbers, or phase/workstream labels (e.g. `SW-8`, `CH-6`, `INT-3a`, `PS-6`,
+  `DT-4`, `A.11`, `D20`, "Phase 2") in test names, docstrings, comments, or
+  READMEs. Refer to the actual crystal/optimiser behaviour (e.g. "SG 5
+  systematic-absence leakage") instead.
 * Pin suspected defects with both `@pytest.mark.xfail(..., strict=True)` and
   `@pytest.mark.xfail_bug`; `strict=True` turns an unexpected pass into a
   failure once the defect is fixed.

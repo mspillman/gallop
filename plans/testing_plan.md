@@ -276,9 +276,14 @@ mirrored. **Pytest collection policy:** mirrored dirs repeat basenames
 `gallop.__file__` resolves inside the repo (the shared venv's editable install
 currently points at the main checkout). The package moves to `src/gallop/` in the Phase 4 layout commit; the
 Phase 2 scaffold creates this tree ahead of that move and retargets imports in
-Phase 4. Test functions are named `test_<behaviour>[_<condition>]` with the
-test ID / defect number in the docstring, parametrised over
-backend/dataset/flag modes.
+Phase 4. Test functions are named `test_<behaviour>[_<condition>]` and have
+substantive self-contained docstrings describing the behaviour and domain
+context, parametrised over backend/dataset/flag modes. Do not put internal
+plan IDs or defect numbers (e.g. `SW-8`, `CH-6`, `INT-3a`, `DT-4`) in test
+names, docstrings, comments, or non-plan docs: describe the domain behaviour
+directly so the code is understandable without `plans/`. Every function,
+method, fixture, helper, and nested function — production and test code alike
+— must have a docstring.
 
 Shipped example data is referenced through a `DATA_DIR` constant resolved from `os.path.dirname(gallop.__file__)` so tests run from any working directory (unaffected by the src-layout move).
 

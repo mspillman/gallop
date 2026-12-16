@@ -86,6 +86,14 @@ story), and CI's CPU job must collect — not error on — the full suite.
    optimiser actually consumes), asserted only where the rank-boundary gap
    exceeds the tolerance (ties within tolerance are compared as a set).
 
+4. **Docstrings and self-contained domain language.** Every function and
+   method — including tests, fixtures, helpers, and nested functions — has a
+   substantive docstring. Code, tests, docstrings, comments, and non-plan docs
+   describe domain behaviour directly and do not use internal plan IDs or
+   jargon (`T-Dn`, `Dn`, `F**`, `SW-8`, `CH-6`, `INT-3a`, `PS-6`, `DT-x`,
+   `A.11`, phase/workstream numbers, "Phase N"). Plan documents keep IDs for
+   coordination only.
+
 ## A.4 New test IDs (backend/dispatcher family, `DT-*`)
 
 All live in `tests/core/test_backends.py` (+ extensions to existing files where noted).
