@@ -63,4 +63,27 @@ torchvision = [
 [dependency-groups]
 dev = [
     "ipykernel>=6.29.5",
+    "pytest>=8",
+    "pytest-cov>=6",
+    "pytest-xdist>=3",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+norecursedirs = ["tests/tools", "tools", ".venv", "venv", ".*", "build", "dist", "node_modules"]
+markers = [
+    "cuda: requires a CUDA device (auto-skipped when absent)",
+    "gpu: alias for cuda (auto-skipped when absent)",
+    "triton: requires the triton package AND a CUDA device (auto-skipped when absent)",
+    "slow: takes more than a couple of seconds",
+    "integration: multi-module test using shipped data",
+    "characterisation: pins current behaviour",
+    "regression_baseline: compares against committed golden data",
+    "xfail_bug: pins a suspected defect",
+    "ui: drives the Streamlit app via AppTest or widget stubs",
+]
+
+[tool.coverage.run]
+source = ["gallop"]
+omit = ["gallop/streamlit_utils/*", "gallop/gallop_streamlit.py"]

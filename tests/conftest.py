@@ -1,0 +1,143 @@
+"""Shared pytest configuration and fixtures for GALLOP.
+
+Phase 2.0 scaffold. The repository currently has the package at the repository
+root (`gallop/`); Phase 4.1 moves it to `src/gallop/`. This file is written for
+both layouts so that tests keep importing the checkout under test rather than
+the shared virtualenv's editable install (which currently points at the main
+checkout, not this worktree).
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+TESTS_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = TESTS_ROOT.parent
+_SRC_ROOT = REPO_ROOT / "src"
+
+# Make the checkout under test the first import location, then fail loudly if
+# an editable install elsewhere shadows it. Prefer `src/` once it exists so the
+# Phase 4.1 src-layout move needs no conftest edits.
+_PACKAGE_PATHS = [_SRC_ROOT, REPO_ROOT] if _SRC_ROOT.is_dir() else [REPO_ROOT]
+for _path in reversed(_PACKAGE_PATHS):
+    _text = str(_path)
+    if _text in sys.path:
+        sys.path.remove(_text)
+    sys.path.insert(0, _text)
+
+import gallop  # noqa: E402
+
+GALLOP_FILE = Path(gallop.__file__).resolve()
+if not GALLOP_FILE.is_relative_to(REPO_ROOT):
+    raise RuntimeError(
+        "pytest imported gallop from outside this checkout: "
+        f"{GALLOP_FILE} (expected under {REPO_ROOT}). "
+        "Check the venv editable install / PYTHONPATH."
+    )
+
+# Resolved from the package (not the CWD) so tests can run from anywhere and
+# survive the src-layout move.
+DATA_DIR = GALLOP_FILE.parent / "example_data"  # shipped example data
+TEST_DATA_DIR = TESTS_ROOT / "data"  # synthetic test inputs
+FIXTURES_DIR = TESTS_ROOT / "fixtures"  # golden npz arrays (Phase 1.2/1.3)
+BASELINES_DIR = TESTS_ROOT / "baselines"  # golden metadata (Phase 1.2/1.3)
+
+# Shared harness/benchmark scripts are not pytest tests. The repro archive
+# contains historical `test_*.py` scripts; keep the whole directory uncollected
+# even when a path under tests/tools is passed explicitly to pytest.
+TESTS_TOOLS = TESTS_ROOT / "tools"
+collect_ignore = ["tools"]
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:
+    return Path(collection_path).resolve().is_relative_to(TESTS_TOOLS)
+
+_TRITON_PRESENT = importlib.util.find_spec("triton") is not None
+_STREAMLIT_PRESENT = importlib.util.find_spec("streamlit") is not None
+
+
+def _cuda_available() -> bool:
+    try:
+        import torch
+    except Exception:  # pragma: no cover - torch is a core dependency
+        return False
+    try:
+        return bool(torch.cuda.is_available())
+    except Exception:  # pragma: no cover - driver errors count as unavailable
+        return False
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Normalise marker aliases and auto-skip unavailable optional backends."""
+    cuda_available = _cuda_available()
+    skip_cuda = pytest.mark.skip(
+        reason="requires CUDA device (torch.cuda.is_available() is False)"
+    )
+    skip_triton_missing = pytest.mark.skip(
+        reason="requires triton package (importlib.util.find_spec('triton') is None)"
+    )
+    skip_triton_cuda = pytest.mark.skip(
+        reason="requires CUDA device (Triton backend test)"
+    )
+    skip_ui_missing = pytest.mark.skip(
+        reason="requires streamlit package (not installed)"
+    )
+
+    for item in items:
+        names = {mark.name for mark in item.iter_markers()}
+
+        # `gpu` is a retained alias for `cuda`; `triton` tests are also CUDA
+        # tests so `-m "not cuda"` excludes every GPU-bound test on CPU runs.
+        if ("gpu" in names or "triton" in names) and "cuda" not in names:
+            item.add_marker(pytest.mark.cuda)
+            names.add("cuda")
+
+        if "triton" in names:
+            if not _TRITON_PRESENT:
+                item.add_marker(skip_triton_missing)
+            elif not cuda_available:
+                item.add_marker(skip_triton_cuda)
+        elif "cuda" in names and not cuda_available:
+            item.add_marker(skip_cuda)
+
+        if "ui" in names and not _STREAMLIT_PRESENT:
+            item.add_marker(skip_ui_missing)
+
+
+@pytest.fixture(scope="session")
+def repo_root() -> Path:
+    return REPO_ROOT
+
+
+@pytest.fixture(scope="session")
+def data_dir() -> Path:
+    """Shipped example data (`gallop/example_data/`)."""
+    return DATA_DIR
+
+
+@pytest.fixture(scope="session")
+def test_data_dir() -> Path:
+    """Synthetic test inputs under `tests/data/`."""
+    return TEST_DATA_DIR
+
+
+@pytest.fixture(scope="session")
+def fixtures_dir() -> Path:
+    """Golden `.npz` fixtures under `tests/fixtures/`."""
+    return FIXTURES_DIR
+
+
+@pytest.fixture(scope="session")
+def baselines_dir() -> Path:
+    """Golden metadata under `tests/baselines/`."""
+    return BASELINES_DIR
+
+
+@pytest.fixture
+def app_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run a test in an empty temporary CWD (uploads, zips, plots, settings)."""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path

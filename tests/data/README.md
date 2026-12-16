@@ -1,8 +1,9 @@
 # Test data
 
 `tests/data/` holds small, purpose-built pytest fixtures (minimal CIF files,
-synthetic inputs). The pytest suite will read them through `DATA_DIR` (see the
-`tests/conftest.py` scaffold, Phase 2.0).
+synthetic inputs). Tests read it through the `test_data_dir` fixture (or the
+`TEST_DATA_DIR` constant) defined in `tests/conftest.py`. Shipped example data
+(`gallop/example_data/`) is exposed separately as `DATA_DIR` / `data_dir`.
 
 `.gitignore` ignores `*.cif` globally; `tests/data/**/*.cif` is explicitly
 un-ignored so CIF fixtures can be committed. Validate with
