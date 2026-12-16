@@ -442,6 +442,14 @@ Open: document (HANDOVER §14), add test deltas (A.11), fix the cache
 (unbounded, id-keyed) and make `GALLOP_PROFILE_IDENTITY=0` skip the M/b/c/D
 precompute; decide canonical-vs-switch.
 
+**1.2 / 1.3 outcome (done in worktree `refactor`).** `tests/tools/generate_baselines.py`
+captured 12 fixtures (`chain_*`, `intensity_*`, `minimise_*` — Verapamil/Famotidine ×
+reference CPU / fused CUDA) with metadata JSON; repo-owned data + synthetic CIFs,
+small N (64 / 256), captured alongside the PSO batch. `tests/tools/compare_baselines.py`
+recomputes and checks them against the §10 tolerance gates (exact for inputs/indices;
+tolerance-based across runs/devices; ranking gate with rank-boundary tie rule):
+12/12 PASS.
+
 ### Phase 2 — Test scaffold + core equivalence tests (3–4 days)
 
 Minimal `tests/` tree, `conftest.py`, `cuda` + `triton` markers with `gpu` kept

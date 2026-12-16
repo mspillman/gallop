@@ -1,0 +1,80 @@
+{
+  "array_dtypes": {
+    "cif_chi2": "float64",
+    "cif_frac_coords_no_H": "float64",
+    "cif_intensities": "float32",
+    "external": "float32",
+    "hkl_noncontig_grad_coords": "float32",
+    "hkl_noncontig_intensities": "float32",
+    "intensities": "float32",
+    "intensity_grad_coords": "float32",
+    "intensity_grad_out": "float32",
+    "internal": "float32"
+  },
+  "array_shapes": {
+    "cif_chi2": [
+      1
+    ],
+    "cif_frac_coords_no_H": [
+      2,
+      3
+    ],
+    "cif_intensities": [
+      1,
+      252
+    ],
+    "external": [
+      64,
+      10
+    ],
+    "hkl_noncontig_grad_coords": [
+      64,
+      34,
+      3
+    ],
+    "hkl_noncontig_intensities": [
+      64,
+      252
+    ],
+    "intensities": [
+      64,
+      252
+    ],
+    "intensity_grad_coords": [
+      64,
+      34,
+      3
+    ],
+    "intensity_grad_out": [
+      64,
+      252
+    ],
+    "internal": [
+      64,
+      13
+    ]
+  },
+  "backend": "reference",
+  "dataset": "verap",
+  "device": "cpu",
+  "dtype": "float32",
+  "env": {
+    "CUDA_VISIBLE_DEVICES": "",
+    "GALLOP_CHI2_IDENTITY": "0",
+    "GALLOP_COMPILE_INTENSITIES": "0",
+    "GALLOP_PROFILE_IDENTITY": "0",
+    "GALLOP_TRITON": "0",
+    "GALLOP_TRITON_INTENSITIES": "0"
+  },
+  "fixture": "intensity_verap_reference",
+  "git_sha": "7b6a0322416f99cdf80bacbb269f1585f55ea279",
+  "n_samples": 64,
+  "noncontiguous_hkl": "Structure.hkl = np.asfortranarray(hkl)",
+  "notes": "Per-backend tolerance fixture (target_architecture section 10). CUDA is non-deterministic: never compare bitwise across devices/runs. Generated from the pre-refactor code; repo-owned data only.",
+  "platform": "Linux-7.0.0-31-generic-x86_64-with-glibc2.39",
+  "python": "3.12.14",
+  "seed": 1234,
+  "suite": "intensity",
+  "torch": "2.7.1+cu126",
+  "triton": "3.3.1"
+}

@@ -25,3 +25,8 @@ step was reverted out of the branch history. Local-only tools may point at
 them when they exist on disk (e.g. in another checkout), but committed tests
 and fixtures must not depend on them or embed derived data from them —
 use the repo-owned examples or synthetic inputs.
+
+Synthetic fixtures currently present:
+- `cif/synthetic_verap.cif` and `cif/synthetic_famotidine.cif` — two-atom CIFs
+  with the respective cell/space-group settings, used for the CIF-path baselines
+  (coordinates are synthetic; no external data).

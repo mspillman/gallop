@@ -1,0 +1,121 @@
+{
+  "array_dtypes": {
+    "chain_coords": "float32",
+    "chain_grad_external": "float32",
+    "chain_grad_internal": "float32",
+    "chain_grad_out": "float32",
+    "chi2_cif": "float64",
+    "chi2_grad_external_0": "float32",
+    "chi2_grad_internal_0": "float32",
+    "chi2_grad_out_0": "float32",
+    "chi2_identity_rank": "int64",
+    "chi2_identity_values": "float64",
+    "chi2_input_intensities": "float32",
+    "chi2_n1": "float64",
+    "chi2_original_values": "float64",
+    "cif_frac_coords_no_H": "float64",
+    "iteration_chi2": "float64",
+    "iteration_external": "float32",
+    "iteration_grad_norm_external": "float64",
+    "iteration_grad_norm_internal": "float64",
+    "iteration_internal": "float32"
+  },
+  "array_shapes": {
+    "chain_coords": [
+      64,
+      34,
+      3
+    ],
+    "chain_grad_external": [
+      64,
+      10
+    ],
+    "chain_grad_internal": [
+      64,
+      13
+    ],
+    "chain_grad_out": [
+      64,
+      34,
+      3
+    ],
+    "chi2_cif": [
+      1
+    ],
+    "chi2_grad_external_0": [
+      64,
+      10
+    ],
+    "chi2_grad_internal_0": [
+      64,
+      13
+    ],
+    "chi2_grad_out_0": [
+      64
+    ],
+    "chi2_identity_rank": [
+      50
+    ],
+    "chi2_identity_values": [
+      64
+    ],
+    "chi2_input_intensities": [
+      64,
+      252
+    ],
+    "chi2_n1": [
+      1
+    ],
+    "chi2_original_values": [
+      64
+    ],
+    "cif_frac_coords_no_H": [
+      2,
+      3
+    ],
+    "iteration_chi2": [
+      3,
+      64
+    ],
+    "iteration_external": [
+      3,
+      64,
+      10
+    ],
+    "iteration_grad_norm_external": [
+      3
+    ],
+    "iteration_grad_norm_internal": [
+      3
+    ],
+    "iteration_internal": [
+      3,
+      64,
+      13
+    ]
+  },
+  "backend": "fused",
+  "dataset": "verap",
+  "device": "cuda",
+  "dtype": "float32",
+  "env": {
+    "GALLOP_CHI2_IDENTITY": "1",
+    "GALLOP_COMPILE_INTENSITIES": "0",
+    "GALLOP_PROFILE_IDENTITY": "1",
+    "GALLOP_TRITON": "1",
+    "GALLOP_TRITON_FAST_TRIG": "1",
+    "GALLOP_TRITON_INTENSITIES": "1"
+  },
+  "fixture": "chain_verap_fused",
+  "git_sha": "7b6a0322416f99cdf80bacbb269f1585f55ea279",
+  "iteration_basis": "fixed DoF states (no optimiser steps)",
+  "iteration_steps": 3,
+  "n_samples": 64,
+  "notes": "Per-backend tolerance fixture (target_architecture section 10). CUDA is non-deterministic: never compare bitwise across devices/runs. Generated from the pre-refactor code; repo-owned data only.",
+  "platform": "Linux-7.0.0-31-generic-x86_64-with-glibc2.39",
+  "python": "3.12.14",
+  "seed": 1234,
+  "suite": "chain",
+  "torch": "2.7.1+cu126",
+  "triton": "3.3.1"
+}

@@ -59,6 +59,20 @@ present in `gallop/example_data/` (see `tests/data/README.md`).
 | `pso_analyse.py` | McNemar / paired Wilcoxon / first-crossing analysis of `pso_bench_results/`. |
 | `pso_bench_results/` | Curated tracked result JSONs, including `profile/` and `archive_fast_trig0/`. |
 
+## Golden baseline fixtures (Phase 1.2 / 1.3)
+
+| Tool | Purpose |
+|---|---|
+| `generate_baselines.py` | Captures the pre-refactor golden fixtures into `tests/fixtures/*.npz` + `tests/baselines/*.json` (reference CPU and fused CUDA; repo-owned data/synthetic CIFs; small N). `--backend/--dataset/--suite`. |
+| `compare_baselines.py` | Recomputes the fixtures from current code and checks them against the target §10 tolerance gates (per backend; CUDA non-determinism safe, no bitwise across runs/devices); exits non-zero on any failure. |
+
+Fixtures captured in Phase 1.2/1.3: `chain_*` (chain forward + weighted grads,
+fixed-state per-iteration χ² + gradient norms, χ²-identity values/top-50 ranking,
+N=1 and CIF χ²), `intensity_*` (intensity forward + weighted grads,
+non-contiguous-`hkl` forward/grads, CIF coordinates/intensities/χ²),
+`minimise_*` (10-iteration `local.minimise` run, final/best arrays, best
+coordinates/intensities, profile χ²).
+
 ## Space-group tools
 
 | Tool | Purpose |
