@@ -20,96 +20,10 @@ from gallop.api.results import RunResult
 from gallop.core import intensities
 from gallop.core import geometry
 from gallop.core import restraints
+from gallop.optim.schedules import update_learning_rate
 from gallop.optim.settings import Settings
 
 logger = logging.getLogger(__name__)
-
-
-def adjust_lr_1_over_sqrt(
-    optimizer: Any, iteration: int, learning_rate: float
-) -> float:
-    """
-    Decay the learning_rate used in the local optimizer by 1/sqrt(iteration+1)
-    Called by the minimise function
-
-    Args:
-        optimizer (pytorch optimizer): A pytorch compatible optimizer
-        iteration (int): The current iteration
-        learning_rate (float): The initial learning rate used
-
-    Returns:
-        float: the new learning rate
-    """
-    lr = learning_rate * 1 / np.sqrt((iteration) + 1.0)
-    # lr = learning_rate * 1/np.sqrt((iteration/2.)+1.)
-    for param_group in optimizer.param_groups:
-        param_group["lr"] = lr
-    return lr
-
-
-def adjust_lr_1_cycle(
-    optimizer: Any,
-    iteration: int,
-    low: float,
-    high: float,
-    final: int,
-    num_iterations: int,
-    upperb1: float = 0.95,
-    lowb1: float = 0.85,
-    upperb2: float = 0.9,
-    lowb2: float = 0.9,
-) -> float:
-    """
-    See here: https://sgugger.github.io/the-1cycle-policy.html
-
-    Args:
-        optimizer (pytorch optimizer): the optimizer object
-        iteration (int): Current optimiser iteration index.
-        low (float): initial learning rate
-        high (float): maximum learning rate
-        final (float): the cooldown iterations at the end of the run
-        num_iterations (int): the number of iterations that will be performed
-        upperb1 (float, optional): maximum beta1 / momentum. Defaults to 0.95.
-        lowb1 (float, optional): minimum beta1 / momentum. Defaults to 0.85.
-        upperb2 (float, optional): maximum beta2. Defaults to 0.9.
-        lowb2 (float, optional): minimum beta2. Defaults to 0.9.
-
-    Returns:
-        float: the learning rate
-    """
-    increment = (high - low) / (final // 2)
-    b1_increment = (upperb1 - lowb1) / (final // 2)
-    b2_increment = (upperb2 - lowb2) / (final // 2)
-    final_increment = low / (num_iterations - final)
-    lr, b1, b2 = 0, 0, 0
-    if iteration < final // 2:
-        lr = increment * (iteration) + low
-        b1 = upperb1 - b1_increment * iteration
-        b2 = lowb2 + b2_increment * iteration
-    elif iteration <= final:
-        lr = ((increment * (final // 2)) + low) - (
-            increment * ((iteration) - (final // 2))
-        )
-        b1 = lowb1 + b1_increment * (iteration - (final // 2))
-        b2 = upperb2 - b2_increment * (iteration - (final // 2))
-    else:
-        lr = low - (final_increment * (iteration - final))
-        b1 = upperb1
-        b2 = lowb2
-    for i, param_group in enumerate(optimizer.param_groups):
-        if i == 0:
-            param_group["lr"] = lr
-        else:
-            # Slower updates for second parameter group, i.e. PO factor
-            param_group["lr"] = lr / 10
-        if "betas" in param_group.keys():
-            if len(param_group["betas"]) <= 2:
-                param_group["betas"] = [b1, b2]
-            else:
-                param_group["betas"][0] = b1
-                param_group["betas"][0] = b2
-        param_group["momentum"] = b1
-    return lr
 
 
 def get_loss(
@@ -284,59 +198,6 @@ def find_learning_rate(
             factor = 0.75
         best_lr *= factor
     return trial_values, np.asarray(losses), factor, best_lr
-
-
-def update_learning_rate(
-    i: int,
-    optimizer: Any,
-    learning_rate: float | np.ndarray,
-    learning_rate_schedule: str,
-    n_iterations: int,
-    n_cooldown: int,
-    b_bounds_1_cycle: Any,
-) -> float:
-    """Apply the selected learning-rate schedule for iteration i and return the current rate."""
-    if learning_rate_schedule.lower() == "1cycle":
-        lr = adjust_lr_1_cycle(
-            optimizer,
-            i,
-            learning_rate / 10,
-            learning_rate,
-            n_iterations - n_cooldown,
-            n_iterations,
-            **b_bounds_1_cycle,
-        )
-    elif learning_rate_schedule.lower() == "sqrt":
-        lr = adjust_lr_1_over_sqrt(optimizer, i, learning_rate)
-    elif learning_rate_schedule.lower() == "constant":
-        lr = learning_rate
-    elif learning_rate_schedule.lower() == "array":
-        try:
-            lr = learning_rate[i]
-            for param_group in optimizer.param_groups:
-                param_group["lr"] = lr
-        except IndexError:
-            logger.error("Error in learning rate array")
-            if len(learning_rate) < i:
-                logger.warning("Insufficient entries in list, using last value")
-                lr = learning_rate[-1]
-            else:
-                raise ValueError("Learning-rate array has insufficient entries")
-    else:
-        if i == 0:
-            logger.warning("Learning rate scheduler unknown, using 1cycle")
-            learning_rate_schedule = "1cycle"
-            lr = adjust_lr_1_cycle(
-                optimizer,
-                i,
-                learning_rate / 10,
-                learning_rate,
-                n_iterations - n_cooldown,
-                n_iterations,
-            )
-        else:
-            logger.error("An error has occurred with lr scheduling")
-    return lr
 
 
 def minimise(

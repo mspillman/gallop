@@ -1,0 +1,145 @@
+"""Learning-rate schedules for the local optimiser."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, cast
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+def adjust_lr_1_over_sqrt(
+    optimizer: Any, iteration: int, learning_rate: float
+) -> float:
+    """Decay the learning rate by one over the square root of iteration plus one."""
+    lr = learning_rate * 1 / np.sqrt((iteration) + 1.0)
+    for param_group in optimizer.param_groups:
+        param_group["lr"] = lr
+    return lr
+
+
+def adjust_lr_1_cycle(
+    optimizer: Any,
+    iteration: int,
+    low: float,
+    high: float,
+    final: int,
+    num_iterations: int,
+    upperb1: float = 0.95,
+    lowb1: float = 0.85,
+    upperb2: float = 0.9,
+    lowb2: float = 0.9,
+) -> float:
+    """Apply the one-cycle learning-rate, beta and momentum schedule for one iteration.
+
+    Args:
+        optimizer: PyTorch-compatible optimizer with mutable parameter groups.
+        iteration: Current optimiser iteration index.
+        low: Initial learning rate.
+        high: Maximum learning rate.
+        final: Number of cooldown iterations at the end of the run.
+        num_iterations: Total number of optimiser iterations.
+        upperb1: Maximum beta1 / momentum value.
+        lowb1: Minimum beta1 / momentum value.
+        upperb2: Maximum beta2 value.
+        lowb2: Minimum beta2 value.
+
+    Returns:
+        Current learning rate.
+    """
+    increment = (high - low) / (final // 2)
+    b1_increment = (upperb1 - lowb1) / (final // 2)
+    b2_increment = (upperb2 - lowb2) / (final // 2)
+    final_increment = low / (num_iterations - final)
+    lr, b1, b2 = 0.0, 0.0, 0.0
+    if iteration < final // 2:
+        lr = increment * (iteration) + low
+        b1 = upperb1 - b1_increment * iteration
+        b2 = lowb2 + b2_increment * iteration
+    elif iteration <= final:
+        lr = ((increment * (final // 2)) + low) - (
+            increment * ((iteration) - (final // 2))
+        )
+        b1 = lowb1 + b1_increment * (iteration - (final // 2))
+        b2 = upperb2 - b2_increment * (iteration - (final // 2))
+    else:
+        lr = low - (final_increment * (iteration - final))
+        b1 = upperb1
+        b2 = lowb2
+    for i, param_group in enumerate(optimizer.param_groups):
+        if i == 0:
+            param_group["lr"] = lr
+        else:
+            # Slower updates for the second parameter group, i.e. PO factor.
+            param_group["lr"] = lr / 10
+        if "betas" in param_group.keys():
+            if len(param_group["betas"]) <= 2:
+                param_group["betas"] = [b1, b2]
+            else:
+                param_group["betas"][0] = b1
+                param_group["betas"][0] = b2
+        param_group["momentum"] = b1
+    return lr
+
+
+def update_learning_rate(
+    i: int,
+    optimizer: Any,
+    learning_rate: float | np.ndarray | list[float],
+    learning_rate_schedule: str,
+    n_iterations: int,
+    n_cooldown: int,
+    b_bounds_1_cycle: dict[str, float],
+) -> float:
+    """Apply the selected learning-rate schedule at iteration i and return the current rate."""
+    schedule = learning_rate_schedule.lower()
+    lr = 0.0
+    if schedule in {"1cycle", "sqrt", "constant"}:
+        scalar_rate = cast(float, learning_rate)
+        if schedule == "1cycle":
+            lr = adjust_lr_1_cycle(
+                optimizer,
+                i,
+                scalar_rate / 10,
+                scalar_rate,
+                n_iterations - n_cooldown,
+                n_iterations,
+                **b_bounds_1_cycle,
+            )
+        elif schedule == "sqrt":
+            lr = adjust_lr_1_over_sqrt(optimizer, i, scalar_rate)
+        else:
+            lr = scalar_rate
+    elif schedule == "array":
+        array_rate = cast(np.ndarray | list[float], learning_rate)
+        try:
+            lr = float(array_rate[i])
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = lr
+        except IndexError:
+            logger.error("Error in learning rate array")
+            if len(array_rate) < i:
+                logger.warning("Insufficient entries in list, using last value")
+                lr = float(array_rate[-1])
+            else:
+                raise ValueError("Learning-rate array has insufficient entries")
+    else:
+        if i == 0:
+            logger.warning("Learning rate scheduler unknown, using 1cycle")
+            scalar_rate = cast(float, learning_rate)
+            lr = adjust_lr_1_cycle(
+                optimizer,
+                i,
+                scalar_rate / 10,
+                scalar_rate,
+                n_iterations - n_cooldown,
+                n_iterations,
+            )
+        else:
+            logger.error("An error has occurred with lr scheduling")
+            raise ValueError(
+                f"unknown learning-rate schedule {learning_rate_schedule!r}"
+            )
+    return float(lr)

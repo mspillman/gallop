@@ -45,6 +45,7 @@ CORE_MODULES = [
     "gallop.optim",
     "gallop.optim.local",
     "gallop.optim.permutation",
+    "gallop.optim.schedules",
     "gallop.optim.seeding",
     "gallop.optim.swarm",
     "gallop.cli",
