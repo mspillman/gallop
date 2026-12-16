@@ -10,7 +10,7 @@ and the base-plan section is named explicitly.
 adversarial audit and `sg_oracle_probe.py` (Appendix D/E). The delta below
 comes instead from reading the performance code as committed
 (`intensities_triton.py`, `zm_to_cart_triton.py`, the three dispatchers,
-`get_chi_2`'s fused pipeline) plus HANDOVER's verification tables.
+`get_chisqd`'s fused pipeline) plus HANDOVER's verification tables.
 
 ---
 
@@ -101,7 +101,7 @@ Priorities follow the base-plan key (P0 = correctness-critical, CPU-cheap).
   per-worker rebuilt, never pickled. References C5 + `target_architecture.md`
   §3.4.3.
 - **TP-3/TP-4**: the try/except twotheta fallback and `AssertionError`s are
-  superseded by `normalise_chi2_inputs` with field-level errors; tests assert the
+  superseded by `normalise_chisqd_inputs` with field-level errors; tests assert the
   new errors, and the old fallback behaviour is pinned once as
   characterisation then deleted with the code.
 - **SET-4/SST-4 (schema pins)**: extend the key inventory with the new backend
@@ -119,7 +119,7 @@ Priorities follow the base-plan key (P0 = correctness-critical, CPU-cheap).
 | D30 | `zm_to_cart_triton._get_fragment` | Fragment cache keyed on tensor `id()` only — no shape/dtype/device. Safe today via keepalive, fragile under eviction + id-reuse. Harden key (DT-4c pins it) | ✅ by reading |
 | D31 | `intensities.calculate_intensities` comment | Dispatcher comment claims Triton coverage of "(2 and 14)"; the kernel path is SG-agnostic (only CUDA/float32/prefix/affine gated). Stale comment, wrong onboarding | ✅ by reading |
 | D32 | `intensities._COMPILED_SGS` | Second handwritten copy of the 22-branch list; must derive from the branch table, single source | ✅ by reading |
-| D33 | `chi2.get_chi_2` fused negotiation | Pipeline chosen by `try/except NotImplementedError` at every call — control flow by exception on the hot path; replace with predicate (§3.1) | ✅ by reading |
+| D33 | `chisqd.get_chisqd` fused negotiation | Pipeline chosen by `try/except NotImplementedError` at every call — control flow by exception on the hot path; replace with predicate (§3.1) | ✅ by reading |
 | D34 | `intensities_triton._static_tensors` key | Key omits dtype (assumes float32 prefix/affine throughout). Add dtype to key with DT-4 | ✅ by reading |
 | D35 | `pyproject.toml` | `triton` absent from dependencies entirely (only transitively present via torch); CPU installs rely on lazy-import luck. Declare `cuda` extra (§8 of target doc) | ✅ by reading |
 | D36 | HANDOVER §11.5 | Files list omits `gallop/optim/swarm.py` (~250 lines: PSO wrap/quat/Haar rework, three env vars) — an entire behavioural work package with no write-up and no verification section | ✅ by diff |

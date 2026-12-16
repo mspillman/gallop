@@ -60,13 +60,13 @@ or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
 | C3 (registry cannot be called from inside JIT) | Forced Phase 7 dispatch-outside-JIT design | **Moot for intensities.** One kernel covers all SGs; per-SG dispatch is gone. Registry is still right for *parsers* (F19), not for SG kernels. |
 | F20 / Phase 7 (22-branch refactor with per-branch references) | Highest-risk phase, precondition F33 | **Do not execute as written.** HANDOVER explicitly built, validated, then *rejected* per-SG kernels (three transcription bugs, slower than the halved fallback). Phase 7 becomes "consolidate on the fused fallback, retire the 22 branches as dead code behind a flag" — see §5 Phase 8. |
 | F25 (prefix build cost) | Phase 9 vectorise/cache | Still open (HANDOVER did not touch it), but **demoted**: the memory-roofline win is already banked. Remaining quantified items are device syncs (~0.1 ms/iter, ~2%) and the slicing/`cat` glue (~1 ms, launch-bound); the quat→R→L remainder is done (§11). Intensity (~70% of loop) is bandwidth/SFU-bound — further gains there are algorithmic or fast-math-with-revalidation. Fast-math trig is now scheduled as the Phase 1.6 probe (below); CUDA graphs, reflection reduction and phase factorisation are explicitly backlogged behind it. |
-| C1 (`**`-unpacking blocks Chi2Inputs) | Dissolved by hard break | Still dissolved; unaffected. |
+| C1 (`**`-unpacking blocks ChisqdInputs) | Dissolved by hard break | Still dissolved; unaffected. |
 
 ### 2.2 New architectural debt HANDOVER introduces (structure_analysis predates it)
 
 1. **Triton is now a load-bearing dependency with no packaging story.**
    CPU-only install, missing `triton`, non-CUDA device, and small-N/odd-shape
-   inputs must all fall back cleanly. `Chi2Inputs`/device-policy work must
+   inputs must all fall back cleanly. `ChisqdInputs`/device-policy work must
    include the Triton edge from day one.
 2. **Three-tier dispatch is new maintenance surface** (Triton → compile →
    script) plus per-process stdout announcements (a fresh F16 violation) and
@@ -161,7 +161,7 @@ or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
    is not gated on CUDA, so on a CPU-only machine the intensity fallback order
    is `torch.compile` (22 branch SGs, ~2 s tracing) → TorchScript. The Phase 8
    T-D5 measurement must therefore cover CPU as well as non-Triton CUDA.
-9. **target §4's `chi2_form` switch is dropped.** The algebraic identity is
+9. **target §4's `chisqd_form` switch is dropped.** The algebraic identity is
    canonical, with no runtime alternative: the original formulation's numbers
    are frozen in Phase 1 fixtures instead of a one-release oracle field in
    `RunSettings`. Same principle for the ITA branches (Phase 8).
@@ -263,7 +263,7 @@ PSO release gate is under-powered relative to the evidence already present in
    break, Principle 1); the Phase 9 migration table maps old→new. Note
    `GALLOP_TRITON_BLOCK` is read at *import* time today, so the frozen
    `Settings` must carry the block size into the kernel call as an argument.
-3. **Tensor boundary contract (additive to Chi2Inputs).** Inputs are
+3. **Tensor boundary contract (additive to ChisqdInputs).** Inputs are
    normalised once: contiguous `hkl`, documented dtypes/shapes (`jaxtyping` on
    wrappers, never inside compiled kernels), single `resolve_device()`, no
    `torch.device(...)` ad hoc. Cache keys, bounds, and invalidation rules are
@@ -279,7 +279,7 @@ PSO release gate is under-powered relative to the evidence already present in
 6. **Two numerical tiers, real signatures.** The end state is eager PyTorch
    reference (CPU) plus the Triton fused kernels (CUDA); `torch.jit` is gone
    from `gallop/`, and the semantic functions take typed keyword arguments
-   (`Chi2Inputs` + explicit `backend`/`layout`) with no `*args/**kwargs`
+   (`ChisqdInputs` + explicit `backend`/`layout`) with no `*args/**kwargs`
    dispatchers. The `compile` tier survives only if the Phase 8 T-D5
    measurement justifies it. Retired one-release oracles (the χ² identity's
    original formulation, the ITA branches) are replaced by Phase 1 fixtures,
@@ -396,7 +396,7 @@ invariance 1.9e-15 / 2.3e-15 in both layouts); a live selexipag run repaired
 comparison. See TODO 1.8.
 
 **1.9 Profile χ² algebraic identity — IMPLEMENTED, default on; docs/tests
-pending.** `chi2._ProfChi2Identity` + `M, b, c, D` constants from
+pending.** `chisqd._ProfChisqdIdentity` + `M, b, c, D` constants from
 `tensor_prep.get_profile_tensors` (cached on `Structure`). Validated: forward
 1.3–2.3e-6, weighted gradients 4.5–6.6e-7 (max denom), top-50 ranking identical
 on all four datasets; ~4.6× at N=1000 on selexipag, ~3.6× end-to-end on a
@@ -450,11 +450,15 @@ Python API on CPU.
 Moves + renames only (`Structure`→`Crystal`, `Z_matrix`→`Fragment`,
 `files/`→`io/`+`report/`, new `api/`, `config/`, `core/` homes **including the
 Triton files**; the `core/backends/__init__.py` selector itself is created in
-Phase 5), dead-code deletion (the whole duplicated
+Phase 5), **plus the `chi2`→`chisqd` naming pass** (`gallop/core/chisqd.py`,
+`get_chisqd`, `get_chisqd_from_cif`, `chi_2`/`chi2` locals → `chisqd`,
+`ChisqdInputs`/`normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`,
+`chisqd_form`/`profile_chisqd_form`; `calc_int_chisqd`/`calc_prof_chisqd`
+already correct — target §2 note), dead-code deletion (the whole duplicated
 `zm_to_cart_writer`/`unrolled_module_writer` machinery — both copies are
 unreachable, §2.5.7 — and F10's identical branch), README
-example repair (F31). No signature or semantic change; backend behaviour
-identical per Phase 1 fixtures.
+example repair (F31, which also fixes the stale `chi2.calc_chisqd` name). No
+signature or semantic change; backend behaviour identical per Phase 1 fixtures.
 *Exit:* fixtures reproduce within tolerance on both backends; `gallop-ui`
 launches; README example runs.
 
@@ -474,8 +478,8 @@ Env-var reads removed (legacy names deleted, not aliased — §4.2); the frozen
 is one function in `api/`. Further errors in the taxonomy: `SGNotSupportedError`,
 `FragmentGeometryError`, `TopologyChangedError` (target §9). The contract also
 freezes the semantic signatures (`calculate_intensities`, `asymmetric_coords`,
-`calc_int_chisqd`, `get_chi_2`) as typed keyword calls — no `*args/**kwargs`;
-`RunSettings` carries no legacy `chi2_form` switch (identity is canonical;
+`calc_int_chisqd`, `get_chisqd`) as typed keyword calls — no `*args/**kwargs`;
+`RunSettings` carries no legacy `chisqd_form` switch (identity is canonical;
 Phase 1 fixtures hold the original numbers, §2.5.9).
 *Exit:* settings round-trip identity; invalid files/restraints error clearly;
 reference/fused/compile paths selectable from config, not environment;
@@ -497,7 +501,7 @@ unchanged; short-run compile cost characterised in docs, not asserted in tests.
 
 ### Phase 7 — Internal model, device policy, tensor bundle (3–4 days)
 
-`Chi2Inputs` + contiguous/dtype contract + `resolve_device()` (delete the 8
+`ChisqdInputs` + contiguous/dtype contract + `resolve_device()` (delete the 8
 ad-hoc constructions); geometry has one eager implementation (the codegen
 machinery was deleted in Phase 4); `PYTHONHASHSEED` fix; `minimise` stops
 mutating the crystal (F6);
@@ -507,7 +511,7 @@ the Phase 1–2 safety net; `jaxtyping` overhead measured — *conditional* on t
 number, not assumed (T-D4). **TorchScript retirement lands here:** remove the
 remaining `@torch.jit.script` decorators and `# type:` comments (geometry,
 intensities, χ², restraints) and delete `_jit_calculate_intensities`, then
-apply the frozen typed signatures once `Chi2Inputs` exists. Acceptance
+apply the frozen typed signatures once `ChisqdInputs` exists. Acceptance
 record: eager-vs-scripted CPU measurements (fresh process, fixed seed, N≈10³)
 on a packaged example, committed with the Phase 1 metadata.
 *Exit:* fixtures incl. CIF path; pickled round-trip for multiprocessing green;

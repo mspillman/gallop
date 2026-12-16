@@ -26,7 +26,7 @@ the new debt into specified components instead of prose.
 
 ## 0. Ground truth: what the performance code actually does
 
-Verified by reading `gallop/{intensities,zm_to_cart,chi2}.py`,
+Verified by reading `gallop/{intensities,zm_to_cart,chisqd}.py`,
 `gallop/{intensities_triton,zm_to_cart_triton}.py`, and `pyproject.toml`
 (read-only; nothing executed). This section exists so the design cannot drift
 from reality again.
@@ -37,10 +37,10 @@ from reality again.
 |---|---|---|
 | `zm_to_cart.get_asymmetric_coords` | Triton → reference | `GALLOP_TRITON=0` forces reference; `GALLOP_TRITON_BLOCK` sets block size; Triton import failure prints and falls back; `Unsupported` falls through; `atom_major=True` with reference raises `NotImplementedError` |
 | `intensities.calculate_intensities` | Triton → `torch.compile` (22 SGs) → TorchScript | `GALLOP_TRITON_INTENSITIES=0`, `GALLOP_COMPILE_INTENSITIES=0`, `GALLOP_COMPILE_MODE`; compile-trace failure disables compile for the process; `coords_sample_major=False` permuted back for non-Triton tiers |
-| `chi2.calc_int_chisqd` | identity → reference | `GALLOP_CHI2_IDENTITY=0`; pure-torch both tiers, no device gating |
-| `chi2.calc_prof_chisqd` | algebraic identity → reference | `GALLOP_PROFILE_IDENTITY=0`; identity needs `M,b,c,D,n_points` from `get_profile_tensors` (cached on `Structure`; unbounded id-keyed — to harden) |
+| `chisqd.calc_int_chisqd` | identity → reference | `GALLOP_CHISQD_IDENTITY=0`; pure-torch both tiers, no device gating |
+| `chisqd.calc_prof_chisqd` | algebraic identity → reference | `GALLOP_PROFILE_IDENTITY=0`; identity needs `M,b,c,D,n_points` from `get_profile_tensors` (cached on `Structure`; unbounded id-keyed — to harden) |
 | `intensities_triton.calculate_fallback_intensities` | fast trig (`fast_cosf`/`fast_sinf` after `_reduce_phase`) ← accurate libdevice | `GALLOP_TRITON_FAST_TRIG=0`; block sizes follow the trig path (`BLOCK_S_FB_ACC=32` vs 128); test override `GALLOP_TRITON_INT_BLOCKS` |
-| `chi2.get_chi_2` | fused-layout pipeline → sample-major pipeline | `try: atom_major=True` / `except NotImplementedError` |
+| `chisqd.get_chisqd` | fused-layout pipeline → sample-major pipeline | `try: atom_major=True` / `except NotImplementedError` |
 
 **0.2 The Triton intensity path is space-group-agnostic.** It implements only
 the general P1/P-1 fallback over full-cell contents (asymmetric coords +
@@ -62,7 +62,7 @@ must say where non-Triton CUDA execution goes (answer: TorchScript reference).
 **0.4 Two layouts are threaded through kwargs.** `atom_major=True`
 (ZM→Cart emits `(n_atoms, 3, n_samples)`) pairs with
 `coords_sample_major=False` (intensities consume it), skipping two
-permute+contiguous copies per iteration. `get_chi_2` negotiates this with
+permute+contiguous copies per iteration. `get_chisqd` negotiates this with
 `try/except NotImplementedError`. Restraints consume sample-major. Disposition:
 replace exception-driven negotiation with an explicit capability query (§3.3).
 
@@ -119,16 +119,17 @@ normalisation function at the boundary, plus a permanent regression test.
    unchanged; now also covers caches (bounded, keyed, owned) and layouts
    (declared at the boundary, not smuggled in kwargs).
 8. **Self-documenting names.** Types are named for the domain concept they
-   represent, not for their implementation detail: `Chi2Inputs` (not
+   represent, not for their implementation detail: `ChisqdInputs` (not
    `TensorBundle`), `Crystal`, `Fragment`, `RunSettings`, `Backend`. Avoid
    `Bundle`, `Data`, `Info`, `Manager`, `Helper`, `Util`, `Object`, `Handler`
    unless the thing genuinely is one. Functions are named for the action they
-   perform (`normalise_chi2_inputs`, `resolve_device`); predicates read as
+   perform (`normalise_chisqd_inputs`, `resolve_device`); predicates read as
    assertions (`*_capable`, `is_*`, `has_*`). Modules are named after their
-   content (`chi2_inputs.py`, not `tensors.py`; no `utils.py`). Domain
+   content (`chisqd_inputs.py`, not `tensors.py`; no `utils.py`). Domain
    abbreviations (`hkl`, `dof`, `chi2`, `asu`, `pso`) stay - they are the
    vocabulary. Where an existing name fails this test, the Phase 4 rename is
-   the moment to fix it rather than document around it.
+   the moment to fix it rather than document around it — e.g. `chi2` → `chisqd`
+   (the functions and `chisqd_tensors` already used the right spelling).
 7. **Registries for parsers, not for SG kernels.** Rev 3's registry principle
    is narrowed: input formats get a registry (F19 stands); space groups
    explicitly do **not** (HANDOVER proved the table a liability).
@@ -153,8 +154,8 @@ gallop/intensities.py          →     gallop/core/intensities.py   (semantic fn
 gallop/zm_to_cart_triton.py    →     gallop/core/backends/zmchain_triton.py
 gallop/intensities_triton.py   →     gallop/core/backends/intensities_triton.py
                                      gallop/core/backends/__init__.py  (Backend enum, capability predicates)
-gallop/chi2.py                 →     gallop/core/chi2.py          (identity canonical)
-gallop/tensor_prep.py          →     gallop/core/chi2_inputs.py     Chi2Inputs + normalise_chi2_inputs()
+gallop/chi2.py                 →     gallop/core/chisqd.py        (identity canonical; chi2→chisqd rename, §2 note)
+gallop/tensor_prep.py          →     gallop/core/chisqd_inputs.py     ChisqdInputs + normalise_chisqd_inputs()
 gallop/zm_to_cart.py           →     gallop/core/geometry.py     (semantic fn + dispatch + codegen writers)
 gallop/optim/restraints.py     →     gallop/core/restraints.py
                                      gallop/core/scattering.py  ← extracted (F5/F25)
@@ -184,6 +185,15 @@ sg_oracle_probe.py             →     tests/tools/sg_oracle_probe.py
 ```
 
 Notes:
+
+- **Naming: `chi2` → `chisqd`.** The module and every public identifier adopt
+  the project's existing `chisqd` spelling: `gallop/core/chisqd.py` (was
+  `gallop/chi2.py`), `get_chisqd` (was `get_chi_2`), `get_chisqd_from_cif`
+  (was `get_chi2_from_CIF`), locals `chi_2`/`chi2` → `chisqd`, plus
+  `ChisqdInputs` / `normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`
+  (env var; dies in Phase 5), `chisqd_form` / `profile_chisqd_form`. The
+  already-correct `calc_int_chisqd` / `calc_prof_chisqd` are unchanged.
+  Applied in the Phase 4 rename commit; no signature/semantic change.
 
 - `core/backends/` is a **package with exactly two private modules plus the
   selector**, not a plugin system: no entry points, no third-party backends,
@@ -217,7 +227,7 @@ module exposes a pure predicate, e.g.
 (CUDA, float32, prefix/affine presence, internal-width match, fragment size).
 Dispatch calls the predicate; the `try/except Unsupported` fallback is retained
 as a safety net only, not as the primary mechanism — control flow by exception
-across a hot loop is a design smell the current `get_chi_2` exhibits and the
+across a hot loop is a design smell the current `get_chisqd` exhibits and the
 target removes.
 
 Failure semantics:
@@ -252,7 +262,7 @@ now (it is the only accelerated non-Triton CUDA path) under decision D5 below.
 **χ².** The algebraic identity **is** the implementation; the original
 formulation is retained for one release as a test oracle (`_reference`), then
 deleted. No gating, no dtype/device conditions — it is pure PyTorch either way.
-`GALLOP_CHI2_IDENTITY` becomes `Settings.chi2_form: {identity, original}`,
+`GALLOP_CHISQD_IDENTITY` becomes `Settings.chisqd_form: {identity, original}`,
 default identity.
 
 ### 3.3 Layouts: one canonical, one declared fast path
@@ -261,9 +271,9 @@ Sample-major `(n_samples, n_atoms, 3)` is the canonical layout at every public
 boundary (Runner, restraints, reporting, reference kernels). Atom-major
 `(n_atoms, 3, n_samples)` is a **declared internal fast path** between the
 fused chain and the fused intensities, threaded as an explicit argument on the
-internal call (not a popped kwarg), recorded in `Chi2Inputs` (§5), and
+internal call (not a popped kwarg), recorded in `ChisqdInputs` (§5), and
 converted at exactly two points: chain-emit and restraint-consume. The
-`try/except NotImplementedError` negotiation in `get_chi_2` is deleted; the
+`try/except NotImplementedError` negotiation in `get_chisqd` is deleted; the
 Runner chooses the pipeline from the backend predicate up front.
 
 ### 3.4 Caches: bounded, keyed, owned, tested
@@ -307,7 +317,7 @@ Rules (all are test-asserted, see the addendum):
 | `GALLOP_TRITON_INTENSITIES=0` | (covered by `backend`) | — | No separate flag; one selector |
 | `GALLOP_COMPILE_INTENSITIES=0` | `allow_compile: bool` | `True` | Intensities only |
 | `GALLOP_COMPILE_MODE` | `compile_mode: str` | `"default"` | Documented: `max-autotune` breaks on χ² (HANDOVER §5) — validated against an allow-list with a clear error |
-| `GALLOP_CHI2_IDENTITY=0` | `chi2_form: Literal["identity","original"]` | `"identity"` | Oracle for one release, then the field is removed |
+| `GALLOP_CHISQD_IDENTITY=0` | `chisqd_form: Literal["identity","original"]` | `"identity"` | Oracle for one release, then the field is removed |
 | `GALLOP_PSO_WRAP=0` | `pso_representation: Literal["angles","sincos"]` | `"angles"` | Behavioural (§0.9); revert window one release, acceptance per §10 PSO contract |
 | `GALLOP_PSO_QUAT=0` | `pso_quat_correct: bool` | `True` | Sign canonicalisation + tangent projection; same window |
 | `GALLOP_PSO_HAAR=0` | `pso_haar_init: bool` | `True` | Haar-uniform seeded init; same window |
@@ -315,7 +325,7 @@ Rules (all are test-asserted, see the addendum):
 | `GALLOP_PSO_PERM=0` | `pso_perm: bool` | `False` | Identical-fragment S_k assignment; validated, not adopted |
 | `GALLOP_TRITON_FAST_TRIG=0` | (kernel detail; no field) | `True` | Fast trig + path-dependent block sizes; §12; revert is cost-neutral |
 | `GALLOP_TRITON_INT_BLOCKS` | (test override only; no field) | unset | `S_fwd,R_fwd,S_bwd,A_bwd`; harness sweeps only |
-| `GALLOP_PROFILE_IDENTITY=0` | `profile_chi2_form: Literal["identity","original"]` (or drop, if canonical) | `"identity"` | Same canonical-vs-oracle question as `chi2_form`; currently precomputes M/b/c/D even when off |
+| `GALLOP_PROFILE_IDENTITY=0` | `profile_chisqd_form: Literal["identity","original"]` (or drop, if canonical) | `"identity"` | Same canonical-vs-oracle question as `chisqd_form`; currently precomputes M/b/c/D even when off |
 | clamp fraction (hard-coded 0.25 in `swarm.py`) | `pso_clamp_frac: float` | TBD — 0.10 is the candidate | **Needs a field before the Phase 5 field list freezes**; T-D38 |
 
 `pydantic-settings` binds the `GALLOP_` prefix so existing workflows keep
@@ -326,12 +336,12 @@ fields); `optim`/`core` never see pydantic or the environment. The
 names are scientific-run configuration and belong in `RunSettings`; anything
 widget-shaped stays in `UIState`.
 
-## 5. Data contracts: `Chi2Inputs` + normalisation
+## 5. Data contracts: `ChisqdInputs` + normalisation
 
 ```python
-# gallop/core/chi2_inputs.py
+# gallop/core/chisqd_inputs.py
 @dataclass(frozen=True, slots=True)
-class Chi2Inputs:
+class ChisqdInputs:
     external: Float[Tensor, "n_samples n_dof_ext"]
     internal: Float[Tensor, "n_samples n_dof_int"]
     hkl: Int[Tensor, "3 n_refl"]            # contiguous, normalised once
@@ -346,7 +356,7 @@ class Chi2Inputs:
     # plus restraint/profile tensors in their existing shapes
 ```
 
-`normalise_chi2_inputs(...)` runs once per Runner setup: contiguous `hkl`,
+`normalise_chisqd_inputs(...)` runs once per Runner setup: contiguous `hkl`,
 dtype/device coercion to the resolved device (§6), shape assertions with
 field-level errors (replacing the TP-3/TP-4 `AssertionError`s and the
 try/except twotheta fallback in F19). `jaxtyping` annotations ride the
@@ -471,7 +481,7 @@ correctness and structure only.
 | # | Decision | Recommendation | Blocks |
 |---|---|---|---|
 | D1 | Fragment-cache ownership: harden module key in place vs move to Runner now | Harden key now (cheap), move ownership in Phase 6/7 | Phase 2 test names |
-| D2 | Layout threading: explicit arg on internal calls (proposed) vs `Chi2Inputs.layout` only | Explicit arg + the `Chi2Inputs.layout` field mirrors it; conversion points enumerated in §3.3 | Phase 6 |
+| D2 | Layout threading: explicit arg on internal calls (proposed) vs `ChisqdInputs.layout` only | Explicit arg + the `ChisqdInputs.layout` field mirrors it; conversion points enumerated in §3.3 | Phase 6 |
 | D3 | `NewType` unit markers: drop (proposed) vs keep at scalar boundaries | Drop; no covered bug class | Phase 5 |
 | D4 | `beartype` enforcement in the fused loop | Measure in Phase 7, lock in Phase 9; default on for reference paths | Phase 7 |
 | D5 | Keep the `torch.compile` intensities tier? | Keep until Phase 9 measurement; if Triton-on-CUDA + reference-on-CPU cover everything measurably, delete it — three tiers are two too many as a permanent state | Phase 9 |
@@ -492,6 +502,6 @@ policy, report split, app extraction, import-linter-as-test, version
 single-sourcing, `ui` extra ordering. Amended: §6.6 JIT edge → §3 (backend
 edge); C3 dispatch rule → §3.1 predicates (compile tier only); Phase 7 →
 Phase 8 gated retirement; jaxtyping-always-on → conditional (D4); NewTypes →
-dropped (D3); `Chi2Inputs` → §5 contract with layouts and normalisation.
+dropped (D3); `ChisqdInputs` → §5 contract with layouts and normalisation.
 Superseded visuals: the §3.1 import-direction diagram gains `core/backends/`
 and the `api→config→optim/core` conversion arrow for backend fields. PSO rework: §0.9 ground truth, §4 config rows, §10 contract, D38 gate; no layout change (`optim/swarm.py` stays).
