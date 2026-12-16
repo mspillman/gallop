@@ -118,3 +118,124 @@ def test_minimise_torsion_shadowing_requires_internal_coordinates(_famotidine: S
             save_CIF=False, use_progress_bar=False, verbose=False,
             torsion_shadowing=True, internal=None,
         )
+
+
+def test_find_learning_rate_requires_settings_and_reports_trials(
+    _famotidine: Structure, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """find_learning_rate errors without settings and computes the adjusted best rate from losses."""
+    assert local.find_learning_rate(_famotidine, minimiser_settings=None) is None
+    assert "Minimiser Settings are needed" in capsys.readouterr().out
+    captured: dict[str, object] = {}
+
+    def fake_minimise(**kwargs: object) -> dict[str, np.ndarray]:
+        """Record arguments and return a fixed loss trace."""
+        captured.update(kwargs)
+        return {"losses": np.array([5.0, 2.0, 3.0, 4.0, 6.0])}
+
+    monkeypatch.setattr(local, "minimise", fake_minimise)
+    settings = local.get_minimiser_settings(_famotidine)
+    result = local.find_learning_rate(
+        _famotidine, minimiser_settings=settings, min_lr=-3, max_lr=-1,
+        n_trials=5, plot=False, multiplication_factor=0.75,
+    )
+    assert result is not None
+    trials, losses, factor, best = result
+    assert np.allclose(trials, np.logspace(-3, -1, 5))
+    assert np.array_equal(losses, np.array([5.0, 2.0, 3.0, 4.0, 6.0]))
+    assert factor == pytest.approx(0.75)
+    assert best == pytest.approx(0.75 * trials[1])
+    assert captured["learning_rate_schedule"] == "array"
+    assert captured["save_CIF"] is False
+    assert captured["save_loss"] is True
+
+
+def test_minimise_optional_outputs_and_po_factor(_famotidine: Structure) -> None:
+    """Optional trajectory/loss/gradient/PO flags add the documented result fields."""
+    external, internal = _fixed_dofs(_famotidine)
+    result = local.minimise(
+        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+        n_iterations=2, n_cooldown=1, device=torch.device("cpu"),
+        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+        learning_rate_schedule="constant", learning_rate=0.02,
+        include_PO=True, PO_axis=(0, 1, 0), save_trajectories=True,
+        save_grad=True, save_loss=True,
+    )
+    assert result["PO_axis"] == (0, 1, 0)
+    assert result["MD_factor"].shape == (N_SAMPLES, 1)
+    assert len(result["losses"]) == 2
+    assert len(result["trajectories"]) == 2
+    assert len(result["gradients"]) == 2
+
+
+def test_minimise_optimizer_selection_and_errors(_famotidine: Structure) -> None:
+    """Supported optimiser names run; unknown names and incompatible objects exit."""
+    external, internal = _fixed_dofs(_famotidine)
+    for name in ("adam", "yogi", "diffgrad"):
+        result = local.minimise(
+            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+            n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
+            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+            optimizer=name, learning_rate_schedule="constant", learning_rate=0.01,
+        )
+        assert result["chi_2"].shape == (N_SAMPLES,)
+    with pytest.raises(SystemExit):
+        local.minimise(
+            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+            n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
+            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+            optimizer="not-an-optimizer",
+        )
+    with pytest.raises(SystemExit):
+        local.minimise(
+            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+            n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
+            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+            optimizer=object(),
+        )
+
+
+def test_minimise_h_inclusive_chi2_matches_minimum_when_h_kept(_famotidine: Structure) -> None:
+    """When hydrogens are retained the H-inclusive chi-squared equals the run minimum."""
+    external, internal = _fixed_dofs(_famotidine)
+    _famotidine.ignore_H_atoms = False
+    result = local.minimise(
+        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+        n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
+        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+        learning_rate_schedule="constant", learning_rate=0.01,
+    )
+    assert result["best_chi_2_with_H"] == pytest.approx(float(result["chi_2"].min()))
+
+
+@pytest.mark.xfail(
+    reason="ignore_H_atoms is restored only after the optimisation loop, so a failure during post-processing leaks the flag",
+    strict=True,
+)
+@pytest.mark.xfail_bug
+def test_minimise_restores_ignore_h_after_post_processing_failure(
+    _famotidine: Structure, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure during post-loop intensity evaluation still restores ignore_H_atoms."""
+    external, internal = _fixed_dofs(_famotidine)
+    original = local.tensor_prep.get_all_required_tensors
+    calls = {"count": 0}
+
+    def failing_best_tensors(*args: object, **kwargs: object) -> dict[str, object]:
+        """Raise when post-loop best-particle tensors are requested."""
+        calls["count"] += 1
+        if calls["count"] > 1:
+            raise RuntimeError("post-loop failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(local.tensor_prep, "get_all_required_tensors", failing_best_tensors)
+    _famotidine.ignore_H_atoms = True
+    with pytest.raises(RuntimeError, match="post-loop failure"):
+        local.minimise(
+            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+            n_reflections=32, n_iterations=2, n_cooldown=1, device=torch.device("cpu"),
+            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+            learning_rate_schedule="constant", learning_rate=0.01,
+        )
+    assert _famotidine.ignore_H_atoms is True

@@ -1,0 +1,51 @@
+"""SHELX ins/hkl/cif parser tests using synthetic single-crystal files."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from gallop.files import shelx
+
+
+def test_shelx_hkl_reader_skips_terminators(tmp_path: Path) -> None:
+    """HKLF4 reader parses h k l I sigma and drops 0 0 0 / 99 99 99 terminators."""
+    hkl_file = tmp_path / "data.hkl"
+    hkl_file.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n0 0 0 0.0 0.0\n99 99 99 0.0 0.0\n")
+    hkl, intensities, sigma = shelx.get_data_from_hkl(str(hkl_file))
+    assert hkl.tolist() == [[1, 0, 0], [2, 1, 0]]
+    assert intensities.tolist() == [100.0, 50.0]
+    assert sigma.tolist() == [2.0, 4.0]
+
+
+def test_shelx_ins_and_cif_metadata_readers(tmp_path: Path) -> None:
+    """The ins and cif readers extract space group, cell parameters and wavelength."""
+    ins = tmp_path / "data.ins"
+    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n")
+    space_group, cell, wavelength = shelx.get_data_from_ins(str(ins))
+    assert space_group == "P1"
+    assert np.allclose(cell[:6], [5.0, 6.0, 7.0, 90.0, 90.0, 90.0])
+    assert wavelength == 5.0
+    cif = tmp_path / "data.cif"
+    cif.write_text(
+        "_cell_length_a 5.0\n_cell_length_b 6.0\n_cell_length_c 7.0\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_symmetry_Int_Tables_number 14\n_wavelength_wavelength 1.54056\n"
+    )
+    sg_number, cif_cell, cif_wavelength = shelx.get_data_from_cif(str(cif))
+    assert sg_number == 14
+    assert np.allclose(cif_cell, [5.0, 6.0, 7.0, 90.0, 90.0, 90.0])
+    assert cif_wavelength == 1.54056
+
+
+def test_shelx_data_combines_ins_and_hkl(tmp_path: Path) -> None:
+    """SHELX metadata and reflection files combine into sorted hkl, intensities and diagonal covariance."""
+    ins = tmp_path / "data.ins"
+    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n")
+    hkl_file = tmp_path / "data.hkl"
+    hkl_file.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n")
+    data = shelx.get_shelx_data(str(ins), str(hkl_file))
+    assert data["sg_number"] == 1
+    assert data["hkl"].shape == (2, 3)
+    assert np.all(np.diff(data["dspacing"]) <= 0)
+    assert np.allclose(data["inverse_covariance_matrix"], np.diag([1.0 / 4.0, 1.0 / 16.0]))

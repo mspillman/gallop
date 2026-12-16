@@ -95,3 +95,46 @@ def test_zm_angles_to_radians_does_not_mutate_input() -> None:
     assert converted[1, 2] == pytest.approx(-np.pi / 2.0)
     assert original[0, 1] == pytest.approx(90.0)
     assert original[0, 2] == pytest.approx(180.0)
+
+
+def test_zmatrix_dict_round_trip_preserves_arrays_and_scalars(data_dir: Path) -> None:
+    """Dict-mode serialization round-trips arrays, integers, floats, strings and lists."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    dump = z.to_json(return_json=False)
+    restored = Z_matrix()
+    restored.from_json(dump, is_json=False)
+    assert restored.elements == z.elements
+    assert restored.elements_no_H == z.elements_no_H
+    assert np.array_equal(restored.coords, z.coords)
+    assert np.array_equal(restored.bond_connection, z.bond_connection)
+    assert np.array_equal(restored.initial_cartesian, z.initial_cartesian)
+    assert restored.filename == z.filename
+    assert restored.dw_factors == z.dw_factors
+    assert restored.atom_names == z.atom_names
+
+
+@pytest.mark.xfail(
+    reason="numpy integer attributes are not JSON serialisable in to_json",
+    strict=True,
+)
+@pytest.mark.xfail_bug
+def test_zmatrix_json_string_round_trip(data_dir: Path) -> None:
+    """The JSON string mode returns parseable JSON that restores the Z-matrix."""
+    import json
+
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    payload = z.to_json(return_json=True)
+    assert isinstance(payload, str)
+    restored = Z_matrix()
+    restored.from_json(json.loads(payload), is_json=False)
+    assert restored.elements == z.elements
+
+
+def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
+    """Representation includes filename, heavy-atom count, refinable torsions and DoF."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    text = repr(z)
+    assert "FOGVIG03_1.zmatrix" in text
+    assert "Non-H atoms: 20" in text
+    assert "refinable torsions: 7" in text
+    assert "Degrees of freedom: 14" in text

@@ -130,3 +130,120 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     assert sign_aware(ref, pos) > 0.5
     assert sign_aware(mi[:, :n_place], pos[:, :n_place]) <= TOL
     assert float(np.abs(mi[:, torsions] - ref[:, torsions]).max()) <= TOL
+
+
+def test_swarm_defaults_and_update_best() -> None:
+    """Constructor defaults and update_best retain only improving particle positions."""
+    structure = Structure()
+    structure.total_internal_degrees_of_freedom = 0
+    swarm = Swarm(structure, n_particles=3, n_swarms=1)
+    assert swarm.n_particles == 3
+    assert swarm.n_swarms == 1
+    assert swarm.best_subswarm_chi2 == []
+    assert swarm.c1 == 1.5
+    assert swarm.c2 == 1.5
+    assert swarm.use_matrix is True
+    assert swarm.limit_velocity is True
+    swarm.position = np.array([[1.0, 2.0], [3.0, 4.0]])
+    swarm.particle_best_position = np.zeros((2, 2))
+    swarm.best_chi_2 = np.array([10.0, 10.0])
+    swarm.update_best(np.array([12.0, 5.0]))
+    assert swarm.best_chi_2.tolist() == [10.0, 5.0]
+    assert swarm.particle_best_position[0].tolist() == [0.0, 0.0]
+    assert swarm.particle_best_position[1].tolist() == [3.0, 4.0]
+
+
+def test_initial_positions_shapes_bounds_and_seeding() -> None:
+    """Latin and uniform initial positions have model-consistent shapes, bounds and seeding."""
+    structure = Structure(name="Fam", ignore_H_atoms=True)
+    from pathlib import Path
+    data_dir = Path(__file__).resolve().parents[2] / "gallop" / "example_data"
+    structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    structure.get_total_degrees_of_freedom(verbose=False)
+    for method in ("latin", "uniform"):
+        seed_everything(123)
+        swarm = Swarm(structure, n_particles=8, n_swarms=2)
+        external, internal = swarm.get_initial_positions(method=method)
+        assert external.shape == (8, 7)
+        assert internal.shape == (8, 7)
+        assert np.all(internal >= -np.pi - 1e-12)
+        assert np.all(internal <= np.pi + 1e-12)
+        if method == "latin":
+            seed_everything(123)
+            second_ext, second_int = Swarm(structure, n_particles=8, n_swarms=2).get_initial_positions(method="latin")
+            assert np.array_equal(external, second_ext)
+            assert np.array_equal(internal, second_int)
+    with pytest.raises(AssertionError, match="latin or uniform"):
+        Swarm(structure, n_particles=4, n_swarms=1).get_initial_positions(method="bad")
+
+
+def test_position_round_trip_both_layouts(data_dir: Path, _asu_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Swarm state encoding round-trips translations, unit quaternions and torsions in both layouts."""
+    for wrap in (True, False):
+        monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
+        sw, ext, internal = _build_swarm(data_dir, "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"])
+        position = sw.get_position_from_dof(ext, internal)
+        restored_ext, restored_internal = sw.get_new_external_internal(position)
+        assert restored_ext.shape == ext.shape
+        assert restored_internal.shape == internal.shape
+        assert np.allclose(np.mod(restored_ext[:, :3], 1.0), np.mod(ext[:, :3], 1.0), atol=1e-6)
+        quats = restored_ext[:, 3:7]
+        assert np.allclose(np.linalg.norm(quats, axis=1), 1.0, atol=1e-6)
+        delta = restored_internal - internal
+        assert np.allclose(delta - 2.0 * np.pi * np.round(delta / (2.0 * np.pi)), 0.0, atol=1e-6)
+
+
+def test_asymmetric_modes_follow_environment_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The PSO mode helpers reflect their environment variables independently."""
+    structure = Structure()
+    swarm = Swarm(structure, n_particles=2, n_swarms=1)
+    for flag, method in (
+        ("GALLOP_PSO_WRAP", swarm._wrap_mode),
+        ("GALLOP_PSO_QUAT", swarm._quat_mode),
+        ("GALLOP_PSO_HAAR", swarm._haar_mode),
+        ("GALLOP_PSO_ASU", swarm._asu_mode),
+        ("GALLOP_PSO_PERM", swarm._perm_mode),
+    ):
+        monkeypatch.setenv(flag, "0")
+        assert method() is False
+        monkeypatch.setenv(flag, "1")
+        assert method() is True
+
+
+def test_velocity_update_matches_seeded_formula(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A single deterministic velocity step matches the PSO equation for all particles."""
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    sw, _ext, _internal = _build_swarm(data_dir, "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"])
+    previous = np.zeros((2, 3))
+    position = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    best = np.array([[1.5, 2.5, 2.5], [3.0, 4.0, 5.0]])
+    chi = np.array([4.0, 1.0])
+    np.random.seed(17)
+    r1 = np.random.uniform(0, 1, size=(2, 3))
+    r2 = np.random.uniform(0, 1, size=(2, 3))
+    global_best = best[1]
+    expected = 0.5 * previous + 1.2 * r1 * (global_best - position) + 0.7 * r2 * (best - position)
+    np.random.seed(17)
+    out = sw.PSO_velocity_update(
+        previous, position, best, chi, inertia=0.5, c1=1.2, c2=0.7,
+        use_matrix=True,
+    )
+    assert np.allclose(out, expected, atol=1e-10)
+
+
+def test_reset_position_and_velocity_clears_state() -> None:
+    """Resetting the swarm restores empty progress and clears best/velocity arrays."""
+    structure = Structure()
+    swarm = Swarm(structure, n_particles=2, n_swarms=1)
+    swarm.particle_best_position = np.ones((2, 2))
+    swarm.velocity = np.ones((2, 2))
+    swarm.swarm_progress = [[1, 2]]
+    swarm.best_subswarm_chi2 = [1.0]
+    swarm.reset_position_and_velocity()
+    assert swarm.particle_best_position is None
+    assert swarm.velocity is None
+    assert swarm.swarm_progress == []
+    assert swarm.best_subswarm_chi2 == []

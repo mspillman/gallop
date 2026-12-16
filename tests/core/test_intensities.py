@@ -230,3 +230,127 @@ def test_intensity_sg148_characterises_rhombohedral_setting_mismatch() -> None:
     hex_int = (np.einsum("pa,pa->p", case["asym_prefix"][mask], a_term)) ** 2
     hex_t = torch.from_numpy(hex_int.astype(np.float64))
     assert _relative_max_error(hex_t, f[0].to(torch.float64)) > 0.1
+
+
+@pytest.mark.parametrize("sg", [1, 2, 19, 62], ids=lambda s: f"SG{s}")
+def test_symmetry_equivalent_points_match_pymatgen_operations(sg: int) -> None:
+    """Symmetry expansion matches pymatgen affine operations and preserves batch rows."""
+    space_group = groups.SpaceGroup.from_int_number(sg)
+    affine = np.array([op.affine_matrix for op in space_group.symmetry_ops])
+    rng = np.random.default_rng(7)
+    frac = np.tile(rng.random((1, 2, 3)), (2, 1, 1))
+    ones = np.ones((2, 2, 1))
+    out = I.get_symmetry_equivalent_points(
+        torch.from_numpy(frac), torch.from_numpy(ones), torch.from_numpy(affine)
+    ).numpy()
+    expected = np.empty((2, len(affine), 2, 3))
+    for op_index, matrix in enumerate(affine):
+        for atom_index in range(2):
+            for sample_index in range(2):
+                point = np.append(frac[sample_index, atom_index], 1.0)
+                expected[sample_index, op_index, atom_index] = (matrix @ point)[:3]
+    expected = expected.reshape(2, len(affine) * 2, 3)
+    assert out.shape == (2, len(affine) * 2, 3)
+    assert np.allclose(out, expected, atol=1e-12)
+    assert np.allclose(out[0], out[1], atol=1e-12)
+    if sg == 1:
+        assert np.allclose(out, frac.reshape(2, 2, 3), atol=1e-12)
+    if sg == 2:
+        for point in frac[0]:
+            assert any(np.allclose(row, point, atol=1e-12) for row in out[0])
+            assert any(np.allclose(row, -point, atol=1e-12) for row in out[0])
+
+
+@pytest.mark.parametrize("centrosymmetric", [False, True])
+def test_full_cell_intensities_match_numpy_structure_factor(centrosymmetric: bool) -> None:
+    """Full-cell intensities equal an independent NumPy structure-factor calculation."""
+    rng = np.random.default_rng(31)
+    frac_all = rng.random((2, 3, 3))
+    hkl = rng.integers(-4, 5, size=(3, 7)).astype(float)
+    prefix = rng.random((7, 3)) + 0.5
+    out = I.intensities_from_full_cell_contents(
+        torch.from_numpy(frac_all), torch.from_numpy(hkl),
+        torch.from_numpy(prefix), centrosymmetric,
+    ).numpy()
+    phase = 2.0 * np.pi * np.einsum("jr,kaj->kra", hkl, frac_all)
+    real_part = np.einsum("ra,kra->kr", prefix, np.cos(phase)) ** 2
+    if centrosymmetric:
+        expected = real_part
+    else:
+        expected = real_part + np.einsum("ra,kra->kr", prefix, np.sin(phase)) ** 2
+    assert out.shape == (2, 7)
+    assert np.allclose(out, expected, atol=1e-10)
+
+
+def test_calculate_intensities_physical_invariances() -> None:
+    """Translation, atom permutation and occupancy scaling transform intensities as expected."""
+    case = _sg_case(1)
+    coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg = [
+        value.clone() if isinstance(value, torch.Tensor) else value
+        for value in case["args"]
+    ]
+    reference = I.calculate_intensities(
+        coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
+    )
+    translated = coords + torch.tensor([1.0, -2.0, 3.0], dtype=coords.dtype)
+    assert torch.allclose(
+        I.calculate_intensities(
+            translated, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
+        ),
+        reference, atol=1e-10,
+    )
+    permutation = torch.tensor([2, 0, 1])
+    permuted_coords = coords[:, permutation, :]
+    permuted_asym = asym_prefix[:, permutation]
+    assert torch.allclose(
+        I.calculate_intensities(
+            permuted_coords, hkl, full_prefix, permuted_asym, ones, affine, centric, sg
+        ),
+        reference, atol=1e-10,
+    )
+    doubled = I.calculate_intensities(
+        coords, hkl, 2.0 * full_prefix, 2.0 * asym_prefix, ones, affine, centric, sg
+    )
+    assert torch.allclose(doubled, 4.0 * reference, atol=1e-10)
+    single = I.calculate_intensities(
+        coords[:1], hkl, full_prefix, asym_prefix, ones[:1], affine, centric, sg
+    )
+    assert torch.allclose(single[0], reference[0], atol=1e-10)
+
+
+def test_unknown_space_group_number_uses_generic_fallback() -> None:
+    """An unknown space-group number dispatches through the affine symmetry fallback."""
+    case = _sg_case(1)
+    coords, hkl, full_prefix, asym_prefix, ones, affine, centric, _sg = case["args"]
+    out = I.calculate_intensities(
+        coords, hkl, full_prefix, asym_prefix, ones, affine, centric, 999
+    )
+    full_cell = I.get_symmetry_equivalent_points(coords, ones, affine)
+    expected = I.intensities_from_full_cell_contents(
+        full_cell, hkl, full_prefix, centric
+    )
+    assert torch.allclose(out, expected, atol=1e-10)
+
+
+def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -> None:
+    """A unit preferred-orientation factor leaves intensities unchanged; zero factor stays finite."""
+    intensities = torch.tensor([[1.0, 2.0, 4.0]], dtype=torch.float64)
+    theta = torch.tensor([0.2, 0.7, 1.3], dtype=torch.float64)
+    cos_p, sin_p = torch.cos(theta), torch.sin(theta)
+    unchanged = I.apply_MD_PO_correction(intensities, cos_p, sin_p, torch.ones_like(cos_p))
+    assert unchanged.shape == intensities.shape
+    assert torch.allclose(unchanged, intensities, atol=1e-10)
+    zero_factor = I.apply_MD_PO_correction(intensities, cos_p, sin_p, torch.zeros_like(cos_p))
+    assert torch.isfinite(zero_factor).all()
+    assert (zero_factor > 0).all()
+
+
+def test_calculate_intensities_zero_scattering_prefix_is_zero() -> None:
+    """A zero scattering prefix yields zero intensities."""
+    case = _sg_case(1)
+    coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg = case["args"]
+    zero_prefix = torch.zeros_like(asym_prefix)
+    out = I.calculate_intensities(
+        coords, hkl, torch.zeros_like(full_prefix), zero_prefix, ones, affine, centric, sg
+    )
+    assert torch.equal(out, torch.zeros_like(out))

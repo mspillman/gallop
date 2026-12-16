@@ -1,5 +1,6 @@
 """χ² tests: closed-form oracle, algebraic identity equivalence, and profile-tensor cache behaviour."""
 from __future__ import annotations
+from pathlib import Path
 from typing import Any
 
 from types import SimpleNamespace
@@ -212,3 +213,26 @@ def test_profile_chisqd_identity_matches_original(monkeypatch: pytest.MonkeyPatc
     assert _relative_max_error(ident, ref) <= 1e-5
     assert _relative_max_error(g_ident, g_ref) <= 1e-5
     _assert_top_k_ranking_preserved(ref, ident, k=50, tol_rel=1e-5)
+
+
+def test_get_chi_2_matches_manual_pipeline(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """get_chi_2 matches the explicit asymmetric-coords, intensity and chi-squared pipeline."""
+    from gallop import intensities, zm_to_cart
+    from gallop.structure import Structure
+
+    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
+    monkeypatch.setenv("GALLOP_TRITON", "0")
+    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
+    structure = Structure(name="Famotidine_chi2_pipeline", ignore_H_atoms=True)
+    structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    structure.get_total_degrees_of_freedom(verbose=False)
+    tensors = tensor_prep.get_all_required_tensors(
+        structure, n_samples=4, device=torch.device("cpu"), dtype=torch.float64,
+        n_reflections=8, requires_grad=False, verbose=False,
+    )
+    direct = chi2.get_chi_2(**tensors)
+    asym = zm_to_cart.get_asymmetric_coords(**tensors["zm"])
+    calculated = intensities.calculate_intensities(asym, **tensors["int_tensors"])
+    manual = chi2.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
+    assert torch.allclose(direct, manual, atol=1e-10)
