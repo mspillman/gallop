@@ -156,7 +156,7 @@ gallop/intensities_triton.py   →     gallop/core/backends/intensities_triton.p
                                      gallop/core/backends/__init__.py  (Backend enum, capability predicates)
 gallop/chi2.py                 →     gallop/core/chisqd.py        (identity canonical; chi2→chisqd rename, §2 note)
 gallop/tensor_prep.py          →     gallop/core/chisqd_inputs.py     ChisqdInputs + normalise_chisqd_inputs()
-gallop/zm_to_cart.py           →     gallop/core/geometry.py     (semantic fn + dispatch + codegen writers)
+gallop/zm_to_cart.py           →     gallop/core/geometry.py     (semantic fn + dispatch)
 gallop/optim/restraints.py     →     gallop/core/restraints.py
                                      gallop/core/scattering.py  ← extracted (F5/F25)
                                      gallop/core/device.py      ← extracted (F22)
@@ -241,10 +241,9 @@ Notes:
   selector**, not a plugin system: no entry points, no third-party backends,
   no per-SG table. If a third implementation ever appears it is a deliberate
   design change, not a registration.
-- The runtime codegen writers (`zm_to_cart_writer`, `unrolled_module_writer`,
-  F9/F23) stay in `core/geometry.py` as the reference path's companions; the
-  dead first copies are deleted in the rename commit. No new investment: the
-  fused chain makes them legacy on CUDA and they remain only for CPU/reference.
+- The duplicated codegen machinery (`zm_to_cart_writer`, `unrolled_module_writer`,
+  both copies) is dead and deleted in the Phase 4 rename (plan §2.5.7). No
+  runtime codegen remains in the target `core/geometry.py`.
 - `tests/tools/` is test infrastructure, not packaging: never imported by
   `gallop/`, excluded from wheels.
 
@@ -489,7 +488,7 @@ contracts, enforced in CI:
 
 ## 10. Numerical verification contract
 
-Per-backend golden fixtures (reference + fused; compile tier recorded where exercised) with metadata: git SHA, seed, dtype, device, backend, Triton/torch versions, PSO mode. Quantities and gates:
+Per-backend golden fixtures (reference + fused; compile tier recorded where exercised) with metadata: git SHA, seed, dtype, device, backend, Triton/torch versions, PSO mode. **A.7 requires `cuda_arch` and the resolved dispatcher tier as well** — add them to the Phase 1.2/1.3 metadata before Phase 5 (currently recorded: backend, device, env, versions, seed/shapes). Quantities and gates:
 
 | Quantity | Gate (float32) | Notes |
 |---|---|---|
@@ -502,6 +501,7 @@ Per-backend golden fixtures (reference + fused; compile tier recorded where exer
 | N=1 / CIF path | rel ≤ 1e-6 | thinnest HANDOVER coverage — extra fixtures, not fewer |
 | Atom-major ≡ sample-major pipeline | χ² + internal grads bitwise; external grads rel ≤ 1e-4 | measured bitwise / ~5e-5 (cuBLAS bmm noise) |
 | Rigid kernels vs reference | fwd ≤ 1e-5, gquat ≤ 1e-4, gt ≤ 1e-5; e2e fwd ≤ 1e-6, ext grads ≤ 1e-4 | measured 5.2e-6 / 4.6e-5 / 2.9e-6; e2e 7.2e-7 / 2.1e-5 |
+| Minimise fixtures (Phase 1.3, `compare_baselines.py`) | final external/internal/chi² and best coords rel ≤ 1e-4; best intensities ≤ 2e-4 | ad-hoc Phase 1.3 gates, not §10 kernel gates; promote/document in Phase 2 tests, never widen silently |
 
 **CUDA non-determinism.** Every gate in the table above is a tolerance, not a
 bitwise equality: CUDA reduction/GEMM ordering can vary between runs and

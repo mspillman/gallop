@@ -266,7 +266,13 @@ module it tests (`src/gallop/io/dash.py` ↔ `tests/io/test_dash.py`,
 at the package root (`cli.py`, `__init__.py`) get top-level tests
 (`tests/test_cli.py`, `tests/test_import_smoke.py`). Shared infrastructure
 (`tests/tools/`, `tests/data/`, `tests/fixtures/`, `tests/baselines/`) is not
-mirrored. The package moves to `src/gallop/` in the Phase 4 layout commit; the
+mirrored. **Pytest collection policy:** mirrored dirs repeat basenames
+(`test_restraints.py` in config/core/optim; `test_cif.py` in io/report) →
+`--import-mode=importlib` or `__init__.py` per dir; `norecursedirs` excludes
+`tests/tools` (its `repro/test_triton_zm.py` must not be collected);
+`conftest.py` inserts repo root (later `src/`) at `sys.path[0]` and asserts
+`gallop.__file__` resolves inside the repo (the shared venv's editable install
+currently points at the main checkout). The package moves to `src/gallop/` in the Phase 4 layout commit; the
 Phase 2 scaffold creates this tree ahead of that move and retargets imports in
 Phase 4. Test functions are named `test_<behaviour>[_<condition>]` with the
 test ID / defect number in the docstring, parametrised over

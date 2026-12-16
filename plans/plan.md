@@ -59,7 +59,7 @@ or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
 | C2 (TorchScript type constraints shape the design) | Load-bearing; justified §6.6 boundary split | **Legacy-path only.** Active path is Triton / torch.compile. Keep the boundary-split *idea* (human types outside, compiler-friendly args inside) but re-target it at the Triton edge, not TorchScript. Phase 4 must be rewritten, not just executed. |
 | C3 (registry cannot be called from inside JIT) | Forced Phase 7 dispatch-outside-JIT design | **Moot for intensities.** One kernel covers all SGs; per-SG dispatch is gone. Registry is still right for *parsers* (F19), not for SG kernels. |
 | F20 / Phase 7 (22-branch refactor with per-branch references) | Highest-risk phase, precondition F33 | **Do not execute as written.** HANDOVER explicitly built, validated, then *rejected* per-SG kernels (three transcription bugs, slower than the halved fallback). Phase 7 becomes "consolidate on the fused fallback, retire the 22 branches as dead code behind a flag" — see §5 Phase 8. |
-| F25 (prefix build cost) | Phase 9 vectorise/cache | Still open (HANDOVER did not touch it), but **demoted**: the memory-roofline win is already banked. Remaining quantified items are device syncs (~0.1 ms/iter, ~2%) and the slicing/`cat` glue (~1 ms, launch-bound); the quat→R→L remainder is done (§11). Intensity (~70% of loop) is bandwidth/SFU-bound — further gains there are algorithmic or fast-math-with-revalidation. Fast-math trig is now scheduled as the Phase 1.6 probe (below); CUDA graphs, reflection reduction and phase factorisation are explicitly backlogged behind it. |
+| F25 (prefix build cost) | Phase 9 vectorise/cache | Still open (HANDOVER did not touch it), but **demoted**: the memory-roofline win is already banked. Remaining quantified items are device syncs (~0.1 ms/iter, ~2%) and the slicing/`cat` glue (~1 ms, launch-bound); the quat→R→L remainder is done (§11). Intensity (~70% of loop) is bandwidth/instruction-bound before fast trig (HANDOVER §13.4 corrected the earlier SFU label — compiled PTX had zero MUFU ops; fast trig then adds SFU ops) — further gains there are algorithmic or fast-math-with-revalidation. Fast-math trig is now scheduled as the Phase 1.6 probe (below); CUDA graphs, reflection reduction and phase factorisation are explicitly backlogged behind it. |
 | C1 (`**`-unpacking blocks ChisqdInputs) | Dissolved by hard break | Still dissolved; unaffected. |
 
 ### 2.2 New architectural debt HANDOVER introduces (structure_analysis predates it)
@@ -361,7 +361,7 @@ already mirroring it.
 Include: per-iteration χ² + gradient norms (fixed CPU seed, small N), final
 intensities, best external/internal, CIF coordinates, χ²-identity ranking
 check, N=1/CIF path, non-contiguous-`hkl` case. Reconcile probe vs HANDOVER on
-SG 5/88/148 with recorded masks and tolerances; the outcome is a written verdict
+SG 5/88/148 with recorded masks and tolerances (include a per-SG fused-vs-branch comparison and pin `GALLOP_COMPILE_INTENSITIES=0` in the probe); the outcome is a written verdict
 per SG (authoritative branch or authoritative fallback) before any branch is
 touched. Write the missing PSO HANDOVER section (measured quality effect;
 correct the §11.5 file list) and run the convergence non-regression protocol
@@ -372,7 +372,8 @@ trajectory-divergence non-criterion documented.
 
 **1.6 Fast-trig probe — DONE, ADOPTED (ran after the sorbitol PSO matrix and
 before the selexipag matrix).** The intensity stage is ~70% of the loop and
-bandwidth/SFU-bound, so it is the one place where a cheap numerical
+bandwidth/instruction-bound before fast trig (HANDOVER §13.4 corrected the earlier
+SFU label), so it is the one place where a cheap numerical
 approximation can buy a lot. Replace the accurate libdevice `cos`/`sin` in
 `gallop/intensities_triton.py` (forward *and* backward) with
 `libdevice.fast_cosf`/`fast_sinf`, after explicitly reducing the phase to
@@ -432,15 +433,18 @@ invariance 1.9e-15 / 2.3e-15 in both layouts); a live selexipag run repaired
 27 % of crossed particle-copies. Not adopted — needs a multi-seed selexipag
 comparison. See TODO 1.8.
 
-**1.9 Profile χ² algebraic identity — IMPLEMENTED, default on; docs/tests
-pending.** `chisqd._ProfChisqdIdentity` + `M, b, c, D` constants from
-`tensor_prep.get_profile_tensors` (cached on `Structure`). Validated: forward
-1.3–2.3e-6, weighted gradients 4.5–6.6e-7 (max denom), top-50 ranking identical
-on all four datasets; ~4.6× at N=1000 on selexipag, ~3.6× end-to-end on a
-20-iteration verapamil run with the same 5/10 solved and same global best.
-Open: document (HANDOVER §14), add test deltas (A.11), fix the cache
-(unbounded, id-keyed) and make `GALLOP_PROFILE_IDENTITY=0` skip the M/b/c/D
-precompute; decide canonical-vs-switch.
+**1.9 Profile χ² algebraic identity — IMPLEMENTED, default on; F8 fixed; docs
+done; A.11 tests pending Phase 2.2.** `chisqd._ProfChisqdIdentity` + `M, b, c, D`
+constants from `tensor_prep.get_profile_tensors`. Validated: forward 1.3–2.3e-6,
+weighted gradients 4.5–6.6e-7 (max denom), top-50 ranking identical on all four
+datasets; ~4.6× at N=1000 on selexipag, ~3.6× end-to-end on a 20-iteration
+verapamil run with the same 5/10 solved and same global best. HANDOVER §14 and
+A.11 written. **F8 fixed:** `get_profile_tensors` skips building `M,b,c,D` when
+`GALLOP_PROFILE_IDENTITY=0` (revert cost-neutral), cache is a bounded LRU (max 4),
+includes the identity flag in the key and pins the source numpy arrays so id
+reuse cannot produce stale hits. **Decision:** identity is canonical (plan
+§2.5.9); the env var is the one-release oracle switch, removed in Phase 5.
+Remaining: A.11 pytest tests in Phase 2.2 `tests/core/test_chisqd.py`.
 
 **1.2 / 1.3 outcome (done in worktree `refactor`).** `tests/tools/generate_baselines.py`
 captured 12 fixtures (`chain_*`, `intensity_*`, `minimise_*` — Verapamil/Famotidine ×
@@ -452,9 +456,15 @@ tolerance-based across runs/devices; ranking gate with rank-boundary tie rule):
 
 ### Phase 2 — Test scaffold + core equivalence tests (3–4 days)
 
-Minimal `tests/` tree, `conftest.py`, `cuda` + `triton` markers with `gpu` kept
-as an alias and auto-skip, pyproject pytest config, dev extras, one
-`test_import_smoke`. **Cache hardening lands here**, not in Phase 7 (T-D1 /
+Minimal mirrored `tests/` tree, `conftest.py`, `cuda` + `triton` markers with
+`gpu` kept as an alias and auto-skip, pyproject pytest config, dev extras, one
+`test_import_smoke`. Pytest collection policy must be explicit: mirrored test
+dirs contain duplicate basenames (`test_restraints.py` in config/core/optim,
+`test_cif.py` in io/report) → use `--import-mode=importlib` or `__init__.py` per
+dir; `norecursedirs` excludes `tests/tools` (its repro scripts include
+`test_triton_zm.py`); `conftest.py` inserts repo root (later `src/`) at
+`sys.path[0]` and asserts `gallop.__file__` is inside the repository (the venv
+editable install points at the main checkout). **Cache hardening lands here**, not in Phase 7 (T-D1 /
 §3.4.2): the fragment key gains `(shape, dtype, device)` per tensor alongside
 the `id()`s and the static key gains `dtype`, then DT-4 pins both — otherwise
 DT-4c cannot go green. Port in order: NeRF NumPy↔Torch, quaternion invariants,

@@ -144,6 +144,13 @@ improvement statistics, not trajectories. The regeneration tool gains
 `--backend {reference,fused,both}` and diffs are reviewed per-backend: a fused
 diff against a reference golden is a category error, not a regression.
 
+**Phase 1.2/1.3 status (review):** the captured metadata currently records
+backend, device, env, torch/triton versions, seed and array shapes, but **not**
+`cuda_arch` nor the resolved dispatcher tier (`auto → tier`). Add both to the
+fixture metadata and `generate_baselines.py` before Phase 5; also record the
+measured identity↔original χ² margin per fixture before the identity env
+switches are removed (TODO 1.2/5.3).
+
 ## A.8 Definition-of-done deltas (extends base-plan §11)
 
 - 11.2a: `pytest -m "not cuda and not slow"` green CPU-only with both

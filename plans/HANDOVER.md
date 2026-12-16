@@ -7,6 +7,15 @@ files that changed.
 
 It is intended to be self-contained: no prior context needed.
 
+> **Status note (refactor prep).** This is a historical handover; the live plan
+> is `plans/TODO.md` / `plans/plan.md`. Harness scripts cited below under
+> `tests/tools/` were promoted from `triton_kernels/` in Phase 1.1 (archived
+> probes under `tests/tools/repro/`); the work is committed on `refactor`, so
+> the "uncommitted" statements in the appendices are historical. Phase 1.2/1.3
+> golden fixtures are in `tests/fixtures/` + `tests/baselines/`; F8 is fixed
+> (bounded LRU cache, lazy `M,b,c,D`); the pytest suite is Phase 2 and not yet
+> written.
+
 **Headline result.** The per-iteration cost of the local optimiser dropped by
 **7–9×** on the two packaged examples at N=10,000, and **11–14×** on all four
 test cases at N=2,000, with peak memory down **14–38×**. Every change is behind
@@ -242,7 +251,7 @@ acentric).
 ### What is not verified
 
 * **No tests exist in the repo.** Everything above rests on the harness scripts in
-  `triton_kernels/`; there is no regression suite.
+  `tests/tools/`; there is no regression suite.
 * **Trajectories diverge.** Per-call results agree to float32 rounding, but over
   hundreds of optimiser iterations the trajectories separate — best χ² differs by a
   few percent between paths. That is expected chaos, not a defect, and it means
@@ -353,7 +362,7 @@ acentric).
 `gallop/intensities_general.py` (the 22-space-group table version) and the four
 scripts that validated it / the per-space-group kernels.
 
-### Harness scripts — `triton_kernels/`
+### Harness scripts — `tests/tools/`
 
 Not part of the package; the evidence base for everything above.
 
@@ -403,19 +412,19 @@ in a short test it is not, and a very short run can appear *slower*.
 
 ```bash
 # baseline harness, one stage in a fresh process
-.venv/bin/python triton_kernels/zmbench.py verap zm_fwd_bwd 10000 15
+.venv/bin/python tests/tools/zmbench.py verap zm_fwd_bwd 10000 15
 
 # full four-config matrix (slow: ~6 min)
-.venv/bin/python triton_kernels/collect_runtime.py 15
+.venv/bin/python tests/tools/collect_runtime.py 15
 
 # intensity kernel correctness (centric + acentric + routing)
-.venv/bin/python triton_kernels/fallback_check.py 512
+.venv/bin/python tests/tools/fallback_check.py 512
 
 # four-case comparison, memory and weighted gradients
-.venv/bin/python triton_kernels/final_bench.py 2000
+.venv/bin/python tests/tools/final_bench.py 2000
 
 # the whole optimiser loop, both paths
-.venv/bin/python triton_kernels/minimise_check.py verap 300
+.venv/bin/python tests/tools/minimise_check.py verap 300
 ```
 
 **Methodology notes learned the hard way.** Use a fresh process per configuration —
@@ -445,7 +454,7 @@ Ranked by value ÷ effort as assessed at handover:
 4. **The pre-existing bugs in §6** — the `minimise` particle/reflection mismatch, the
    broken README example, the `.gpx` trust boundary, the version drift.
 5. **Everything is uncommitted.** `gallop/intensities_triton.py`,
-   `gallop/zm_to_cart_triton.py`, `triton_kernels/` and `HANDOVER.md` are all
+   `gallop/zm_to_cart_triton.py`, `tests/tools/` and `HANDOVER.md` are all
    untracked. They survive a reboot but not a `git clean -fd`.
 ---
 
@@ -560,7 +569,7 @@ reference ZM chain), the opt-in profile χ², or the CIF path.
 ### 11.2 Measured effect
 
 Per-iteration stage timings, Verapamil N=10,000, median CUDA-event
-(`triton_kernels/inner_loop_breakdown.py`); GPU-state variance between runs is
+(`tests/tools/inner_loop_breakdown.py`); GPU-state variance between runs is
 ±0.3 ms on the full pipeline:
 
 | stage (fwd+bwd) | before | after |
@@ -645,7 +654,8 @@ code. All pass, with agreement bands unchanged:
 | `gallop/zm_to_cart.py` | Dispatcher: `atom_major` kwarg, raising `NotImplementedError` when the fused path is off (callers fall back) |
 | `gallop/intensities.py` | Dispatcher: `coords_sample_major` kwarg; permutes back to sample-major when routing to the compiled/TorchScript tiers |
 | `gallop/chi2.py` | `get_chi_2` fused fast path with fallback; χ² identity de-JIT'd |
-| `triton_kernels/inner_loop_breakdown.py` | Per-stage + real-loop harness used for everything in §11.2 (new) |
+| `gallop/optim/swarm.py` | PSO angle-space wrap, quaternion canonicalisation, Haar-uniform init, ASU minimal-image matching (full write-up in §13) |
+| `tests/tools/inner_loop_breakdown.py` | Per-stage + real-loop harness used for everything in §11.2 (new) |
 
 ### 11.6 Controls
 
@@ -658,7 +668,9 @@ standard sample-major flow end to end.
 ### 11.7 Remaining opportunities, re-ranked
 
 1. **The intensity stage is now ~66–73 % of the loop** (3.8–4.0 ms of ~5.5) and
-   is bandwidth/SFU-bound, not launch-bound. Further gains there are
+   is bandwidth/instruction-bound, not launch-bound (see §13.4: the earlier
+   "SFU-bound" label was wrong for this code — compiled PTX had zero
+   `approx`/MUFU ops; fast trig later introduces them). Further gains there are
    algorithmic: fewer reflections, or fast-math trig with revalidation (the
    one proposal from this session deliberately *not* implemented — it trades
    directly against the verified 1e-5–1e-6 gradient bands).
@@ -711,7 +723,7 @@ gain below is much larger than fast trig alone: the two changes compound.
 
 ### 12.2 Measured effect
 
-**Consolidated experiment** (`triton_kernels/fast_trig_matrix.py`; one fresh
+**Consolidated experiment** (`tests/tools/fast_trig_matrix.py`; one fresh
 process per configuration, median of 11, all four datasets). Four
 configurations separate the two changes, which the earlier ad-hoc numbers did
 not: `base` = accurate trig + §3.4 blocks (the §11 state), `trig` = fast trig
@@ -796,9 +808,9 @@ works. The fast path announces itself once per process.
 | file | change |
 |---|---|
 | `gallop/intensities_triton.py` | `_reduce_phase`/`_fast_cos`/`_fast_sin` helpers, `FAST_TRIG` constexpr through both kernels and the autograd bridge, re-tuned block constants, `GALLOP_TRITON_FAST_TRIG` (default on) |
-| `triton_kernels/fast_trig_check.py` | accuracy gate: four datasets, weighted grads, N=1, end-to-end χ², both denominators (new) |
-| `triton_kernels/fast_trig_bench.py` | fresh-process stage timings, fast on/off (new) |
-| `triton_kernels/fast_trig_blocks.py` | block re-sweep (new) |
+| `tests/tools/fast_trig_check.py` | accuracy gate: four datasets, weighted grads, N=1, end-to-end χ², both denominators (new) |
+| `tests/tools/fast_trig_bench.py` | fresh-process stage timings, fast on/off (new) |
+| `tests/tools/fast_trig_blocks.py` | block re-sweep (new) |
 
 
 ---
@@ -828,7 +840,7 @@ fallback above k=4).
 a swap counter accumulating into `self._perm_stats`. Guarded by
 `GALLOP_PSO_PERM`, **default off**. Original code otherwise untouched.
 
-**Harness (`triton_kernels/`).**
+**Harness (`tests/tools/`).**
 - `pso_bench.py`: variant names renamed to a self-describing scheme
   (`<rep>_q<NN>[_<asu>]`, where qNN is the clamp as a **fraction of the wrap
   period**, not the `vmax` argument — `pso_v025` looked like `vmax=0.25` when it
@@ -1047,15 +1059,15 @@ Recorded because all three were stated confidently and were wrong:
 |---|---|
 | `gallop/optim/permutation.py` | **new** — S_k invariance (detection, assignment, dispatch target) |
 | `gallop/optim/swarm.py` | `_perm_mode`, `_minimal_image_dispatch`, `_perm_stats` counter; two call sites routed |
-| `triton_kernels/pso_bench.py` | variant rename + aliases, explicit flags, provenance, per-iteration write, first-crossing, leave-one-out / clamp / perm variants |
-| `triton_kernels/pso_matrix.py` | **new** — resumable driver, `PSO_SEEDS` / `PSO_ARMS` |
-| `triton_kernels/pso_analyse.py` | **new** — paired tests, continuous metrics, aliases |
-| `triton_kernels/permutation_check.py` | **new** — CPU correctness oracle |
+| `tests/tools/pso_bench.py` | variant rename + aliases, explicit flags, provenance, per-iteration write, first-crossing, leave-one-out / clamp / perm variants |
+| `tests/tools/pso_matrix.py` | **new** — resumable driver, `PSO_SEEDS` / `PSO_ARMS` |
+| `tests/tools/pso_analyse.py` | **new** — paired tests, continuous metrics, aliases |
+| `tests/tools/permutation_check.py` | **new** — CPU correctness oracle |
 | `gallop/intensities_triton.py` | block sizes made trig-path-dependent (see 13.4 item 2) |
 | `plans/PSO_ASU_notes.md` | isolation results, permutation correction, sorbitol premise correction |
 
-**Everything above is uncommitted.** Nothing in this section is wired into the
-default path except the §12 fast-trig change; `GALLOP_PSO_PERM` is off, and the
+**At the time of writing everything above was uncommitted; it is now committed on
+`refactor`.** Nothing in this section is wired into the default path except the §12 fast-trig change; `GALLOP_PSO_PERM` is off, and the
 four original PSO flags remain on (i.e. the configuration the evidence says is
 *worse* than the baseline — the T-D38 decision is the thing that resolves this).
 
@@ -1090,8 +1102,10 @@ chi2 = (s² A - 2 s C + D) / (n_pts - 2)
 Backward: dA = g s²/(P−2); dC = −2 g s/(P−2); dS = g (2 s A − 2 C)/(P−2) · (−s/S);
 dI = dS b + dC c + 2 dA (I M). Gated by `GALLOP_PROFILE_IDENTITY` (default on;
 `=0` restores the original `I @ B` formulation). The constants are cached on the
-`Structure` (`_profile_tensor_cache`) keyed on `(id(profile),
-id(baseline_peaks), step, dtype, device)` — **not yet bounded/hardened**.
+`Structure` (`_profile_tensor_cache`) — now bounded (LRU max 4), keyed on
+`(id(profile), id(baseline_peaks), step, dtype, device, identity)`, and holding
+references to the source arrays so id reuse cannot produce stale hits; `M,b,c,D`
+are built only when `GALLOP_PROFILE_IDENTITY` is on (F8 fixed).
 
 **Measured effect** (RTX 2060): forward microbench verap 3.63 → 0.61 ms (6.0×),
 famotidine 6.13 → 0.62 ms (9.9×) at N=10k; selexipag 2.86 → 0.62 ms (4.6×,
@@ -1113,5 +1127,5 @@ identity on/off both 5/10 solved and global best 19.03 (verap, 20 it).
 
 **Files**: `gallop/chi2.py` (`_ProfChi2Identity`, dispatch, announcement),
 `gallop/tensor_prep.py` (`get_profile_tensors` returns `M,b,c,D,n_points`),
-`triton_kernels/profile_identity_check.py`, `profile_bench.py`,
+`tests/tools/profile_identity_check.py`, `profile_bench.py`,
 `profile_selex_bench.py`.

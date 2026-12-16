@@ -137,7 +137,7 @@ Fix (both halves, inside the ASU `TO REVERT` blocks): rotation start
 reproducer: before the fix `WRAP=0` gave minimal-image residual **1.99** (and
 translations off by half a turn) against `WRAP=1`'s 3e-15; after the fix all
 four WRAP x QUAT combinations give ~2e-15. Regression test:
-`triton_kernels/asu_layout_check.py` (4 structures x both layouts, checks
+`tests/tools/asu_layout_check.py` (4 structures x both layouts, checks
 decode, write round trip, minimal-image invariance, torsion pass-through) ->
 PASS.
 
@@ -247,8 +247,8 @@ together, so no single flag is implicated. And the earlier expectation that
 sorbitol - three identical fragments, S_3 - would be ASU's strongest case was
 never actually tested: **permutation symmetry is not implemented**; `_asu_setup`
 handles space-group placement orbits only, so ASU cannot see sorbitol's
-fragment swaps at all. Isolation arms (`haar`, `new_q25_noasu`) are queued as
-TODO 1.7.
+fragment swaps at all. Isolation arms (`haar`, `new_q25_noasu`, etc.) were completed as TODO 1.7
+(9 arms x 5 seeds; see the isolation section below).
 
 **Protocol note.** Within a matrix the arms are paired and share the intensity
 backend, so the comparison is valid; across matrices it is not. The sorbitol
@@ -352,7 +352,9 @@ seed. Runtime 66.8-67.3 min per cell, 6.6 h total.
 | Selexipag (SG 14) | 2 x identical (S_2) | **77/300 (25.7%)** | 42/300 (14.0%) | bundle **hurt** (p=0.0009) |
 
 The two datasets where the bundle loses are exactly the two with **identical
-fragments**, and the one where it wins has none. That is consistent with the
+fragments**, and the one where it wins has none (initial hypothesis — corrected
+below: only selexipag has identical fragments; sorbitol's three copies are
+similar-but-distinct, Z'=3). That is consistent with the
 permutation hypothesis this document set out in the "Next" section below: for
 identical copies the correct invariance group is the wreath product
 S_k x (SG)^k, but `_asu_setup` only implements the (SG)^k part. With the swap
@@ -414,7 +416,7 @@ Consequences:
 (`torsion_columns`), a per-particle vectorised assignment over SG images plus the
 torsion block (`permutation_minimal_image`), and exhaustive permutation
 enumeration for k <= 4 with a Hungarian fallback. Validated standalone by
-`triton_kernels/permutation_check.py` (CPU only): selexipag accepted, sorbitol
+`tests/tools/permutation_check.py` (CPU only): selexipag accepted, sorbitol
 rejected, no-op bit-identical in every case, swap invariance 1.9e-15 / 2.3e-15
 in the two layouts. Wired into `Swarm._minimal_image` behind `GALLOP_PSO_PERM` (default off); nothing changes unless enabled.
 The integration point is `Swarm._minimal_image`, behind a `GALLOP_PSO_PERM` flag
@@ -470,12 +472,12 @@ Facts (measured, from the z-matrices):
 ## Harness
 
 ```bash
-# variants in triton_kernels/pso_bench.py: orig, orig_asu, haar, haar_asu,
+# variants in tests/tools/pso_bench.py: orig, orig_asu, haar, haar_asu,
 # new_q25, new_q25_noasu, new_q50, new_q15, new_q10. The historical protocol
 # (100 swarms x 1000 particles) is n_particles=100000 n_swarms=100; drive the
 # whole matrix with pso_matrix.py and analyse with pso_analyse.py.
-# Results -> triton_kernels/pso_bench_results/
-.venv/bin/python triton_kernels/pso_bench.py <verap|fam|sorb|riton|selexipag> <variant> <seed>
+# Results -> tests/tools/pso_bench_results/
+.venv/bin/python tests/tools/pso_bench.py <verap|fam|sorb|riton|selexipag> <variant> <seed>
 ```
 
 **No more ambient-flag trap.** Every variant now sets `GALLOP_PSO_WRAP`,
