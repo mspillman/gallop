@@ -538,6 +538,7 @@ _compiled_calculate_intensities = None
 _jit_calculate_intensities = None
 _compile_warmed = False
 _compile_disabled = False
+_triton_unavailable_announced = False
 
 
 def _space_group_number_from_call(args, kwargs):
@@ -564,6 +565,7 @@ def calculate_intensities(*args, **kwargs):
     """
     global _compiled_calculate_intensities, _jit_calculate_intensities
     global _compile_warmed, _compile_disabled
+    global _triton_unavailable_announced
 
     coords_sample_major = bool(kwargs.pop("coords_sample_major", True))
     sg_number = _space_group_number_from_call(args, kwargs)
@@ -575,7 +577,9 @@ def calculate_intensities(*args, **kwargs):
         try:
             from gallop import intensities_triton as _ti
         except Exception as _exc:
-            print(f"[gallop] fused intensity kernels unavailable ({_exc})")
+            if not _triton_unavailable_announced:
+                _triton_unavailable_announced = True
+                print(f"[gallop] fused intensity kernels unavailable ({_exc})")
             _ti = None
         if _ti is not None:
             try:

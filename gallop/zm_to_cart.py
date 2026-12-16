@@ -547,6 +547,9 @@ def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
 # TO REVERT: delete gallop/zm_to_cart_triton.py, delete this block, and rename
 # _get_asymmetric_coords_reference back to get_asymmetric_coords.
 # ---------------------------------------------------------------------------
+_triton_unavailable_announced = False
+
+
 def get_asymmetric_coords(*args, **kwargs):
     """Generate fractional coordinates of the asymmetric unit.
 
@@ -563,13 +566,16 @@ def get_asymmetric_coords(*args, **kwargs):
     standard sample-major path". The default remains the reference-compatible
     (n_samples, n_atoms, 3) layout, so this is still a drop-in replacement.
     """
+    global _triton_unavailable_announced
     atom_major = bool(kwargs.pop("atom_major", False))
     if os.environ.get("GALLOP_TRITON", "1") != "0":
         try:
             from gallop import zm_to_cart_triton as _triton_impl
         except Exception as _exc:      # triton unavailable, or module broken
-            print(f"[gallop] fused Triton kernels unavailable ({_exc}); "
-                  "using the reference implementation")
+            if not _triton_unavailable_announced:
+                _triton_unavailable_announced = True
+                print(f"[gallop] fused Triton kernels unavailable ({_exc}); "
+                      "using the reference implementation")
             _triton_impl = None
         if _triton_impl is not None:
             try:
