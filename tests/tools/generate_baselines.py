@@ -41,10 +41,10 @@ if TYPE_CHECKING:
     from types import ModuleType
 
     import torch
-    from gallop.structure import Structure
+    from gallop.core.crystal import Crystal
 
 REPO = Path(__file__).resolve().parents[2]
-DATA = REPO / "gallop" / "example_data"
+DATA = REPO / "src" / "gallop" / "example_data"
 CIF_DIR = REPO / "tests" / "data" / "cif"
 FIXTURES = REPO / "tests" / "fixtures"
 BASELINES = REPO / "tests" / "baselines"
@@ -69,7 +69,7 @@ BACKEND_ENV = {
         "GALLOP_TRITON": "0",
         "GALLOP_TRITON_INTENSITIES": "0",
         "GALLOP_COMPILE_INTENSITIES": "0",
-        "GALLOP_CHI2_IDENTITY": "0",
+        "GALLOP_CHISQD_IDENTITY": "0",
         "GALLOP_PROFILE_IDENTITY": "0",
     },
     "fused": {
@@ -77,7 +77,7 @@ BACKEND_ENV = {
         "GALLOP_TRITON_INTENSITIES": "1",
         "GALLOP_TRITON_FAST_TRIG": "1",
         "GALLOP_COMPILE_INTENSITIES": "0",
-        "GALLOP_CHI2_IDENTITY": "1",
+        "GALLOP_CHISQD_IDENTITY": "1",
         "GALLOP_PROFILE_IDENTITY": "1",
     },
 }
@@ -95,6 +95,8 @@ def configure_backend(backend: str) -> None:
     """Set the environment for a backend and make sure the repo root imports."""
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
+    if str(REPO / "src") not in sys.path:
+        sys.path.insert(0, str(REPO / "src"))
     for key in [k for k in os.environ if k.startswith("GALLOP_")]:
         del os.environ[key]
     os.environ.update(BACKEND_ENV[backend])
@@ -111,12 +113,12 @@ def _device(torch: ModuleType, backend: str) -> torch.device:
     return torch.device("cuda")
 
 
-def _load_structure(dataset: str) -> Structure:
+def _load_structure(dataset: str) -> Crystal:
     """Load a repository example structure and its Z-matrices."""
-    from gallop.structure import Structure
+    from gallop.core.crystal import Crystal
 
     case = CASES[dataset]
-    s = Structure(name=case["name"], ignore_H_atoms=True)
+    s = Crystal(name=case["name"], ignore_H_atoms=True)
     s.add_data(str(DATA / case["sdi"]), source="DASH")
     for z in case["zms"]:
         s.add_zmatrix(str(DATA / z))
@@ -124,19 +126,19 @@ def _load_structure(dataset: str) -> Structure:
     return s
 
 
-def _load_cif_structure(dataset: str) -> Structure:
+def _load_cif_structure(dataset: str) -> Crystal:
     """Load a structure from the synthetic CIF inputs."""
-    from gallop import files
-    from gallop.structure import Structure
+    from gallop.report import cif as report_cif
+    from gallop.core.crystal import Crystal
 
     case = CASES[dataset]
-    s = Structure(name=case["name"], ignore_H_atoms=True)
+    s = Crystal(name=case["name"], ignore_H_atoms=True)
     s.add_data(str(DATA / case["sdi"]), source="DASH")
-    files.get_CIF_atomic_coords_and_species(s, str(CIF_DIR / case["cif"]))
+    report_cif.get_CIF_atomic_coords_and_species(s, str(CIF_DIR / case["cif"]))
     return s
 
 
-def _fixed_dofs(s: Structure, n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+def _fixed_dofs(s: Crystal, n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
     """Deterministic input DoFs, independent of backend/device."""
     rng = np.random.default_rng(seed)
     pos = rng.random((n, s.total_position_degrees_of_freedom))
@@ -158,13 +160,13 @@ def _weighted_grad(shape: tuple[int, ...], seed: int) -> np.ndarray:
     return g
 
 
-def _tensors(s: Structure, ext: np.ndarray, internal: np.ndarray,
+def _tensors(s: Crystal, ext: np.ndarray, internal: np.ndarray,
         torch: ModuleType, dev: torch.device,
         requires_grad: bool) -> dict[str, Any]:
     """Gather tensors required for the fixture suite."""
-    from gallop import tensor_prep
+    from gallop.core import chisqd_inputs
 
-    return tensor_prep.get_all_required_tensors(
+    return chisqd_inputs.get_all_required_tensors(
         s, external=ext, internal=internal, n_samples=len(ext), device=dev,
         dtype=torch.float32, verbose=False, requires_grad=requires_grad)
 
@@ -234,7 +236,7 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
     """Suite A: chain forward/grads, chi2 iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
-    from gallop import chi2, intensities, zm_to_cart
+    from gallop.core import chisqd, intensities, geometry
     try:
         import triton
         triton_version = triton.__version__
@@ -264,7 +266,7 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
         if k == 0:
             arrays["chi2_grad_out_0"] = w_np
         t = _tensors(s, e, i, torch, dev, requires_grad=True)
-        chi = chi2.get_chi_2(**t)
+        chi = chisqd.get_chisqd(**t)
         chi2_iters[k] = chi.detach().cpu().numpy()
         w = torch.from_numpy(w_np).to(dev)
         (chi * w).sum().backward()
@@ -283,7 +285,7 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
     # --- chain forward + weighted gradients (fixed state k=0) --------------
     e, i = iters_ext[0], iters_int[0]
     t = _tensors(s, e, i, torch, dev, requires_grad=True)
-    coords = zm_to_cart.get_asymmetric_coords(**t["zm"])
+    coords = geometry.get_asymmetric_coords(**t["zm"])
     arrays["chain_coords"] = coords.detach().cpu().numpy()
     go_np = _weighted_grad(tuple(coords.shape), SEED + 200)
     arrays["chain_grad_out"] = go_np
@@ -301,20 +303,20 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
     t0 = _tensors(s, e, i, torch, dev, requires_grad=False)
     ct = t0["chisqd_tensors"]
     X_dev = torch.from_numpy(arrays["chi2_input_intensities"]).to(dev)
-    prev = os.environ.get("GALLOP_CHI2_IDENTITY", "1")
+    prev = os.environ.get("GALLOP_CHISQD_IDENTITY", "1")
     try:
-        os.environ["GALLOP_CHI2_IDENTITY"] = "1"
+        os.environ["GALLOP_CHISQD_IDENTITY"] = "1"
         with torch.no_grad():
-            id_vals = chi2.calc_int_chisqd(
+            id_vals = chisqd.calc_int_chisqd(
                 X_dev, ct["inverse_covariance_matrix"],
                 ct["observed_intensities"], ct["chisqd_scale_sum_1_1"])
-        os.environ["GALLOP_CHI2_IDENTITY"] = "0"
+        os.environ["GALLOP_CHISQD_IDENTITY"] = "0"
         with torch.no_grad():
-            orig_vals = chi2.calc_int_chisqd(
+            orig_vals = chisqd.calc_int_chisqd(
                 X_dev, ct["inverse_covariance_matrix"],
                 ct["observed_intensities"], ct["chisqd_scale_sum_1_1"])
     finally:
-        os.environ["GALLOP_CHI2_IDENTITY"] = prev
+        os.environ["GALLOP_CHISQD_IDENTITY"] = prev
     id_np = id_vals.detach().cpu().numpy().astype(np.float64)
     orig_np = orig_vals.detach().cpu().numpy().astype(np.float64)
     arrays["chi2_identity_values"] = id_np
@@ -325,14 +327,14 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
     e1, i1 = e[:1], i[:1]
     t1 = _tensors(s, e1, i1, torch, dev, requires_grad=False)
     with torch.no_grad():
-        arrays["chi2_n1"] = chi2.get_chi_2(**t1).detach().cpu().numpy().astype(np.float64)
+        arrays["chi2_n1"] = chisqd.get_chisqd(**t1).detach().cpu().numpy().astype(np.float64)
     del t0, t1, X_dev, id_vals, orig_vals
 
     # --- CIF path -----------------------------------------------------------
     s_cif = _load_cif_structure(dataset)
     arrays["cif_frac_coords_no_H"] = np.asarray(
         s_cif.cif_frac_coords_no_H, dtype=np.float64)
-    cif_chi2 = chi2.get_chi2_from_CIF(s_cif, dtype=torch.float32, device=dev)
+    cif_chi2 = chisqd.get_chisqd_from_cif(s_cif, dtype=torch.float32, device=dev)
     arrays["chi2_cif"] = np.asarray(cif_chi2, dtype=np.float64).reshape(-1)
 
     identity_margin = float(
@@ -348,7 +350,7 @@ def compute_intensity(dataset: str, backend: str) -> tuple[str, dict[str, Any], 
     """Suite B: intensity forward/grads, non-contiguous hkl, CIF intensities."""
     configure_backend(backend)
     import torch
-    from gallop import chi2, intensities, tensor_prep, zm_to_cart
+    from gallop.core import chisqd, intensities, chisqd_inputs, geometry
     try:
         import triton
         triton_version = triton.__version__
@@ -360,7 +362,7 @@ def compute_intensity(dataset: str, backend: str) -> tuple[str, dict[str, Any], 
     e, i = _fixed_dofs(s, FIXED_N, SEED)
     arrays = {"external": e, "internal": i}
     t = _tensors(s, e, i, torch, dev, requires_grad=True)
-    coords = zm_to_cart.get_asymmetric_coords(**t["zm"])
+    coords = geometry.get_asymmetric_coords(**t["zm"])
     coords_leaf = coords.detach().clone().requires_grad_(True)
     I = intensities.calculate_intensities(coords_leaf, **t["int_tensors"])
     arrays["intensities"] = I.detach().cpu().numpy()
@@ -371,11 +373,11 @@ def compute_intensity(dataset: str, backend: str) -> tuple[str, dict[str, Any], 
     arrays["intensity_grad_coords"] = coords_leaf.grad.cpu().numpy()
     del I, coords_leaf, coords, go, t
 
-    # --- non-contiguous hkl (Fortran-ordered Structure.hkl) ----------------
+    # --- non-contiguous hkl (Fortran-ordered Crystal.hkl) ----------------
     s_nc = _load_structure(dataset)
     s_nc.hkl = np.asfortranarray(s_nc.hkl)
     t = _tensors(s_nc, e, i, torch, dev, requires_grad=True)
-    coords = zm_to_cart.get_asymmetric_coords(**t["zm"])
+    coords = geometry.get_asymmetric_coords(**t["zm"])
     coords_leaf = coords.detach().clone().requires_grad_(True)
     I = intensities.calculate_intensities(coords_leaf, **t["int_tensors"])
     arrays["hkl_noncontig_intensities"] = I.detach().cpu().numpy()
@@ -388,18 +390,18 @@ def compute_intensity(dataset: str, backend: str) -> tuple[str, dict[str, Any], 
     s_cif = _load_cif_structure(dataset)
     arrays["cif_frac_coords_no_H"] = np.asarray(
         s_cif.cif_frac_coords_no_H, dtype=np.float64)
-    t_cif = tensor_prep.get_all_required_tensors(
+    t_cif = chisqd_inputs.get_all_required_tensors(
         s_cif, device=dev, dtype=torch.float32, verbose=False,
         requires_grad=False, from_CIF=True)
     with torch.no_grad():
         I_cif = intensities.calculate_intensities(**t_cif["int_tensors"])
     arrays["cif_intensities"] = I_cif.detach().cpu().numpy()
     arrays["cif_chi2"] = np.asarray(
-        chi2.get_chi2_from_CIF(s_cif, dtype=torch.float32, device=dev),
+        chisqd.get_chisqd_from_cif(s_cif, dtype=torch.float32, device=dev),
         dtype=np.float64).reshape(-1)
 
     meta = _metadata(dataset, backend, "intensity", torch, triton_version, arrays,
-                     {"noncontiguous_hkl": "Structure.hkl = np.asfortranarray(hkl)"})
+                     {"noncontiguous_hkl": "Crystal.hkl = np.asfortranarray(hkl)"})
     return f"intensity_{dataset}_{backend}", arrays, meta
 
 
@@ -407,7 +409,7 @@ def compute_minimise(dataset: str, backend: str) -> tuple[str, dict[str, Any], d
     """Suite B: short local.minimise run and its final/best outputs."""
     configure_backend(backend)
     import torch
-    from gallop import intensities, tensor_prep, zm_to_cart
+    from gallop.core import intensities, chisqd_inputs, geometry
     from gallop.optim import local, seed_everything
     try:
         import triton
@@ -449,12 +451,12 @@ def compute_minimise(dataset: str, backend: str) -> tuple[str, dict[str, Any], d
         "prof_chi2": np.asarray(res.get("prof_chi_2", np.nan), dtype=np.float64),
     })
     # best coordinates and intensities (no optimiser involved)
-    t_best = tensor_prep.get_all_required_tensors(
+    t_best = chisqd_inputs.get_all_required_tensors(
         s, external=best_ext[None, :], internal=best_int[None, :],
         n_samples=1, device=dev, dtype=torch.float32, verbose=False,
         requires_grad=False)
     with torch.no_grad():
-        coords = zm_to_cart.get_asymmetric_coords(**t_best["zm"])
+        coords = geometry.get_asymmetric_coords(**t_best["zm"])
         I_best = intensities.calculate_intensities(coords, **t_best["int_tensors"])
     arrays["best_asymmetric_coords"] = coords[0].detach().cpu().numpy()
     arrays["best_intensities"] = I_best[0].detach().cpu().numpy()

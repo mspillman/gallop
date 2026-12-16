@@ -43,8 +43,8 @@ for k, v in cfg["env"].items():
     os.environ[k] = v
 
 import torch
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd
 from gallop.optim import Swarm, local, seed_everything
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
@@ -59,7 +59,7 @@ name, sdi, zms = DATASETS[dataset]
 
 seed_everything(seed)
 t_start = time.time()
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
     s.add_zmatrix(f"{DATA}/{z}")
@@ -86,11 +86,11 @@ limit = np.where(col_period > 0, cfg["vmax"]*col_period*0.25, 0.5*cfg["vmax"]) \
 
 def entry_chi2(external, internal):
     """Forward-only chi2 at the proposed starting points."""
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, external=np.asarray(external), internal=np.asarray(internal),
         requires_grad=False, verbose=False)
     with torch.no_grad():
-        c = chi2.get_chi_2(zm=t["zm"], int_tensors=t["int_tensors"],
+        c = chisqd.get_chisqd(zm=t["zm"], int_tensors=t["int_tensors"],
                            chisqd_tensors=t["chisqd_tensors"])
     out = c.detach().cpu().numpy().reshape(-1)
     del t

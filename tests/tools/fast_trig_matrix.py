@@ -30,16 +30,16 @@ NEW_BLOCKS = "128,16,128,8"
 REPS = 11
 NS = [2000, 10000]
 CASE_FILES = {
-    "verap": ("gallop/example_data/Verap.sdi",
-              ["gallop/example_data/CURHOM_1.zmatrix",
-               "gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
-    "fam": ("gallop/example_data/Famotidine.sdi",
-            ["gallop/example_data/FOGVIG03_1.zmatrix"]),
-    "sorb": ("gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-             [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
+    "verap": ("src/gallop/example_data/Verap.sdi",
+              ["src/gallop/example_data/CURHOM_1.zmatrix",
+               "src/gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
+    "fam": ("src/gallop/example_data/Famotidine.sdi",
+            ["src/gallop/example_data/FOGVIG03_1.zmatrix"]),
+    "sorb": ("src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+             [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
               for i in (1, 2, 3)]),
-    "riton": ("gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
-              ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+    "riton": ("src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+              ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 CASES = [case for case, (sdi, zms) in CASE_FILES.items()
          if case_available(sdi, zms)]

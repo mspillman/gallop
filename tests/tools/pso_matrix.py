@@ -61,12 +61,12 @@ PROTOCOLS = {
                   n_iters=40, thresh=100.0),
 }
 PROTOCOL_FILES = {
-    "sorb": ("gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-             [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
+    "sorb": ("src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+             [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
               for i in (1, 2, 3)]),
-    "selex": ("gallop/example_data/Selexipag/Selexipag.sdi",
-              ["gallop/example_data/Selexipag/selexipag_1.zmatrix",
-               "gallop/example_data/Selexipag/selexipag_2.zmatrix"]),
+    "selex": ("src/gallop/example_data/Selexipag/Selexipag.sdi",
+              ["src/gallop/example_data/Selexipag/selexipag_1.zmatrix",
+               "src/gallop/example_data/Selexipag/selexipag_2.zmatrix"]),
 }
 
 

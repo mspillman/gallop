@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gallop.files import shelx
+from gallop.io import shelx
 
 
 def test_shelx_hkl_reader_skips_terminators(tmp_path: Path) -> None:

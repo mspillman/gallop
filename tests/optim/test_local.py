@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
-from gallop import chi2, tensor_prep
+from gallop.core import chisqd, chisqd_inputs
 from gallop.optim import local, seed_everything
-from gallop.structure import Structure
+from gallop.core.crystal import Crystal
 
 N_SAMPLES = 256
 
@@ -24,16 +24,16 @@ def _cpu_reference_path(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def _famotidine(data_dir: Path) -> Structure:
+def _famotidine(data_dir: Path) -> Crystal:
     """Build the packaged Famotidine structure from repository example data."""
-    structure = Structure(name="Famotidine_local_test", ignore_H_atoms=True)
+    structure = Crystal(name="Famotidine_local_test", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     return structure
 
 
-def _fixed_dofs(structure: Structure) -> tuple[np.ndarray, np.ndarray]:
+def _fixed_dofs(structure: Crystal) -> tuple[np.ndarray, np.ndarray]:
     """Generate deterministic external and internal degrees of freedom for a small run."""
     seed_everything(1234)
     rng = np.random.default_rng(5)
@@ -50,14 +50,14 @@ def _fixed_dofs(structure: Structure) -> tuple[np.ndarray, np.ndarray]:
     return external, internal
 
 
-def _initial_chi2(structure: Structure, external: np.ndarray, internal: np.ndarray) -> np.ndarray:
+def _initial_chi2(structure: Crystal, external: np.ndarray, internal: np.ndarray) -> np.ndarray:
     """Evaluate reference chi-squared values for the supplied degrees of freedom."""
-    tensors = tensor_prep.get_all_required_tensors(
+    tensors = chisqd_inputs.get_all_required_tensors(
         structure, external=external, internal=internal, n_samples=N_SAMPLES,
         device=torch.device("cpu"), dtype=torch.float32, n_reflections=32,
         verbose=False, requires_grad=False,
     )
-    return chi2.get_chi_2(**tensors).detach().numpy()
+    return chisqd.get_chisqd(**tensors).detach().numpy()
 
 
 def _rel_max(new: np.ndarray, ref: np.ndarray) -> float:
@@ -66,7 +66,7 @@ def _rel_max(new: np.ndarray, ref: np.ndarray) -> float:
     return float(np.max(np.abs(np.asarray(new) - np.asarray(ref))) / scale)
 
 
-def test_minimise_result_contract_and_profile_outputs(_famotidine: Structure) -> None:
+def test_minimise_result_contract_and_profile_outputs(_famotidine: Crystal) -> None:
     """A short run returns the documented arrays, H-inclusive chi-squared and profile estimates."""
     external, internal = _fixed_dofs(_famotidine)
     result = local.minimise(
@@ -85,7 +85,7 @@ def test_minimise_result_contract_and_profile_outputs(_famotidine: Structure) ->
     assert np.isfinite(result["prof_chi_2"])
 
 
-def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Structure) -> None:
+def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) -> None:
     """Optimisation lowers the best chi-squared relative to the same fixed starting points."""
     external, internal = _fixed_dofs(_famotidine)
     initial = _initial_chi2(_famotidine, external, internal)
@@ -100,7 +100,7 @@ def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Structure) 
 
 
 def test_minimise_restores_ignore_H_atoms_and_writes_no_cif_when_disabled(
-    _famotidine: Structure, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    _famotidine: Crystal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ignore-H flag is restored and save_CIF=False writes no files in the working directory."""
     external, internal = _fixed_dofs(_famotidine)
@@ -116,7 +116,7 @@ def test_minimise_restores_ignore_H_atoms_and_writes_no_cif_when_disabled(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_minimise_torsion_shadowing_requires_internal_coordinates(_famotidine: Structure) -> None:
+def test_minimise_torsion_shadowing_requires_internal_coordinates(_famotidine: Crystal) -> None:
     """Enabling torsion shadowing without explicit internal coordinates raises RuntimeError."""
     with pytest.raises(RuntimeError, match="internal coordinates"):
         local.minimise(
@@ -128,7 +128,7 @@ def test_minimise_torsion_shadowing_requires_internal_coordinates(_famotidine: S
 
 
 def test_find_learning_rate_requires_settings_and_reports_trials(
-    _famotidine: Structure, caplog: pytest.LogCaptureFixture,
+    _famotidine: Crystal, caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """find_learning_rate logs an error without settings and computes the adjusted best rate from losses."""
@@ -159,7 +159,7 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
     assert captured["save_loss"] is True
 
 
-def test_minimise_optional_outputs_and_po_factor(_famotidine: Structure) -> None:
+def test_minimise_optional_outputs_and_po_factor(_famotidine: Crystal) -> None:
     """Optional trajectory/loss/gradient/PO flags add the documented result fields."""
     external, internal = _fixed_dofs(_famotidine)
     result = local.minimise(
@@ -177,7 +177,7 @@ def test_minimise_optional_outputs_and_po_factor(_famotidine: Structure) -> None
     assert len(result["gradients"]) == 2
 
 
-def test_minimise_optimizer_selection_and_errors(_famotidine: Structure) -> None:
+def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
     """Supported optimiser names run; unknown names and incompatible objects exit."""
     external, internal = _fixed_dofs(_famotidine)
     for name in ("adam", "yogi", "diffgrad"):
@@ -204,7 +204,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Structure) -> None
         )
 
 
-def test_minimise_h_inclusive_chi2_contract(_famotidine: Structure) -> None:
+def test_minimise_h_inclusive_chi2_contract(_famotidine: Crystal) -> None:
     """H-inclusive chi-squared matches the minimum with H kept and differs when H is ignored."""
     external, internal = _fixed_dofs(_famotidine)
     _famotidine.ignore_H_atoms = False
@@ -232,11 +232,11 @@ def test_minimise_h_inclusive_chi2_contract(_famotidine: Structure) -> None:
 )
 @pytest.mark.xfail_bug
 def test_minimise_restores_ignore_h_after_post_processing_failure(
-    _famotidine: Structure, monkeypatch: pytest.MonkeyPatch,
+    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failure during post-loop intensity evaluation still restores ignore_H_atoms."""
     external, internal = _fixed_dofs(_famotidine)
-    original = local.tensor_prep.get_all_required_tensors
+    original = local.chisqd_inputs.get_all_required_tensors
     calls = {"count": 0}
 
     def failing_best_tensors(*args: object, **kwargs: object) -> dict[str, object]:
@@ -246,7 +246,7 @@ def test_minimise_restores_ignore_h_after_post_processing_failure(
             raise RuntimeError("post-loop failure")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(local.tensor_prep, "get_all_required_tensors", failing_best_tensors)
+    monkeypatch.setattr(local.chisqd_inputs, "get_all_required_tensors", failing_best_tensors)
     _famotidine.ignore_H_atoms = True
     with pytest.raises(RuntimeError, match="post-loop failure"):
         local.minimise(
@@ -260,7 +260,7 @@ def test_minimise_restores_ignore_h_after_post_processing_failure(
 
 @pytest.mark.triton
 def test_minimise_fused_matches_reference_contract_and_values(
-    _famotidine: Structure, monkeypatch: pytest.MonkeyPatch,
+    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A short CUDA minimisation run matches the reference contract and numeric result arrays."""
     external, internal = _fixed_dofs(_famotidine)

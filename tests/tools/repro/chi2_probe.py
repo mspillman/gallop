@@ -16,26 +16,26 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2, intensities, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd, intensities, geometry
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
 
-s = Structure(name="Verapamil", ignore_H_atoms=True)
+s = Crystal(name="Verapamil", ignore_H_atoms=True)
 s.add_data("gallop/example_data/Verap.sdi", source="DASH")
 s.add_zmatrix("gallop/example_data/CURHOM_1.zmatrix")
 s.add_zmatrix("gallop/example_data/CURHOM_2_13_tors.zmatrix")
 s.get_total_degrees_of_freedom(verbose=False)
 
-tensors = tensor_prep.get_all_required_tensors(
+tensors = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
     requires_grad=True)
 intt, chit, base = tensors["int_tensors"], tensors["chisqd_tensors"], tensors["zm"]
 
 with torch.no_grad():
     X = intensities.calculate_intensities(
-        zm_to_cart.get_asymmetric_coords(**base), **intt).detach()
+        geometry.get_asymmetric_coords(**base), **intt).detach()
 A = chit["inverse_covariance_matrix"]
 obs = chit["observed_intensities"]
 s11 = chit["chisqd_scale_sum_1_1"]
@@ -95,13 +95,13 @@ print(f"  einsum form  : {bench(lambda: einsum_form(X, A)):7.3f} ms   "
       f"peak {peak_mb(lambda: einsum_form(X, A)):7.1f} MB")
 print(f"  explicit form: {bench(lambda: fused_form(X, A)):7.3f} ms   "
       f"peak {peak_mb(lambda: fused_form(X, A)):7.1f} MB")
-print(f"  chi2 as-is   : {bench(lambda: chi2.calc_int_chisqd(X, A, obs, s11)):7.3f} ms   "
-      f"peak {peak_mb(lambda: chi2.calc_int_chisqd(X, A, obs, s11)):7.1f} MB")
+print(f"  chi2 as-is   : {bench(lambda: chisqd.calc_int_chisqd(X, A, obs, s11)):7.3f} ms   "
+      f"peak {peak_mb(lambda: chisqd.calc_int_chisqd(X, A, obs, s11)):7.1f} MB")
 print(f"  chi2 explicit: {bench(lambda: explicit(X, A, obs, s11)):7.3f} ms   "
       f"peak {peak_mb(lambda: explicit(X, A, obs, s11)):7.1f} MB")
 
 print("\n=== torch.compile on chi2 ===")
-for tag, fn in (("as-is", lambda X_, A_, o_, s_: chi2.calc_int_chisqd(X_, A_, o_, s_)),
+for tag, fn in (("as-is", lambda X_, A_, o_, s_: chisqd.calc_int_chisqd(X_, A_, o_, s_)),
                 ("explicit", explicit)):
     try:
         c = torch.compile(fn, dynamic=False)
@@ -118,7 +118,7 @@ for tag, fn in (("as-is", lambda X_, A_, o_, s_: chi2.calc_int_chisqd(X_, A_, o_
 print("\n=== where does the *intensity backward* go? ===")
 os.environ["GALLOP_COMPILE_INTENSITIES"] = "1"
 c1 = X.detach().clone().requires_grad_(True)
-coords = zm_to_cart.get_asymmetric_coords(**base).detach()
+coords = geometry.get_asymmetric_coords(**base).detach()
 
 
 def int_fwd_bwd(compiled):

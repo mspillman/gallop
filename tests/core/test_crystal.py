@@ -1,4 +1,4 @@
-"""Structure container, data loading, prefix generation and restraint-indexing tests."""
+"""Crystal container, data loading, prefix generation and restraint-indexing tests."""
 from __future__ import annotations
 
 import json
@@ -12,13 +12,13 @@ from pymatgen.core import Lattice, Structure as PmgStructure
 from pymatgen.symmetry import groups
 
 import gallop
-from gallop import files
-from gallop.structure import Structure
+from gallop.io import dash
+from gallop.core.crystal import Crystal
 
 
-def _famotidine(data_dir: Path) -> Structure:
-    """Create a Structure with the packaged Famotidine data and flexible fragment."""
-    structure = Structure(name="Famotidine_crystal_test", ignore_H_atoms=True)
+def _famotidine(data_dir: Path) -> Crystal:
+    """Create a Crystal with the packaged Famotidine data and flexible fragment."""
+    structure = Crystal(name="Famotidine_crystal_test", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
@@ -26,8 +26,8 @@ def _famotidine(data_dir: Path) -> Structure:
 
 
 def test_structure_defaults_and_radiation_normalisation() -> None:
-    """A fresh Structure initialises documented empty state and lower-cases radiation."""
-    s = Structure(name="Example", radiation="Neutron")
+    """A fresh Crystal initialises documented empty state and lower-cases radiation."""
+    s = Crystal(name="Example", radiation="Neutron")
     assert s.name == "Example"
     assert s.radiation == "neutron"
     assert s.ignore_H_atoms is True
@@ -61,7 +61,7 @@ def test_dash_data_loading_and_resolution(data_dir: Path) -> None:
 @pytest.mark.parametrize("sg", [1, 2, 3, 14, 19, 62, 88, 148, 167, 194, 225])
 def test_centre_of_symmetry_matches_space_group_point_group(sg: int) -> None:
     """Centrosymmetry is true exactly for the Laue point groups."""
-    s = Structure()
+    s = Crystal()
     s.space_group = groups.SpaceGroup.from_int_number(sg)
     expected = s.space_group.point_group in ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
     assert s.check_centre_of_symmetry() is expected
@@ -72,7 +72,7 @@ def test_centre_of_symmetry_matches_space_group_point_group(sg: int) -> None:
 def test_structure_dict_round_trip_and_derived_space_group(data_dir: Path) -> None:
     """Dict-mode JSON round-trip restores arrays, lattice, fragments and derived space group."""
     s = _famotidine(data_dir)
-    restored = Structure()
+    restored = Crystal()
     restored.from_json(s.to_json(return_json=False), is_json=False)
     assert restored.name == s.name
     assert restored.sg_number == s.sg_number
@@ -142,9 +142,9 @@ def test_add_restraint_rejects_missing_type_or_value(data_dir: Path) -> None:
 def _single_atom_prefix_structure(
     radiation: str, occu: float = 0.5, n_h: int = 0,
     hkl: np.ndarray | None = None,
-) -> Structure:
+) -> Crystal:
     """Create a one-carbon P1 structure for independent scattering-prefix checks."""
-    s = Structure(ignore_H_atoms=True, radiation=radiation)
+    s = Crystal(ignore_H_atoms=True, radiation=radiation)
     s.lattice = Lattice.cubic(10.0)
     s.space_group = groups.SpaceGroup.from_int_number(1)
     s.sg_number = 1
@@ -228,8 +228,8 @@ def test_prefix_empty_zmatrix_guard_logs_and_returns_none(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Calling prefix generation without Z-matrices logs a warning and returns None."""
-    caplog.set_level("WARNING", logger="gallop.structure")
-    structure = Structure(ignore_H_atoms=True)
+    caplog.set_level("WARNING", logger="gallop.core.crystal")
+    structure = Crystal(ignore_H_atoms=True)
     assert structure.generate_intensity_calculation_prefix(just_asymmetric=False) is None
     assert "No Z-matrices have been added" in caplog.text
 
@@ -267,8 +267,8 @@ def test_add_data_single_crystal_source_characterisation(
         """Return minimal DASH metadata including the single-crystal sentinel."""
         return minimal
 
-    monkeypatch.setattr(files.dash, "get_data_from_DASH_sdi", fake_dash_loader)
-    s = Structure(ignore_H_atoms=True)
+    monkeypatch.setattr(dash, "get_data_from_DASH_sdi", fake_dash_loader)
+    s = Crystal(ignore_H_atoms=True)
     s.add_data("synthetic.sdi", source="DASH")
     assert s.source == "dash single crystal"
     assert s.centrosymmetric is False
@@ -284,7 +284,7 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     lattice = Lattice.cubic(10.0)
     dummy = PmgStructure(lattice=lattice, species=[{"C": 0.75}], coords=[[0.0, 0.0, 0.0]])
 
-    xray = Structure(ignore_H_atoms=True, radiation="X-ray")
+    xray = Crystal(ignore_H_atoms=True, radiation="X-ray")
     zs, coeffs, occus, dwfactors = xray.get_coeffs_dwfactors_occus(
         dummy, {}, None, from_cif=False, just_asymmetric=False)
     assert zs.tolist() == [6]
@@ -311,7 +311,7 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     assert coeffs.shape == (1, 4, 2)
     assert xray.cif_dwfactors.tolist() == pytest.approx([3.5])
 
-    neutron = Structure(ignore_H_atoms=True, radiation="neutron")
+    neutron = Crystal(ignore_H_atoms=True, radiation="neutron")
     zs, coeffs, occus, dwfactors = neutron.get_coeffs_dwfactors_occus(
         dummy, {"C": 1.25}, None, from_cif=False, just_asymmetric=False)
     assert zs.tolist() == [6]
@@ -320,7 +320,7 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     assert coeffs[0, 0] == pytest.approx(neutron_lengths["C"])
     assert dwfactors.tolist() == pytest.approx([1.25])
 
-    absorbing = Structure(ignore_H_atoms=True, absorb_H_Z_increase=True,
+    absorbing = Crystal(ignore_H_atoms=True, absorb_H_Z_increase=True,
                           radiation="X-ray")
     zs, coeffs, occus, _dwfactors = absorbing.get_coeffs_dwfactors_occus(
         dummy, {"C": 2.0}, np.array([2]), from_cif=False, just_asymmetric=False)
@@ -328,7 +328,7 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     assert occus.tolist() == pytest.approx([0.75])
     assert np.allclose(coeffs[0], xray_params["O"])
 
-    unknown = Structure(ignore_H_atoms=True, radiation="X-ray")
+    unknown = Crystal(ignore_H_atoms=True, radiation="X-ray")
     unknown_dummy = PmgStructure(lattice=lattice, species=["Og"],
                                  coords=[[0.0, 0.0, 0.0]])
     with pytest.raises(ValueError, match="Unable to calculate intensity"):
@@ -338,7 +338,7 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
 
 def test_add_restraint_atom_names_span_two_zmatrices_and_map_no_h_indices() -> None:
     """Atom-name restraints use global indices across Z-matrices and the no-H atom table."""
-    structure = Structure(ignore_H_atoms=True)
+    structure = Crystal(ignore_H_atoms=True)
     structure.zmatrices = [
         SimpleNamespace(atom_names=["C1", "H1", "N1"],
                         atom_names_no_H=["C1", "N1"]),
@@ -354,7 +354,7 @@ def test_add_restraint_atom_names_span_two_zmatrices_and_map_no_h_indices() -> N
 
 
 @pytest.mark.xfail(
-    reason="ZM-filename add_restraint path subscripts a Z_matrix object",
+    reason="ZM-filename add_restraint path subscripts a Fragment object",
     strict=True,
 )
 @pytest.mark.xfail_bug
@@ -379,7 +379,7 @@ def test_add_restraint_zm_index_path_current_error(data_dir: Path) -> None:
 
 
 def test_add_restraint_zm_filename_path_current_error(data_dir: Path) -> None:
-    """Z-matrix filenames currently error because a Z_matrix object is subscripted."""
+    """Z-matrix filenames currently error because a Fragment object is subscripted."""
     structure = _famotidine(data_dir)
     with pytest.raises(TypeError, match="not subscriptable"):
         structure.add_restraint({

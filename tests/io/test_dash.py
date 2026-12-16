@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gallop.files import dash
+from gallop.io import dash
 
 
 def test_dash_sdi_loads_expected_arrays_and_metadata(data_dir: Path) -> None:

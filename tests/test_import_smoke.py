@@ -11,22 +11,30 @@ import pytest
 
 CORE_MODULES = [
     "gallop",
-    "gallop.chi2",
-    "gallop.intensities",
-    "gallop.multiGPU",
-    "gallop.tensor_prep",
-    "gallop.z_matrix",
-    "gallop.zm_to_cart",
-    "gallop.structure",
-    "gallop.files",
-    "gallop.files.dash",
-    "gallop.files.gsas",
-    "gallop.files.shelx",
-    "gallop.files.topas",
+    "gallop.core",
+    "gallop.core.chisqd",
+    "gallop.core.intensities",
+    "gallop.api.multigpu",
+    "gallop.core.chisqd_inputs",
+    "gallop.core.fragments",
+    "gallop.core.geometry",
+    "gallop.core.crystal",
+    "gallop.core.restraints",
+    "gallop.core.backends",
+    "gallop.core.backends.selector",
+    "gallop.io",
+    "gallop.io.dash",
+    "gallop.io.gsas",
+    "gallop.io.shelx",
+    "gallop.io.topas",
+    "gallop.report",
+    "gallop.report.cif",
+    "gallop.report.trajectory",
+    "gallop.report.viz",
     "gallop.optim",
     "gallop.optim.local",
     "gallop.optim.permutation",
-    "gallop.optim.restraints",
+    "gallop.optim.seeding",
     "gallop.optim.swarm",
     "gallop.cli",
 ]
@@ -62,6 +70,7 @@ def test_import_smoke_synthetic_cifs_present(test_data_dir: Path) -> None:
     assert (test_data_dir / "cif" / "synthetic_verap.cif").is_file()
     assert (test_data_dir / "cif" / "synthetic_famotidine.cif").is_file()
 
+
 def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
     """Importing gallop stays lazy and core imports need no UI or Triton packages."""
     script = textwrap.dedent(
@@ -81,16 +90,21 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
                 return None
 
         sys.meta_path.insert(0, BlockOptionalDependencies())
+        sys.path.insert(0, "src")
         import gallop
 
         assert gallop.__version__
-        assert "files" in dir(gallop)
+        assert "core" in dir(gallop)
         assert not any(name.startswith("gallop.") for name in sys.modules)
 
-        from gallop import chi2, files, intensities, optim, structure, tensor_prep, zm_to_cart
-        from gallop.structure import Structure
+        from gallop import core, optim, report
+        from gallop.core import chisqd, chisqd_inputs, geometry, intensities
+        from gallop.core.backends import selector
+        from gallop.core.crystal import Crystal
+        from gallop.core.fragments import Fragment
 
-        assert Structure.__name__ == "Structure"
+        assert Crystal.__name__ == "Crystal"
+        assert Fragment.__name__ == "Fragment"
         assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
         """
     )

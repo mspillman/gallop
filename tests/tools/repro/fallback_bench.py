@@ -14,8 +14,9 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, intensities, intensities_triton, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, intensities, geometry
+from gallop.core.backends import intensities_triton
 
 CASES = {
     "verap": ("Verapamil", "gallop/example_data/Verap.sdi",
@@ -31,7 +32,7 @@ sizes = [int(x) for x in sys.argv[2:]] or [1000, 2000, 10000, 100000]
 name, sdi, zms = CASES[key]
 
 DEV = torch.device("cuda")
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(sdi, source="DASH")
 for z in zms:
     s.add_zmatrix(z)
@@ -56,7 +57,7 @@ def bench(fn, warmup=3, reps=8):
 
 for N in sizes:
     torch.cuda.empty_cache()
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
         requires_grad=True)
     intt, base = t["int_tensors"], t["zm"]
@@ -64,7 +65,7 @@ for N in sizes:
     fp, ap = intt["intensity_calc_prefix_fs"], intt["intensity_calc_prefix_fs_asymmetric"]
     aff, ns = intt["affine_matrices"], intt["nsamples_ones"]
     with torch.no_grad():
-        coords0 = zm_to_cart.get_asymmetric_coords(**base).detach()
+        coords0 = geometry.get_asymmetric_coords(**base).detach()
     n_asym, n_cell = coords0.shape[1], fp.shape[1]
     print(f"\n=== {key}: N={N}  n_asym={n_asym} n_cell={n_cell} "
           f"n_refl={hkl.shape[1]}  n_symops={aff.shape[0]} ===")

@@ -11,8 +11,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd, geometry
 
 DATA = "gallop/example_data"
 which = sys.argv[1] if len(sys.argv) > 1 else "verap"
@@ -28,12 +28,12 @@ else:
 DEV = torch.device("cuda")
 torch.manual_seed(0)
 
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
     s.add_zmatrix(f"{DATA}/{z}")
 
-tensors = tensor_prep.get_all_required_tensors(
+tensors = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
     requires_grad=True)
 intt, chit, base = tensors["int_tensors"], tensors["chisqd_tensors"], tensors["zm"]
@@ -51,8 +51,8 @@ def build():
 def run(compile_flag):
     os.environ["GALLOP_COMPILE_INTENSITIES"] = "1" if compile_flag else "0"
     zm, ext, intn = build()
-    coords = zm_to_cart.get_asymmetric_coords(**zm)
-    out = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
+    coords = geometry.get_asymmetric_coords(**zm)
+    out = chisqd.get_chisqd(zm=zm, int_tensors=intt, chisqd_tensors=chit)
     out.sum().backward()
     return coords.detach(), out.detach(), ext.grad, intn.grad
 
@@ -62,7 +62,7 @@ def timed(compile_flag, reps=15, warmup=4):
     zm, ext, intn = build()
 
     def step():
-        o = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
+        o = chisqd.get_chisqd(zm=zm, int_tensors=intt, chisqd_tensors=chit)
         o.sum().backward()
         ext.grad = None
         intn.grad = None
@@ -81,8 +81,8 @@ def timed(compile_flag, reps=15, warmup=4):
 def timed_fwd(compile_flag, reps=15, warmup=4):
     os.environ["GALLOP_COMPILE_INTENSITIES"] = "1" if compile_flag else "0"
     zm, _, _ = build()
-    coords = zm_to_cart.get_asymmetric_coords(**zm).detach()
-    fn = lambda: chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
+    coords = geometry.get_asymmetric_coords(**zm).detach()
+    fn = lambda: chisqd.get_chisqd(zm=zm, int_tensors=intt, chisqd_tensors=chit)
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
@@ -129,7 +129,7 @@ for tag, triton, comp in (("both optimisations on", "1", "1"),
     zm, ext, intn = build()
 
     def step():
-        o = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
+        o = chisqd.get_chisqd(zm=zm, int_tensors=intt, chisqd_tensors=chit)
         o.sum().backward()
         ext.grad = None
         intn.grad = None

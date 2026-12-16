@@ -18,23 +18,23 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, intensities, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, intensities, geometry
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
 
-s = Structure(name="Verapamil", ignore_H_atoms=True)
+s = Crystal(name="Verapamil", ignore_H_atoms=True)
 s.add_data("gallop/example_data/Verap.sdi", source="DASH")
 s.add_zmatrix("gallop/example_data/CURHOM_1.zmatrix")
 s.add_zmatrix("gallop/example_data/CURHOM_2_13_tors.zmatrix")
 s.get_total_degrees_of_freedom(verbose=False)
 
-tensors = tensor_prep.get_all_required_tensors(
+tensors = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
     requires_grad=True)
 intt = tensors["int_tensors"]
-coords = zm_to_cart.get_asymmetric_coords(**tensors["zm"]).detach()
+coords = geometry.get_asymmetric_coords(**tensors["zm"]).detach()
 hkl = intt["hkl"]
 prefix = intt["intensity_calc_prefix_fs_asymmetric"]
 n_refl, n_atoms = hkl.shape[1], coords.shape[1]

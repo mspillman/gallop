@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 import torch
 
-from gallop import tensor_prep
-from gallop.structure import Structure
+from gallop.core import chisqd_inputs
+from gallop.core.crystal import Crystal
 
 
-def _famotidine(data_dir: Path) -> Structure:
+def _famotidine(data_dir: Path) -> Crystal:
     """Create a structure carrying packaged Famotidine data and one flexible fragment."""
-    structure = Structure(name="Famotidine_inputs_test", ignore_H_atoms=True)
+    structure = Crystal(name="Famotidine_inputs_test", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
@@ -23,7 +23,7 @@ def _famotidine(data_dir: Path) -> Structure:
 def test_zm_related_tensors_shapes_indices_and_dtypes(data_dir: Path) -> None:
     """Z-matrix tensor preparation builds consistent index blocks and stacked reference tensors."""
     s = _famotidine(data_dir)
-    tensors = tensor_prep.get_zm_related_tensors(
+    tensors = chisqd_inputs.get_zm_related_tensors(
         s, n_samples=6, dtype=torch.float64, device=torch.device("cpu")
     )
     assert {
@@ -49,7 +49,7 @@ def test_zm_related_tensors_shapes_indices_and_dtypes(data_dir: Path) -> None:
 def test_data_related_tensors_shapes_and_reflection_slicing(data_dir: Path) -> None:
     """Reflection tensors transpose hkl, slice requested reflections and build chi-squared terms."""
     s = _famotidine(data_dir)
-    intensity_tensors, chisqd_tensors = tensor_prep.get_data_related_tensors(
+    intensity_tensors, chisqd_tensors = chisqd_inputs.get_data_related_tensors(
         s, n_reflections=16, dtype=torch.float64, device=torch.device("cpu"), verbose=False
     )
     assert intensity_tensors["hkl"].shape == (3, 16)
@@ -63,17 +63,17 @@ def test_data_related_tensors_shapes_and_reflection_slicing(data_dir: Path) -> N
     )
     assert chisqd_tensors["chisqd_scale_sum_1_1"].dtype == torch.float64
     assert chisqd_tensors["inverse_covariance_matrix"].shape[0] == 16
-    all_tensors, _ = tensor_prep.get_data_related_tensors(
+    all_tensors, _ = chisqd_inputs.get_data_related_tensors(
         s, n_reflections=None, dtype=torch.float32, device=torch.device("cpu"), verbose=False
     )
     assert all_tensors["hkl"].shape == (3, len(s.hkl))
-    clamped, _ = tensor_prep.get_data_related_tensors(
+    clamped, _ = chisqd_inputs.get_data_related_tensors(
         s, n_reflections=len(s.hkl) + 10, dtype=torch.float32,
         device=torch.device("cpu"), verbose=False,
     )
     assert clamped["hkl"].shape == (3, len(s.hkl))
     with pytest.raises(AssertionError):
-        tensor_prep.get_data_related_tensors(
+        chisqd_inputs.get_data_related_tensors(
             s, n_reflections=0, dtype=torch.float32, device=torch.device("cpu"), verbose=False
         )
 
@@ -81,7 +81,7 @@ def test_data_related_tensors_shapes_and_reflection_slicing(data_dir: Path) -> N
 def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(data_dir: Path) -> None:
     """Full tensor preparation returns the three top-level groups with consistent sample shapes."""
     s = _famotidine(data_dir)
-    tensors = tensor_prep.get_all_required_tensors(
+    tensors = chisqd_inputs.get_all_required_tensors(
         s, n_samples=5, device=torch.device("cpu"), dtype=torch.float64,
         n_reflections=12, verbose=False, requires_grad=False,
     )
@@ -93,14 +93,14 @@ def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(data_dir: 
     assert tensors["chisqd_tensors"]["observed_intensities"].shape == (12,)
     assert tensors["zm"]["external"].requires_grad is False
     with pytest.raises(AssertionError):
-        empty = Structure()
-        tensor_prep.get_all_required_tensors(empty, from_CIF=False)
+        empty = Crystal()
+        chisqd_inputs.get_all_required_tensors(empty, from_CIF=False)
 
 
 def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
     """Restraint tensors encode flags, atom indices, field conversions and empty defaults."""
     s = _famotidine(data_dir)
-    empty = tensor_prep.get_restraint_tensors(s, torch.float32, torch.device("cpu"))
+    empty = chisqd_inputs.get_restraint_tensors(s, torch.float32, torch.device("cpu"))
     assert empty["restrain_d"] is False
     assert empty["restrain_a"] is False
     assert empty["restrain_t"] is False
@@ -112,7 +112,7 @@ def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
     s.add_restraint(
         {"type": "torsion", "atom1": "S2", "atom2": "C3", "atom3": "C4", "atom4": "C2", "value": 180.0, "weight": 0.1}
     )
-    populated = tensor_prep.get_restraint_tensors(s, torch.float64, torch.device("cpu"))
+    populated = chisqd_inputs.get_restraint_tensors(s, torch.float64, torch.device("cpu"))
     assert populated["restrain_d"] and populated["restrain_a"] and populated["restrain_t"]
     assert populated["d_atoms"].shape == (1, 2)
     assert populated["distances"][0] == pytest.approx(2.0)
@@ -127,7 +127,7 @@ def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
 def test_po_tensors_shapes_and_cos_sin_relation(data_dir: Path) -> None:
     """Preferred-orientation tensors have reflection shape and unit cos/sin relation."""
     s = _famotidine(data_dir)
-    cos_p, sin_p, factor = tensor_prep.get_PO_tensors(
+    cos_p, sin_p, factor = chisqd_inputs.get_PO_tensors(
         s, PO_axis=(0, 0, 1), n_reflections=14, n_samples=4,
         device=torch.device("cpu"), dtype=torch.float64,
     )

@@ -43,8 +43,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd
 from gallop.optim import Swarm, local, seed_everything
 
 DEV = torch.device("cuda")
@@ -78,7 +78,7 @@ OUTDIR = os.environ.get(
 os.makedirs(OUTDIR, exist_ok=True)
 
 name, sdi, zms = DATASETS[dataset]
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(sdi, source="DASH")
 for z in zms:
     s.add_zmatrix(z)
@@ -145,7 +145,7 @@ def run(with_noise, anneal, reheat):
                        requires_grad=True)
     intn = torch.tensor(int_np, dtype=torch.float32, device=DEV,
                         requires_grad=True)
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, external=ext_np, internal=int_np, n_samples=N, device=DEV,
         dtype=torch.float32, verbose=False, requires_grad=True)
     zm = t["zm"]
@@ -185,7 +185,7 @@ def run(with_noise, anneal, reheat):
         lr = cosine_lr(step)
         ext.grad = None
         intn.grad = None
-        ch = chi2.get_chi_2(**tensors)
+        ch = chisqd.get_chisqd(**tensors)
         L = local.get_loss(ch, 0, "xlogx", "min_chi2")
         L.backward()
 

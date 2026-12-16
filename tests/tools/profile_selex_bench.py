@@ -24,27 +24,29 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2, zm_to_cart, intensities
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd, geometry, intensities
 from tool_data import case_available
 
 DEV = torch.device("cuda")
-DATA = "gallop/example_data"
+DATA = "src/gallop/example_data"
 SDI = f"{DATA}/Selexipag/Selexipag.sdi"
 ZMS = [f"{DATA}/Selexipag/{z}" for z in
        ["selexipag_1.zmatrix", "selexipag_2.zmatrix"]]
 if not case_available(SDI, ZMS):
     raise SystemExit("SKIPPED: Selexipag requires a local-only external dataset copy")
-s = Structure(name="Selexipag", ignore_H_atoms=True)
+s = Crystal(name="Selexipag", ignore_H_atoms=True)
 s.add_data(SDI, source="DASH")
 for z in ZMS:
     s.add_zmatrix(z)
 s.get_total_degrees_of_freedom(verbose=False)
 import time
 _t0 = time.perf_counter()
-pt = tensor_prep.get_profile_tensors(s, 1, torch.float32, DEV)
+pt = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, DEV)
 t_cold = (time.perf_counter() - _t0) * 1000
 B, prof = pt["baseline_peaks"], pt["profile"]
 R, P = B.shape
@@ -65,18 +67,18 @@ def timed(fn: Callable[[], Any], reps: int = 20, warm: int = 5) -> float:
 
 
 # one-off M/b/c/D cost (get_profile_tensors includes it)
-t_const = timed(lambda: tensor_prep.get_profile_tensors(
+t_const = timed(lambda: chisqd_inputs.get_profile_tensors(
     s, 1, torch.float32, DEV), reps=10, warm=2)
 print(f"profile constants: cold {t_cold:.3f} ms, cached {t_const:.3f} ms\n")
 print(f"{'N':>6}{'int calc':>10}{'int chi2':>10}{'prof cur':>10}"
       f"{'prof id':>10}{'id/cur':>8}{'prof id/int':>12}")
 for N in (1, 10, 100, 1000):
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
         requires_grad=True)
     intt = t["int_tensors"]
     with torch.no_grad():
-        asym_d = zm_to_cart.get_asymmetric_coords(**t["zm"]).detach()
+        asym_d = geometry.get_asymmetric_coords(**t["zm"]).detach()
         I0 = intensities.calculate_intensities(asym_d, **intt).detach()
     asym = asym_d.clone().requires_grad_(True)
 
@@ -91,7 +93,7 @@ for N in (1, 10, 100, 1000):
     def int_chi() -> None:
         """Time the profile chi-squared calculation."""
         x = I0.clone().requires_grad_(True)
-        chi2.calc_int_chisqd(x, **t["chisqd_tensors"]).pow(2).sum().backward()
+        chisqd.calc_int_chisqd(x, **t["chisqd_tensors"]).pow(2).sum().backward()
     t_ix = timed(int_chi)
 
     # profile current
@@ -99,7 +101,7 @@ for N in (1, 10, 100, 1000):
     def pcur() -> None:
         """Time the original profile chi-squared path."""
         x = I0.clone().requires_grad_(True)
-        chi2.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
+        chisqd.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
     t_pc = timed(pcur)
 
     # profile identity
@@ -107,7 +109,7 @@ for N in (1, 10, 100, 1000):
     def pid() -> None:
         """Time the profile chi-squared identity path."""
         x = I0.clone().requires_grad_(True)
-        chi2.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
+        chisqd.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
     t_pi = timed(pid)
 
     print(f"{N:>6}{t_ic:>10.3f}{t_ix:>10.3f}{t_pc:>10.3f}{t_pi:>10.3f}"

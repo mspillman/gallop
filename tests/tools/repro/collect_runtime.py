@@ -30,7 +30,7 @@ PLAN = {
 
 def run_one(dataset, stage, triton, comp, chi2id="0"):
     env = dict(os.environ, GALLOP_TRITON=triton,
-               GALLOP_COMPILE_INTENSITIES=comp, GALLOP_CHI2_IDENTITY=chi2id)
+               GALLOP_COMPILE_INTENSITIES=comp, GALLOP_CHISQD_IDENTITY=chi2id)
     out = subprocess.run(
         [sys.executable, os.path.join(os.path.dirname(HERE), "zmbench.py"), dataset, stage, N, REPS],
         capture_output=True, text=True, env=env, cwd=REPO).stdout

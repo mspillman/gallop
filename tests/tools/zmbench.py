@@ -21,11 +21,12 @@ import torch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, zm_to_cart, intensities, chi2
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, geometry, intensities, chisqd
 
-DATA = os.path.join(ROOT, "gallop", "example_data")
+DATA = os.path.join(ROOT, "src", "gallop", "example_data")
 
 DATASETS = {
     "verap": ("Verapamil", "Verap.sdi", ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
@@ -38,14 +39,14 @@ REPS = int(sys.argv[4]) if len(sys.argv) > 4 else 30
 WARMUP = 10
 
 name, sdi, zms = DATASETS[dataset]
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
     s.add_zmatrix(f"{DATA}/{z}")
 s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32
-tensors = tensor_prep.get_all_required_tensors(
+tensors = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=device, dtype=dtype, verbose=False, requires_grad=True)
 zm, intt, chit = tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"]
 
@@ -65,16 +66,16 @@ def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
     zmg = dict(zm, external=ext, internal=intn)
 
     if stage == "zm_fwd":
-        return (lambda: zm_to_cart.get_asymmetric_coords(**zmg)), None
+        return (lambda: geometry.get_asymmetric_coords(**zmg)), None
     if stage == "zm_fwd_bwd":
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
-            out = zm_to_cart.get_asymmetric_coords(**zmg)
+            out = geometry.get_asymmetric_coords(**zmg)
             out.pow(2).sum().backward()
         return f, None
 
-    asym = zm_to_cart.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
+    asym = geometry.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
     if stage == "int_fwd":
         return (lambda: intensities.calculate_intensities(asym, **intt)), None
     if stage == "int_fwd_bwd":
@@ -90,17 +91,17 @@ def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
         def f() -> None:
             """Run the selected benchmark stage once."""
             calc.grad = None
-            c = chi2.calc_int_chisqd(calc, **chit)
+            c = chisqd.calc_int_chisqd(calc, **chit)
             c.sum().backward()
         return f, None
 
     if stage == "full_fwd":
-        return (lambda: chi2.get_chi_2(zm=zmg, int_tensors=intt, chisqd_tensors=chit)), None
+        return (lambda: chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)), None
     if stage == "full_fwd_bwd":
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
-            c = chi2.get_chi_2(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
+            c = chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
             c.sum().backward()
         return f, None
     raise SystemExit(f"unknown stage {stage}")

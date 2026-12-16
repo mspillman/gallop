@@ -14,12 +14,13 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, intensities, intensities_triton, chi2, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, intensities, chisqd, geometry
+from gallop.core.backends import intensities_triton
 
 DEV = torch.device("cuda")
 
-s = Structure(name="Selexipag", ignore_H_atoms=True)
+s = Crystal(name="Selexipag", ignore_H_atoms=True)
 s.add_data("Selexipag.sdi", source="DASH")
 s.add_zmatrix("selexipag_1.zmatrix")
 s.add_zmatrix("selexipag_2.zmatrix")
@@ -46,14 +47,14 @@ def bench(fn, warmup=4, reps=15):
 
 def measure(N):
     torch.cuda.empty_cache()
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
         requires_grad=True)
     intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
     sg = int(intt["space_group_number"])
     hkl, prefix = intt["hkl"], intt["intensity_calc_prefix_fs_asymmetric"]
     with torch.no_grad():
-        coords0 = zm_to_cart.get_asymmetric_coords(**base).detach()
+        coords0 = geometry.get_asymmetric_coords(**base).detach()
     return t, intt, chit, base, sg, hkl, prefix, coords0
 
 
@@ -124,7 +125,7 @@ for N in (10000, 3000):
     torch.cuda.empty_cache()
 
 # ---- end to end at the feasible size ------------------------------------
-print(f"\n{'=' * 72}\nend to end, N=3000 (chi2.get_chi_2, forward + backward)")
+print(f"\n{'=' * 72}\nend to end, N=3000 (chisqd.get_chisqd, forward + backward)")
 print(f"{'=' * 72}")
 t, intt, chit, base, sg, hkl, prefix, coords0 = measure(3000)
 
@@ -132,13 +133,13 @@ t, intt, chit, base, sg, hkl, prefix, coords0 = measure(3000)
 def run(on):
     for k, v in (("GALLOP_TRITON", "1" if on else "0"),
                  ("GALLOP_COMPILE_INTENSITIES", "1" if on else "0"),
-                 ("GALLOP_CHI2_IDENTITY", "1" if on else "0"),
+                 ("GALLOP_CHISQD_IDENTITY", "1" if on else "0"),
                  ("GALLOP_TRITON_INTENSITIES", "1" if on else "0")):
         os.environ[k] = v
     e = base["external"].detach().clone().requires_grad_(True)
     i = base["internal"].detach().clone().requires_grad_(True)
     d = dict(base, external=e, internal=i)
-    o = chi2.get_chi_2(zm=d, int_tensors=intt, chisqd_tensors=chit)
+    o = chisqd.get_chisqd(zm=d, int_tensors=intt, chisqd_tensors=chit)
     o.sum().backward()
     return o.detach(), e.grad.detach(), i.grad.detach()
 

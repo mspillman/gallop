@@ -6,7 +6,7 @@ Measures, for verapamil and famotidine:
   * the profile GEMM `calculated_intensities @ baseline_peaks`
   * the scale + weighted-residual elementwise stage
   * the intensity stage (for reference)
-  * the full `chi2.get_chi_2(..., profile=...)` forward and forward+backward
+  * the full `chisqd.get_chisqd(..., profile=...)` forward and forward+backward
   * sparsity of `baseline_peaks`
   * accuracy of the algebraic identity (`M = B W B^T`, `b`, `c`, `D`) against
     the current formulation, in float32 and float64
@@ -23,16 +23,18 @@ import time
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2, zm_to_cart, intensities
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd, geometry, intensities
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
 STEP = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 REPS, WARM = 9, 3
-DATA = "gallop/example_data"
+DATA = "src/gallop/example_data"
 CASES = {
     "Verapamil": (f"{DATA}/Verap.sdi",
                   [f"{DATA}/CURHOM_1.zmatrix",
@@ -62,15 +64,15 @@ def rel(a: torch.Tensor, b: torch.Tensor) -> float:
 print(f"N={N} step={STEP} reps={REPS}")
 for label, (sdi, zms) in CASES.items():
     torch.cuda.empty_cache()
-    s = Structure(name=label, ignore_H_atoms=True)
+    s = Crystal(name=label, ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
     for z in zms:
         s.add_zmatrix(z)
     s.get_total_degrees_of_freedom(verbose=False)
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
         requires_grad=True)
-    pt = tensor_prep.get_profile_tensors(s, STEP, torch.float32, DEV)
+    pt = chisqd_inputs.get_profile_tensors(s, STEP, torch.float32, DEV)
     B = pt["baseline_peaks"]
     prof = pt["profile"]
     w = pt["weights"]
@@ -79,7 +81,7 @@ for label, (sdi, zms) in CASES.items():
     intt = t["int_tensors"]
 
     with torch.no_grad():
-        asym = zm_to_cart.get_asymmetric_coords(**t["zm"]).detach()
+        asym = geometry.get_asymmetric_coords(**t["zm"]).detach()
         I = intensities.calculate_intensities(asym, **intt).detach()
     R, P = B.shape
     nz = (B.abs() > 1e-6)
@@ -104,12 +106,12 @@ for label, (sdi, zms) in CASES.items():
                 / (P - 2)).squeeze(1)
     t_elem = timed(elementwise)
     # --- full profile chi2 fwd
-    t_prof_f = timed(lambda: chi2.calc_prof_chisqd(I, B, k, w, prof))
+    t_prof_f = timed(lambda: chisqd.calc_prof_chisqd(I, B, k, w, prof))
     # --- full profile chi2 fwd+bwd
     def prof_fb() -> None:
         """Time the profile chi-squared forward and backward pass."""
         x = I.clone().requires_grad_(True)
-        chi2.calc_prof_chisqd(x, B, k, w, prof).pow(2).sum().backward()
+        chisqd.calc_prof_chisqd(x, B, k, w, prof).pow(2).sum().backward()
     t_prof_fb = timed(prof_fb)
     # --- intensity fwd+bwd for reference
     asymg = asym.clone().requires_grad_(True)
@@ -118,14 +120,14 @@ for label, (sdi, zms) in CASES.items():
         asymg.grad = None
         intensities.calculate_intensities(asymg, **intt).pow(2).sum().backward()
     t_int_fb = timed(int_fb)
-    # --- full pipeline through get_chi_2 with profile
+    # --- full pipeline through get_chisqd with profile
     ext0 = t["zm"]["external"].detach().clone().requires_grad_(True)
     intn0 = t["zm"]["internal"].detach().clone().requires_grad_(True)
     zmg = dict(t["zm"], external=ext0, internal=intn0)
     def full_prof() -> None:
         """Time the complete profile chi-squared pipeline."""
         ext0.grad = intn0.grad = None
-        chi2.get_chi_2(zm=zmg, int_tensors=intt,
+        chisqd.get_chisqd(zm=zmg, int_tensors=intt,
                        chisqd_tensors=t["chisqd_tensors"],
                        profile=pt).pow(2).sum().backward()
     t_full = timed(full_prof)
@@ -135,7 +137,7 @@ for label, (sdi, zms) in CASES.items():
     print(f"  profile chi2 fwd              {t_prof_f:8.3f} ms")
     print(f"  profile chi2 fwd+bwd          {t_prof_fb:8.3f} ms")
     print(f"  intensity fwd+bwd (reference) {t_int_fb:8.3f} ms")
-    print(f"  FULL get_chi_2(profile) f+b    {t_full:8.3f} ms")
+    print(f"  FULL get_chisqd(profile) f+b    {t_full:8.3f} ms")
 
     # --- algebraic identity: M = B W B^T, b = B 1, c = B (w*obs), D = obs^T W obs
     def identity(Ix: torch.Tensor | None = None, ww: torch.Tensor | None = None) -> torch.Tensor:
@@ -154,12 +156,12 @@ for label, (sdi, zms) in CASES.items():
         A = ((Iw @ M) * Iw).sum(dim=1)
         scale = k / S
         return (scale * scale * A - 2 * scale * C + D) / (P - 2)
-    ref = chi2.calc_prof_chisqd(I, B, k, w, prof)
+    ref = chisqd.calc_prof_chisqd(I, B, k, w, prof)
     id32 = identity(I, w)
     print(f"  identity float32 rel error   {rel(id32, ref):8.2e}")
     I64 = I.to(torch.float64); B64 = B.to(torch.float64)
     w64 = w.to(torch.float64); prof64 = prof.to(torch.float64)
-    ref64 = chi2.calc_prof_chisqd(I64, B64, k.to(torch.float64), w64, prof64)
+    ref64 = chisqd.calc_prof_chisqd(I64, B64, k.to(torch.float64), w64, prof64)
     id64 = identity(I64, w64)
     print(f"  identity float64 rel error   {rel(id64, ref64):8.2e}")
     print(f"  identity fwd time (f32)      {timed(lambda: identity(I, w)):8.3f} ms")

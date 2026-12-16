@@ -9,8 +9,8 @@ import triton
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 import triton_zm as tz
-from gallop.structure import Structure
-from gallop import zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import geometry
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DATA = os.path.join(ROOT, "gallop", "example_data")
@@ -57,7 +57,7 @@ def bench(fn, warmup=10, reps=30):
 
 
 # --------------------------------------------------------------- fragments
-s = Structure(name="V", ignore_H_atoms=True)
+s = Crystal(name="V", ignore_H_atoms=True)
 s.add_data(f"{DATA}/Verap.sdi", source="DASH")
 s.add_zmatrix(f"{DATA}/CURHOM_1.zmatrix")
 s.add_zmatrix(f"{DATA}/CURHOM_2_13_tors.zmatrix")

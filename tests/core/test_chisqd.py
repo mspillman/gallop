@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from gallop import chi2, tensor_prep
+from gallop.core import chisqd, chisqd_inputs
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -62,9 +62,9 @@ def _chisqd_case() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tens
 def _eval_int_chisqd(monkeypatch: pytest.MonkeyPatch, x: torch.Tensor, a: torch.Tensor, obs: torch.Tensor, s11: torch.Tensor,
                      identity: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate intensity chi-squared and its weighted gradient with the identity flag set."""
-    monkeypatch.setenv("GALLOP_CHI2_IDENTITY", "1" if identity else "0")
+    monkeypatch.setenv("GALLOP_CHISQD_IDENTITY", "1" if identity else "0")
     xv = x.clone().requires_grad_(True)
-    out = chi2.calc_int_chisqd(xv, a, obs, s11)
+    out = chisqd.calc_int_chisqd(xv, a, obs, s11)
     w = torch.linspace(-1.0, 2.0, out.numel()).clone()
     w[0] = 0.0
     grad = torch.autograd.grad(out, xv, grad_outputs=w)[0]
@@ -89,7 +89,7 @@ def test_int_chisqd_closed_form_matches_definition() -> None:
         d = obs - scale * row
         expected.append((d @ a @ d) / (x.shape[1] - 2))
     expected = torch.stack(expected)
-    assert torch.allclose(chi2._calc_int_chisqd_reference(x, a, obs, s11), expected,
+    assert torch.allclose(chisqd._calc_int_chisqd_reference(x, a, obs, s11), expected,
                           rtol=0.0, atol=1e-12)
 
 
@@ -109,10 +109,10 @@ def test_int_chisqd_scale_invariance() -> None:
     a = torch.eye(4, dtype=torch.float64)
     obs = torch.tensor([1.0, 0.5, 1.2, 0.7], dtype=torch.float64)
     s11 = a @ obs
-    base = chi2._calc_int_chisqd_reference(x, a, obs, s11)
+    base = chisqd._calc_int_chisqd_reference(x, a, obs, s11)
     # Scaling the calculated intensities rescales the optimal scale factor
     # inversely and leaves the residual (and therefore chi2) unchanged.
-    scaled = chi2._calc_int_chisqd_reference(3.0 * x, a, obs, s11)
+    scaled = chisqd._calc_int_chisqd_reference(3.0 * x, a, obs, s11)
     assert torch.allclose(base, scaled, rtol=0.0, atol=1e-12)
 
 
@@ -135,7 +135,7 @@ def test_profile_tensor_constants_and_lru_cache(monkeypatch: pytest.MonkeyPatch)
     """Constants match float64 accumulation and the cache is LRU-bounded."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
-    pt = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
+    pt = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     assert {"M", "b", "c", "D", "baseline_peaks", "profile", "weights",
             "scale_numerator", "n_points"} <= set(pt)
 
@@ -154,46 +154,46 @@ def test_profile_tensor_constants_and_lru_cache(monkeypatch: pytest.MonkeyPatch)
                           rtol=1e-6, atol=1e-6)
 
     # Cache hit returns the same stored dictionary.
-    assert tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is pt
+    assert chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is pt
     # Bound is 4: five distinct steps evict the oldest key.
     for step in (2, 3, 4, 5):
-        tensor_prep.get_profile_tensors(s, step, torch.float32, torch.device("cpu"))
-    assert len(s._profile_tensor_cache) == tensor_prep._PROFILE_TENSOR_CACHE_MAX == 4
-    assert tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is not pt
+        chisqd_inputs.get_profile_tensors(s, step, torch.float32, torch.device("cpu"))
+    assert len(s._profile_tensor_cache) == chisqd_inputs._PROFILE_TENSOR_CACHE_MAX == 4
+    assert chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is not pt
 
 
 def test_profile_tensor_identity_flag_is_part_of_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Toggling GALLOP_PROFILE_IDENTITY cannot reuse an incompatible cache entry."""
     s = _profile_structure()
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
-    on = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
+    on = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "0")
-    off = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
+    off = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     assert {"M", "b", "c", "D"} <= set(on)
     assert not ({"M", "b", "c", "D"} & set(off))
     assert off is not on
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
-    assert tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is on
+    assert chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is on
 
 
 def test_profile_tensor_cache_not_stale_after_array_replacement(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replacing profile or baseline arrays forces a fresh computation."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
-    first = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
+    first = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     s.profile = s.profile.copy()
     s.profile[:, 1] *= 2.0
     s.baseline_peaks = s.baseline_peaks.copy()
-    second = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
+    second = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     assert second is not first
     assert torch.allclose(second["profile"][:, 1], torch.from_numpy(s.profile[:, 1]))
     assert not torch.allclose(second["c"], first["c"])
     third_s = _profile_structure(seed=17)
-    third_first = tensor_prep.get_profile_tensors(
+    third_first = chisqd_inputs.get_profile_tensors(
         third_s, 1, torch.float32, torch.device("cpu"))
     third_s.n_contributing_peaks = third_s.n_contributing_peaks.copy()
     third_s.n_contributing_peaks[0] = 0
-    third_second = tensor_prep.get_profile_tensors(
+    third_second = chisqd_inputs.get_profile_tensors(
         third_s, 1, torch.float32, torch.device("cpu"))
     assert third_second is not third_first
     assert third_second["profile"].shape[0] == third_s.profile.shape[0] - 1
@@ -203,9 +203,9 @@ def _eval_profile_chisqd(monkeypatch: pytest.MonkeyPatch, s: Any, intensities: t
                          identity: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate profile chi-squared and its weighted gradient with the identity flag set."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1" if identity else "0")
-    pt = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
+    pt = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     iv = intensities.clone().requires_grad_(True)
-    out = chi2.calc_prof_chisqd(iv, **pt)
+    out = chisqd.calc_prof_chisqd(iv, **pt)
     w = _nonuniform_grad_output(out.shape, seed=99)
     grad = torch.autograd.grad(out, iv, grad_outputs=w)[0]
     return out.detach(), grad.detach()
@@ -224,26 +224,26 @@ def test_profile_chisqd_identity_matches_original(monkeypatch: pytest.MonkeyPatc
     _assert_top_k_ranking_preserved(ref, ident, k=50, tol_rel=1e-5)
 
 
-def test_get_chi_2_matches_manual_pipeline(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """get_chi_2 matches the explicit asymmetric-coords, intensity and chi-squared pipeline."""
-    from gallop import intensities, zm_to_cart
-    from gallop.structure import Structure
+def test_get_chisqd_matches_manual_pipeline(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """get_chisqd matches the explicit asymmetric-coords, intensity and chi-squared pipeline."""
+    from gallop.core import intensities, geometry
+    from gallop.core.crystal import Crystal
 
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_TRITON", "0")
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
-    structure = Structure(name="Famotidine_chi2_pipeline", ignore_H_atoms=True)
+    structure = Crystal(name="Famotidine_chi2_pipeline", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
-    tensors = tensor_prep.get_all_required_tensors(
+    tensors = chisqd_inputs.get_all_required_tensors(
         structure, n_samples=4, device=torch.device("cpu"), dtype=torch.float64,
         n_reflections=8, requires_grad=False, verbose=False,
     )
-    direct = chi2.get_chi_2(**tensors)
-    asym = zm_to_cart.get_asymmetric_coords(**tensors["zm"])
+    direct = chisqd.get_chisqd(**tensors)
+    asym = geometry.get_asymmetric_coords(**tensors["zm"])
     calculated = intensities.calculate_intensities(asym, **tensors["int_tensors"])
-    manual = chi2.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
+    manual = chisqd.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
     assert torch.allclose(direct, manual, atol=1e-10)
 
 
@@ -262,7 +262,7 @@ def test_profile_chisqd_closed_form_oracle(monkeypatch: pytest.MonkeyPatch) -> N
     )
     weights = torch.tensor([1.0, 0.5, 2.0, 1.5, 0.75], dtype=torch.float64)
     scale_numerator = torch.tensor(2.5, dtype=torch.float64)
-    out = chi2.calc_prof_chisqd(
+    out = chisqd.calc_prof_chisqd(
         calculated, baseline, scale_numerator, weights, profile
     )
     calc_profile = calculated @ baseline
@@ -275,7 +275,7 @@ def test_profile_chisqd_closed_form_oracle(monkeypatch: pytest.MonkeyPatch) -> N
     assert torch.allclose(out, expected, atol=1e-12)
     harder_profile = profile.clone()
     harder_profile[:, 1] += 1.0
-    worse = chi2.calc_prof_chisqd(
+    worse = chisqd.calc_prof_chisqd(
         calculated, baseline, scale_numerator, weights, harder_profile
     )
     assert torch.all(worse >= out)
@@ -290,22 +290,22 @@ def test_profile_chisqd_zero_residual_for_exact_profile(monkeypatch: pytest.Monk
     exact_profile = torch.zeros((5, 3), dtype=torch.float64)
     exact_profile[:, 1] = 2.0
     scale_numerator = torch.tensor(10.0, dtype=torch.float64)
-    exact = chi2.calc_prof_chisqd(
+    exact = chisqd.calc_prof_chisqd(
         calculated, baseline, scale_numerator, weights, exact_profile
     )
     assert exact.item() == pytest.approx(0.0, abs=1e-12)
     perturbed_profile = exact_profile.clone()
     perturbed_profile[0, 1] = 3.0
-    perturbed = chi2.calc_prof_chisqd(
+    perturbed = chisqd.calc_prof_chisqd(
         calculated, baseline, scale_numerator, weights, perturbed_profile
     )
     assert perturbed.item() > 0.0
 
 
-def test_get_chi_2_profile_argument_uses_profile_pipeline(
+def test_get_chisqd_profile_argument_uses_profile_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Supplying profile tensors switches get_chi_2 to calc_prof_chisqd for both identity states."""
+    """Supplying profile tensors switches get_chisqd to calc_prof_chisqd for both identity states."""
     s = _profile_structure(seed=23)
     rng = np.random.default_rng(29)
     calculated = torch.from_numpy(
@@ -321,13 +321,13 @@ def test_get_chi_2_profile_argument_uses_profile_pipeline(
         """Return fixed calculated intensities without running the intensity kernel."""
         return calculated
 
-    monkeypatch.setattr(chi2.zm_to_cart, "get_asymmetric_coords", fake_asym)
-    monkeypatch.setattr(chi2.intensities, "calculate_intensities", fake_intensities)
+    monkeypatch.setattr(chisqd.geometry, "get_asymmetric_coords", fake_asym)
+    monkeypatch.setattr(chisqd.intensities, "calculate_intensities", fake_intensities)
     for flag in ("0", "1"):
         monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", flag)
-        profile_args = tensor_prep.get_profile_tensors(
+        profile_args = chisqd_inputs.get_profile_tensors(
             s, 1, torch.float32, torch.device("cpu"))
-        result = chi2.get_chi_2(
+        result = chisqd.get_chisqd(
             zm={}, int_tensors={}, chisqd_tensors={}, profile=profile_args)
-        expected = chi2.calc_prof_chisqd(calculated, **profile_args)
+        expected = chisqd.calc_prof_chisqd(calculated, **profile_args)
         assert torch.allclose(result, expected, atol=1e-6)

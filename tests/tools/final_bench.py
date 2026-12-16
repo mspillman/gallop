@@ -13,25 +13,28 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, intensities, intensities_triton, chi2, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, intensities, chisqd, geometry
+from gallop.core.backends import intensities_triton
 from tool_data import case_available
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
 
 CASES = {
-    "Verapamil   SG 2 ": ("gallop/example_data/Verap.sdi",
-        ["gallop/example_data/CURHOM_1.zmatrix",
-         "gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
-    "Famotidine  SG 14": ("gallop/example_data/Famotidine.sdi",
-        ["gallop/example_data/FOGVIG03_1.zmatrix"]),
-    "D-sorbitol  SG 18": ("gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-        [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
-    "Ritonavir   SG 19": ("gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
-        ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+    "Verapamil   SG 2 ": ("src/gallop/example_data/Verap.sdi",
+        ["src/gallop/example_data/CURHOM_1.zmatrix",
+         "src/gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
+    "Famotidine  SG 14": ("src/gallop/example_data/Famotidine.sdi",
+        ["src/gallop/example_data/FOGVIG03_1.zmatrix"]),
+    "D-sorbitol  SG 18": ("src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+        [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
+    "Ritonavir   SG 19": ("src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 
 
@@ -61,12 +64,12 @@ for label, (sdi, zms) in CASES.items():
         continue
     ran += 1
     torch.cuda.empty_cache()
-    s = Structure(name="X", ignore_H_atoms=True)
+    s = Crystal(name="X", ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
     for z in zms:
         s.add_zmatrix(z)
     s.get_total_degrees_of_freedom(verbose=False)
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
         requires_grad=True)
     intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
@@ -76,7 +79,7 @@ for label, (sdi, zms) in CASES.items():
     aff, ns = intt["affine_matrices"], intt["nsamples_ones"]
     cen = bool(intt["centrosymmetric"])
     with torch.no_grad():
-        coords0 = zm_to_cart.get_asymmetric_coords(**base).detach()
+        coords0 = geometry.get_asymmetric_coords(**base).detach()
 
     impls = [("reference ITA", lambda c: intensities._calculate_intensities_body(
                   c, hkl, fp, ap, ns, aff, cen, sg)),

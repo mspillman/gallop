@@ -20,7 +20,7 @@ def test_cli_launches_streamlit_on_resolved_script(monkeypatch: pytest.MonkeyPat
     assert len(calls) == 1
     assert len(calls[0]) == 5
     assert calls[0][:4] == [cli.sys.executable, "-m", "streamlit", "run"]
-    assert calls[0][4].endswith("gallop_streamlit.py")
+    assert calls[0][4].replace("\\", "/").endswith("app/streamlit/main.py")
 
 
 def test_cli_errors_when_streamlit_command_missing(

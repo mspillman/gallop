@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 import torch
 
-from gallop import zm_to_cart
-from gallop.z_matrix import Z_matrix
+from gallop.core import geometry
+from gallop.core.fragments import Fragment
 
 
 def test_dash_zmatrix_reads_elements_coordinates_and_connections(data_dir: Path) -> None:
     """Reading the packaged DASH Z-matrix parses atoms, internal coordinates and zero-indexed links."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     assert len(z.elements) == 35
     assert z.elements[:4] == ["S", "C", "C", "C"]
     assert z.coords.shape == (35, 3)
@@ -31,7 +31,7 @@ def test_dash_zmatrix_reads_elements_coordinates_and_connections(data_dir: Path)
 
 def test_degrees_of_freedom_for_single_atom_and_flexible_fragment() -> None:
     """Single atoms translate only; multi-atom fragments use seven external DoF plus refinable torsions."""
-    single = Z_matrix()
+    single = Fragment()
     single.elements = ["C"]
     single.get_degrees_of_freedom()
     assert (
@@ -41,7 +41,7 @@ def test_degrees_of_freedom_for_single_atom_and_flexible_fragment() -> None:
         single.rotation_degrees_of_freedom,
         single.internal_degrees_of_freedom,
     ) == (3, 3, 3, 0, 0)
-    flexible = Z_matrix()
+    flexible = Fragment()
     flexible.elements = ["C", "C", "C"]
     flexible.torsion_refinable = np.array([0, 0, 1, 1])
     flexible.get_degrees_of_freedom()
@@ -54,7 +54,7 @@ def test_degrees_of_freedom_for_single_atom_and_flexible_fragment() -> None:
 
 def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(data_dir: Path) -> None:
     """Removing hydrogens preserves heavy-atom order and remaps parent indices into the no-H array."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     assert "H" not in z.elements_no_H
     assert len(z.elements_no_H) == 20
     assert z.elements_no_H[:4] == ["S", "C", "C", "C"]
@@ -76,7 +76,7 @@ def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(data_dir: Path
 @pytest.mark.xfail_bug
 def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(data_dir: Path) -> None:
     """Each heavy atom records the number of hydrogens bonded to it."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     counts: dict[int, int] = {}
     for element, parent in zip(z.elements, z.bond_connection + 1):
         if element == "H":
@@ -88,7 +88,7 @@ def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(data_dir: Path) -> None
 
 def test_zm_angles_to_radians_does_not_mutate_input() -> None:
     """Only the angle and torsion columns are converted, leaving the original array unchanged."""
-    z = Z_matrix()
+    z = Fragment()
     original = np.array([[1.5, 90.0, 180.0], [2.0, 60.0, -90.0]])
     converted = z.zm_angles_to_radians(original)
     assert converted[0, 0] == pytest.approx(1.5)
@@ -101,9 +101,9 @@ def test_zm_angles_to_radians_does_not_mutate_input() -> None:
 
 def test_zmatrix_dict_round_trip_preserves_arrays_and_scalars(data_dir: Path) -> None:
     """Dict-mode serialization round-trips arrays, integers, floats, strings and lists."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     dump = z.to_json(return_json=False)
-    restored = Z_matrix()
+    restored = Fragment()
     restored.from_json(dump, is_json=False)
     assert restored.elements == z.elements
     assert restored.elements_no_H == z.elements_no_H
@@ -124,17 +124,17 @@ def test_zmatrix_json_string_round_trip(data_dir: Path) -> None:
     """The JSON string mode returns parseable JSON that restores the Z-matrix."""
     import json
 
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     payload = z.to_json(return_json=True)
     assert isinstance(payload, str)
-    restored = Z_matrix()
+    restored = Fragment()
     restored.from_json(json.loads(payload), is_json=False)
     assert restored.elements == z.elements
 
 
 def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
     """Representation includes filename, heavy-atom count, refinable torsions and DoF."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     text = repr(z)
     assert "FOGVIG03_1.zmatrix" in text
     assert "Non-H atoms: 20" in text
@@ -144,7 +144,7 @@ def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
 
 def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None:
     """NumPy NeRF Cartesian coordinates reproduce bond lengths, angles and torsions."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     internal = z.coords_radians_no_H
     cart = z.zm_to_cart(internal, z.bond_connection_no_H,
                         z.angle_connection_no_H, z.torsion_connection_no_H)
@@ -180,7 +180,7 @@ def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None
 
 def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> None:
     """Stored Torch D2 rows divided by trig terms reconstruct the original D2 matrix."""
-    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     internal = z.coords_radians_no_H
     r, theta, phi = internal[:, 0], internal[:, 1], internal[:, 2]
     base_d2 = r[:, None] * np.stack(
@@ -200,7 +200,7 @@ def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> N
     assert np.allclose(stored[non_refinable], base_d2[non_refinable], atol=1e-12)
     d2_tensor = torch.tensor(stored, dtype=torch.float64).unsqueeze(0)
     tors_tensor = torch.tensor(internal[refinable, 2], dtype=torch.float64).unsqueeze(0)
-    modified = zm_to_cart.modify_D2(
+    modified = geometry.modify_D2(
         tors_tensor, d2_tensor, torch.tensor(refinable, dtype=torch.long)
     )
     assert np.allclose(modified.squeeze(0).numpy(), base_d2, atol=1e-9)

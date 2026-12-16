@@ -9,8 +9,8 @@ between those three large terms destroys the accuracy in float32.
 """
 import os, sys, numpy as np, torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-from gallop.structure import Structure
-from gallop import tensor_prep, intensities, chi2, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, intensities, chisqd, geometry
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
@@ -22,16 +22,16 @@ def bench(fn, warmup=3, reps=12):
         a.record(); fn(); b.record(); torch.cuda.synchronize(); ts.append(a.elapsed_time(b))
     return float(np.median(ts))
 
-s = Structure(name="Verapamil", ignore_H_atoms=True)
+s = Crystal(name="Verapamil", ignore_H_atoms=True)
 s.add_data("gallop/example_data/Verap.sdi", source="DASH")
 for z in ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]:
     s.add_zmatrix(f"gallop/example_data/{z}")
 s.get_total_degrees_of_freedom(verbose=False)
-t = tensor_prep.get_all_required_tensors(s, n_samples=N, device=DEV, dtype=torch.float32,
+t = chisqd_inputs.get_all_required_tensors(s, n_samples=N, device=DEV, dtype=torch.float32,
                                          verbose=False, requires_grad=False)
 intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
 with torch.no_grad():
-    X = intensities.calculate_intensities(zm_to_cart.get_asymmetric_coords(**base), **intt).detach()
+    X = intensities.calculate_intensities(geometry.get_asymmetric_coords(**base), **intt).detach()
 A, obs, s11 = chit["inverse_covariance_matrix"], chit["observed_intensities"], chit["chisqd_scale_sum_1_1"]
 n = X.shape[1]
 print(f"N={N} n_refl={n}")

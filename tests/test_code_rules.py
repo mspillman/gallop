@@ -5,30 +5,30 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE_ROOTS = (ROOT / "gallop", ROOT / "tests")
+ACTIVE_ROOTS = (ROOT / "src" / "gallop", ROOT / "tests")
 
 ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {
-    "gallop/chi2.py": {"GALLOP_CHI2_IDENTITY", "GALLOP_PROFILE_IDENTITY"},
-    "gallop/intensities.py": {
+    "src/gallop/core/chisqd.py": {"GALLOP_CHISQD_IDENTITY", "GALLOP_PROFILE_IDENTITY"},
+    "src/gallop/core/intensities.py": {
         "GALLOP_COMPILE_INTENSITIES",
         "GALLOP_COMPILE_MODE",
         "GALLOP_TRITON_INTENSITIES",
     },
-    "gallop/intensities_triton.py": {
+    "src/gallop/core/backends/intensities_triton.py": {
         "GALLOP_TRITON_FAST_TRIG",
         "GALLOP_TRITON_INT_BLOCKS",
     },
-    "gallop/optim/__init__.py": {"PYTHONHASHSEED"},
-    "gallop/optim/swarm.py": {
+    "src/gallop/optim/seeding.py": {"PYTHONHASHSEED"},
+    "src/gallop/optim/swarm.py": {
         "GALLOP_PSO_ASU",
         "GALLOP_PSO_HAAR",
         "GALLOP_PSO_PERM",
         "GALLOP_PSO_QUAT",
         "GALLOP_PSO_WRAP",
     },
-    "gallop/tensor_prep.py": {"GALLOP_PROFILE_IDENTITY"},
-    "gallop/zm_to_cart.py": {"GALLOP_TRITON"},
-    "gallop/zm_to_cart_triton.py": {"GALLOP_TRITON_BLOCK"},
+    "src/gallop/core/chisqd_inputs.py": {"GALLOP_PROFILE_IDENTITY"},
+    "src/gallop/core/geometry.py": {"GALLOP_TRITON"},
+    "src/gallop/core/backends/zmchain_triton.py": {"GALLOP_TRITON_BLOCK"},
 }
 
 
@@ -165,7 +165,7 @@ def _environment_accesses(path: Path) -> set[str]:
 def test_environment_access_is_limited_to_documented_switches() -> None:
     """Environment reads/writes remain confined to the documented backend and PSO switches."""
     problems: list[str] = []
-    for path in sorted((ROOT / "gallop").rglob("*.py")):
+    for path in sorted((ROOT / "src" / "gallop").rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         relative = path.relative_to(ROOT).as_posix()
@@ -176,8 +176,7 @@ def test_environment_access_is_limited_to_documented_switches() -> None:
     assert not problems, "Unapproved environment access:\n" + "\n".join(problems)
 
 PRINT_GATE_EXEMPT_PREFIXES = (
-    "gallop/gallop_streamlit.py",
-    "gallop/streamlit_utils/",
+    "src/gallop/app/streamlit/",
 )
 
 
@@ -198,7 +197,7 @@ def _print_call_lines(path: Path) -> list[int]:
 def test_core_modules_do_not_call_print() -> None:
     """Core modules use logging rather than print; only the Streamlit UI is exempt."""
     problems: list[str] = []
-    for path in sorted((ROOT / "gallop").rglob("*.py")):
+    for path in sorted((ROOT / "src" / "gallop").rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         relative = path.relative_to(ROOT).as_posix()

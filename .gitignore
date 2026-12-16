@@ -119,7 +119,7 @@ GALLOP_results/
 .vscode/
 GALLOP_user_settings/test.json
 viz.html
-gallop/user_settings/multiGPU.json
+src/gallop/user_settings/multiGPU.json
 
 # Pi
 .pi/
@@ -129,10 +129,10 @@ gallop/user_settings/multiGPU.json
 !tests/data/**/*.cif
 
 # Local-only external example datasets (not part of this repository; never commit)
-gallop/example_data/100_d-sorbitol/
-gallop/example_data/6_Ritonavir/
-gallop/example_data/Selexipag/
-gallop/example_data/CT-DMF2/
+src/gallop/example_data/100_d-sorbitol/
+src/gallop/example_data/6_Ritonavir/
+src/gallop/example_data/Selexipag/
+src/gallop/example_data/CT-DMF2/
 
 # Local-only convergence protocol output (use a curated commit if evidence is
 # ever promoted); smoke output is not evidence.

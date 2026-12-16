@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from gallop.optim import Swarm, permutation as P, seed_everything
-from gallop.structure import Structure
+from gallop.core.crystal import Crystal
 
 CASES = [
     ("fam", "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
@@ -69,9 +69,9 @@ def test_detect_groups_rejects_element_or_connectivity_mismatch() -> None:
     assert not P.identical(a, other_bond)[0]
 
 
-def _build_structure(data_dir: Path, name: str, sdi: str, zms: list[str], copies: int) -> Structure:
-    """Build a Structure from repository example data with optional duplicate Z-matrices."""
-    s = Structure(name=name, ignore_H_atoms=True)
+def _build_structure(data_dir: Path, name: str, sdi: str, zms: list[str], copies: int) -> Crystal:
+    """Build a Crystal from repository example data with optional duplicate Z-matrices."""
+    s = Crystal(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
     for _ in range(copies):
         for z in zms:
@@ -80,7 +80,7 @@ def _build_structure(data_dir: Path, name: str, sdi: str, zms: list[str], copies
     return s
 
 
-def _make_swarm(s: Structure, seed: int = 1234) -> tuple[Swarm, np.ndarray]:
+def _make_swarm(s: Crystal, seed: int = 1234) -> tuple[Swarm, np.ndarray]:
     """Seed RNG, build a small Swarm and return it with its initial position vector."""
     seed_everything(seed)
     sw = Swarm(s, n_particles=8, n_swarms=1)

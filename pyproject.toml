@@ -47,6 +47,7 @@ gallop-ui = "gallop.cli:main"
 
 [tool.setuptools.packages.find]
 # Development tools/tests are not part of the distribution.
+where = ["src"]
 exclude = ["tests*", "triton_kernels*"]
 
 [tool.setuptools.dynamic]
@@ -109,20 +110,13 @@ ignore = ["E702", "E741"]
 
 [tool.ruff.lint.per-file-ignores]
 # Package initialisers intentionally expose the imported submodules.
-"gallop/files/__init__.py" = ["F401"]
-"gallop/optim/__init__.py" = ["F401"]
-"gallop/streamlit_utils/__init__.py" = ["F401"]
-# Legacy runtime code-generation writers contain duplicated definitions and
-# placeholder-free f-strings; the post-refactor layout cleanup removes them.
-"gallop/zm_to_cart.py" = ["F541", "F811"]
-# The Streamlit UI moves to the app layer later; its print calls are converted
-# in that extraction.
-"gallop/gallop_streamlit.py" = ["T20"]
-"gallop/streamlit_utils/*.py" = ["T20"]
+"src/gallop/optim/__init__.py" = ["F401"]
+# The Streamlit UI is extracted later; its print calls are converted then.
+"src/gallop/app/streamlit/*.py" = ["T20"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["gallop"]
+files = ["src/gallop"]
 check_untyped_defs = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
@@ -131,27 +125,32 @@ ignore_missing_imports = true
 # refactors land; remove each entry as the corresponding module is cleaned up.
 [[tool.mypy.overrides]]
 module = [
-    "gallop.files",
-    "gallop.files.dash",
-    "gallop.files.gsas",
-    "gallop.files.shelx",
-    "gallop.files.topas",
-    "gallop.intensities",
-    "gallop.intensities_triton",
-    "gallop.multiGPU",
+    "gallop.api.multigpu",
+    "gallop.app.streamlit.files",
+    "gallop.app.streamlit.main",
+    "gallop.app.streamlit.plots",
+    "gallop.app.streamlit.results",
+    "gallop.app.streamlit.settings",
+    "gallop.app.streamlit.sidebar",
+    "gallop.app.streamlit.structure",
+    "gallop.app.streamlit.text",
+    "gallop.core.backends.intensities_triton",
+    "gallop.core.backends.zmchain_triton",
+    "gallop.core.chisqd_inputs",
+    "gallop.core.crystal",
+    "gallop.core.fragments",
+    "gallop.core.geometry",
+    "gallop.core.intensities",
+    "gallop.io.dash",
+    "gallop.io.gsas",
+    "gallop.io.shelx",
+    "gallop.io.topas",
     "gallop.optim.local",
     "gallop.optim.permutation",
     "gallop.optim.swarm",
-    "gallop.streamlit_utils",
-    "gallop.streamlit_utils.files",
-    "gallop.streamlit_utils.plots",
-    "gallop.streamlit_utils.settings",
-    "gallop.streamlit_utils.structure",
-    "gallop.structure",
-    "gallop.tensor_prep",
-    "gallop.z_matrix",
-    "gallop.zm_to_cart",
-    "gallop.zm_to_cart_triton",
+    "gallop.report.cif",
+    "gallop.report.trajectory",
+    "gallop.report.viz",
 ]
 ignore_errors = true
 
@@ -172,5 +171,5 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["gallop"]
-omit = ["gallop/streamlit_utils/*", "gallop/gallop_streamlit.py"]
+source = ["src/gallop"]
+omit = ["src/gallop/app/streamlit/*"]

@@ -1,8 +1,8 @@
 # GALLOP test suite
 
 Pytest is the test framework. Tests mirror the source tree:
-`gallop/<area>/<module>.py` is tested by `tests/<area>/test_<module>.py`
-(or `src/gallop/...` if the package is moved to a src layout). Package-root modules (`cli.py`, `__init__.py`)
+`src/gallop/<area>/<module>.py` is tested by `tests/<area>/test_<module>.py`.
+Package-root modules (`cli.py`, `__init__.py`)
 get top-level tests. Shared infrastructure is deliberately **not** mirrored:
 `tests/data/` (synthetic inputs), `tests/fixtures/` (golden `.npz` arrays),
 `tests/baselines/` (golden metadata JSON) and `tests/tools/` (harness scripts).
@@ -19,8 +19,7 @@ The scaffold uses `--import-mode=importlib` so mirrored directories may repeat
 basenames as the suite grows (for example, `tests/report/test_cif.py` can later
 coexist with a mirrored `tests/io/test_cif.py`). Current tests use unique
 basenames. `tests/conftest.py`
-inserts this checkout (`src/` once present, else the repo root) at
-`sys.path[0]` and fails loudly if `gallop` resolves outside the repository
+inserts this checkout (`src/`) at `sys.path[0]` and fails loudly if `gallop` resolves outside the repository
 (the shared virtualenv's editable install currently points at the main
 checkout). `norecursedirs` and `collect_ignore` exclude `tests/tools`.
 
@@ -48,7 +47,7 @@ on CPU-only runs. Prefer one small, focused test per behaviour; use
 
 ## Naming and documentation
 
-* File: `test_<module>.py` (mirrors `gallop/<area>/<module>.py`).
+* File: `test_<module>.py` (mirrors `src/gallop/<area>/<module>.py`).
 * Test: `test_<behaviour>[_<condition>]` — e.g.
   `test_chisqd_identity_matches_original`, `test_restraint_pull_zero_at_target`.
 * **Every function and method has a substantive docstring and full type
@@ -77,7 +76,7 @@ on CPU-only runs. Prefer one small, focused test per behaviour; use
 | Name | Scope | Purpose |
 |---|---|---|
 | `repo_root` | session | Repository/worktree root |
-| `data_dir` / `DATA_DIR` constant | session | Shipped repo-owned example data (`gallop/example_data/`), resolved from `gallop.__file__` |
+| `data_dir` / `DATA_DIR` constant | session | Shipped repo-owned example data (`src/gallop/example_data/`), resolved from `gallop.__file__` |
 | `test_data_dir` / `TEST_DATA_DIR` constant | session | Synthetic inputs under `tests/data/` (CIFs, parser fixtures) |
 | `fixtures_dir` / `FIXTURES_DIR` constant | session | Golden `.npz` arrays under `tests/fixtures/` |
 | `baselines_dir` / `BASELINES_DIR` constant | session | Golden metadata under `tests/baselines/` |
@@ -85,7 +84,7 @@ on CPU-only runs. Prefer one small, focused test per behaviour; use
 
 **Data policy: repo-owned data only.** Committed tests, fixtures and baselines
 may use only data already in this repository: the original Verapamil (SG 2) /
-Famotidine (SG 14) examples under `gallop/example_data/` and synthetic inputs
+Famotidine (SG 14) examples under `src/gallop/example_data/` and synthetic inputs
 under `tests/data/`. The external datasets used during local performance/PSO
 work (D-sorbitol, Ritonavir, Selexipag, CT-DMF2) and their reference CIFs are
 not part of the repository and must never be committed, packaged, or embedded
@@ -121,7 +120,7 @@ Do not silently widen a tolerance gate.
 
 ## Fixture reuse rules
 
-* Never share a mutable `Structure` across tests (random exploration and
+* Never share a mutable `Crystal` across tests (random exploration and
   `minimise` mutate it in place).
 * Any test touching CIF-output helpers or any UI code must use `app_cwd` (or
   `monkeypatch.chdir(tmp_path)`) because those paths write/delete in the CWD.

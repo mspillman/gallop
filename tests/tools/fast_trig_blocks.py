@@ -19,12 +19,15 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
 os.environ["GALLOP_TRITON_FAST_TRIG"] = "1"
 
-from gallop.structure import Structure
-from gallop import tensor_prep, zm_to_cart, intensities_triton as ti
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, geometry
+from gallop.core.backends import intensities_triton as ti
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -33,29 +36,29 @@ N = int(sys.argv[2]) if len(sys.argv) > 2 else 10000
 REPS, WARMUP = 7, 3
 
 CASES = {
-    "verap": ("gallop/example_data/Verap.sdi",
-        ["gallop/example_data/CURHOM_1.zmatrix",
-         "gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
-    "sorb": ("gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-        [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
-    "riton": ("gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
-        ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+    "verap": ("src/gallop/example_data/Verap.sdi",
+        ["src/gallop/example_data/CURHOM_1.zmatrix",
+         "src/gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
+    "sorb": ("src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+        [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
+    "riton": ("src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 sdi, zms = CASES[target]
 if not case_available(sdi, zms):
     raise SystemExit(
         f"SKIPPED: {target} requires a local-only external dataset copy")
 
-s = Structure(name="X", ignore_H_atoms=True)
+s = Crystal(name="X", ignore_H_atoms=True)
 s.add_data(sdi, source="DASH")
 for z in zms:
     s.add_zmatrix(z)
 s.get_total_degrees_of_freedom(verbose=False)
-t = tensor_prep.get_all_required_tensors(
+t = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False)
 intt = t["int_tensors"]
 with torch.no_grad():
-    asym = zm_to_cart.get_asymmetric_coords(**t["zm"]).detach()
+    asym = geometry.get_asymmetric_coords(**t["zm"]).detach()
 asymg = asym.clone().requires_grad_(True)
 
 

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from gallop import multiGPU as multi_gpu
+from gallop.api import multigpu as multi_gpu
 
 
 def test_multi_gpu_worker_slices_inputs_and_returns_device_key(
@@ -26,7 +26,7 @@ def test_multi_gpu_worker_slices_inputs_and_returns_device_key(
         """Return synthetic result arrays for the worker's particle slice."""
         return {"external": external, "internal": internal, "settings": settings}
 
-    monkeypatch.setattr(multi_gpu.structure, "Structure", _FakeStructure)
+    monkeypatch.setattr(multi_gpu.crystal, "Crystal", _FakeStructure)
     monkeypatch.setattr(multi_gpu.optim.local, "minimise", fake_minimise)
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
     external = np.array([[1.0], [2.0], [3.0]])
@@ -73,7 +73,7 @@ def test_multi_gpu_minimise_wrapper_splits_work_and_combines_results(
     saved: dict[str, Any] = {}
     monkeypatch.setattr(multi_gpu.time, "time", lambda: 123.0)
     monkeypatch.setattr(
-        multi_gpu.files, "save_CIF_of_best_result",
+        multi_gpu, "save_CIF_of_best_result",
         lambda *args, **kwargs: saved.update({"called": True}),
     )
     minimiser_settings = {

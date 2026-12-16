@@ -5,7 +5,7 @@ Standalone validation, equivalence and benchmark tools for the performance work
 identities, PSO experiments). They are **not** part of the `gallop` package:
 `pyproject.toml` excludes `tests*` from the wheel.
 
-Each script inserts the repository root on `sys.path`, so run them from
+Each script inserts the repository root and `src/` on `sys.path`, so run them from
 anywhere with the project interpreter:
 
 ```bash
@@ -16,12 +16,12 @@ anywhere with the project interpreter:
 
 ## Data requirements
 
-Only the repository-owned example data in `gallop/example_data/`
+Only the repository-owned example data in `src/gallop/example_data/`
 (Verapamil SG 2, Famotidine SG 14) is available on a clean checkout. The
 external datasets used during development (D-sorbitol SG 18, Ritonavir SG 19,
 Selexipag SG 14, CT-DMF2 SG 14) are **not part of the repository** and are
 `.gitignore`d; tools that reference them only run when a local copy is
-present in `gallop/example_data/` (see `tests/data/README.md`).
+present in `src/gallop/example_data/` (see `tests/data/README.md`).
 
 ## Correctness and equivalence gates
 

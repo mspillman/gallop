@@ -58,6 +58,8 @@ DEFAULT_OUTDIR = HERE / "pso_converge_results"
 # editable install the shared venv happens to point at).
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+if str(REPO / "src") not in sys.path:
+    sys.path.insert(0, str(REPO / "src"))
 
 DATASETS = {
     "verap": ("Verapamil", "Verap.sdi",
@@ -111,7 +113,7 @@ VARIANTS = {
 _PERF_ENV_REAL = {
     "GALLOP_TRITON": "1",
     "GALLOP_TRITON_INTENSITIES": "1",
-    "GALLOP_CHI2_IDENTITY": "1",
+    "GALLOP_CHISQD_IDENTITY": "1",
     "GALLOP_PROFILE_IDENTITY": "1",
     "GALLOP_COMPILE_INTENSITIES": "1",
     "GALLOP_TRITON_FAST_TRIG": "1",
@@ -120,7 +122,7 @@ _PERF_ENV_REAL = {
 _PERF_ENV_SMOKE = {
     "GALLOP_TRITON": "0",
     "GALLOP_TRITON_INTENSITIES": "0",
-    "GALLOP_CHI2_IDENTITY": "1",
+    "GALLOP_CHISQD_IDENTITY": "1",
     "GALLOP_PROFILE_IDENTITY": "0",
     "GALLOP_COMPILE_INTENSITIES": "0",
     "GALLOP_TRITON_FAST_TRIG": "1",
@@ -141,9 +143,9 @@ def _git_sha() -> str | None:
 def _code_digest() -> str:
     """Return a short digest of files the result depends on."""
     h = hashlib.sha256()
-    for rel in ("gallop/optim/swarm.py", "gallop/optim/permutation.py",
-                "gallop/intensities_triton.py", "gallop/chi2.py",
-                "gallop/tensor_prep.py", "tests/tools/pso_converge.py"):
+    for rel in ("src/gallop/optim/swarm.py", "src/gallop/optim/permutation.py",
+                "src/gallop/core/backends/intensities_triton.py", "src/gallop/core/chisqd.py",
+                "src/gallop/core/chisqd_inputs.py", "tests/tools/pso_converge.py"):
         try:
             h.update((REPO / rel).read_bytes())
         except Exception:
@@ -232,7 +234,7 @@ def run_cell(args: argparse.Namespace) -> int:
 
     import numpy as np
     import torch
-    from gallop.structure import Structure
+    from gallop.core.crystal import Crystal
     from gallop.optim import Swarm, local, seed_everything
 
     outdir = Path(args.outdir)
@@ -248,8 +250,8 @@ def run_cell(args: argparse.Namespace) -> int:
     seed_everything(args.seed)
     t_start = time.time()
     name, sdi, zms = DATASETS[dataset]
-    data_dir = REPO / "gallop" / "example_data"
-    s = Structure(name=name, ignore_H_atoms=True)
+    data_dir = REPO / "src" / "gallop" / "example_data"
+    s = Crystal(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
     for z in zms:
         s.add_zmatrix(str(data_dir / z))

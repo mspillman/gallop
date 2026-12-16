@@ -15,7 +15,7 @@ import torch
 from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
-import gallop.intensities as I
+import gallop.core.intensities as I
 
 LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm",
         "m-3", "m-3m"]
@@ -79,9 +79,9 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     """Build one synthetic structure and both prefixes for a space group."""
     space_group = groups.SpaceGroup.from_int_number(sg_number)
     lattice = Lattice.from_parameters(9.1, 10.3, 11.7, 86.0, 97.0, 104.0)
-    # Use the real Structure methods that generate the prefixes.
-    from gallop.structure import Structure
-    st = Structure(name=f"Synthetic SG{sg_number}", ignore_H_atoms=True)
+    # Use the real Crystal methods that generate the prefixes.
+    from gallop.core.crystal import Crystal
+    st = Crystal(name=f"Synthetic SG{sg_number}", ignore_H_atoms=True)
     st.lattice = lattice
     st.space_group = space_group
     st.sg_number = sg_number

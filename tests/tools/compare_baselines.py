@@ -22,6 +22,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "src"))
 import generate_baselines as G  # noqa: E402  (stdlib/numpy only at import)
 
 # documented tolerance gates (relative, max-denominator convention)

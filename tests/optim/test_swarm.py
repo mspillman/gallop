@@ -12,7 +12,7 @@ import pytest
 
 from gallop.optim import Swarm, seed_everything
 from gallop.optim import swarm as swarm_module
-from gallop.structure import Structure
+from gallop.core.crystal import Crystal
 
 TOL = 1e-9
 CASES = [
@@ -36,7 +36,7 @@ def _quat_gap(a: np.ndarray, b: np.ndarray) -> float:
 def _build_swarm(data_dir: Path, name: str, sdi: str, zms: list[str]) -> tuple[Swarm, np.ndarray, np.ndarray]:
     """Build a seeded Swarm and return its initial external/internal arrays."""
     seed_everything(1234)
-    s = Structure(name=name, ignore_H_atoms=True)
+    s = Crystal(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
     for z in zms:
         s.add_zmatrix(str(data_dir / z))
@@ -62,7 +62,7 @@ def test_asu_layout_decodes_and_roundtrips_placements(data_dir: Path, _asu_env: 
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
     sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
-    s = sw.Structure
+    s = sw.Crystal
     n_pos = s.total_position_degrees_of_freedom
     pos = sw.get_position_from_dof(ext, internal)
     st = sw._asu_setup()
@@ -89,7 +89,7 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
     sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
-    s = sw.Structure
+    s = sw.Crystal
     n_pos = s.total_position_degrees_of_freedom
     n_rot = s.total_rotation_degrees_of_freedom
     off_q = n_pos if wrap else 2 * n_pos
@@ -132,7 +132,7 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
 
 def test_swarm_defaults_and_update_best() -> None:
     """Constructor defaults and update_best retain only improving particle positions."""
-    structure = Structure()
+    structure = Crystal()
     structure.total_internal_degrees_of_freedom = 0
     swarm = Swarm(structure, n_particles=3, n_swarms=1)
     assert swarm.n_particles == 3
@@ -153,7 +153,7 @@ def test_swarm_defaults_and_update_best() -> None:
 
 def test_initial_positions_shapes_bounds_and_seeding(data_dir: Path) -> None:
     """Latin and uniform initial positions have model-consistent shapes, bounds and seeding."""
-    structure = Structure(name="Fam", ignore_H_atoms=True)
+    structure = Crystal(name="Fam", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
@@ -198,7 +198,7 @@ def test_position_round_trip_both_layouts(data_dir: Path, _asu_env: None, monkey
 
 def test_asymmetric_modes_follow_environment_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     """The PSO mode helpers reflect their environment variables independently."""
-    structure = Structure()
+    structure = Crystal()
     swarm = Swarm(structure, n_particles=2, n_swarms=1)
     for flag, method in (
         ("GALLOP_PSO_WRAP", swarm._wrap_mode),
@@ -238,7 +238,7 @@ def test_velocity_update_matches_seeded_formula(data_dir: Path, monkeypatch: pyt
 
 def test_reset_position_and_velocity_clears_state() -> None:
     """Resetting the swarm restores empty progress and clears best/velocity arrays."""
-    structure = Structure()
+    structure = Crystal()
     swarm = Swarm(structure, n_particles=2, n_swarms=1)
     swarm.particle_best_position = np.ones((2, 2))
     swarm.velocity = np.ones((2, 2))
@@ -251,9 +251,9 @@ def test_reset_position_and_velocity_clears_state() -> None:
     assert swarm.best_subswarm_chi2 == []
 
 
-def _synthetic_structure() -> Structure:
-    """Return an empty Structure with one positional and one torsional degree of freedom."""
-    structure = Structure()
+def _synthetic_structure() -> Crystal:
+    """Return an empty Crystal with one positional and one torsional degree of freedom."""
+    structure = Crystal()
     structure.total_position_degrees_of_freedom = 1
     structure.total_rotation_degrees_of_freedom = 0
     structure.total_internal_degrees_of_freedom = 1
@@ -305,7 +305,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
 
     monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
     monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    flat_structure = Structure()
+    flat_structure = Crystal()
     flat_structure.total_position_degrees_of_freedom = 1
     flat_structure.total_rotation_degrees_of_freedom = 0
     flat_structure.total_internal_degrees_of_freedom = 0
@@ -358,7 +358,7 @@ def test_velocity_update_wraps_translation_and_torsion_antipodal_differences(
 
     monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
     monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    chord_structure = Structure()
+    chord_structure = Crystal()
     chord_structure.total_position_degrees_of_freedom = 0
     chord_structure.total_rotation_degrees_of_freedom = 4
     chord_structure.total_internal_degrees_of_freedom = 1
@@ -487,7 +487,7 @@ def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
     monkeypatch.setenv("GALLOP_PSO_ASU", "0")
     monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
-    structure = Structure()
+    structure = Crystal()
     structure.total_position_degrees_of_freedom = 1
     structure.total_rotation_degrees_of_freedom = 4
     structure.total_internal_degrees_of_freedom = 1

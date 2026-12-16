@@ -32,13 +32,13 @@ DATASETS = {
 }
 
 import torch
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd, geometry
 from gallop.optim import Swarm, local, seed_everything
 
 name, sdi, zms = DATASETS[dataset]
 seed_everything(1234)
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
     s.add_zmatrix(f"{DATA}/{z}")
@@ -60,7 +60,7 @@ best = int(np.argmin(res["chi_2"]))
 ref_ext = np.tile(np.asarray(res["external"][best]).reshape(1, -1), (N, 1))
 ref_int = np.tile(np.asarray(res["internal"][best]).reshape(1, -1), (N, 1))
 
-tensors = tensor_prep.get_all_required_tensors(
+tensors = chisqd_inputs.get_all_required_tensors(
     s, external=ref_ext, internal=ref_int, requires_grad=False, verbose=False)
 zm_ref = tensors["zm"]
 intt, chit = tensors["int_tensors"], tensors["chisqd_tensors"]
@@ -71,7 +71,7 @@ def chisq(internal):
     t = torch.as_tensor(internal, dtype=torch.float32, device="cuda")
     z = dict(zm_ref, internal=t)
     with torch.no_grad():
-        c = chi2.get_chi_2(zm=z, int_tensors=intt, chisqd_tensors=chit)
+        c = chisqd.get_chisqd(zm=z, int_tensors=intt, chisqd_tensors=chit)
     return c.detach().cpu().numpy().reshape(-1)
 
 
@@ -80,7 +80,7 @@ def coords(internal):
     t = torch.as_tensor(internal, dtype=torch.float32, device="cuda")
     z = dict(zm_ref, internal=t)
     with torch.no_grad():
-        c = zm_to_cart.get_asymmetric_coords(**z)
+        c = geometry.get_asymmetric_coords(**z)
     return c[0].detach().cpu().numpy()
 
 

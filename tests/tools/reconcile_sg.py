@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Space-group branch reconciliation gate.
 
-The 22 hard-coded space-group branches in `gallop.intensities` and the generic
+The 22 hard-coded space-group branches in `gallop.core.intensities` and the generic
 symmetry-expansion fallback must either agree (within the measured masks and
 tolerances) or have a documented accepted disagreement. SG 5 returns non-zero
 for systematically absent reflections, SG 88 disagrees on allowed reflections,
@@ -29,8 +29,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from gallop.intensities import _COMPILED_SGS  # noqa: E402  (22 branch space groups)
+from gallop.core.intensities import _COMPILED_SGS  # noqa: E402  (22 branch space groups)
 
 KNOWN_DISCREPANCIES = {"sg5", "sg88", "sg148"}
 

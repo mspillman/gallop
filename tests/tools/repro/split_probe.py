@@ -14,8 +14,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, intensities, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, intensities, geometry
 from gallop.optim import Swarm, local, seed_everything
 
 DEV = torch.device("cuda")
@@ -33,7 +33,7 @@ def bench(fn, warmup=3, reps=12):
     return float(np.median(ts))
 
 
-s = Structure(name="Verapamil", ignore_H_atoms=True)
+s = Crystal(name="Verapamil", ignore_H_atoms=True)
 s.add_data("gallop/example_data/Verap.sdi", source="DASH")
 s.add_zmatrix("gallop/example_data/CURHOM_1.zmatrix")
 s.add_zmatrix("gallop/example_data/CURHOM_2_13_tors.zmatrix")
@@ -47,12 +47,12 @@ print(f"{'N':>6} {'path':>10} {'fwd(no_grad)':>13} {'fwd(+graph)':>12} "
 
 for N in (2000, 5000, 10000):
     try:
-        t = tensor_prep.get_all_required_tensors(
+        t = chisqd_inputs.get_all_required_tensors(
             s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
             requires_grad=True)
         intt, base = t["int_tensors"], t["zm"]
         with torch.no_grad():
-            coords0 = zm_to_cart.get_asymmetric_coords(**base).detach()
+            coords0 = geometry.get_asymmetric_coords(**base).detach()
 
         jit_fn = torch.jit.script(intensities._calculate_intensities_body)
         comp_fn = torch.compile(intensities._calculate_intensities_body,
@@ -90,7 +90,7 @@ print("=" * 74)
 N = 10000
 ITERS = 200
 seed_everything(1234)
-s2 = Structure(name="V", ignore_H_atoms=True)
+s2 = Crystal(name="V", ignore_H_atoms=True)
 s2.add_data("gallop/example_data/Verap.sdi", source="DASH")
 s2.add_zmatrix("gallop/example_data/CURHOM_1.zmatrix")
 s2.add_zmatrix("gallop/example_data/CURHOM_2_13_tors.zmatrix")

@@ -44,9 +44,9 @@ THETAS = [10.0, 20.0, 30.0, 45.0]
 
 
 def build():
-    from gallop.structure import Structure
+    from gallop.core.crystal import Crystal
 
-    s = Structure(name="Verapamil", ignore_H_atoms=True)
+    s = Crystal(name="Verapamil", ignore_H_atoms=True)
     s.add_data(f"{DATA}/Verap.sdi", source="DASH")
     s.add_zmatrix(f"{DATA}/CURHOM_1.zmatrix")
     s.add_zmatrix(f"{DATA}/CURHOM_2_13_tors.zmatrix")

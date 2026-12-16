@@ -2,8 +2,8 @@
 intensity backward."""
 import os, sys, time, numpy as np, torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-from gallop.structure import Structure
-from gallop import tensor_prep, chi2, intensities, zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, chisqd, intensities, geometry
 from torch.profiler import profile, ProfilerActivity
 
 DEV = torch.device("cuda")
@@ -15,19 +15,19 @@ def bench(fn, warmup=3, reps=12):
         a.record(); fn(); b.record(); torch.cuda.synchronize(); ts.append(a.elapsed_time(b))
     return float(np.median(ts))
 
-s = Structure(name="Verapamil", ignore_H_atoms=True)
+s = Crystal(name="Verapamil", ignore_H_atoms=True)
 s.add_data("gallop/example_data/Verap.sdi", source="DASH")
 s.add_zmatrix("gallop/example_data/CURHOM_1.zmatrix")
 s.add_zmatrix("gallop/example_data/CURHOM_2_13_tors.zmatrix")
 s.get_total_degrees_of_freedom(verbose=False)
 
 for N in (2000, 5000):
-    t = tensor_prep.get_all_required_tensors(s, n_samples=N, device=DEV,
+    t = chisqd_inputs.get_all_required_tensors(s, n_samples=N, device=DEV,
         dtype=torch.float32, verbose=False, requires_grad=True)
     intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
     with torch.no_grad():
         X0 = intensities.calculate_intensities(
-            zm_to_cart.get_asymmetric_coords(**base), **intt).detach()
+            geometry.get_asymmetric_coords(**base), **intt).detach()
     A, obs, s11 = (chit["inverse_covariance_matrix"], chit["observed_intensities"],
                    chit["chisqd_scale_sum_1_1"])
     n = X0.shape[1]
@@ -42,7 +42,7 @@ for N in (2000, 5000):
             torch.autograd.grad(out.sum(), X)
         return out.detach()
 
-    jit_fn = lambda X: chi2.calc_int_chisqd(X, A, obs, s11)
+    jit_fn = lambda X: chisqd.calc_int_chisqd(X, A, obs, s11)
     comp_fn = torch.compile(jit_fn, dynamic=False)
     r_j = fb(jit_fn); r_c = fb(comp_fn)
     rel = (r_c - r_j).abs().max().item() / r_j.abs().mean().item()
@@ -54,7 +54,7 @@ for N in (2000, 5000):
 
     # ---- intensity fwd+bwd: where does the time go, compiled
     os.environ["GALLOP_COMPILE_INTENSITIES"] = "1"
-    coords = zm_to_cart.get_asymmetric_coords(**base).detach()
+    coords = geometry.get_asymmetric_coords(**base).detach()
     cjit = torch.jit.script(intensities._calculate_intensities_body)
     ccomp = torch.compile(intensities._calculate_intensities_body, dynamic=False)
     def intfb(fn):

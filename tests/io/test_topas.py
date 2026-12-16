@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gallop.files import topas
+from gallop.io import topas
 
 TOPAS_TEXT = """la 1 lo 1.54056
 a 5.0_

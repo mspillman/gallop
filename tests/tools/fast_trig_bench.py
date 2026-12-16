@@ -22,10 +22,12 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, zm_to_cart, intensities, chi2
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, geometry, intensities, chisqd
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -35,15 +37,15 @@ REPS = int(sys.argv[3]) if len(sys.argv) > 3 else 15
 WARMUP = 5
 
 CASES = {
-    "verap": ("Verapamil   SG 2 ", "gallop/example_data/Verap.sdi",
-        ["gallop/example_data/CURHOM_1.zmatrix",
-         "gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
-    "fam": ("Famotidine  SG 14", "gallop/example_data/Famotidine.sdi",
-        ["gallop/example_data/FOGVIG03_1.zmatrix"]),
-    "sorb": ("D-sorbitol  SG 18", "gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-        [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
-    "riton": ("Ritonavir   SG 19", "gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
-        ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+    "verap": ("Verapamil   SG 2 ", "src/gallop/example_data/Verap.sdi",
+        ["src/gallop/example_data/CURHOM_1.zmatrix",
+         "src/gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
+    "fam": ("Famotidine  SG 14", "src/gallop/example_data/Famotidine.sdi",
+        ["src/gallop/example_data/FOGVIG03_1.zmatrix"]),
+    "sorb": ("D-sorbitol  SG 18", "src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+        [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
+    "riton": ("Ritonavir   SG 19", "src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 requested = list(CASES) if target == "all" else [target]
 keys = []
@@ -82,12 +84,12 @@ print(f"{'case':<20}{'int fwd':>9}{'int fwd+bwd':>13}{'chain':>8}"
 for key in keys:
     label, sdi, zms = CASES[key]
     torch.cuda.empty_cache()
-    s = Structure(name="X", ignore_H_atoms=True)
+    s = Crystal(name="X", ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
     for z in zms:
         s.add_zmatrix(z)
     s.get_total_degrees_of_freedom(verbose=False)
-    t = tensor_prep.get_all_required_tensors(
+    t = chisqd_inputs.get_all_required_tensors(
         s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
         requires_grad=True)
     intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
@@ -95,7 +97,7 @@ for key in keys:
     intn = base["internal"].detach().clone().requires_grad_(True)
     zmg = dict(base, external=ext, internal=intn)
     with torch.no_grad():
-        asym = zm_to_cart.get_asymmetric_coords(**zmg).detach()
+        asym = geometry.get_asymmetric_coords(**zmg).detach()
 
     int_f = timed(lambda: intensities.calculate_intensities(asym, **intt))
 
@@ -111,7 +113,7 @@ for key in keys:
     def chain_fb() -> None:
         """Run the ZM-to-Cart chain forward and backward for timing."""
         ext.grad = intn.grad = None
-        zm_to_cart.get_asymmetric_coords(**zmg).pow(2).sum().backward()
+        geometry.get_asymmetric_coords(**zmg).pow(2).sum().backward()
 
     chain = timed(chain_fb)
 
@@ -121,14 +123,14 @@ for key in keys:
     def chi_fb() -> None:
         """Run chi-squared forward and backward for timing."""
         calc.grad = None
-        chi2.calc_int_chisqd(calc, **chit).sum().backward()
+        chisqd.calc_int_chisqd(calc, **chit).sum().backward()
 
     chi = timed(chi_fb)
 
     def e2e() -> None:
         """Run the full optimiser-step pipeline for timing."""
         ext.grad = intn.grad = None
-        chi2.get_chi_2(zm=zmg, int_tensors=intt,
+        chisqd.get_chisqd(zm=zmg, int_tensors=intt,
                        chisqd_tensors=chit).sum().backward()
 
     e2e = timed(e2e)

@@ -70,7 +70,9 @@ import subprocess
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from tool_data import case_available
 
@@ -191,19 +193,19 @@ for k, v in cfg["env"].items():
 # arms of a matrix run with the same setting, so the comparison is unaffected.
 for k, v in (("GALLOP_TRITON", "1"),
              ("GALLOP_TRITON_INTENSITIES", "1"),
-             ("GALLOP_CHI2_IDENTITY", "1"),
+             ("GALLOP_CHISQD_IDENTITY", "1"),
              ("GALLOP_COMPILE_INTENSITIES", "1"),
              ("GALLOP_TRITON_FAST_TRIG", "1")):
     os.environ[k] = v
 
-from gallop.structure import Structure
+from gallop.core.crystal import Crystal
 from gallop.optim import Swarm, local, seed_everything
 
 import torch
 import gallop
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(REPO, "gallop", "example_data")
+DATA = os.path.join(REPO, "src", "gallop", "example_data")
 DATASETS = {
     "verap": ("Verapamil", "Verap.sdi",
               ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
@@ -216,8 +218,8 @@ DATASETS = {
               ["6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 name, sdi, zms = DATASETS[dataset]
-if not case_available(f"gallop/example_data/{sdi}",
-                      [f"gallop/example_data/{z}" for z in zms]):
+if not case_available(f"src/gallop/example_data/{sdi}",
+                      [f"src/gallop/example_data/{z}" for z in zms]):
     raise SystemExit(
         f"SKIPPED: dataset {dataset!r} requires a local-only external dataset copy")
 
@@ -240,9 +242,9 @@ def _code_digest() -> str:
     """
     import hashlib as _h
     h = _h.sha256()
-    for rel in ("gallop/optim/swarm.py", "gallop/optim/permutation.py",
-                "gallop/intensities_triton.py", "gallop/chi2.py",
-                "gallop/tensor_prep.py", "tests/tools/pso_bench.py"):
+    for rel in ("src/gallop/optim/swarm.py", "src/gallop/optim/permutation.py",
+                "src/gallop/core/backends/intensities_triton.py", "src/gallop/core/chisqd.py",
+                "src/gallop/core/chisqd_inputs.py", "tests/tools/pso_bench.py"):
         try:
             with open(os.path.join(REPO, rel), "rb") as f:
                 h.update(f.read())
@@ -287,7 +289,7 @@ OUT = os.path.join(
 
 seed_everything(seed)
 t_start = time.time()
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
     s.add_zmatrix(f"{DATA}/{z}")

@@ -8,7 +8,7 @@ Usage: inner_loop_breakdown.py [dataset] [n_samples] [loop_iters]
 Section 1 times each computational stage in isolation (median CUDA-event time),
 matching how zmbench.py measures.
 Section 2 runs a faithful replica of the minimise() inner loop (forward,
-loss = chi2.sum(), backward, best-tracking .item() sync, Adam step) and reports
+loss = chisqd.sum(), backward, best-tracking .item() sync, Adam step) and reports
 wall time per iteration, both with the real sync behaviour (check_min=1) and
 without any per-iteration sync.
 """
@@ -20,14 +20,16 @@ import time
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.structure import Structure
-from gallop import tensor_prep, zm_to_cart, intensities, chi2
-from gallop.zm_to_cart_triton import _FusedChain, _get_fragment
+from gallop.core.crystal import Crystal
+from gallop.core import chisqd_inputs, geometry, intensities, chisqd
+from gallop.core.backends.zmchain_triton import _FusedChain, _get_fragment
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                    "gallop", "example_data")
+                    "src", "gallop", "example_data")
 
 DATASETS = {
     "verap": ("Verapamil", "Verap.sdi",
@@ -42,14 +44,14 @@ REPS = 30
 WARMUP = 10
 
 name, sdi, zms = DATASETS[dataset]
-s = Structure(name=name, ignore_H_atoms=True)
+s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
     s.add_zmatrix(f"{DATA}/{z}")
 s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32
-tensors = tensor_prep.get_all_required_tensors(
+tensors = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=device, dtype=dtype, verbose=False,
     requires_grad=True)
 zm, intt, chit = tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"]
@@ -148,20 +150,20 @@ results["zm chain fused (fwd+bwd)"] = timed(chain_fwd_bwd)
 
 # whole ZM->Cart + rotation/translation stage (atom-major output)
 results["get_asymmetric_coords am (fwd)"] = timed(
-    lambda: zm_to_cart.get_asymmetric_coords(**zmg, atom_major=True))
+    lambda: geometry.get_asymmetric_coords(**zmg, atom_major=True))
 
 
 def zm_fwd_bwd() -> None:
     """Time the full coordinate-generation stage."""
     ext.grad = intn.grad = None
-    out = zm_to_cart.get_asymmetric_coords(**zmg, atom_major=True)
+    out = geometry.get_asymmetric_coords(**zmg, atom_major=True)
     out.pow(2).sum().backward()
 
 
 results["get_asymmetric_coords am (fwd+bwd)"] = timed(zm_fwd_bwd)
 
 # intensities
-asym = zm_to_cart.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
+asym = geometry.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
 results["intensities (fwd)"] = timed(
     lambda: intensities.calculate_intensities(asym, **intt))
 
@@ -178,13 +180,13 @@ results["intensities (fwd+bwd)"] = timed(int_fwd_bwd)
 # chi2
 calc = intensities.calculate_intensities(asym, **intt).detach()\
     .requires_grad_(True)
-results["chi2 (fwd)"] = timed(lambda: chi2.calc_int_chisqd(calc, **chit))
+results["chi2 (fwd)"] = timed(lambda: chisqd.calc_int_chisqd(calc, **chit))
 
 
 def chi_fwd_bwd() -> None:
     """Time the chi-squared forward and backward pass."""
     calc.grad = None
-    c = chi2.calc_int_chisqd(calc, **chit)
+    c = chisqd.calc_int_chisqd(calc, **chit)
     c.sum().backward()
 
 
@@ -196,11 +198,11 @@ results["chi2 (fwd+bwd)"] = timed(chi_fwd_bwd)
 def full_fwd_bwd() -> None:
     """Time the complete optimiser inner step."""
     ext.grad = intn.grad = None
-    c = chi2.get_chi_2(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
+    c = chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
     c.sum().backward()
 
 
-results["FULL get_chi_2 (fwd+bwd)"] = timed(full_fwd_bwd)
+results["FULL get_chisqd (fwd+bwd)"] = timed(full_fwd_bwd)
 
 # Adam step (on leaves carrying grads)
 opt = torch.optim.Adam([ext, intn], lr=1e-2)
@@ -220,7 +222,7 @@ print("\n=== per-stage timings (median CUDA-event, ms) ===")
 for k, v in results.items():
     print(f"  {k:38s} {v:8.3f}")
 
-full = results["FULL get_chi_2 (fwd+bwd)"]
+full = results["FULL get_chisqd (fwd+bwd)"]
 print("\n=== share of full fwd+bwd ===")
 for k in ["get_asymmetric_coords am (fwd+bwd)", "intensities (fwd+bwd)",
           "chi2 (fwd+bwd)"]:
@@ -240,7 +242,7 @@ def run_loop(sync_every: int, iters: int) -> None:
     z = dict(zm, external=e, internal=n)
     o = torch.optim.Adam([e, n], lr=1e-2)
     for i in range(1, iters + 1):
-        chi_2 = chi2.get_chi_2(zm=z, int_tensors=intt, chisqd_tensors=chit)
+        chi_2 = chisqd.get_chisqd(zm=z, int_tensors=intt, chisqd_tensors=chit)
         L = chi_2.sum()
         L.backward()
         if sync_every and i % sync_every == 0:

@@ -12,10 +12,10 @@ repos:
         entry: uv run --frozen mypy
         language: system
         pass_filenames: false
-        files: ^gallop/
+        files: ^src/gallop/
       - id: import-linter
         name: import-linter
         entry: uv run --frozen lint-imports
         language: system
         pass_filenames: false
-        files: ^(gallop/|\.importlinter$)
+        files: ^(src/gallop/|\.importlinter$)

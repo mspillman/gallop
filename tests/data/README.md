@@ -3,7 +3,7 @@
 `tests/data/` holds small, purpose-built pytest fixtures (minimal CIF files,
 synthetic inputs). Tests read it through the `test_data_dir` fixture (or the
 `TEST_DATA_DIR` constant) defined in `tests/conftest.py`. Shipped example data
-(`gallop/example_data/`) is exposed separately as `DATA_DIR` / `data_dir`.
+(`src/gallop/example_data/`) is exposed separately as `DATA_DIR` / `data_dir`.
 
 `.gitignore` ignores `*.cif` globally; `tests/data/**/*.cif` is explicitly
 un-ignored so CIF fixtures can be committed. Validate with
@@ -14,8 +14,8 @@ by checking that `git status` lists the file.
 
 Only data that is **already part of this repository** may be committed,
 packaged, or used as the basis for committed fixtures/baselines. That means
-the original `gallop/example_data/` examples (Verapamil SG 2, Famotidine
-SG 14; provenance in `gallop/example_data/Reference for datasets.txt`) plus
+the original `src/gallop/example_data/` examples (Verapamil SG 2, Famotidine
+SG 14; provenance in `src/gallop/example_data/Reference for datasets.txt`) plus
 synthetic fixtures created in the test suite.
 
 The external datasets used locally during the PSO/performance work

@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gallop.files import gsas
+from gallop.io import gsas
 
 
 def test_gsas_inverse_covariance_rebuilds_missing_peak_entries() -> None:

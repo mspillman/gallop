@@ -7,15 +7,15 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 import triton_zm as tz
-from gallop.structure import Structure
-from gallop import zm_to_cart
+from gallop.core.crystal import Crystal
+from gallop.core import geometry
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DATA = os.path.join(ROOT, "gallop", "example_data")
 torch.manual_seed(0)
 dev = torch.device("cuda")
 
-s = Structure(name="V", ignore_H_atoms=True)
+s = Crystal(name="V", ignore_H_atoms=True)
 s.add_data(f"{DATA}/Verap.sdi", source="DASH")
 s.add_zmatrix(f"{DATA}/CURHOM_1.zmatrix")
 s.add_zmatrix(f"{DATA}/CURHOM_2_13_tors.zmatrix")
@@ -37,7 +37,7 @@ angle = torch.from_numpy(zm.angle_connection_no_H).long().to(dev)
 tt = torch.from_numpy(zm.torsion_connection_no_H).long().to(dev)
 refs = torch.from_numpy(zm.torsion_refinable_indices_no_H).long().to(dev)
 
-cart_ref = zm_to_cart.zm_to_cart(tors, init_D2, bond, angle, tt, refs)
+cart_ref = geometry.zm_to_cart(tors, init_D2, bond, angle, tt, refs)
 
 mine = scratch.permute(1, 0, 2).contiguous()   # -> (n_samples, n_atoms, 3)
 

@@ -140,7 +140,7 @@ A commonly encountered error in _GALLOP_ is when a Z-matrix has torsion angles t
 2. Reorder the atoms in the CIF such that all hydrogen atoms are listed *after* all non-hydrogen atoms.
 3. Regenerate the Z-matrices with _DASH_ / MakeZmatrix.exe
 
-Other programs can in principle be used to produce Z-matrices suitable for _GALLOP_. For more information, see the ```gallop.z_matrix``` module documentation.
+Other programs can in principle be used to produce Z-matrices suitable for _GALLOP_. For more information, see the ```gallop.core.fragments``` module documentation.
 
 ### **Run _GALLOP_ via the browser interface**
 
@@ -151,7 +151,7 @@ Save a copy of the notebook to your own Google drive for easy access in the futu
 #### **Local operation:**
 Once _GALLOP_ has been installed successfully, Windows users with Python added to their PATH environment variable can simply double click on the supplied ```gallop.bat``` file to automatically run the below command:
 ```
-streamlit run .\gallop_streamlit.py
+gallop-ui
 ```
  Alternatively, those using Anaconda should open the Anaconda prompt, then run the batch file by typing:
 ```
@@ -172,8 +172,8 @@ You can save a copy of the notebook to your own Google drive for easy access in 
 #### **Local operation:**
 In general, the script or notebook should:
 1. Import the libraries needed
-2. Create a _GALLOP_ Structure object
-3. Add data and Z-matrices to the Structure
+2. Create a _GALLOP_ Crystal object
+3. Add data and Z-matrices to the Crystal
 4. Create a _GALLOP_ Swarm object, and generate the initial positions of the particles
 5. Define the settings needed for the local optimisation
 6. Optionally find an appropriate ```learning_rate``` for the local optimiser
@@ -182,14 +182,14 @@ In general, the script or notebook should:
 A simple example is given below, which will output a CIF of the best structure found after each iteration:
 ```python
 import time
-from gallop.structure import Structure
+from gallop.core.crystal import Crystal
 from gallop.optim import local
 from gallop.optim import Swarm
 
-# Create a Structure object, then add data and Z-matrices
-mystructure = Structure(name="Famotidine", ignore_H_atoms=True)
-mystructure.add_data("./gallop/example_data/Famotidine.sdi", source="DASH")
-mystructure.add_zmatrix("./gallop/example_data/FOGVIG03_1.zmatrix")
+# Create a Crystal object, then add data and Z-matrices
+mystructure = Crystal(name="Famotidine", ignore_H_atoms=True)
+mystructure.add_data("./src/gallop/example_data/Famotidine.sdi", source="DASH")
+mystructure.add_zmatrix("./src/gallop/example_data/FOGVIG03_1.zmatrix")
 
 # Create swarm object and get the initial particle positions.
 # This will initialise 10k particles, split into
@@ -226,11 +226,8 @@ For more sophisticated control of the optimisation, add the following imports:
 
 ```python
 import torch
-from gallop import tensor_prep
-from gallop import zm_to_cart
-from gallop import intensities
-from gallop import chi2
-from gallop import files
+from gallop.core import chisqd, chisqd_inputs, geometry, intensities
+from gallop.report import save_CIF_of_best_result
 ```
 Then replace the main GALLOP loop with something like:
 
@@ -238,7 +235,7 @@ Then replace the main GALLOP loop with something like:
 # The main GALLOP loop
 start_time = time.time()
 for i in range(gallop_iters):
-    tensors = tensor_prep.get_all_required_tensors(mystructure,
+    tensors = chisqd_inputs.get_all_required_tensors(mystructure,
                             external=external, internal=internal)
 
     optimizer = torch.optim.Adam([tensors["zm"]["external"],
@@ -251,12 +248,12 @@ for i in range(gallop_iters):
         # Zero the gradients before each iteration otherwise they accumulate
         optimizer.zero_grad()
 
-        asymmetric_frac_coords = zm_to_cart.get_asymmetric_coords(**tensors["zm"])
+        asymmetric_frac_coords = geometry.get_asymmetric_coords(**tensors["zm"])
 
         calculated_intensities = intensities.calculate_intensities(
                                 asymmetric_frac_coords, **tensors["int_tensors"])
 
-        chisquared = chi2.calc_chisqd(calculated_intensities, **tensors["chisqd_tensors"])
+        chisquared = chisqd.calc_int_chisqd(calculated_intensities, **tensors["chisqd_tensors"])
 
         # pytorch needs a scalar from which to calculate the gradients, here use
         # the sum of all values - as all of the chi-squared values are independent,
@@ -281,7 +278,7 @@ for i in range(gallop_iters):
         "GALLOP Iter"  : i
         }
     # Output a CIF of the best result
-    files.save_CIF_of_best_result(mystructure, result, start_time)
+    save_CIF_of_best_result(mystructure, result, start_time)
     # Swarm update step
     external, internal = swarm.update_position(result=result, verbose=False)
 ```

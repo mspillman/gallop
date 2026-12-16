@@ -2,7 +2,7 @@
 # Copyright (c) Mark Spillman.
 # Distributed under the terms of the GPL v3 License.
 """Audit probe comparing the hard-coded space-group branches with the generic
-symmetry-expansion fallback in `gallop.intensities`.
+symmetry-expansion fallback in `gallop.core.intensities`.
 
 Run from the repository root:
     .venv/bin/python tests/tools/sg_oracle_probe.py
@@ -11,11 +11,11 @@ Method
 ------
 For each space group:
   * affine matrices come from pymatgen SpaceGroup.from_int_number(n) — the same
-    source Structure.get_affine_matrices() uses;
+    source Crystal.get_affine_matrices() uses;
   * asymmetric coordinates and scattering factors are random (3 atoms), so the
     International Tables equations are isolated from prefix generation;
   * the full-cell prefix is built in the op-major / atom-minor order that
-    Structure.get_expanded() and get_symmetry_equivalent_points() produce;
+    Crystal.get_expanded() and get_symmetry_equivalent_points() produce;
   * systematically-absent reflections are identified by the fallback itself over
     three random coordinate sets (hand-written parity rules are incomplete —
     e.g. I4_1/a has 00l conditions beyond h+k+l even);
@@ -48,7 +48,7 @@ from pathlib import Path
 
 # Pin the dispatch tier: the probe must compare against the branch body, not a
 # torch.compile'd copy of it (compile is the production tier for these 22 SGs
-# on CPU too). Set before importing gallop.intensities.
+# on CPU too). Set before importing gallop.core.intensities.
 os.environ["GALLOP_COMPILE_INTENSITIES"] = "0"
 os.environ["GALLOP_TRITON_INTENSITIES"] = "0"
 
@@ -56,9 +56,11 @@ import numpy as np
 import torch
 from pymatgen.symmetry import groups
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, _REPO)
+sys.path.insert(0, os.path.join(_REPO, "src"))
 
-import gallop.intensities as I
+import gallop.core.intensities as I
 
 LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm",
         "m-3", "m-3m"]

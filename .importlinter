@@ -9,8 +9,7 @@ allow_indirect_imports = True
 source_modules =
     gallop
 forbidden_modules =
-    gallop.streamlit_utils
-    gallop.gallop_streamlit
+    gallop.app
 
 [importlinter:contract:pydantic-boundary]
 name = Package modules do not import pydantic
@@ -31,8 +30,8 @@ source_modules =
 forbidden_modules =
     triton
 ignore_imports =
-    gallop.intensities_triton -> triton
-    gallop.zm_to_cart_triton -> triton
+    gallop.core.backends.intensities_triton -> triton
+    gallop.core.backends.zmchain_triton -> triton
 
 [importlinter:contract:optim-boundary]
 name = Optimiser modules do not import pydantic, UI or Triton backend modules
@@ -43,8 +42,7 @@ source_modules =
 forbidden_modules =
     pydantic
     pydantic_settings
-    gallop.streamlit_utils
-    gallop.gallop_streamlit
-    gallop.intensities_triton
-    gallop.zm_to_cart_triton
+    gallop.app
+    gallop.core.backends.intensities_triton
+    gallop.core.backends.zmchain_triton
     triton
