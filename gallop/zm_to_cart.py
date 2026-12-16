@@ -6,13 +6,17 @@ Fast conversion from internal to Cartesian coordinates.
 """
 
 import os
+from typing import Any
 
+import numpy as np
 import torch
+from torch import Tensor
 import gallop.tensor_prep as tensor_prep
 
 
 @torch.jit.script
-def modify_D2(tors, D2, refinable_torsion_indices):
+def modify_D2(tors: Tensor, D2: Tensor,
+        refinable_torsion_indices: Tensor) -> Tensor:
     """
     Modify a base "D2" matrix for use in the NERF approach for
     internal -> Cartesian. See function zm_to_cart for more details.
@@ -36,8 +40,9 @@ def modify_D2(tors, D2, refinable_torsion_indices):
     return new_D2
 
 @torch.jit.script
-def zm_to_cart(torsions, init_D2, bond_connect, angle_connect, torsion_connect,
-    refinable_torsion_indices):
+def zm_to_cart(torsions: Tensor, init_D2: Tensor, bond_connect: Tensor,
+    angle_connect: Tensor, torsion_connect: Tensor,
+    refinable_torsion_indices: Tensor) -> Tensor:
     """
     This function uses the Natural Extension Reference Frame method to convert
     from internal (Z-matrix) to Cartesian coordinates.
@@ -84,7 +89,7 @@ def zm_to_cart(torsions, init_D2, bond_connect, angle_connect, torsion_connect,
     return cart_list
 
 @torch.jit.script
-def get_rotation_matrices(rot):
+def get_rotation_matrices(rot: Tensor) -> Tensor:
     """
     Get rotation matrices from quaternions
     Obtained formulae from here:
@@ -122,7 +127,8 @@ def get_rotation_matrices(rot):
     return R
 
 @torch.jit.script
-def rotate_and_translate(cart_coords, R, translation, lattice_inv_matrix):
+def rotate_and_translate(cart_coords: Tensor, R: Tensor, translation: Tensor,
+    lattice_inv_matrix: Tensor) -> Tensor:
     """
     Given a set of Cartesian coordinates, rotate them, convert them to
     fractional coordinates then translate them.
@@ -149,10 +155,14 @@ def rotate_and_translate(cart_coords, R, translation, lattice_inv_matrix):
     fractional_coords = rot_cart + translation.view(translation.shape[0], 1, 3)
     return fractional_coords
 
-def _get_asymmetric_coords_reference(external, internal, position, rotation, torsion,
-    initial_D2, zmatrices_degrees_of_freedom, bond_connection, angle_connection,
-    torsion_connection, torsion_refinable_indices, lattice_inv_matrix,
-    init_cart_coords):
+def _get_asymmetric_coords_reference(external: Tensor, internal: Tensor,
+    position: list[list[int]], rotation: list[list[int]],
+    torsion: list[list[int]], initial_D2: list[Tensor],
+    zmatrices_degrees_of_freedom: list[int],
+    bond_connection: list[Tensor], angle_connection: list[Tensor],
+    torsion_connection: list[Tensor],
+    torsion_refinable_indices: list[Tensor], lattice_inv_matrix: Tensor,
+    init_cart_coords: list[Tensor]) -> Tensor:
     """
     Take in a set of external and internal degrees of freedom and generate the
     fractional coordinates of
@@ -230,8 +240,9 @@ def _get_asymmetric_coords_reference(external, internal, position, rotation, tor
     return asymmetric_frac_coords
 
 
-def get_asymmetric_coords_from_numpy(Structure, external, internal,
-    n_samples=None, device=None, dtype=torch.float32, verbose=True):
+def get_asymmetric_coords_from_numpy(Structure: Any, external: Any,
+    internal: Any, n_samples: int | None = None, device: Any = None,
+    dtype: Any = torch.float32, verbose: bool = True) -> np.ndarray:
     """
     Convenience function used mostly for saving a CIF at the end of a run.
 
@@ -269,7 +280,10 @@ def get_asymmetric_coords_from_numpy(Structure, external, internal,
 # - Update function inputs to accept ["zm"] tensors
 # - Fix issue with lists and type checking if JIT is used
 ##
-def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_connect, torsion_connect, refinable_torsion_indices, usejit=True):
+def zm_to_cart_writer(zm_number: int, samples: Any, atoms: int,
+        init_D2: Any, bond_connect: Any, angle_connect: Any,
+        torsion_connect: Any, refinable_torsion_indices: Any,
+        usejit: bool = True) -> list[str]:
     """Generate Python source for an unrolled per-fragment NeRF ZM-to-Cart routine."""
     lines_D2 = ["def modify_D2_"+str(zm_number)+"(tors, D2, refinable_torsion_indices):\n"
             "\tcos_phi = torch.cos(tors)",
@@ -311,7 +325,8 @@ def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_co
     return lines
 
 
-def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
+def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
+        usejit: bool = True) -> list[Any]:
     """Write a module of unrolled ZM-to-Cart routines for the current fragments."""
     position, rotation, torsion, initial_D2, zmatrices_degrees_of_freedom, \
         bond_connection, angle_connection, torsion_connection, \
@@ -400,7 +415,10 @@ def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
 
 
 
-def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_connect, torsion_connect, refinable_torsion_indices, usejit=True):
+def zm_to_cart_writer(zm_number: int, samples: Any, atoms: int,
+        init_D2: Any, bond_connect: Any, angle_connect: Any,
+        torsion_connect: Any, refinable_torsion_indices: Any,
+        usejit: bool = True) -> list[str]:
     """Generate Python source for an unrolled per-fragment NeRF ZM-to-Cart routine."""
     lines_D2 = [f"def modify_D2_{zm_number}(tors, D2, refinable_torsion_indices):",
                 f"\tcos_phi = torch.cos(tors)",
@@ -442,7 +460,8 @@ def zm_to_cart_writer(zm_number, samples, atoms, init_D2, bond_connect, angle_co
     return lines
 
 
-def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
+def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
+        usejit: bool = True) -> list[Any]:
     """Write a module of unrolled ZM-to-Cart routines for the current fragments."""
     position, rotation, torsion, initial_D2, zmatrices_degrees_of_freedom, bond_connection, angle_connection, torsion_connection, torsion_refinable_indices, init_cart_coords = input_tensors
     import os
@@ -550,7 +569,7 @@ def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
 _triton_unavailable_announced = False
 
 
-def get_asymmetric_coords(*args, **kwargs):
+def get_asymmetric_coords(*args: Any, **kwargs: Any) -> Tensor:
     """Generate fractional coordinates of the asymmetric unit.
 
     Dispatches to fused Triton kernels when they can handle the input, and to

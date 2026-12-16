@@ -319,7 +319,7 @@ policy; `.gitignore` has `!tests/data/**/*.cif` and trailing newline.
 `package-data` recursive (`example_data/**/*`); `tests*`/`triton_kernels*`
 excluded from the wheel; `triton_kernels/pso_bench_results/` tracked (no
 longer ignored), Langevin result dirs kept as tracked archive; harness
-inventory = 20 keep→promote, 22 repro/archive, 1 delete (`triton_zm.py`).
+inventory = 19 keep→promote, 24 repro/archive, 0 delete (`triton_zm.py` was archived with its dependent harnesses; corrected in 1.1).
 Version single-sourced in `gallop.__version__ = 0.1.13` via setuptools
 `dynamic` (F26); `gallop/reset.py` deleted (runtime-generated `pkill` helper,
 not source).
@@ -434,7 +434,7 @@ invariance 1.9e-15 / 2.3e-15 in both layouts); a live selexipag run repaired
 comparison. See TODO 1.8.
 
 **1.9 Profile χ² algebraic identity — IMPLEMENTED, default on; F8 fixed; docs
-done; A.11 tests pending Phase 2.2.** `chisqd._ProfChisqdIdentity` + `M, b, c, D`
+done; A.11 tests landed in `tests/core/test_chisqd.py`.** `chisqd._ProfChisqdIdentity` + `M, b, c, D`
 constants from `tensor_prep.get_profile_tensors`. Validated: forward 1.3–2.3e-6,
 weighted gradients 4.5–6.6e-7 (max denom), top-50 ranking identical on all four
 datasets; ~4.6× at N=1000 on selexipag, ~3.6× end-to-end on a 20-iteration
@@ -444,7 +444,7 @@ A.11 written. **F8 fixed:** `get_profile_tensors` skips building `M,b,c,D` when
 includes the identity flag in the key and pins the source numpy arrays so id
 reuse cannot produce stale hits. **Decision:** identity is canonical (plan
 §2.5.9); the env var is the one-release oracle switch, removed in Phase 5.
-Remaining: A.11 pytest tests in Phase 2.2 `tests/core/test_chisqd.py`.
+Tests: A.11 pytest coverage landed in `tests/core/test_chisqd.py`.
 
 **1.2 / 1.3 outcome (done in worktree `refactor`).** `tests/tools/generate_baselines.py`
 captured 12 fixtures (`chain_*`, `intensity_*`, `minimise_*` — Verapamil/Famotidine ×

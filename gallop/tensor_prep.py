@@ -5,13 +5,14 @@
 Provides functions to generate all of the tensors needed for local optimisation
 """
 
+from typing import Any
 import os
 
 import torch
 import numpy as np
 
 
-def get_zm_related_tensors(Structure, n_samples, dtype, device):
+def get_zm_related_tensors(Structure: Any, n_samples: int, dtype: torch.dtype, device: Any) -> dict[str, Any]:
     """
     Get tensors about the ZMs from the numpy arrays in the Structure.
 
@@ -221,7 +222,7 @@ def get_zm_related_tensors(Structure, n_samples, dtype, device):
 
     return tensors
 
-def get_dw_factors(Structure):
+def get_dw_factors(Structure: Any) -> dict[str, float]:
     """
     Get the Debye-Waller factors for inclusion in the intensity calculations
 
@@ -236,8 +237,8 @@ def get_dw_factors(Structure):
         dw_factors.update(zm.dw_factors)
     return dw_factors
 
-def get_data_related_tensors(Structure, n_reflections, dtype, device,
-    verbose=True):
+def get_data_related_tensors(Structure: Any, n_reflections: int | None, dtype: torch.dtype, device: Any,
+    verbose: bool=True) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     Get tensors about the PXRD data from the numpy arrays in the Structure
 
@@ -293,9 +294,9 @@ def get_data_related_tensors(Structure, n_reflections, dtype, device,
                                 chi2_tensors["observed_intensities"])
     return intensity_tensors, chi2_tensors
 
-def get_all_required_tensors(Structure, external=None, internal=None,
-    n_samples=10000, device=None, dtype=None, n_reflections=None, verbose=False,
-    include_dw_factors=True, requires_grad=True, from_CIF=False):
+def get_all_required_tensors(Structure: Any, external: Any=None, internal: Any=None,
+    n_samples: int=10000, device: Any=None, dtype: torch.dtype=None, n_reflections: int | None=None, verbose: bool=False,
+    include_dw_factors: bool=True, requires_grad: bool=True, from_CIF: bool=False) -> dict[str, Any]:
     """
     Gather all of the information needed to run calculations on the GPU. This
     will differ depending on if the input is a set of external/internal degrees
@@ -438,7 +439,7 @@ def get_all_required_tensors(Structure, external=None, internal=None,
     tensors["chisqd_tensors"] = chi2_tensors
     return tensors
 
-def get_PO_tensors(Structure, PO_axis, n_reflections, n_samples, device, dtype):
+def get_PO_tensors(Structure: Any, PO_axis: tuple[int, int, int], n_reflections: int | None, n_samples: int, device: Any, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Pre-calculate terms needed for preferred orientation correction. Adapted
     from the GSAS-II source code.
@@ -487,7 +488,7 @@ def get_PO_tensors(Structure, PO_axis, n_reflections, n_samples, device, dtype):
     return cosP, sinP, factor
 
 
-def get_restraint_tensors(Structure, dtype, device):
+def get_restraint_tensors(Structure: Any, dtype: torch.dtype, device: Any) -> dict[str, Any]:
     """Build tensors for active distance, angle and torsion restraints."""
     if Structure.ignore_H_atoms:
         distance_restraints = np.array(Structure.distance_restraints_no_H)
@@ -574,7 +575,7 @@ def get_restraint_tensors(Structure, dtype, device):
 _PROFILE_TENSOR_CACHE_MAX = 4
 
 
-def get_profile_tensors(Structure, step, dtype, device):
+def get_profile_tensors(Structure: Any, step: int, dtype: torch.dtype, device: Any) -> dict[str, Any]:
     """Build or retrieve cached tensors and algebraic constants for profile chi-squared."""
     # Get the Torch tensors we'll need for calculating the profile chisquared.
     # The identity constants M,b,c,D are the expensive part O(n_refl^2*n_pts) in

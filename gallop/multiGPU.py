@@ -7,6 +7,7 @@ This may be slower than simply running multiple instances of GALLOP
 simultaneously, so not really recommended unless needed.
 """
 
+from typing import Any
 import torch
 import multiprocessing as mp
 import numpy as np
@@ -15,8 +16,8 @@ from gallop import structure
 from gallop import optim
 from gallop import files
 
-def multiGPU(GPU, start, end, external, internal, structure_files,
-            minimiser_settings):
+def multiGPU(GPU: int, start: int, end: int, external: np.ndarray, internal: np.ndarray, structure_files: Any,
+            minimiser_settings: dict[str, Any]) -> dict[str, Any]:
     """
     Process GALLLOP jobs on multiple GPUs
 
@@ -54,8 +55,8 @@ def multiGPU(GPU, start, end, external, internal, structure_files,
     return result
 
 
-def minimise(iteration, struct, swarm, external, internal, GPU_split,
-            minimiser_settings, pool=None, start_time=None):
+def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray, internal: np.ndarray, GPU_split: int,
+            minimiser_settings: dict[str, Any], pool: Any=None, start_time: float=None) -> dict[str, Any]:
     """Run one local-minimisation batch on a worker process and return its result.
 
     Args:

@@ -14,6 +14,7 @@ Measures, for verapamil and famotidine:
 No optimisations are applied here; this is the measurement that should decide
 which ones are worth doing.
 """
+from typing import Any
 import os
 import sys
 import time
@@ -39,7 +40,7 @@ CASES = {
 }
 
 
-def timed(fn):
+def timed(fn: Any) -> Any:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(WARM):
         fn()
@@ -52,7 +53,7 @@ def timed(fn):
     return float(np.median(ts))
 
 
-def rel(a, b):
+def rel(a: Any, b: Any) -> Any:
     """Return max relative error against a reference array."""
     return ((a - b).abs().max() / max(b.abs().mean().item(), 1e-30)).item()
 
@@ -95,7 +96,7 @@ for label, (sdi, zms) in CASES.items():
     t_gemm = timed(lambda: torch.matmul(I, B))
     # --- elementwise stage on a precomputed profile matrix
     Pmat = torch.matmul(I, B)
-    def elementwise():
+    def elementwise() -> Any:
         """Evaluate the profile chi-squared elementwise formulation."""
         scale = k / Pmat.sum(dim=1).unsqueeze(1)
         return ((w * ((scale * Pmat - obs) ** 2)).sum(dim=1).reshape(-1, 1)
@@ -104,14 +105,14 @@ for label, (sdi, zms) in CASES.items():
     # --- full profile chi2 fwd
     t_prof_f = timed(lambda: chi2.calc_prof_chisqd(I, B, k, w, prof))
     # --- full profile chi2 fwd+bwd
-    def prof_fb():
+    def prof_fb() -> None:
         """Time the profile chi-squared forward and backward pass."""
         x = I.clone().requires_grad_(True)
         chi2.calc_prof_chisqd(x, B, k, w, prof).pow(2).sum().backward()
     t_prof_fb = timed(prof_fb)
     # --- intensity fwd+bwd for reference
     asymg = asym.clone().requires_grad_(True)
-    def int_fb():
+    def int_fb() -> None:
         """Time the intensity forward and backward pass."""
         asymg.grad = None
         intensities.calculate_intensities(asymg, **intt).pow(2).sum().backward()
@@ -120,7 +121,7 @@ for label, (sdi, zms) in CASES.items():
     ext0 = t["zm"]["external"].detach().clone().requires_grad_(True)
     intn0 = t["zm"]["internal"].detach().clone().requires_grad_(True)
     zmg = dict(t["zm"], external=ext0, internal=intn0)
-    def full_prof():
+    def full_prof() -> None:
         """Time the complete profile chi-squared pipeline."""
         ext0.grad = intn0.grad = None
         chi2.get_chi_2(zm=zmg, int_tensors=intt,
@@ -136,7 +137,7 @@ for label, (sdi, zms) in CASES.items():
     print(f"  FULL get_chi_2(profile) f+b    {t_full:8.3f} ms")
 
     # --- algebraic identity: M = B W B^T, b = B 1, c = B (w*obs), D = obs^T W obs
-    def identity(Ix=None, ww=None):
+    def identity(Ix: Any=None, ww: Any=None) -> Any:
         """Evaluate the profile chi-squared algebraic identity."""
         Iw = Ix if Ix is not None else I
         w_ = ww if ww is not None else w

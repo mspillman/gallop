@@ -5,10 +5,11 @@
 Provides functions for working with TOPAS files.
 """
 
+from typing import Any
 import numpy as np
 import pymatgen as pmg
 
-def get_TOPAS_matrix(lines):
+def get_TOPAS_matrix(lines: list[str]) -> np.ndarray:
     """
     Read some lines from a TOPAS output file that correspond to
     a Covariance matrix and return a numpy array of the matrix
@@ -38,7 +39,7 @@ def get_TOPAS_matrix(lines):
         matrix.append(temp)
     return np.array(matrix)
 
-def get_data_from_TOPAS_output(filename, percentage_cutoff_inv_cov=20):
+def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=20) -> dict[str, Any]:
     """
     Read a TOPAS Pawley output file into hkl, intensity, inverse-covariance and cell data.
 

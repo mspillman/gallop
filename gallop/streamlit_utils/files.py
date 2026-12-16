@@ -4,6 +4,7 @@
 """
 Provides functions for the web app focussed on files
 """
+from typing import Any
 import streamlit as st
 from io import StringIO
 import os
@@ -26,7 +27,7 @@ settings_labels = ["structure_name", "n_GALLOP_iters", "seed",
             "inertia","inertia_bounds", "limit_velocity", "vmax",
             "lr"]
 
-def get_files():
+def get_files() -> list[Any]:
     """Render file-source controls and return uploaded files, settings and parser selection."""
     # Upload files using uploader or select from examples
     col1, col2 = st.columns(2)
@@ -166,7 +167,7 @@ def get_files():
             use_profile, step]
 
 
-def remove_uploaded_files(clear_files, uploaded_files):
+def remove_uploaded_files(clear_files: Any, uploaded_files: Any) -> None:
     """Delete uploaded temporary files when requested."""
     if clear_files:
         for u in uploaded_files:
@@ -180,7 +181,7 @@ def remove_uploaded_files(clear_files, uploaded_files):
                 except FileNotFoundError:
                     print("Failed to remove file", name)
 
-def get_zipname(struct, all_settings, run):
+def get_zipname(struct: Any, all_settings: dict[str, Any], run: int) -> tuple[str, str]:
     """Create the dated results directory and return the archive path and display name."""
     now = datetime.datetime.now()
     current_time = str(now.strftime("%H-%M"))
@@ -199,7 +200,7 @@ def get_zipname(struct, all_settings, run):
     filename = zipname.split(date)[1].strip("\\").strip("_")
     return zipname, filename
 
-def get_download_link(run, i, zipname, result, all_settings, filename, struct):
+def get_download_link(run: int, i: int, zipname: str, result: dict[str, Any], all_settings: dict[str, Any], filename: str, struct: Any) -> str:
     """Append result files to the run archive and render a download link."""
     if i == 0 and run == 0:
         zipObj = ZipFile(zipname, 'w')

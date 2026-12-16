@@ -6,6 +6,7 @@ Provides functions for the web app
 """
 
 # Others needed
+from typing import Any
 import glob
 import base64
 import datetime
@@ -29,7 +30,7 @@ from . import structure
 
 
 
-def improve_GPU_memory_use(struct, minimiser_settings):
+def improve_GPU_memory_use(struct: Any, minimiser_settings: dict[str, Any]) -> None:
     """
     This function improves the use of GPU memory, at the expense of worse
     performance in terms of number of chi2 evaluations per second.
@@ -53,7 +54,7 @@ def improve_GPU_memory_use(struct, minimiser_settings):
     del tensors, chi_2
 
 
-def sidebar():
+def sidebar() -> dict[str, Any]:
     """Render the sidebar reset control and return loaded settings."""
     all_settings, filename = settings.load_settings()
 
@@ -101,7 +102,7 @@ def sidebar():
 
 
 
-def display_info(struct, all_settings, minimiser_settings, pawley_program):
+def display_info(struct: Any, all_settings: dict[str, Any], minimiser_settings: dict[str, Any], pawley_program: str) -> None:
     """Display structure, cell and degree-of-freedom information in Streamlit tables."""
     # Display info about GALLOP and the structure in collapsible tables
     st.markdown("**GALLOP and structure information**")
@@ -175,7 +176,7 @@ def display_info(struct, all_settings, minimiser_settings, pawley_program):
             st.table(zm_info)
 
 
-def browse_solved_zips():
+def browse_solved_zips() -> None:
     """List and offer downloads for solved result archives under GALLOP_results."""
     # Very basic file browser, limited to zips in the "GALLOP_results" directory
     # into which all result CIFs are placed.
@@ -234,7 +235,7 @@ def browse_solved_zips():
                                                                     "%H:%M"))
 
 
-def instructions():
+def instructions() -> None:
     """Render the help page and tutorial video."""
     with open("./help.md") as readme:
         lines = readme.readlines()
@@ -244,7 +245,7 @@ def instructions():
     st.markdown(lines, unsafe_allow_html=True)
 
 
-def get_itertext(i, all_settings):
+def get_itertext(i: int, all_settings: dict[str, Any]) -> str:
     """Build the status text describing special actions scheduled for iteration i."""
     itertext = "GALLOP iteration " + str(i+1)
     if ((i+1)%all_settings["global_update_freq"] == 0

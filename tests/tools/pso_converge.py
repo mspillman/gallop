@@ -36,6 +36,7 @@ others (HAAR=0 uses an unseeded LHC, so orig/HAAR-off arms are unpaired with
 HAAR-on arms for seed-matched comparisons).
 """
 from __future__ import annotations
+from typing import Any
 
 import argparse
 import hashlib
@@ -367,7 +368,7 @@ def _parse_csv(text: str, valid: list[str] | None = None) -> list[str]:
     return items
 
 
-def main(argv=None) -> int:
+def main(argv: Any=None) -> int:
     """Parse CLI options and run the convergence protocol driver or one cell."""
     parser = argparse.ArgumentParser(description="PSO convergence protocol driver/cell.")
     parser.add_argument("--datasets", default="verap,fam",

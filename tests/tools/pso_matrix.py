@@ -10,6 +10,7 @@ The two arms are paired by seed: ASU does not change the initial positions, so
 seed s gives the same 100 starting particles in both arms. Existing complete
 cells are skipped, so the driver can simply be re-run after an interruption.
 """
+from typing import Any
 import json
 import os
 import subprocess
@@ -54,7 +55,7 @@ PROTOCOLS = {
 }
 
 
-def out_path(p, arm, seed):
+def out_path(p: Any, arm: Any, seed: Any) -> Any:
     """Return the result JSON path for one matrix cell."""
     return os.path.join(
         OUTDIR,
@@ -62,7 +63,7 @@ def out_path(p, arm, seed):
         f"_i{p['n_iters']}_seed{seed}.json")
 
 
-def is_complete(path):
+def is_complete(path: Any) -> Any:
     """Return whether a result JSON exists and is complete."""
     try:
         with open(path) as f:
@@ -71,7 +72,7 @@ def is_complete(path):
         return False
 
 
-def find_existing(p, arm, seed):
+def find_existing(p: Any, arm: Any, seed: Any) -> Any:
     """Canonical result path if complete, else any legacy-named equivalent."""
     path = out_path(p, arm, seed)
     if is_complete(path):
@@ -84,7 +85,7 @@ def find_existing(p, arm, seed):
     return None
 
 
-def cells(stage):
+def cells(stage: Any) -> None:
     """Yield dataset, protocol, arm and seed combinations for a stage."""
     stages = ["sorb", "selex"] if stage == "all" else [stage]
     for key in stages:

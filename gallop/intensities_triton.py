@@ -41,6 +41,7 @@ Additional bandwidth/launch savings (follow-up session):
 Toggle with GALLOP_TRITON_INTENSITIES=0.
 """
 
+from typing import Any
 import os
 
 import numpy as np
@@ -59,7 +60,7 @@ PI = tl.constexpr(3.141592653589793)
 
 
 @triton.jit
-def _reduce_phase(x):
+def _reduce_phase(x: Any) -> Any:
     """Reduce a phase to [-pi, pi) before the fast (SFU) trig intrinsics.
 
     __nv_fast_cosf/__nv_fast_sinf are only accurate over a reduced range; the
@@ -71,21 +72,21 @@ def _reduce_phase(x):
 
 
 @triton.jit
-def _fast_cos(x):
+def _fast_cos(x: Any) -> Any:
     """Fast approximate cosine after reducing the phase to [-pi, pi)."""
     return libdevice.fast_cosf(_reduce_phase(x))
 
 
 @triton.jit
-def _fast_sin(x):
+def _fast_sin(x: Any) -> Any:
     """Fast approximate sine after reducing the phase to [-pi, pi)."""
     return libdevice.fast_sinf(_reduce_phase(x))
 
 
-def calculate_intensities(asymmetric_frac_coords, hkl, intensity_calc_prefix_fs,
-                          intensity_calc_prefix_fs_asymmetric, nsamples_ones,
-                          affine_matrices, centrosymmetric, space_group_number,
-                          coords_sample_major=True):
+def calculate_intensities(asymmetric_frac_coords: torch.Tensor, hkl: torch.Tensor, intensity_calc_prefix_fs: torch.Tensor,
+                          intensity_calc_prefix_fs_asymmetric: torch.Tensor | None, nsamples_ones: torch.Tensor | None,
+                          affine_matrices: torch.Tensor, centrosymmetric: bool, space_group_number: int,
+                          coords_sample_major: bool=True) -> torch.Tensor:
     """Reference-compatible entry point, for any space group.
 
     Only the asymmetric coordinates, hkl, the full-cell scattering prefix and
@@ -162,7 +163,7 @@ BLOCK_A_FB_ACC = 4
 _BLOCKS_ENV = os.environ.get("GALLOP_TRITON_INT_BLOCKS", "")
 
 
-def _select_blocks(fast_trig):
+def _select_blocks(fast_trig: bool) -> tuple[int, int, int, int]:
     """(BLOCK_S_fwd, BLOCK_R_fwd, BLOCK_S_bwd, BLOCK_A_bwd) for this path."""
     if _BLOCKS_ENV:
         try:
@@ -176,7 +177,7 @@ def _select_blocks(fast_trig):
     return BLOCK_S_FB_ACC, BLOCK_R_FB_ACC, BLOCK_S_FBB_ACC, BLOCK_A_FB_ACC
 
 
-def _coset_halving(affine):
+def _coset_halving(affine: torch.Tensor) -> tuple[Any, ...]:
     """(t_inv, representative operator indices) if the group has inversion.
 
     Returns (zeros, all indices) when it does not, which makes the acentric path
@@ -216,7 +217,7 @@ _STATIC_ORDER = []
 _MAX_STATIC = 4
 
 
-def _static_tensors(affine, hkl, full_prefix, centrosymmetric):
+def _static_tensors(affine: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.Tensor, centrosymmetric: bool) -> tuple[Any, ...]:
     """Cached static tensors for a given operator/reflection set.
 
     Returns (rep, psi, fac, prefix_f, hkl_c, full_prefix_c, affine_c, keepalive):
@@ -284,18 +285,18 @@ def _static_tensors(affine, hkl, full_prefix, centrosymmetric):
 
 @triton.jit
 def _fallback_forward_kernel(
-    coords_ptr,      # (n_atoms_asym, 3, n_samples)
-    affine_ptr,      # (n_symops, 4, 4)
-    hkl_ptr,         # (3, n_refl)
-    prefix_ptr,      # (n_cell, n_refl) full-cell prefix, fac already folded in
-    rep_ptr,         # (n_used,) operator indices to sum over
-    psi_ptr,         # (n_refl,) half the inversion phase (zeros when none)
-    A_ptr, B_ptr,    # (n_refl, n_samples) each; B only used when acentric
-    I_ptr,           # (n_samples, n_refl) intensities, written in the epilogue
-    n_atoms_asym, n_refl, n_samples, n_used,
+    coords_ptr: Any,      # (n_atoms_asym, 3, n_samples)
+    affine_ptr: Any,      # (n_symops, 4, 4)
+    hkl_ptr: Any,         # (3, n_refl)
+    prefix_ptr: Any,      # (n_cell, n_refl) full-cell prefix, fac already folded in
+    rep_ptr: Any,         # (n_used,) operator indices to sum over
+    psi_ptr: Any,         # (n_refl,) half the inversion phase (zeros when none)
+    A_ptr: Any, B_ptr: Any,    # (n_refl, n_samples) each; B only used when acentric
+    I_ptr: Any,           # (n_samples, n_refl) intensities, written in the epilogue
+    n_atoms_asym: Any, n_refl: Any, n_samples: Any, n_used: Any,
     CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
     BLOCK_S: tl.constexpr, BLOCK_R: tl.constexpr,
-):
+) -> None:
     """Triton kernel evaluating P1/P-1 intensities over symmetry-expanded cell atoms."""
     pid_s = tl.program_id(0)
     pid_r = tl.program_id(1)
@@ -362,13 +363,13 @@ def _fallback_forward_kernel(
 
 @triton.jit
 def _fallback_backward_kernel(
-    coords_ptr, affine_ptr, hkl_ptr, prefix_ptr, rep_ptr, psi_ptr, fac_ptr,
-    A_ptr, B_ptr, gt_ptr,
-    grad_ptr,        # (n_atoms_asym, 3, n_samples)
-    n_atoms_asym, n_refl, n_samples, n_symops, n_used,
+    coords_ptr: Any, affine_ptr: Any, hkl_ptr: Any, prefix_ptr: Any, rep_ptr: Any, psi_ptr: Any, fac_ptr: Any,
+    A_ptr: Any, B_ptr: Any, gt_ptr: Any,
+    grad_ptr: Any,        # (n_atoms_asym, 3, n_samples)
+    n_atoms_asym: Any, n_refl: Any, n_samples: Any, n_symops: Any, n_used: Any,
     CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
     BLOCK_S: tl.constexpr, BLOCK_A: tl.constexpr,
-):
+) -> None:
     """Triton kernel computing coordinate gradients of the P1/P-1 intensity calculation."""
     pid_s = tl.program_id(0)
     pid_a = tl.program_id(1)
@@ -450,8 +451,8 @@ def _fallback_backward_kernel(
 
 class _FusedFallback(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, coords, hkl, full_prefix, affine, rep, psi, fac, prefixf,
-                centric, sample_major, fast_trig):
+    def forward(ctx: Any, coords: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.Tensor, affine: torch.Tensor, rep: torch.Tensor, psi: torch.Tensor, fac: torch.Tensor, prefixf: torch.Tensor,
+                centric: bool, sample_major: bool, fast_trig: bool) -> torch.Tensor:
         """Run the fused fallback forward kernel and save tensors for backward."""
         # coords: (n_samples, n_atoms, 3) when sample_major,
         #         (n_atoms, 3, n_samples) otherwise (already the internal layout)
@@ -486,7 +487,7 @@ class _FusedFallback(torch.autograd.Function):
         return I
 
     @staticmethod
-    def backward(ctx, grad_out):
+    def backward(ctx: Any, grad_out: torch.Tensor) -> tuple[Any, ...]:
         """Run the fused fallback backward kernel and return the coordinate gradient."""
         coords_t, affine, hkl, fp, rep, psi, fac, A, B = ctx.saved_tensors
         grad_out = grad_out.contiguous()
@@ -510,9 +511,9 @@ class _FusedFallback(torch.autograd.Function):
         return (grad_p,) + (None,) * 10
 
 
-def calculate_fallback_intensities(asymmetric_frac_coords, hkl,
-                                   intensity_calc_prefix_fs, affine_matrices,
-                                   centrosymmetric, coords_sample_major=True):
+def calculate_fallback_intensities(asymmetric_frac_coords: torch.Tensor, hkl: torch.Tensor,
+                                   intensity_calc_prefix_fs: torch.Tensor, affine_matrices: torch.Tensor,
+                                   centrosymmetric: bool, coords_sample_major: bool=True) -> torch.Tensor:
     """P1/P-1 over the full cell contents, for any space group.
 
     coords_sample_major=False means the coordinates arrive as

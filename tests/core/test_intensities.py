@@ -7,6 +7,7 @@ incomplete). The 19 branches that agree exactly are tested for equality; SG 5,
 SG 88 and SG 148 are pinned as characterisation/known-discrepancy tests.
 """
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import pytest
@@ -27,7 +28,7 @@ REL_GATE = 1e-10
 
 
 @pytest.fixture(autouse=True)
-def _branch_dispatch_env(monkeypatch):
+def _branch_dispatch_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the reference branch body; do not route through compile/Triton."""
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
@@ -39,7 +40,7 @@ def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
     return float((a - b).abs().max().item() / max(scale, 1e-30))
 
 
-def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group) -> np.ndarray:
+def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group: Any) -> np.ndarray:
     """Non-systematically-absent reflections from the fallback over 3 seeds."""
     n_ops = len(space_group.symmetry_ops)
     affine = np.array([op.affine_matrix for op in space_group.symmetry_ops])
@@ -66,7 +67,7 @@ def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group) -> np.ndarray:
 class _SyntheticZM:
     """Minimal Z-matrix-like carrier for structure-prefix generation (no H)."""
 
-    def __init__(self, cartesian: np.ndarray, elements: list[str]):
+    def __init__(self, cartesian: np.ndarray, elements: list[str]) -> None:
         """Store minimal Z-matrix attributes needed for prefix generation."""
         self.initial_cartesian_no_H = np.asarray(cartesian, dtype=float)
         self.elements_no_H = np.asarray(elements)
@@ -104,7 +105,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
         st.generate_intensity_calculation_prefix(just_asymmetric=True),
         dtype=np.float64)
 
-    def tensor(np_arr, dtype=torch.float64):
+    def tensor(np_arr: Any, dtype: torch.dtype=torch.float64) -> torch.Tensor:
         """Wrap an array as a torch tensor with the requested dtype."""
         return torch.as_tensor(np.asarray(np_arr), dtype=dtype)
 
@@ -122,7 +123,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     )
 
 
-def _branch_and_fallback(case: dict):
+def _branch_and_fallback(case: dict) -> tuple[Any, Any]:
     """Evaluate the dedicated branch and generic fallback for one space-group case."""
     branch = I.calculate_intensities(*case["args"])
     fallback = I.intensities_from_full_cell_contents(
@@ -133,7 +134,7 @@ def _branch_and_fallback(case: dict):
 
 
 @pytest.mark.parametrize("sg", VERIFIED_EQUAL_SGS, ids=lambda s: f"SG{s}")
-def test_intensity_branch_matches_fallback_on_allowed_reflections(sg):
+def test_intensity_branch_matches_fallback_on_allowed_reflections(sg: int) -> None:
     """The hard-coded branch equals the generic fallback on allowed reflections."""
     case = _sg_case(sg)
     mask = case["allowed"]
@@ -145,14 +146,14 @@ def test_intensity_branch_matches_fallback_on_allowed_reflections(sg):
 
 
 @pytest.mark.parametrize("sg", FALLBACK_ONLY_SGS, ids=lambda s: f"SG{s}")
-def test_fallback_only_space_groups_match_reference(sg):
+def test_fallback_only_space_groups_match_reference(sg: int) -> None:
     """Space groups without a dedicated branch use the generic fallback."""
     case = _sg_case(sg)
     branch, fallback = _branch_and_fallback(case)
     assert _relative_max_error(branch, fallback) <= REL_GATE
 
 
-def test_intensity_sg5_allowed_reflections_match_fallback():
+def test_intensity_sg5_allowed_reflections_match_fallback() -> None:
     """SG 5 agrees with the fallback on allowed h+k even reflections."""
     case = _sg_case(5)
     mask = case["allowed"]
@@ -167,7 +168,7 @@ def test_intensity_sg5_allowed_reflections_match_fallback():
     strict=True,
 )
 @pytest.mark.xfail_bug
-def test_intensity_sg5_forbidden_reflections_are_zero():
+def test_intensity_sg5_forbidden_reflections_are_zero() -> None:
     """The intended behaviour is zero intensity on systematically absent reflections."""
     case = _sg_case(5)
     forbidden = ~case["allowed"]
@@ -177,7 +178,7 @@ def test_intensity_sg5_forbidden_reflections_are_zero():
 
 
 @pytest.mark.characterisation
-def test_intensity_sg5_characterises_nonzero_forbidden_reflections():
+def test_intensity_sg5_characterises_nonzero_forbidden_reflections() -> None:
     """Record the current SG 5 systematic-absence leakage."""
     case = _sg_case(5)
     forbidden = ~case["allowed"]
@@ -190,7 +191,7 @@ def test_intensity_sg5_characterises_nonzero_forbidden_reflections():
 
 
 @pytest.mark.characterisation
-def test_intensity_sg88_characterises_disagreement_on_allowed_reflections():
+def test_intensity_sg88_characterises_disagreement_on_allowed_reflections() -> None:
     """Pin the current SG 88 disagreement on allowed reflections without asserting equality."""
     case = _sg_case(88)
     mask = case["allowed"]
@@ -205,7 +206,7 @@ def test_intensity_sg88_characterises_disagreement_on_allowed_reflections():
 
 
 @pytest.mark.characterisation
-def test_intensity_sg148_characterises_rhombohedral_setting_mismatch():
+def test_intensity_sg148_characterises_rhombohedral_setting_mismatch() -> None:
     """SG 148 branch uses rhombohedral coordinates while the fallback uses hexagonal."""
     case = _sg_case(148)
     mask = case["allowed"]

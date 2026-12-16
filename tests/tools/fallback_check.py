@@ -11,6 +11,7 @@ Three independent checks per dataset:
 
     .venv/bin/python tests/tools/fallback_check.py [N]
 """
+from typing import Any
 import os
 import sys
 
@@ -39,7 +40,7 @@ CASES = {
 }
 
 
-def rel(a, b):
+def rel(a: Any, b: Any) -> Any:
     """Return max error relative to mean reference magnitude."""
     return (a - b).abs().max().item() / max(b.abs().mean().item(), 1e-30)
 
@@ -74,7 +75,7 @@ for label, cfg in CASES.items():
         ref = intensities.intensities_from_full_cell_contents(
             frac_all, hkl, full_prefix, centric)
 
-        def mine(c):
+        def mine(c: Any) -> Any:
             """Call the public fallback entry point."""
             # go through the public entry point: it normalises hkl (which
             # arrives as a transposed view) and the other inputs
@@ -84,7 +85,7 @@ for label, cfg in CASES.items():
         with torch.no_grad():
             out = mine(coords0)
 
-        def fb(fn, c):
+        def fb(fn: Any, c: Any) -> Any:
             """Return a gradient with respect to coordinates."""
             c2 = c.clone().requires_grad_(True)
             return torch.autograd.grad(fn(c2).sum(), c2)[0]

@@ -6,6 +6,7 @@ Calculates PXRD intensities given fractional atomic coordinates.
 """
 
 import os
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -14,7 +15,8 @@ from torch import Tensor
 # readable
 
 @torch.jit.script
-def get_symmetry_equivalent_points(frac_coords, nsamples_ones, affine_matrices):
+def get_symmetry_equivalent_points(frac_coords: Tensor, nsamples_ones: Tensor,
+        affine_matrices: Tensor) -> Tensor:
     """
     This code is a generic way to find all symmetry related positions in the
     unit cell from the affine-matrices of the space group. There are faster ways
@@ -40,8 +42,8 @@ def get_symmetry_equivalent_points(frac_coords, nsamples_ones, affine_matrices):
     return frac_all.permute(1,0,2,3).reshape(n_samples,n_atoms,3)
 
 @torch.jit.script
-def intensities_from_full_cell_contents(frac_all, hkl, intensity_calc_prefix_fs,
-    centrosymmetric):
+def intensities_from_full_cell_contents(frac_all: Tensor, hkl: Tensor,
+    intensity_calc_prefix_fs: Tensor, centrosymmetric: bool) -> Tensor:
     """
     # type: (Tensor, Tensor, Tensor, bool) -> Tensor
     Fall back generic method for intensity calculation if the space group is not
@@ -65,9 +67,11 @@ def intensities_from_full_cell_contents(frac_all, hkl, intensity_calc_prefix_fs,
         Bsqd = torch.einsum("ij,bij->bij",intensity_calc_prefix_fs,torch.sin(hxkylz)).sum(dim=2)**2
         return Asqd + Bsqd
 
-def _calculate_intensities_body(asymmetric_frac_coords, hkl, intensity_calc_prefix_fs,
-        intensity_calc_prefix_fs_asymmetric, nsamples_ones, affine_matrices,
-        centrosymmetric, space_group_number):
+def _calculate_intensities_body(asymmetric_frac_coords: Tensor, hkl: Tensor,
+        intensity_calc_prefix_fs: Tensor,
+        intensity_calc_prefix_fs_asymmetric: Tensor, nsamples_ones: Tensor,
+        affine_matrices: Tensor, centrosymmetric: bool,
+        space_group_number: int) -> Tensor:
     """
     # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, int) -> Tensor
     Calculate the intensities for a set of Miller indices and atomic fractional
@@ -481,7 +485,8 @@ def _calculate_intensities_body(asymmetric_frac_coords, hkl, intensity_calc_pref
     return intensities
 
 @torch.jit.script
-def apply_MD_PO_correction(calculated_intensities, cosP, sinP, factor, eps=1e-12):
+def apply_MD_PO_correction(calculated_intensities: Tensor, cosP: Tensor,
+        sinP: Tensor, factor: Tensor, eps: float = 1e-12) -> Tensor:
     """
     # type: (Tensor, Tensor, Tensor, Tensor, float) -> Tensor
     An implementation of March-Dollase preferred orientation correction, adapted
@@ -535,7 +540,8 @@ _compile_disabled = False
 _triton_unavailable_announced = False
 
 
-def _space_group_number_from_call(args, kwargs):
+def _space_group_number_from_call(args: tuple[Any, ...],
+        kwargs: dict[str, Any]) -> int | None:
     """Extract space_group_number from positional or keyword intensity-call arguments."""
     if "space_group_number" in kwargs:
         return kwargs["space_group_number"]
@@ -544,7 +550,7 @@ def _space_group_number_from_call(args, kwargs):
     return None
 
 
-def calculate_intensities(*args, **kwargs):
+def calculate_intensities(*args: Any, **kwargs: Any) -> Tensor:
     """Calculate PXRD intensities from fractional atomic coordinates.
 
     Args are exactly those of the implementation in

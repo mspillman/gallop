@@ -17,7 +17,7 @@ from .swarm import Swarm
 
 
 
-def seed_everything(seed=1234, change_backend=False):
+def seed_everything(seed: int=1234, change_backend: bool=False) -> None:
     """
     Set random seeds for everything.
     Note that at the moment, CUDA (which is used by PyTorch) is not

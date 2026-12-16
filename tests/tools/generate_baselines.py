@@ -25,6 +25,7 @@ Usage:
                                                         [--dataset verap|fam|all]
                                                         [--suite chain|intensity|minimise|all]
 """
+from typing import Any
 import argparse
 import json
 import os
@@ -83,7 +84,7 @@ MIN_SEED = 2345
 DTYPE = "float32"
 
 
-def configure_backend(backend):
+def configure_backend(backend: Any) -> None:
     """Set the environment for a backend and make sure the repo root imports."""
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
@@ -94,7 +95,7 @@ def configure_backend(backend):
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 
-def _device(torch, backend):
+def _device(torch: Any, backend: Any) -> Any:
     """Select the torch device requested by the backend name."""
     if backend == "reference":
         return torch.device("cpu")
@@ -103,7 +104,7 @@ def _device(torch, backend):
     return torch.device("cuda")
 
 
-def _load_structure(dataset):
+def _load_structure(dataset: Any) -> Any:
     """Load a repository example structure and its Z-matrices."""
     from gallop.structure import Structure
 
@@ -116,7 +117,7 @@ def _load_structure(dataset):
     return s
 
 
-def _load_cif_structure(dataset):
+def _load_cif_structure(dataset: Any) -> Any:
     """Load a structure from the synthetic CIF inputs."""
     from gallop import files
     from gallop.structure import Structure
@@ -128,7 +129,7 @@ def _load_cif_structure(dataset):
     return s
 
 
-def _fixed_dofs(s, n, seed):
+def _fixed_dofs(s: Any, n: Any, seed: Any) -> Any:
     """Deterministic input DoFs, independent of backend/device."""
     rng = np.random.default_rng(seed)
     pos = rng.random((n, s.total_position_degrees_of_freedom))
@@ -140,7 +141,7 @@ def _fixed_dofs(s, n, seed):
     return ext, internal
 
 
-def _weighted_grad(shape, seed):
+def _weighted_grad(shape: Any, seed: Any) -> Any:
     """Create a seeded non-uniform upstream gradient."""
     rng = np.random.default_rng(seed)
     g = rng.standard_normal(shape).astype(np.float32)
@@ -150,7 +151,7 @@ def _weighted_grad(shape, seed):
     return g
 
 
-def _tensors(s, ext, internal, torch, dev, requires_grad):
+def _tensors(s: Any, ext: Any, internal: Any, torch: Any, dev: Any, requires_grad: Any) -> Any:
     """Gather tensors required for the fixture suite."""
     from gallop import tensor_prep
 
@@ -159,9 +160,9 @@ def _tensors(s, ext, internal, torch, dev, requires_grad):
         dtype=torch.float32, verbose=False, requires_grad=requires_grad)
 
 
-def _metadata(dataset, backend, suite, torch, triton_version, arrays, extra=None):
+def _metadata(dataset: Any, backend: Any, suite: Any, torch: Any, triton_version: Any, arrays: Any, extra: Any=None) -> Any:
     """Build fixture metadata including versions and environment."""
-    def _sha():
+    def _sha() -> Any:
         """Return the current git commit SHA."""
         try:
             return subprocess.check_output(
@@ -199,7 +200,7 @@ def _metadata(dataset, backend, suite, torch, triton_version, arrays, extra=None
     return meta
 
 
-def _save(stem, arrays, meta):
+def _save(stem: Any, arrays: Any, meta: Any) -> None:
     """Save fixture arrays and metadata to the baseline directories."""
     FIXTURES.mkdir(parents=True, exist_ok=True)
     BASELINES.mkdir(parents=True, exist_ok=True)
@@ -211,7 +212,7 @@ def _save(stem, arrays, meta):
     print(f"wrote {stem}.npz ({len(arrays)} arrays) + metadata")
 
 
-def compute_chain(dataset, backend):
+def compute_chain(dataset: Any, backend: Any) -> Any:
     """Suite A: chain forward/grads, chi2 iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
@@ -322,7 +323,7 @@ def compute_chain(dataset, backend):
     return f"chain_{dataset}_{backend}", arrays, meta
 
 
-def compute_intensity(dataset, backend):
+def compute_intensity(dataset: Any, backend: Any) -> Any:
     """Suite B: intensity forward/grads, non-contiguous hkl, CIF intensities."""
     configure_backend(backend)
     import torch
@@ -381,7 +382,7 @@ def compute_intensity(dataset, backend):
     return f"intensity_{dataset}_{backend}", arrays, meta
 
 
-def compute_minimise(dataset, backend):
+def compute_minimise(dataset: Any, backend: Any) -> Any:
     """Suite B: short local.minimise run and its final/best outputs."""
     configure_backend(backend)
     import torch
@@ -452,7 +453,7 @@ SUITES = {"chain": compute_chain, "intensity": compute_intensity,
           "minimise": compute_minimise}
 
 
-def _run_all(backend, dataset, suite):
+def _run_all(backend: Any, dataset: Any, suite: Any) -> None:
     """Spawn one clean subprocess per (backend, dataset)."""
     args = [sys.executable, str(Path(__file__).resolve())]
     if backend != "all":
@@ -473,7 +474,7 @@ def _run_all(backend, dataset, suite):
                            env=env, check=True)
 
 
-def main(argv=None):
+def main(argv: Any=None) -> None:
     """Parse CLI options and capture the requested golden fixtures."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")

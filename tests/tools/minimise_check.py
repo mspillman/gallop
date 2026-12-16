@@ -6,6 +6,7 @@ H-inclusive post-processing.
 
     .venv/bin/python tests/tools/minimise_check.py [verap|fam] [n_iters]
 """
+from typing import Any
 import os
 import sys
 import time
@@ -32,7 +33,7 @@ else:
 N_PARTICLES = 10000
 
 
-def setup():
+def setup() -> Any:
     """Build a small repository example Structure for a minimise check."""
     s = Structure(name=name, ignore_H_atoms=True)
     s.add_data(f"{DATA}/{sdi}", source="DASH")
@@ -41,7 +42,7 @@ def setup():
     return s
 
 
-def run(use_triton):
+def run(use_triton: Any) -> Any:
     """Run minimise in one backend mode and return its output."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     os.environ["GALLOP_COMPILE_INTENSITIES"] = "1" if use_triton else "0"

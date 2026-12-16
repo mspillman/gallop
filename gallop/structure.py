@@ -6,6 +6,7 @@ GALLOP Structure class, used to hold all of the information need for GALLOP SDPD
 attempts.
 """
 
+from typing import Any
 import json
 import os
 import numpy as np
@@ -70,9 +71,9 @@ class Structure(object):
     the required arrays and parameters.
 
     """
-    def __init__(self, name="Gallop_structure", ignore_H_atoms=True,
-                    absorb_H_Z_increase=False, absorb_H_occu_increase=False,
-                    radiation="X-ray"):
+    def __init__(self, name: str="Gallop_structure", ignore_H_atoms: bool=True,
+                    absorb_H_Z_increase: bool=False, absorb_H_occu_increase: bool=False,
+                    radiation: str="X-ray") -> None:
         """
         Args:
             name (str, optional): The root name to be used for
@@ -144,11 +145,11 @@ class Structure(object):
         self.fs = None
         self.prefix = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the structure name for display."""
         return self.name
 
-    def to_json(self, return_json=True):
+    def to_json(self, return_json: bool=True) -> str | dict[str, Any]:
         """
         Save a structure object to a JSON formatted string. Can then be used to
         instantiate a structure object from a string (or file)
@@ -179,7 +180,7 @@ class Structure(object):
         else:
             return dumpable
 
-    def from_json(self, attributes, is_json=True):
+    def from_json(self, attributes: str | dict[str, Any], is_json: bool=True) -> None:
         """
         Load a structure object from JSON formatted string
 
@@ -211,7 +212,7 @@ class Structure(object):
         setattr(self, "space_group",
                         groups.SpaceGroup.from_int_number(self.sg_number))
 
-    def add_zmatrix(self, filename, verbose=True):
+    def add_zmatrix(self, filename: str, verbose: bool=True) -> None:
         """
         Create and add a z-matrix object to the Structure
 
@@ -223,7 +224,7 @@ class Structure(object):
         if verbose:
             print("Added Z-matrix with",self.zmatrices[-1])
 
-    def get_resolution(self, twotheta, decimal_places=3):
+    def get_resolution(self, twotheta: Any, decimal_places: int=3) -> Any:
         """
         Calculate the d-spacing of a given twotheta value using Bragg's law
 
@@ -238,8 +239,8 @@ class Structure(object):
         d = self.wavelength / (2*np.sin(np.deg2rad(twotheta/2)))
         return (np.around(d, decimal_places))
 
-    def add_data(self, filename, hklfile=None, source="DASH",
-                percentage_cutoff=20):
+    def add_data(self, filename: str, hklfile: str | None=None, source: str="DASH",
+                percentage_cutoff: float=20) -> None:
         """
         Add PXRD data to the Structure object
 
@@ -293,7 +294,7 @@ class Structure(object):
         self.centrosymmetric = self.check_centre_of_symmetry()
         self.affine_matrices = self.get_affine_matrices()
 
-    def check_centre_of_symmetry(self):
+    def check_centre_of_symmetry(self) -> bool:
         """
         Check if a structure is centrosymmetric
 
@@ -304,7 +305,7 @@ class Structure(object):
                     "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
         return self.space_group.point_group in laue
 
-    def get_affine_matrices(self):
+    def get_affine_matrices(self) -> np.ndarray:
         """
         Get the affine matrices of the space group
         Used as a fall-back (generic) method for structure factor
@@ -323,8 +324,8 @@ class Structure(object):
             affine_matrices.append(op.affine_matrix)
         return np.array(affine_matrices)
 
-    def get_expanded(self, just_asymmetric, fractional_coords, all_atoms_elements,
-                    all_occus, all_atoms_n_H_connected, from_cif):
+    def get_expanded(self, just_asymmetric: bool, fractional_coords: np.ndarray, all_atoms_elements: list[Any],
+                    all_occus: np.ndarray, all_atoms_n_H_connected: Any, from_cif: bool) -> tuple[np.ndarray, Any, list[dict[str, float]]]:
         """
         Take the coordinates etc, and expand out for all atoms in the unit cell,
         assuming that only the asymmetric unit information has been provided.
@@ -367,7 +368,7 @@ class Structure(object):
 
         return fractional_expanded, n_H_connected_expanded, species_occus_expanded
 
-    def get_coords_occus_elements(self, from_cif, just_asymmetric):
+    def get_coords_occus_elements(self, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, list[Any], Any, np.ndarray]:
         """
         Get the atoms from each of the Z-matrices or CIF for use in the intensity
         prefix function.
@@ -413,7 +414,7 @@ class Structure(object):
         return all_atoms_coords, all_atoms_elements, all_atoms_n_H_connected, \
             all_occus, fractional_coords, just_asymmetric
 
-    def get_coeffs_dwfactors_occus(self, dummy_structure, debye_waller_factors, n_H_connected_expanded, from_cif, just_asymmetric):
+    def get_coeffs_dwfactors_occus(self, dummy_structure: Any, debye_waller_factors: dict[str, float], n_H_connected_expanded: Any, from_cif: bool, just_asymmetric: bool) -> tuple[Any, list[Any], np.ndarray, np.ndarray]:
         """Look up atomic scattering coefficients, occupancies and Debye-Waller factors for the expanded structure.
 
         Args:
@@ -486,9 +487,9 @@ class Structure(object):
         return zs, coeffs, occus, dwfactors
 
     def generate_intensity_calculation_prefix(self,
-                                            debye_waller_factors=None,
-                                            just_asymmetric=False,
-                                            from_cif=False):
+                                            debye_waller_factors: dict[str, float] | None=None,
+                                            just_asymmetric: bool=False,
+                                            from_cif: bool=False) -> np.ndarray | None:
         """
         Much of this code is adapted from the PyMatGen code for PXRD pattern
         generation, which can be found here:
@@ -577,7 +578,7 @@ class Structure(object):
             self.prefix = prefix
             return prefix
 
-    def get_total_degrees_of_freedom(self, verbose=True):
+    def get_total_degrees_of_freedom(self, verbose: bool=True) -> None:
         """
         Once all ZMs have been added to the structure object, interrogate them
         to determine the total number of degrees of freedom.
@@ -625,7 +626,7 @@ class Structure(object):
             self.zm_torsions = np.array([])
         self.total_dof_calculated = True
 
-    def add_restraint(self, restraint, indexing=1):
+    def add_restraint(self, restraint: dict[str, Any], indexing: int=1) -> None:
         """
         Add a restraint to use during the local optimisation that adds a penalty
         when distances, angles or torsions deviate from a specified value.

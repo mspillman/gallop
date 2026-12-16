@@ -11,6 +11,7 @@ Usage:
                                                       [--dataset verap|fam|all]
                                                       [--suite chain|intensity|minimise|all]
 """
+from typing import Any
 import argparse
 import os
 import subprocess
@@ -68,7 +69,7 @@ EXACT_KEYS = {
 }
 
 
-def rel_err(new, ref):
+def rel_err(new: Any, ref: Any) -> Any:
     """Return max error relative to the reference magnitude."""
     new = np.asarray(new, dtype=np.float64)
     ref = np.asarray(ref, dtype=np.float64)
@@ -78,7 +79,7 @@ def rel_err(new, ref):
     return float(np.max(np.abs(new - ref)) / max(denom, 1e-30))
 
 
-def _rank_check(old_id, new_id, old_rank, gate=1e-6):
+def _rank_check(old_id: Any, new_id: Any, old_rank: Any, gate: Any=1e-6) -> Any:
     """Best-50 ranking gate with the rank-boundary tie rule."""
     order_old = np.argsort(old_id, kind="stable")
     order_new = np.argsort(new_id, kind="stable")
@@ -97,7 +98,7 @@ def _rank_check(old_id, new_id, old_rank, gate=1e-6):
                    f"fixture rank equal={same_fix}")
 
 
-def compare_suite(stem, new_arrays, backend):
+def compare_suite(stem: Any, new_arrays: Any, backend: Any) -> Any:
     """Compare one recomputed suite against stored fixtures."""
     path = G.FIXTURES / f"{stem}.npz"
     if not path.exists():
@@ -155,7 +156,7 @@ def compare_suite(stem, new_arrays, backend):
     return not failures
 
 
-def _run_leaf(backend, dataset, suite):
+def _run_leaf(backend: Any, dataset: Any, suite: Any) -> Any:
     """Run one backend/dataset/suite comparison."""
     G.configure_backend(backend)
     suites = list(G.SUITES) if suite == "all" else [suite]
@@ -166,7 +167,7 @@ def _run_leaf(backend, dataset, suite):
     return ok
 
 
-def _run_all(backend, dataset, suite):
+def _run_all(backend: Any, dataset: Any, suite: Any) -> Any:
     """Re-run comparisons in clean subprocesses."""
     args = [sys.executable, str(Path(__file__).resolve())]
     backends = ["reference", "fused"] if backend == "all" else [backend]
@@ -181,7 +182,7 @@ def _run_all(backend, dataset, suite):
     return ok
 
 
-def main(argv=None):
+def main(argv: Any=None) -> Any:
     """Parse CLI options and run the requested comparison."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")

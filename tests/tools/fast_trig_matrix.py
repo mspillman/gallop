@@ -12,6 +12,7 @@ Four configurations, at N=2,000 and N=10,000, all four packaged datasets:
 Every cell is a fresh process, so allocator state and JIT caching cannot leak
 between configurations.
 """
+from typing import Any
 import json
 import os
 import re
@@ -34,7 +35,7 @@ CONFIGS = [
 ]
 
 
-def run(case_set, n, fast, blocks):
+def run(case_set: Any, n: Any, fast: Any, blocks: Any) -> Any:
     """Run one timing cell in a fresh subprocess and load its result."""
     env = dict(os.environ)
     env["GALLOP_TRITON_FAST_TRIG"] = fast
@@ -67,13 +68,13 @@ with open(os.path.join(HERE, "fast_trig_matrix_results.json"), "w") as f:
     json.dump(out, f, indent=1)
 
 
-def cell(name, n, case, field):
+def cell(name: Any, n: Any, case: Any, field: Any) -> Any:
     """Read one named field from a matrix result cell."""
     r = results.get((name, n), {}).get(case)
     return None if r is None else r[field]
 
 
-def ratio(a, b):
+def ratio(a: Any, b: Any) -> Any:
     """Format a timing ratio between two cells."""
     if not a or not b:
         return "  n/a"

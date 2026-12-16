@@ -5,13 +5,14 @@
 Provides functions for working with DASH files.
 """
 
+from typing import Any
 import os
 import numpy as np
 import pymatgen as pmg
 from pymatgen.symmetry import groups
 
 
-def get_data_from_DASH_sdi(filename, percentage_cutoff_inv_cov=20):
+def get_data_from_DASH_sdi(filename: str, percentage_cutoff_inv_cov: float=20) -> dict[str, Any]:
     """
     Read in a DASH .sdi file to obtain numpy arrays of:
         - hkls
@@ -59,7 +60,7 @@ def get_data_from_DASH_sdi(filename, percentage_cutoff_inv_cov=20):
 
 
 def get_DASH_inverse_covariance_matrix(
-                    off_diag_elements, sigma, percentage_cutoff_inv_cov=20):
+                    off_diag_elements: Any, sigma: Any, percentage_cutoff_inv_cov: float=20) -> np.ndarray:
     """
     Read in a DASH-produced list of correlated peaks and produce
     a 2D numpy inverse covariance matrix.
@@ -99,7 +100,7 @@ def get_DASH_inverse_covariance_matrix(
     return matrix
 
 
-def read_DASH_hcv(filename, percentage_cutoff_inv_cov=20):
+def read_DASH_hcv(filename: str, percentage_cutoff_inv_cov: float=20) -> np.ndarray:
     """
     Read in a DASH-produced hcv, and return numpy arrays of hkl,
     intensity, sigma values together with a 2D numpy inverse_covariance
@@ -149,7 +150,7 @@ def read_DASH_hcv(filename, percentage_cutoff_inv_cov=20):
                                 )
     return hkl, I, sigma, inverse_covariance
 
-def read_DASH_dsl(filename):
+def read_DASH_dsl(filename: str) -> Any:
     """
     Read a DASH dsl file to obtain the wavelength used
 
@@ -165,7 +166,7 @@ def read_DASH_dsl(filename):
             if "rad" in line:
                 return float(line[1])
 
-def read_DASH_tic(filename):
+def read_DASH_tic(filename: str) -> Any:
     """
     Read in a DASH-produced tic file, and return numpy array of
     twotheta values
@@ -185,7 +186,7 @@ def read_DASH_tic(filename):
     twotheta = np.array(twotheta).astype(float)
     return twotheta
 
-def read_DASH_sdi(filename):
+def read_DASH_sdi(filename: str) -> Any:
     """
     Read a DASH .sdi file, and obtain the filenames for the the .hcv
     and .tic, as well as the unit cell lattice parameters and the
@@ -228,7 +229,7 @@ def read_DASH_sdi(filename):
     return hcv, pik, tic, dsl, unit_cell, sg, sg_setting, PawleyChiSq
 
 
-def read_DASH_pik(filename):
+def read_DASH_pik(filename: str) -> Any:
     """
     Read a DASH .pik file, which is used for the calculation of profile chisqd
 

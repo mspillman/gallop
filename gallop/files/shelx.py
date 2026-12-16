@@ -7,11 +7,12 @@ Provides functions for working with SHELX single crystal files.
 Data are assumed to be in HKLF 4 SHELX format
 """
 
+from typing import Any
 import numpy as np
 import pymatgen as pmg
 from pymatgen.symmetry import groups
 
-def get_shelx_data(filename, hklfile):
+def get_shelx_data(filename: str, hklfile: str | None) -> dict[str, Any]:
     """
     Read in SX files in SHELX hkl & ins format to obtain numpy arrays of:
         - hkls
@@ -65,7 +66,7 @@ def get_shelx_data(filename, hklfile):
     return data
 
 
-def get_data_from_ins(filename):
+def get_data_from_ins(filename: str) -> dict[str, Any]:
     """Read cell, space group and wavelength from a SHELX .ins file."""
     wavelength = None
     with open(filename) as insfile:
@@ -80,7 +81,7 @@ def get_data_from_ins(filename):
 
     return space_group, cell, wavelength
 
-def get_data_from_cif(filename):
+def get_data_from_cif(filename: str) -> dict[str, Any]:
     """Read cell, space-group number and wavelength from a minimal CIF."""
     wavelength = None
     with open(filename) as cif:
@@ -109,7 +110,7 @@ def get_data_from_cif(filename):
     return space_group_number, cell, wavelength
 
 
-def get_data_from_hkl(filename):
+def get_data_from_hkl(filename: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Read HKLF4 hkl, intensity and esd arrays, skipping terminator rows."""
     hkl = []
     I = []

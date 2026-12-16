@@ -8,10 +8,13 @@ import torch
 from torch import Tensor
 
 @torch.jit.script
-def get_restraint_penalties(asymmetric_frac_coords, lattice_matrix, d_atoms,
-                    distances, d_weights, a_atoms, cos_angles, a_weights,
-                    t_atoms, sintorsions, costorsions, t_weights, restrain_d,
-                    restrain_a, restrain_t):
+def get_restraint_penalties(asymmetric_frac_coords: Tensor,
+                    lattice_matrix: Tensor, d_atoms: Tensor,
+                    distances: Tensor, d_weights: Tensor, a_atoms: Tensor,
+                    cos_angles: Tensor, a_weights: Tensor, t_atoms: Tensor,
+                    sintorsions: Tensor, costorsions: Tensor,
+                    t_weights: Tensor, restrain_d: bool, restrain_a: bool,
+                    restrain_t: bool) -> Tensor:
     """
     # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, bool, bool) -> Tensor
     Supply the asymmetric fractional coordinates and atoms associated with

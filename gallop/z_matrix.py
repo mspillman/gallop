@@ -4,6 +4,7 @@
 """
 Z-matrix class, used to read in DASH Z-matrices.
 """
+from typing import Any
 import json
 import numpy as np
 
@@ -32,7 +33,7 @@ class Z_matrix(object):
     The new ZMs will no longer have H-atoms defining torsion angles and should
     not give any errors with this class.
     """
-    def __init__(self, filename=None, zmformat="DASH"):
+    def __init__(self, filename: str | None=None, zmformat: str="DASH") -> None:
         """Load a Z-matrix, strip hydrogen atoms and prepare Cartesian and D2 data."""
         if filename is not None:
             # Read in the Z-matrix
@@ -87,7 +88,7 @@ class Z_matrix(object):
             self.initial_D2_no_H = self.get_initial_D2_for_torch(
                 self.coords_radians_no_H, self.torsion_refinable_indices_no_H)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Summarise filename, atom count, refinable torsions and degrees of freedom."""
         file_info = "Filename: " + self.filename
         n_non_H_atoms = "\nNon-H atoms: " + str(len(self.elements_no_H))
@@ -101,7 +102,7 @@ class Z_matrix(object):
 
         return file_info + n_non_H_atoms + n_ref_torsions + dof
 
-    def from_json(self, attributes, is_json=True):
+    def from_json(self, attributes: str | dict[str, Any], is_json: bool=True) -> None:
         """
         Load Z-matrix from a JSON formatted string
 
@@ -116,7 +117,7 @@ class Z_matrix(object):
             else:
                 setattr(self, k, v[0])
 
-    def to_json(self, return_json=True):
+    def to_json(self, return_json: bool=True) -> str | dict[str, Any]:
         """
         Save the Z-matrix to a JSON formatted string
 
@@ -136,7 +137,7 @@ class Z_matrix(object):
         else:
             return dumpable
 
-    def get_degrees_of_freedom(self):
+    def get_degrees_of_freedom(self) -> None:
         """Set the external, internal and total degree-of-freedom counts for this fragment."""
         if len(self.elements) == 1:
             self.degrees_of_freedom = 3
@@ -159,7 +160,7 @@ class Z_matrix(object):
     #    self.remove_H_from_zm()
     #    self.coords_radians_no_H = self.zm_angles_to_radians(self.coords_no_H)
 
-    def read_DASH_zm(self, input_filename):
+    def read_DASH_zm(self, input_filename: str) -> None:
         """
         Read in a DASH Z-matrix
 
@@ -220,7 +221,7 @@ class Z_matrix(object):
                                                 self.torsion_refinable == 1)[0]
         self.atom_names = atom_names
 
-    def read_Gaussian_zm(self, filename):
+    def read_Gaussian_zm(self, filename: str) -> None:
         """
         This might work, it might not. It's been tested *very* briefly on how it
         handles rigid bodies, which appears to work fine. However, the Gaussian
@@ -290,7 +291,7 @@ class Z_matrix(object):
         self.torsion_refinable_indices = np.where(
                                                 self.torsion_refinable == 1)[0]
 
-    def remove_H_from_zm(self):
+    def remove_H_from_zm(self) -> None:
         """
         Remove hydrogen atoms from the Z-matrix.
         """
@@ -361,7 +362,7 @@ class Z_matrix(object):
                                         self.torsion_refinable_no_H == 1)[0]
 
 
-    def zm_angles_to_radians(self, zm):
+    def zm_angles_to_radians(self, zm: np.ndarray) -> np.ndarray:
         """
         Convert angles from degrees to radians
 
@@ -381,14 +382,14 @@ class Z_matrix(object):
         return zm_radians
 
 
-    def zm_to_cart(self,zm,bond_connection,angle_connection,torsion_connection):
+    def zm_to_cart(self,zm: np.ndarray,bond_connection: np.ndarray,angle_connection: np.ndarray,torsion_connection: np.ndarray) -> np.ndarray:
         """
         Uses the Natural Extension Reference Frame method to convert from
         Internal to Cartesian coordinates.
         Paper here: https://onlinelibrary.wiley.com/doi/abs/10.1002/jcc.20237
         """
 
-        def cross_product(a, b):
+        def cross_product(a: np.ndarray, b: np.ndarray) -> np.ndarray:
             """
             Performs the cross-product of two three-dimensional vectors.
             """
@@ -396,7 +397,7 @@ class Z_matrix(object):
                             a[2]*b[0] - a[0]*b[2],
                             a[0]*b[1] - a[1]*b[0]])
 
-        def get_D2(zm):
+        def get_D2(zm: np.ndarray) -> np.ndarray:
             """
             Produces the D2 matrix described in the NERF paper linked above.
             """
@@ -410,7 +411,7 @@ class Z_matrix(object):
                 D2[i] = R[i] * np.array([-c_t[i], c_p[i]*s_t[i], s_p[i]*s_t[i]])
             return D2
 
-        def normalize(vector):
+        def normalize(vector: np.ndarray) -> np.ndarray:
             """
             Normalize a vector
             """
@@ -431,7 +432,7 @@ class Z_matrix(object):
             cart[i] = np.dot(M.T, D2[i]) + C
         return cart
 
-    def get_initial_D2_for_torch(self, zm, ref):
+    def get_initial_D2_for_torch(self, zm: np.ndarray, ref: Any) -> np.ndarray:
         """
         Used by PyTorch based SDPD for converting internal to external coords.
         The idea is that the NeRF method of internal -> Cartesian uses a D2

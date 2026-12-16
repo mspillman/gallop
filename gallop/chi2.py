@@ -7,8 +7,11 @@ internal degrees of freedom.
 """
 
 import os
+from typing import Any
 
+import numpy as np
 import torch
+from torch import Tensor
 
 import gallop.intensities as intensities
 import gallop.zm_to_cart as zm_to_cart
@@ -16,8 +19,9 @@ import gallop.tensor_prep as tensor_prep
 
 
 @torch.jit.script
-def _calc_int_chisqd_reference(calculated_intensities, inverse_covariance_matrix,
-        observed_intensities, chisqd_scale_sum_1_1):
+def _calc_int_chisqd_reference(calculated_intensities: Tensor,
+        inverse_covariance_matrix: Tensor, observed_intensities: Tensor,
+        chisqd_scale_sum_1_1: Tensor) -> Tensor:
     """
     Given sets of calculated intensities, the Pawley-derived inverse covariance
     matrix, and the extracted observed intensities, calculate intensity chi2
@@ -80,7 +84,8 @@ class _ProfChi2Identity(torch.autograd.Function):
     """
 
     @staticmethod
-    def forward(ctx, I, M, b, c, D, k, n_points):
+    def forward(ctx: Any, I: Tensor, M: Tensor, b: Tensor, c: Tensor,
+                D: Tensor, k: Tensor, n_points: int) -> Tensor:
         """Evaluate profile chi-squared from precomputed dataset constants and save intermediates."""
         S = I @ b
         C = I @ c
@@ -92,7 +97,7 @@ class _ProfChi2Identity(torch.autograd.Function):
         return chi2
 
     @staticmethod
-    def backward(ctx, g):
+    def backward(ctx: Any, g: Tensor) -> tuple[Tensor, None, None, None, None, None, None]:
         """Propagate gradients of the profile chi-squared identity with respect to calculated intensities."""
         I, M, b, c, S, A, C, k = ctx.saved_tensors
         n = ctx.n_points
@@ -105,8 +110,11 @@ class _ProfChi2Identity(torch.autograd.Function):
         return dI, None, None, None, None, None, None
 
 
-def calc_prof_chisqd(calculated_intensities, baseline_peaks, scale_numerator, weights, profile,
-                     M=None, b=None, c=None, D=None, n_points=None):
+def calc_prof_chisqd(calculated_intensities: Tensor, baseline_peaks: Tensor,
+                     scale_numerator: Tensor, weights: Tensor, profile: Tensor,
+                     M: Tensor | None = None, b: Tensor | None = None,
+                     c: Tensor | None = None, D: Tensor | None = None,
+                     n_points: int | None = None) -> Tensor:
     """
     Calculates profile chisquared from a set of calculated intensities, and baseline peaks derived
     from a DASH Pawley PIK file.
@@ -151,7 +159,9 @@ def calc_prof_chisqd(calculated_intensities, baseline_peaks, scale_numerator, we
                     ).sum(dim=1).reshape(-1,1) / (profile.shape[0]-2)).squeeze(1)
     return prof_chisquared
 
-def get_chi_2(zm, int_tensors, chisqd_tensors, profile=None):
+def get_chi_2(zm: dict[str, Any], int_tensors: dict[str, Any],
+              chisqd_tensors: dict[str, Any],
+              profile: dict[str, Any] | None = None) -> Tensor:
     """
     Convenience function to get chi2 directly from external/internal rather
     than performing the three steps required:
@@ -247,8 +257,9 @@ def get_chi_2(zm, int_tensors, chisqd_tensors, profile=None):
     return chisqd
 
 
-def get_chi2_from_CIF(Structure, n_reflections=None, include_dw_factors=True,
-    dtype=torch.float32, device=None):
+def get_chi2_from_CIF(Structure: Any, n_reflections: int | None = None,
+    include_dw_factors: bool = True, dtype: torch.dtype = torch.float32,
+    device: torch.device | str | None = None) -> np.ndarray:
     """
     Read in a CIF and calculate the chi_2 value given the data in the Structure
     object.
@@ -308,8 +319,9 @@ def get_chi2_from_CIF(Structure, n_reflections=None, include_dw_factors=True,
 # plus elementwise ops, which TorchScript does not fuse on CUDA - the wrapper
 # only added dispatch overhead. This is the default hot path; the TorchScript
 # original is kept as the GALLOP_CHI2_IDENTITY=0 fallback.
-def _calc_int_chisqd_identity(calculated_intensities, inverse_covariance_matrix,
-        observed_intensities, chisqd_scale_sum_1_1):
+def _calc_int_chisqd_identity(calculated_intensities: Tensor,
+        inverse_covariance_matrix: Tensor, observed_intensities: Tensor,
+        chisqd_scale_sum_1_1: Tensor) -> Tensor:
     """Evaluate intensity chi-squared via the algebraically rearranged quadratic form."""
     sum_1_2 = torch.einsum("ij,j->i", calculated_intensities,
                            chisqd_scale_sum_1_1)
@@ -321,7 +333,7 @@ def _calc_int_chisqd_identity(calculated_intensities, inverse_covariance_matrix,
     return chi_2 / (calculated_intensities.shape[1] - 2)
 
 
-def calc_int_chisqd(*args, **kwargs):
+def calc_int_chisqd(*args: Any, **kwargs: Any) -> Tensor:
     """Intensity chi-squared (David et al.).
 
     Arguments are those of _calc_int_chisqd_reference. Dispatches to the

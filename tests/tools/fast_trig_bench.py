@@ -12,6 +12,7 @@ configs):
 Also reports the stage split (chain / intensities / chi2 / glue) so the share
 being changed is explicit.
 """
+from typing import Any
 import os
 import sys
 
@@ -45,7 +46,7 @@ keys = list(CASES) if target == "all" else [target]
 fast = os.environ.get("GALLOP_TRITON_FAST_TRIG", "0") != "0"
 
 
-def timed(fn):
+def timed(fn: Any) -> Any:
     """Return the median CUDA-event wall time for repeated calls."""
     for _ in range(WARMUP):
         fn()
@@ -86,14 +87,14 @@ for key in keys:
 
     asymg = asym.clone().requires_grad_(True)
 
-    def int_fb():
+    def int_fb() -> None:
         """Run intensity forward and backward for timing."""
         asymg.grad = None
         intensities.calculate_intensities(asymg, **intt).pow(2).sum().backward()
 
     int_fb = timed(int_fb)
 
-    def chain_fb():
+    def chain_fb() -> None:
         """Run the ZM-to-Cart chain forward and backward for timing."""
         ext.grad = intn.grad = None
         zm_to_cart.get_asymmetric_coords(**zmg).pow(2).sum().backward()
@@ -103,14 +104,14 @@ for key in keys:
     calc = intensities.calculate_intensities(asym, **intt).detach()\
         .requires_grad_(True)
 
-    def chi_fb():
+    def chi_fb() -> None:
         """Run chi-squared forward and backward for timing."""
         calc.grad = None
         chi2.calc_int_chisqd(calc, **chit).sum().backward()
 
     chi = timed(chi_fb)
 
-    def e2e():
+    def e2e() -> None:
         """Run the full optimiser-step pipeline for timing."""
         ext.grad = intn.grad = None
         chi2.get_chi_2(zm=zmg, int_tensors=intt,

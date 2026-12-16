@@ -36,6 +36,7 @@ Observed behaviour
 These behaviours are pinned in `tests/core/test_intensities.py`; the verdict
 table this probe informs lives in `tests/tools/reconcile_sg.py`.
 """
+from typing import Any
 
 import argparse
 import datetime
@@ -68,12 +69,12 @@ N_ATOMS = 3
 N_SAMPLES = 2
 
 
-def _t(array):
+def _t(array: Any) -> Any:
     """Convert an array to a float torch tensor."""
     return torch.from_numpy(np.asarray(array, dtype=float))
 
 
-def _allowed_reflections(sg_number, hkl, space_group):
+def _allowed_reflections(sg_number: Any, hkl: Any, space_group: Any) -> Any:
     """Reflections that are not systematically absent, according to the
     symmetry-expansion fallback evaluated over three random coordinate sets."""
     n_ops = len(space_group.symmetry_ops)
@@ -94,7 +95,7 @@ def _allowed_reflections(sg_number, hkl, space_group):
     return strengths > 1e-8 * (strengths.max() or 1.0)
 
 
-def compare_branch(sg_number, hkl_pool, rng):
+def compare_branch(sg_number: Any, hkl_pool: Any, rng: Any) -> Any:
     """Compare one hard-coded branch against the fallback on allowed reflections."""
     space_group = groups.SpaceGroup.from_int_number(sg_number)
     n_ops = len(space_group.symmetry_ops)
@@ -126,7 +127,7 @@ def compare_branch(sg_number, hkl_pool, rng):
     return deviation / scale, len(hkl)
 
 
-def probe_hexagonal_form_for_R3(hkl_pool, rng):
+def probe_hexagonal_form_for_R3(hkl_pool: Any, rng: Any) -> Any:
     """SG 148: implement the commented-out hexagonal expression verbatim and
     compare it with the fallback on allowed reflections."""
     sg_number = 148
@@ -158,7 +159,7 @@ def probe_hexagonal_form_for_R3(hkl_pool, rng):
     return deviation, len(hkl)
 
 
-def main(argv=None) -> int:
+def main(argv: Any=None) -> int:
     """Compare hard-coded branches with the fallback and optionally write JSON."""
     parser = argparse.ArgumentParser(description="Compare the 22 hard-coded SG branches against the generic fallback.")
     parser.add_argument("--json", dest="json_path", default=None, help="write structured results JSON to this path")

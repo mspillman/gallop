@@ -5,6 +5,7 @@ coordinates, chi2 values and gradients. Also times forward+backward for both.
 
     .venv/bin/python tests/tools/integration_check.py
 """
+from typing import Any
 import os
 import sys
 import time
@@ -49,14 +50,14 @@ print(f"{name}: {len(s.zmatrices)} fragments, "
       f"n_refl={len(s.hkl)}, N={N}")
 
 
-def build():
+def build() -> Any:
     """Build the input tensors and coordinate gradients for one backend mode."""
     ext = base["external"].detach().clone().requires_grad_(True)
     intn = base["internal"].detach().clone().requires_grad_(True)
     return dict(base, external=ext, internal=intn), ext, intn
 
 
-def run(use_triton):
+def run(use_triton: Any) -> Any:
     """Run the chi-squared pipeline in one backend mode."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     zm, ext, intn = build()
@@ -66,12 +67,12 @@ def run(use_triton):
     return coords.detach(), out.detach(), ext.grad, intn.grad
 
 
-def timed(use_triton, reps=20, warmup=5):
+def timed(use_triton: Any, reps: Any=20, warmup: Any=5) -> Any:
     """Time one forward and backward iteration."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     zm, ext, intn = build()
 
-    def step():
+    def step() -> None:
         """Execute one forward/backward step."""
         o = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
         o.sum().backward()

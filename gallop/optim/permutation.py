@@ -26,8 +26,13 @@ detection, no-op bit-identity and swap invariance in both swarm vector layouts.
 """
 
 import itertools
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from gallop.optim.swarm import Swarm
+    from gallop.z_matrix import Z_matrix
 
 # Weighting of the three incommensurable distance terms. The cost mixes turns
 # (translations), a sign-agnostic quaternion chord, and radians (torsions), so
@@ -54,7 +59,7 @@ IDENTICAL_ATOL = 1e-9
 # detection
 # ---------------------------------------------------------------------------
 
-def _internal_geometry(zobj):
+def _internal_geometry(zobj: "Z_matrix") -> tuple[np.ndarray, np.ndarray | None]:
     """Placement-invariant internal geometry: D2 and interatomic distances."""
     d2 = getattr(zobj, "initial_D2_no_H", None)
     if d2 is None or np.asarray(d2).size == 0:
@@ -70,9 +75,9 @@ def _internal_geometry(zobj):
     return d2, np.linalg.norm(d, axis=-1)
 
 
-def _signature(zobj):
+def _signature(zobj: "Z_matrix") -> dict[str, tuple[Any, ...]]:
     """Return the element, connectivity and refinable-torsion signature of a fragment."""
-    def arr(name):
+    def arr(name: str) -> tuple[Any, ...]:
         """Return a flattened tuple view of a fragment connectivity attribute."""
         return tuple(np.asarray(getattr(zobj, name)).reshape(-1).tolist())
     raw_elements = getattr(zobj, "elements_no_H", None)
@@ -87,7 +92,7 @@ def _signature(zobj):
     )
 
 
-def identical(a, b):
+def identical(a: "Z_matrix", b: "Z_matrix") -> tuple[bool, str]:
     """(verdict, reason) for interchangeability under the identity mapping.
 
     The reason string lets a caller or test see why a pair was rejected,
@@ -120,7 +125,7 @@ def identical(a, b):
     return True, "exact"
 
 
-def detect_groups(zmatrices, verbose=False):
+def detect_groups(zmatrices: list["Z_matrix"], verbose: bool = False) -> list[list[int]]:
     """Groups of fragment indices that are exactly interchangeable (size >= 2).
 
     Fragments with the same molecule and connectivity but different refined
@@ -129,7 +134,7 @@ def detect_groups(zmatrices, verbose=False):
     n = len(zmatrices)
     parent = list(range(n))
 
-    def find(i):
+    def find(i: int) -> int:
         """Find the union-find representative for index i."""
         while parent[i] != i:
             parent[i] = parent[parent[i]]
@@ -153,7 +158,7 @@ def detect_groups(zmatrices, verbose=False):
     return out
 
 
-def groups_for(state, verbose=False):
+def groups_for(state: "Swarm", verbose: bool = False) -> list[list[int]]:
     """Cached ``detect_groups`` for a Swarm instance's structure."""
     cached = getattr(state, "_perm_groups_cache", None)
     if cached is None:
@@ -166,7 +171,7 @@ def groups_for(state, verbose=False):
 # torsion column bookkeeping
 # ---------------------------------------------------------------------------
 
-def torsion_slices(zmatrices):
+def torsion_slices(zmatrices: list["Z_matrix"]) -> list[slice]:
     """Column range of each fragment's refinable torsions in the state vector."""
     out, start = [], 0
     for z in zmatrices:
@@ -177,12 +182,13 @@ def torsion_slices(zmatrices):
     return out
 
 
-def _wrapped_norm(t):
+def _wrapped_norm(t: np.ndarray) -> np.ndarray:
     """Component-wise wrapped L2 norm of fractional translations (..., 3)."""
     return np.linalg.norm(t - np.round(t), axis=-1)
 
 
-def torsion_columns(zmatrices, st, wrap):
+def torsion_columns(zmatrices: list["Z_matrix"], st: dict[str, Any],
+        wrap: bool) -> list[np.ndarray]:
     """Absolute column indices of each fragment's torsion block.
 
     WRAP=1 stores one column per torsion; WRAP=0 stores ALL sines then ALL
@@ -204,7 +210,7 @@ def torsion_columns(zmatrices, st, wrap):
     return out
 
 
-def _torsion_norm(a, b, wrap):
+def _torsion_norm(a: np.ndarray, b: np.ndarray, wrap: bool) -> np.ndarray:
     """Per-row distance between two torsion blocks.
 
     WRAP=1: wrapped angular distance over radians. WRAP=0: plain L2 in the
@@ -216,13 +222,13 @@ def _torsion_norm(a, b, wrap):
     return np.linalg.norm(d, axis=1)
 
 
-def _torsion_cols(st, wrap):
+def _torsion_cols(st: dict[str, Any], wrap: bool) -> slice:
     """Slice covering the torsion columns in the current swarm vector layout."""
     n_pos, n_rot = st["n_pos"], st["n_rot"]
     return slice(n_pos + n_rot if wrap else 2 * n_pos + n_rot, None)
 
 
-def _wrapped_torsion_norm(a, b):
+def _wrapped_torsion_norm(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Per-row wrapped angular distance between two torsion blocks."""
     d = a - b
     d = d - 2.0 * np.pi * np.round(d / (2.0 * np.pi))
@@ -233,7 +239,7 @@ def _wrapped_torsion_norm(a, b):
 # per-particle assignment
 # ---------------------------------------------------------------------------
 
-def assign(cost, k):
+def assign(cost: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
     """Per-particle optimal assignment from ``cost`` of shape (k, k, n).
 
     Returns ``perm`` of shape (n, k) with ``perm[n, a] = b``. Exhaustive
@@ -261,7 +267,9 @@ def assign(cost, k):
     return perm, tot
 
 
-def permutation_minimal_image(state, ref_vec, pos_vec, groups=None, stats=None):
+def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
+        pos_vec: np.ndarray, groups: list[list[int]] | None = None,
+        stats: list[dict[str, Any]] | None = None) -> np.ndarray:
     """``Swarm._minimal_image`` extended with the identical-copy assignment.
 
     Drop-in replacement. It *starts* from the existing space-group result, so

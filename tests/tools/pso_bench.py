@@ -53,6 +53,7 @@ rewritten after every iteration with "complete": false so a long run is not
 lost. The file also records the full GALLOP_* environment, git SHA and library
 versions.
 """
+from typing import Any
 import os
 import sys
 import json
@@ -203,7 +204,7 @@ DATASETS = {
 name, sdi, zms = DATASETS[dataset]
 
 
-def _git_sha():
+def _git_sha() -> Any:
     """Return the current git commit SHA."""
     try:
         return subprocess.check_output(
@@ -213,7 +214,7 @@ def _git_sha():
         return None
 
 
-def _code_digest():
+def _code_digest() -> Any:
     """sha256 over the files whose state the result depends on.
 
     The working tree can change without a new commit, so git_sha alone cannot
@@ -232,7 +233,7 @@ def _code_digest():
     return h.hexdigest()[:16]
 
 
-def _provenance():
+def _provenance() -> Any:
     """Return a dictionary of run environment and code provenance."""
     try:
         triton_version = __import__("triton").__version__
@@ -292,14 +293,14 @@ first_solved = [None] * N_SWARMS
 per_iter = []
 
 
-def _subswarm_chi2():
+def _subswarm_chi2() -> Any:
     """Return the current best chi-squared value per subswarm."""
     chi = swarm.best_chi_2
     return [float(chi[j*subswarm:(j+1)*subswarm].min())
             for j in range(N_SWARMS)]
 
 
-def write_out(complete):
+def write_out(complete: Any) -> None:
     """Atomically write the current result JSON."""
     subs = _subswarm_chi2()
     out = dict(

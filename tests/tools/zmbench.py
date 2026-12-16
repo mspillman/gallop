@@ -11,6 +11,7 @@ Reports three numbers per stage:
   gpu     - median GPU time per call measured with CUDA events
   cpu     - time for the CPU to issue the calls without waiting (launch cost)
 """
+from typing import Any
 import os
 import sys
 import time
@@ -56,7 +57,7 @@ for i, z in enumerate(s.zmatrices):
 print(f"  asymmetric atoms (no H) = {zm['nsamples_ones'].shape[1] if 'nsamples_ones' in zm else 'n/a'}")
 
 
-def build(stage):
+def build(stage: Any) -> Any:
     """Return (fn, grad_targets)."""
     ext = zm["external"].detach().clone().requires_grad_(True)
     intn = zm["internal"].detach().clone().requires_grad_(True)
@@ -65,7 +66,7 @@ def build(stage):
     if stage == "zm_fwd":
         return (lambda: zm_to_cart.get_asymmetric_coords(**zmg)), None
     if stage == "zm_fwd_bwd":
-        def f():
+        def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
             out = zm_to_cart.get_asymmetric_coords(**zmg)
@@ -76,7 +77,7 @@ def build(stage):
     if stage == "int_fwd":
         return (lambda: intensities.calculate_intensities(asym, **intt)), None
     if stage == "int_fwd_bwd":
-        def f():
+        def f() -> None:
             """Run the selected benchmark stage once."""
             asym.grad = None
             c = intensities.calculate_intensities(asym, **intt)
@@ -85,7 +86,7 @@ def build(stage):
 
     calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
     if stage == "chi_fwd_bwd":
-        def f():
+        def f() -> None:
             """Run the selected benchmark stage once."""
             calc.grad = None
             c = chi2.calc_int_chisqd(calc, **chit)
@@ -95,7 +96,7 @@ def build(stage):
     if stage == "full_fwd":
         return (lambda: chi2.get_chi_2(zm=zmg, int_tensors=intt, chisqd_tensors=chit)), None
     if stage == "full_fwd_bwd":
-        def f():
+        def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
             c = chi2.get_chi_2(zm=zmg, int_tensors=intt, chisqd_tensors=chit)

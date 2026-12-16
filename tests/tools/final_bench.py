@@ -2,6 +2,7 @@
 
     .venv/bin/python tests/tools/final_bench.py [N]
 """
+from typing import Any
 import os
 import sys
 
@@ -29,12 +30,12 @@ CASES = {
 }
 
 
-def is_oom(e):
+def is_oom(e: Any) -> Any:
     """Return whether an exception indicates out-of-memory failure."""
     return isinstance(e, torch.OutOfMemoryError) or "out of memory" in str(e).lower()
 
 
-def bench(fn, warmup=3, reps=10):
+def bench(fn: Any, warmup: Any=3, reps: Any=10) -> Any:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(warmup):
         fn()
@@ -88,7 +89,7 @@ for label, (sdi, zms) in CASES.items():
                 out = f(coords0)
             agree = f"{(out-ref).abs().max().item()/max(ref.abs().mean().item(),1e-30):.1e}"
 
-            def g():
+            def g() -> None:
                 """Return the unweighted coordinate gradient for timing."""
                 c = coords0.clone().requires_grad_(True)
                 torch.autograd.grad(f(c).sum(), c)
@@ -107,7 +108,7 @@ for label, (sdi, zms) in CASES.items():
     # weighted-gradient agreement (what the pipeline actually feeds in)
     w = torch.randn(N, device=DEV)
 
-    def wg(f):
+    def wg(f: Any) -> Any:
         """Return the weighted coordinate gradient for timing."""
         c = coords0.clone().requires_grad_(True)
         return torch.autograd.grad((f(c) * w[:, None]).sum(), c)[0].detach()

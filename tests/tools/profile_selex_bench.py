@@ -13,6 +13,7 @@ The point is the ratio between the profile and intensity chi2 stages, not the
 absolute times: at N=1 kernel-launch overhead dominates, so N=100/1000 are the
 more meaningful comparison.
 """
+from typing import Any
 import os
 import sys
 
@@ -40,7 +41,7 @@ R, P = B.shape
 print(f"Selexipag: n_refl={R} n_points={P}  R*P={R*P/1e6:.2f}M  R^2={R*R/1e6:.2f}M")
 
 
-def timed(fn, reps=20, warm=5):
+def timed(fn: Any, reps: Any=20, warm: Any=5) -> Any:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(warm):
         fn()
@@ -70,14 +71,14 @@ for N in (1, 10, 100, 1000):
     asym = asym_d.clone().requires_grad_(True)
 
     # intensity structure factors (backward w.r.t. coordinates)
-    def int_calc():
+    def int_calc() -> None:
         """Time intensity calculation for the profile benchmark."""
         asym.grad = None
         intensities.calculate_intensities(asym, **intt).pow(2).sum().backward()
     t_ic = timed(int_calc)
 
     # intensity chi2 (default identity formulation)
-    def int_chi():
+    def int_chi() -> None:
         """Time the profile chi-squared calculation."""
         x = I0.clone().requires_grad_(True)
         chi2.calc_int_chisqd(x, **t["chisqd_tensors"]).pow(2).sum().backward()
@@ -85,7 +86,7 @@ for N in (1, 10, 100, 1000):
 
     # profile current
     os.environ["GALLOP_PROFILE_IDENTITY"] = "0"
-    def pcur():
+    def pcur() -> None:
         """Time the original profile chi-squared path."""
         x = I0.clone().requires_grad_(True)
         chi2.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
@@ -93,7 +94,7 @@ for N in (1, 10, 100, 1000):
 
     # profile identity
     os.environ["GALLOP_PROFILE_IDENTITY"] = "1"
-    def pid():
+    def pid() -> None:
         """Time the profile chi-squared identity path."""
         x = I0.clone().requires_grad_(True)
         chi2.calc_prof_chisqd(x, **pt).pow(2).sum().backward()

@@ -4,6 +4,7 @@
 """
 Provides functions for the web app focussed on plotting
 """
+from typing import Any
 import numpy as np
 import streamlit as st
 import mpld3
@@ -17,7 +18,7 @@ import os
 from gallop import files
 
 
-def plot_swarms(chi_2, all_settings):
+def plot_swarms(chi_2: np.ndarray, all_settings: dict[str, Any]) -> Any:
     """Plot per-particle chi-squared values grouped by subswarm."""
     st.write("")
     st.write("")
@@ -40,7 +41,7 @@ def plot_swarms(chi_2, all_settings):
 
     st.altair_chart(chart)
 
-def plot_structure(result, Structure, all_settings, i, hide_H=True, interval=30):
+def plot_structure(result: dict[str, Any], Structure: Any, all_settings: dict[str, Any], i: int, hide_H: bool=True, interval: int=30) -> Any:
     """Render the current best structure or trajectory animation in py3Dmol."""
     if hide_H:
         st.write(f"Iteration {i+1}. H hidden for clarity")
@@ -84,7 +85,7 @@ def plot_structure(result, Structure, all_settings, i, hide_H=True, interval=30)
     st.components.v1.html(html, width=600, height=400)
 
 
-def plot_profile(struct, result, i):
+def plot_profile(struct: Any, result: dict[str, Any], i: int) -> Any:
     """Plot observed and calculated profiles and residuals when DASH profile data is available."""
     if struct.source.lower() == "dash":
         if struct.ignore_H_atoms:

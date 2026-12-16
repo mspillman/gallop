@@ -18,6 +18,7 @@ therefore paired:
 Censoring makes the last test approximate; it is reported as a descriptor, not
 as the decision test.
 """
+from typing import Any
 import glob
 import json
 import os
@@ -54,7 +55,7 @@ arm_a = ALIASES.get(arm_a, arm_a)
 arm_b = ALIASES.get(arm_b, arm_b)
 
 
-def load():
+def load() -> Any:
     """Load complete benchmark result cells."""
     runs = {}
     # include the fast-trig-0 archive so the published tables are reproducible
@@ -75,19 +76,19 @@ def load():
     return runs
 
 
-def _is_haar(d):
+def _is_haar(d: Any) -> Any:
     """HAAR=1 arms share a seeded initial draw (paired); HAAR=0 arms use an
     unseeded LHC (OS entropy) and are NOT paired with anything."""
     return d.get("provenance", {}).get("env", {}).get(
         "GALLOP_PSO_HAAR", "1") != "0"
 
 
-def _digest(d):
+def _digest(d: Any) -> Any:
     """Return the recorded initial-state digest."""
     return d.get("initial_state_digest")
 
 
-def paired_test(a, b, name):
+def paired_test(a: Any, b: Any, name: Any) -> Any:
     """McNemar exact test on two equal-length boolean arrays."""
     a = np.asarray(a, dtype=bool)
     b = np.asarray(b, dtype=bool)
@@ -100,7 +101,7 @@ def paired_test(a, b, name):
     return p
 
 
-def unpaired_fisher(a, b, name):
+def unpaired_fisher(a: Any, b: Any, name: Any) -> Any:
     """Fisher exact on a 2x2 table of solved/unsolved for unpaired arms."""
     a = np.asarray(a, dtype=bool)
     b = np.asarray(b, dtype=bool)
@@ -112,7 +113,7 @@ def unpaired_fisher(a, b, name):
     return r.pvalue
 
 
-def mannwhitney(a, b, name):
+def mannwhitney(a: Any, b: Any, name: Any) -> Any:
     """Mann-Whitney U for unpaired continuous samples."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     if len(a) < 2 or len(b) < 2 or np.allclose(a, b):
@@ -124,7 +125,7 @@ def mannwhitney(a, b, name):
     return r.pvalue
 
 
-def wilcox(a, b, name):
+def wilcox(a: Any, b: Any, name: Any) -> Any:
     """Run a paired Wilcoxon signed-rank test for two arms."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     if len(a) < 2 or np.allclose(a, b):

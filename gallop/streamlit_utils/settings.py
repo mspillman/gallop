@@ -4,6 +4,7 @@
 """
 Provides functions for the web app focussed on user settings
 """
+from typing import Any
 import glob
 import json
 import os
@@ -16,7 +17,7 @@ import gallop
 from .. import optim
 
 
-def get_options(value, options):
+def get_options(value: Any, options: list[Any]) -> list[Any]:
     """Return the saved option first, warning if it is unknown."""
     if value in options:
         options.remove(value)
@@ -24,7 +25,7 @@ def get_options(value, options):
         st.warning("Unknown option loaded from settings file:", value)
     return [value] + options
 
-def load_settings():
+def load_settings() -> tuple[dict[str, Any], Any]:
     """Render the load-settings sidebar form and return the selected settings and filename."""
     with st.sidebar.expander(label="Load settings", expanded=False):
         with st.form(key="loadsettings"):
@@ -54,7 +55,7 @@ def load_settings():
                 st.success(f"Loaded settings from {file}")
     return all_settings, file
 
-def save_settings(all_settings, filename):
+def save_settings(all_settings: dict[str, Any], filename: str) -> None:
     """Render the save-settings sidebar form and write the JSON file."""
     filedir = os.path.dirname(gallop.__file__)
     with st.sidebar.expander(label="Save settings", expanded=False):
@@ -77,7 +78,7 @@ def save_settings(all_settings, filename):
                 f.close()
                 st.success("Saved")
 
-def general_settings(all_settings, loaded_values):
+def general_settings(all_settings: dict[str, Any], loaded_values: Any) -> dict[str, Any]:
     """Render and return the general run settings."""
     with st.sidebar.expander(label="General", expanded=False):
         standard, optional = st.tabs(["Standard", "Optional"])
@@ -124,7 +125,7 @@ def general_settings(all_settings, loaded_values):
             st.caption("(If > 0.0, temp will be added to CIF)")
     return all_settings
 
-def local_settings(all_settings, loaded_values):
+def local_settings(all_settings: dict[str, Any], loaded_values: Any) -> dict[str, Any]:
     """Render and return the local optimiser and restraint settings."""
     # Local optimiser settings
     with st.sidebar.expander(label="Local Optimiser", expanded=False):
@@ -358,7 +359,7 @@ def local_settings(all_settings, loaded_values):
     all_settings["restraint_weight_type"] = restraint_weight_type
     return all_settings
 
-def pso_settings(all_settings, loaded_values):
+def pso_settings(all_settings: dict[str, Any], loaded_values: Any) -> dict[str, Any]:
     """Render and return the particle-swarm settings."""
     # Particle Swarm settings
     with st.sidebar.expander(label="Particle Swarm", expanded=False):
@@ -450,7 +451,7 @@ def pso_settings(all_settings, loaded_values):
     all_settings["vmax"] = vmax
     return all_settings
 
-def get_all_settings(loaded_values):
+def get_all_settings(loaded_values: Any) -> dict[str, Any]:
     """Collect all settings sections into one dictionary."""
     # Get GALLOP settings. Menu appears on the sidebar, with expandable sections
     # for general, local optimiser and particle swarm optimiser respectively.

@@ -4,6 +4,7 @@
 """
 Provides functions for the web app for working with gallop structures
 """
+from typing import Any
 import os
 import streamlit as st
 import numpy as np
@@ -15,7 +16,7 @@ from .. import optim
 
 
 
-def get_name(all_settings, pawley_program, sdi, gpx, out, cif, ins):
+def get_name(all_settings: dict[str, Any], pawley_program: str, sdi: str | None, gpx: str | None, out: str | None, cif: str | None, ins: str | None) -> str:
     """Derive the structure name from settings or the input filename."""
     name = all_settings["structure_name"]
     if name == "Enter_structure_name" or len(name) == 0:
@@ -35,7 +36,7 @@ def get_name(all_settings, pawley_program, sdi, gpx, out, cif, ins):
         name = structure_name
     return name
 
-def add_data(struct, all_settings, pawley_program, sdi, gpx, out, cif, ins, hkl):
+def add_data(struct: Any, all_settings: dict[str, Any], pawley_program: str, sdi: str | None, gpx: str | None, out: str | None, cif: str | None, ins: str | None, hkl: str | None) -> None:
     """Load Pawley or SHELX data into the structure for the selected program."""
     if pawley_program == "DASH":
         struct.add_data(sdi, source="DASH",
@@ -52,7 +53,7 @@ def add_data(struct, all_settings, pawley_program, sdi, gpx, out, cif, ins, hkl)
         else:
             struct.add_data(ins, hklfile=hkl, source="SHELX")
 
-def add_zmatrices(struct, zms, all_settings):
+def add_zmatrices(struct: Any, zms: list[Any], all_settings: dict[str, Any]) -> None:
     """Add Z-matrices, enforcing the hydrogen-atom torsion rule."""
     for z in sorted(zms):
         check = z_matrix.Z_matrix(z)
@@ -69,7 +70,7 @@ def add_zmatrices(struct, zms, all_settings):
         else:
             struct.add_zmatrix(z)
 
-def get_minimiser_settings(struct, all_settings, use_profile, step):
+def get_minimiser_settings(struct: Any, all_settings: dict[str, Any], use_profile: bool, step: int) -> dict[str, Any]:
     """Build and override local-minimiser settings from the UI state."""
     minimiser_settings = optim.local.get_minimiser_settings(struct)
     minimiser_settings["streamlit"] = True
@@ -163,7 +164,7 @@ def get_minimiser_settings(struct, all_settings, use_profile, step):
         minimiser_settings["save_trajectories"] = True
     return minimiser_settings
 
-def get_swarm(struct, all_settings):
+def get_swarm(struct: Any, all_settings: dict[str, Any]) -> Any:
     """Construct a Swarm from the current UI settings."""
     n_particles = all_settings["swarm_size"]*all_settings["n_swarms"]
     if all_settings["inertia_type"] == "constant":
@@ -184,8 +185,8 @@ def get_swarm(struct, all_settings):
                 vmax = all_settings["vmax"])
     return swarm
 
-def find_learning_rate(all_settings, minimiser_settings, struct,
-                        external, internal):
+def find_learning_rate(all_settings: dict[str, Any], minimiser_settings: dict[str, Any], struct: Any,
+                        external: Any, internal: Any) -> tuple[dict[str, Any], dict[str, Any], bool]:
     """Run the learning-rate finder and display its diagnostic plot."""
     # Learning rate finder interface
     col1, col2 = st.columns(2)

@@ -23,6 +23,7 @@ branches agree exactly on allowed reflections and are recorded
 Usage:
     .venv/bin/python tests/tools/reconcile_sg.py [--list]
 """
+from typing import Any
 import os
 import sys
 

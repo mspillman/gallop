@@ -3,7 +3,7 @@ import subprocess
 import sys
 from importlib.resources import files
 
-def main():
+def main() -> None:
     """Launches the Streamlit app from within the package."""
     try:
         script_path = files('gallop').joinpath('gallop_streamlit.py')

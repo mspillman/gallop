@@ -1,5 +1,6 @@
 """χ² tests: closed-form oracle, algebraic identity equivalence, and profile-tensor cache behaviour."""
 from __future__ import annotations
+from typing import Any
 
 from types import SimpleNamespace
 
@@ -45,7 +46,7 @@ def _nonuniform_grad_output(shape: tuple[int, ...], seed: int = 1234) -> torch.T
 
 
 @pytest.fixture
-def _chisqd_case():
+def _chisqd_case() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Fixture returning fixed intensity, covariance and observation arrays for chi-squared tests."""
     rng = np.random.default_rng(2026)
     n_particles, n_refl = 64, 24
@@ -57,8 +58,8 @@ def _chisqd_case():
     return x, a, obs, s11
 
 
-def _eval_int_chisqd(monkeypatch: pytest.MonkeyPatch, x, a, obs, s11,
-                     identity: bool):
+def _eval_int_chisqd(monkeypatch: pytest.MonkeyPatch, x: torch.Tensor, a: torch.Tensor, obs: torch.Tensor, s11: torch.Tensor,
+                     identity: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate intensity chi-squared and its weighted gradient with the identity flag set."""
     monkeypatch.setenv("GALLOP_CHI2_IDENTITY", "1" if identity else "0")
     xv = x.clone().requires_grad_(True)
@@ -69,7 +70,7 @@ def _eval_int_chisqd(monkeypatch: pytest.MonkeyPatch, x, a, obs, s11,
     return out.detach(), grad.detach()
 
 
-def test_int_chisqd_closed_form_matches_definition():
+def test_int_chisqd_closed_form_matches_definition() -> None:
     """calc_int_chisqd matches the David et al. formula on a closed-form case."""
     x = torch.tensor([[1.0, 2.0, 0.5, 1.5],
                       [0.2, 0.4, 1.1, 0.8]], dtype=torch.float64)
@@ -91,7 +92,7 @@ def test_int_chisqd_closed_form_matches_definition():
                           rtol=0.0, atol=1e-12)
 
 
-def test_int_chisqd_identity_matches_reference(_chisqd_case, monkeypatch):
+def test_int_chisqd_identity_matches_reference(_chisqd_case: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor], monkeypatch: pytest.MonkeyPatch) -> None:
     """Identity and original agree in value, weighted gradients and ranking."""
     x, a, obs, s11 = _chisqd_case
     ref, g_ref = _eval_int_chisqd(monkeypatch, x, a, obs, s11, identity=False)
@@ -101,7 +102,7 @@ def test_int_chisqd_identity_matches_reference(_chisqd_case, monkeypatch):
     _assert_top_k_ranking_preserved(ref, ident, k=50, tol_rel=1e-6)
 
 
-def test_int_chisqd_scale_invariance():
+def test_int_chisqd_scale_invariance() -> None:
     """Scaling the calculated intensities while obs and A stay fixed leaves χ² unchanged."""
     x = torch.tensor([[1.0, 2.0, 0.5, 1.5], [0.2, 0.4, 1.1, 0.8]], dtype=torch.float64)
     a = torch.eye(4, dtype=torch.float64)
@@ -129,7 +130,7 @@ def _profile_structure(seed: int = 7) -> SimpleNamespace:
     )
 
 
-def test_profile_tensor_constants_and_lru_cache(monkeypatch):
+def test_profile_tensor_constants_and_lru_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Constants match float64 accumulation and the cache is LRU-bounded."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
@@ -160,7 +161,7 @@ def test_profile_tensor_constants_and_lru_cache(monkeypatch):
     assert tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is not pt
 
 
-def test_profile_tensor_identity_flag_is_part_of_key(monkeypatch):
+def test_profile_tensor_identity_flag_is_part_of_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Toggling GALLOP_PROFILE_IDENTITY cannot reuse an incompatible cache entry."""
     s = _profile_structure()
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
@@ -174,7 +175,7 @@ def test_profile_tensor_identity_flag_is_part_of_key(monkeypatch):
     assert tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu")) is on
 
 
-def test_profile_tensor_cache_not_stale_after_array_replacement(monkeypatch):
+def test_profile_tensor_cache_not_stale_after_array_replacement(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replacing profile or baseline arrays forces a fresh computation."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
@@ -188,8 +189,8 @@ def test_profile_tensor_cache_not_stale_after_array_replacement(monkeypatch):
     assert not torch.allclose(second["c"], first["c"])
 
 
-def _eval_profile_chisqd(monkeypatch: pytest.MonkeyPatch, s, intensities,
-                         identity: bool):
+def _eval_profile_chisqd(monkeypatch: pytest.MonkeyPatch, s: Any, intensities: torch.Tensor,
+                         identity: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate profile chi-squared and its weighted gradient with the identity flag set."""
     monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1" if identity else "0")
     pt = tensor_prep.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
@@ -200,7 +201,7 @@ def _eval_profile_chisqd(monkeypatch: pytest.MonkeyPatch, s, intensities,
     return out.detach(), grad.detach()
 
 
-def test_profile_chisqd_identity_matches_original(monkeypatch):
+def test_profile_chisqd_identity_matches_original(monkeypatch: pytest.MonkeyPatch) -> None:
     """Profile identity agrees on values, weighted gradients and ranking."""
     rng = np.random.default_rng(11)
     s = _profile_structure(seed=13)

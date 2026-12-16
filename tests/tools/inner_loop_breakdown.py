@@ -12,6 +12,7 @@ loss = chi2.sum(), backward, best-tracking .item() sync, Adam step) and reports
 wall time per iteration, both with the real sync behaviour (check_min=1) and
 without any per-iteration sync.
 """
+from typing import Any
 import os
 import sys
 import time
@@ -80,7 +81,7 @@ intn = zm["internal"].detach().clone().requires_grad_(True)
 zmg = dict(zm, external=ext, internal=intn)
 
 
-def rot_prep():
+def rot_prep() -> Any:
     """What remains on the PyTorch side: quaternion/translation slices."""
     outs = []
     for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]):
@@ -91,7 +92,7 @@ def rot_prep():
     return outs
 
 
-def timed(fn):
+def timed(fn: Any) -> Any:
     """Median serial CUDA-event time per call."""
     for _ in range(WARMUP):
         fn()
@@ -119,7 +120,7 @@ _prep_cache = [(q.detach(), t_c.detach(), i) for q, t_c, i in rot_prep()]
 torch.cuda.synchronize()
 
 
-def chain_fwd():
+def chain_fwd() -> Any:
     """Time the ZM-to-Cart chain forward pass."""
     outs = []
     for q, t_c, i in _prep_cache:
@@ -135,7 +136,7 @@ def chain_fwd():
 results["zm chain fused (fwd)"] = timed(chain_fwd)
 
 
-def chain_fwd_bwd():
+def chain_fwd_bwd() -> None:
     """Time the ZM-to-Cart chain forward and backward pass."""
     intn.grad = None
     out = chain_fwd()
@@ -149,7 +150,7 @@ results["get_asymmetric_coords am (fwd)"] = timed(
     lambda: zm_to_cart.get_asymmetric_coords(**zmg, atom_major=True))
 
 
-def zm_fwd_bwd():
+def zm_fwd_bwd() -> None:
     """Time the full coordinate-generation stage."""
     ext.grad = intn.grad = None
     out = zm_to_cart.get_asymmetric_coords(**zmg, atom_major=True)
@@ -164,7 +165,7 @@ results["intensities (fwd)"] = timed(
     lambda: intensities.calculate_intensities(asym, **intt))
 
 
-def int_fwd_bwd():
+def int_fwd_bwd() -> None:
     """Time the intensity forward and backward pass."""
     asym.grad = None
     c = intensities.calculate_intensities(asym, **intt)
@@ -179,7 +180,7 @@ calc = intensities.calculate_intensities(asym, **intt).detach()\
 results["chi2 (fwd)"] = timed(lambda: chi2.calc_int_chisqd(calc, **chit))
 
 
-def chi_fwd_bwd():
+def chi_fwd_bwd() -> None:
     """Time the chi-squared forward and backward pass."""
     calc.grad = None
     c = chi2.calc_int_chisqd(calc, **chit)
@@ -191,7 +192,7 @@ results["chi2 (fwd+bwd)"] = timed(chi_fwd_bwd)
 # full pipeline
 
 
-def full_fwd_bwd():
+def full_fwd_bwd() -> None:
     """Time the complete optimiser inner step."""
     ext.grad = intn.grad = None
     c = chi2.get_chi_2(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
@@ -231,7 +232,7 @@ print(f"  {'residual (loss, backward glue)':38s} {resid:7.3f} ms")
 # --------------------------------------------------------------------------
 # section 2: real inner-loop replica
 # --------------------------------------------------------------------------
-def run_loop(sync_every, iters):
+def run_loop(sync_every: Any, iters: Any) -> None:
     """Run a replica of the minimise inner loop for timing."""
     e = zm["external"].detach().clone().requires_grad_(True)
     n = zm["internal"].detach().clone().requires_grad_(True)

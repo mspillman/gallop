@@ -5,6 +5,7 @@ sin/cos layouts; the broader optimiser and invariance suite lives alongside
 this file as it is added.
 """
 from __future__ import annotations
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -32,7 +33,7 @@ def _quat_gap(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.abs(d - 1.0).max())
 
 
-def _build_swarm(data_dir, name: str, sdi: str, zms: list[str]):
+def _build_swarm(data_dir: Path, name: str, sdi: str, zms: list[str]) -> tuple[Swarm, np.ndarray, np.ndarray]:
     """Build a seeded Swarm and return its initial external/internal arrays."""
     seed_everything(1234)
     s = Structure(name=name, ignore_H_atoms=True)
@@ -46,7 +47,7 @@ def _build_swarm(data_dir, name: str, sdi: str, zms: list[str]):
 
 
 @pytest.fixture
-def _asu_env(monkeypatch):
+def _asu_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fixture pinning ASU, quaternion and permutation environment flags."""
     monkeypatch.setenv("GALLOP_PSO_ASU", "1")
     monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
@@ -55,8 +56,8 @@ def _asu_env(monkeypatch):
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
-def test_asu_layout_decodes_and_roundtrips_placements(data_dir, _asu_env,
-                                                      monkeypatch, wrap, case):
+def test_asu_layout_decodes_and_roundtrips_placements(data_dir: Path, _asu_env: None,
+                                                      monkeypatch: pytest.MonkeyPatch, wrap: bool, case: tuple[str, str, str, list[str]]) -> None:
     """Decode and write helpers agree with both swarm vector layouts."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
@@ -85,7 +86,7 @@ def test_asu_layout_decodes_and_roundtrips_placements(data_dir, _asu_env,
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
-        data_dir, _asu_env, monkeypatch, wrap, case):
+        data_dir: Path, _asu_env: None, monkeypatch: pytest.MonkeyPatch, wrap: bool, case: tuple[str, str, str, list[str]]) -> None:
     """The minimal image lands on the particle and leaves the torsion block unchanged."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
@@ -118,7 +119,7 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     ref[:, torsions] = 0.75 * pos[:, torsions]
     mi = sw._minimal_image(ref, pos)
 
-    def sign_aware(a, b):
+    def sign_aware(a: np.ndarray, b: np.ndarray) -> float:
         """Return the max absolute difference after aligning quaternion signs."""
         a, b = np.array(a, float), np.array(b, float)
         if n_rot:

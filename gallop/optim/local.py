@@ -5,6 +5,7 @@
 Provides functions for local optimisation
 """
 
+from typing import Any
 import time
 import torch
 import numpy as np
@@ -21,7 +22,7 @@ from gallop.optim import restraints
 
 
 
-def get_minimiser_settings(Structure):
+def get_minimiser_settings(Structure: Any) -> dict[str, Any]:
     """
     Get a dictionary of the settings used for the minimise function
     so it can be easily modified and passed to the function.
@@ -64,7 +65,7 @@ def get_minimiser_settings(Structure):
     return settings
 
 
-def adjust_lr_1_over_sqrt(optimizer, iteration, learning_rate):
+def adjust_lr_1_over_sqrt(optimizer: Any, iteration: int, learning_rate: float) -> float:
     """
     Decay the learning_rate used in the local optimizer by 1/sqrt(iteration+1)
     Called by the minimise function
@@ -83,8 +84,8 @@ def adjust_lr_1_over_sqrt(optimizer, iteration, learning_rate):
         param_group['lr'] = lr
     return lr
 
-def adjust_lr_1_cycle(optimizer, iteration, low, high, final, num_iterations,
-                        upperb1=0.95, lowb1=0.85, upperb2=0.9, lowb2=0.9):
+def adjust_lr_1_cycle(optimizer: Any, iteration: int, low: float, high: float, final: int, num_iterations: int,
+                        upperb1: float=0.95, lowb1: float=0.85, upperb2: float=0.9, lowb2: float=0.9) -> float:
     """
     See here: https://sgugger.github.io/the-1cycle-policy.html
 
@@ -136,7 +137,7 @@ def adjust_lr_1_cycle(optimizer, iteration, low, high, final, num_iterations,
     return lr
 
 
-def get_loss(chi_2, restraint_penalty, loss, restraint_weight_type):
+def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor, loss: str, restraint_weight_type: str) -> torch.Tensor:
     """Calculate the loss function - what is actually optimised by pytorch
 
     Args:
@@ -192,9 +193,9 @@ def get_loss(chi_2, restraint_penalty, loss, restraint_weight_type):
                     print("Unknown / incompatible loss function",loss)
     return L
 
-def find_learning_rate(Structure, external=None, internal=None,
-    min_lr=-4, max_lr=np.log10(0.15), n_trials=200, minimiser_settings=None,
-    plot=False, multiplication_factor=0.75, logplot=True, figsize=(10,6)):
+def find_learning_rate(Structure: Any, external: Any=None, internal: Any=None,
+    min_lr: float=-4, max_lr: float=np.log10(0.15), n_trials: int=200, minimiser_settings: dict[str, Any] | None=None,
+    plot: bool=False, multiplication_factor: float | None=0.75, logplot: bool=True, figsize: tuple[float, float]=(10,6)) -> tuple[np.ndarray, np.ndarray, float, float] | None:
     """Sweep a log-spaced range of learning rates and return the best trial.
 
     Runs the local minimiser once per trial rate and chooses the rate at the
@@ -269,8 +270,8 @@ def find_learning_rate(Structure, external=None, internal=None,
         print("ERROR! Minimiser Settings are needed!")
         return None
 
-def update_learning_rate(i,optimizer,learning_rate,learning_rate_schedule,
-                n_iterations,n_cooldown,b_bounds_1_cycle):
+def update_learning_rate(i: int,optimizer: Any,learning_rate: float,learning_rate_schedule: str,
+                n_iterations: int,n_cooldown: int,b_bounds_1_cycle: Any) -> float:
     """Apply the selected learning-rate schedule for iteration i and return the current rate."""
     if learning_rate_schedule.lower() == "1cycle":
         lr = adjust_lr_1_cycle(optimizer, i, learning_rate/10,
@@ -303,17 +304,17 @@ def update_learning_rate(i,optimizer,learning_rate,learning_rate_schedule,
             print("An error has occurred with lr scheduling")
     return lr
 
-def minimise(Structure, external=None, internal=None, n_samples=10000,
-    n_iterations=500, n_cooldown=100, device=None, dtype=torch.float32,
-    n_reflections=None, learning_rate_schedule="1cycle",
-    b_bounds_1_cycle=None, check_min=1, optimizer="Adam", verbose=False,
-    print_every=10, learning_rate=3e-2, betas=None, eps=1e-8, loss="sum",
-    start_time=None, run=1, torsion_shadowing=False, Z_prime=1, mapping=False,
-    save_trajectories=False, save_grad=False, save_loss=False,
-    include_dw_factors=True, chi2_solved=None, use_progress_bar=True,
-    save_CIF=True, streamlit=False, use_restraints=False,
-    restraint_weight_type="min_chi2", include_PO=False, PO_axis=(0, 0, 1),
-    notebook=False, profile=False, step=1):
+def minimise(Structure: Any, external: Any=None, internal: Any=None, n_samples: int=10000,
+    n_iterations: int=500, n_cooldown: int=100, device: Any=None, dtype: Any=torch.float32,
+    n_reflections: int | None=None, learning_rate_schedule: str="1cycle",
+    b_bounds_1_cycle: Any=None, check_min: int=1, optimizer: str="Adam", verbose: bool=False,
+    print_every: int=10, learning_rate: float=3e-2, betas: tuple[float, float] | None=None, eps: float=1e-8, loss: str | Any="sum",
+    start_time: float | None=None, run: int=1, torsion_shadowing: bool=False, Z_prime: int=1, mapping: bool=False,
+    save_trajectories: bool=False, save_grad: bool=False, save_loss: bool=False,
+    include_dw_factors: bool=True, chi2_solved: float | None=None, use_progress_bar: bool=True,
+    save_CIF: bool=True, streamlit: bool=False, use_restraints: bool=False,
+    restraint_weight_type: str="min_chi2", include_PO: bool=False, PO_axis: tuple[int, int, int]=(0, 0, 1),
+    notebook: bool=False, profile: bool=False, step: int=1) -> dict[str, Any]:
     """
     Main minimiser function used by GALLOP. Take a set of input external and
     internal degrees of freedom (as numpy arrays) together with the observed

@@ -4,12 +4,13 @@
 """
 Provides functions for working with GSAS files.
 """
+from typing import Any
 import pickle
 import numpy as np
 import pymatgen as pmg
 
 
-def get_data_from_GSAS_gpx(filename, percentage_cutoff_inv_cov=20):
+def get_data_from_GSAS_gpx(filename: str, percentage_cutoff_inv_cov: float=20) -> dict[str, Any]:
     """
     Read in a GSAS project file (.gpx) to obtain numpy arrays of:
         - hkls
@@ -73,7 +74,7 @@ def get_data_from_GSAS_gpx(filename, percentage_cutoff_inv_cov=20):
     data["original_sg_number"] = data["sg_number"]
     return data
 
-def IndexGPX(GPXfile):
+def IndexGPX(GPXfile: str) -> Any:
     '''
     Pinched from the GSAS-II source code, and modified to allow it to work
     without needing extra GSAS related imports. See original source here:
@@ -115,8 +116,8 @@ def IndexGPX(GPXfile):
     fp.close()
     return Project, gpxNamelist
 
-def get_GSAS_inv_cov_matrix(cov_subset, names_all, names_subset, I,
-                                                percentage_cutoff_inv_cov=20):
+def get_GSAS_inv_cov_matrix(cov_subset: np.ndarray, names_all: list[str], names_subset: list[str], I: np.ndarray,
+                                                percentage_cutoff_inv_cov: float=20) -> np.ndarray:
     """
     Inverts the covariance matrix from GSAS, and use this to rebuild a full
     inverse covariance matrix that includes the hkls that were excluded in

@@ -5,6 +5,7 @@
 Provides functions for working with files.
 """
 
+from typing import Any
 import numpy as np
 import pymatgen as pmg
 from pymatgen.symmetry import groups
@@ -26,8 +27,8 @@ from . import shelx
 
 import gallop.zm_to_cart as zm_to_cart
 
-def get_CIF_atomic_coords_and_species(Structure, filename,
-                                        add_CIF_dw_factors=True):
+def get_CIF_atomic_coords_and_species(Structure: Any, filename: str,
+                                        add_CIF_dw_factors: bool=True) -> tuple[np.ndarray, list[str], np.ndarray | None]:
     """
     Read a CIF and extract the fractional atomic-coordinates.
     It is assumed that a GALLOP Structure object has been created
@@ -85,9 +86,9 @@ class DASHCifWriter:
     "standardised". This means that the output CIF is in the same setting as
     the input data which allows for easier comparison etc.
     """
-    def __init__(self, struct, symprec=None, significant_figures=8, sg_number=1,
-                comment=None, site_labels=None, PO=None, wavelength=None,
-                Z_prime=None,temperature=None):
+    def __init__(self, struct: Any, symprec: float | None=None, significant_figures: int=8, sg_number: int=1,
+                comment: str | None=None, site_labels: list[str] | None=None, PO: bool=None, wavelength: float | None=None,
+                Z_prime: int=None,temperature: float | None=None) -> None:
         """Initialise a CIF writer for a pymatgen Structure without standardising its setting.
 
         Args:
@@ -225,27 +226,27 @@ class DASHCifWriter:
         self.cf = CifFile(d, comment=comment_for_file)
 
     @property
-    def ciffile(self):
+    def ciffile(self) -> Any:
         """
         Returns: CifFile associated with the CifWriter.
         """
         return self.cf
 
-    def __str__(self):
+    def __str__(self) -> str:
         """
         Returns the cif as a string.
         """
         return self.cf.__str__()
 
-    def write_file(self, filename):
+    def write_file(self, filename: str) -> None:
         """
         Write the cif file.
         """
         with zopen(filename, "wt") as f:
             f.write(self.__str__())
 
-def save_CIF_of_best_result(Structure, result, start_time=None,
-    n_reflections=None, filename_root=None):
+def save_CIF_of_best_result(Structure: Any, result: dict[str, Any], start_time: float | None=None,
+    n_reflections: int | None=None, filename_root: str | None=None) -> None:
     """
     Save a CIF of the best result obtained in a minimise run.
     Filename contains information about the run. For example, if the result
@@ -358,8 +359,8 @@ def save_CIF_of_best_result(Structure, result, start_time=None,
     # Restore the Structure ignore_H_atoms setting
     Structure.ignore_H_atoms = ignore_H_setting
 
-def get_multiple_CIFs_from_trajectory(Structure, result, decimals=3,
-        filename_root="plot"):
+def get_multiple_CIFs_from_trajectory(Structure: Any, result: dict[str, Any], decimals: int=3,
+        filename_root: str | None="plot") -> list[str]:
     """Build one CIF text per trajectory frame for the best particle."""
     trajectory = result["trajectories"]
     best_particle = np.argmin(trajectory[-1][2])
@@ -415,9 +416,9 @@ def get_multiple_CIFs_from_trajectory(Structure, result, decimals=3,
 
     return cifs
 
-def save_animation_from_trajectory(result, Structure, cifs=None,
-    just_full_cell=False, just_asymmetric_unit=False, filename_root="animation",
-    interval=30, return_view=False, height=420, width=680):
+def save_animation_from_trajectory(result: dict[str, Any], Structure: Any, cifs: list[Any] | None=None,
+    just_full_cell: bool=False, just_asymmetric_unit: bool=False, filename_root: str | None="animation",
+    interval: int=30, return_view: bool=False, height: int=420, width: int=680) -> Any:
     """Write py3Dmol HTML animations of the best-particle trajectory."""
     if cifs is None:
         cifs = get_multiple_CIFs_from_trajectory(Structure, result)

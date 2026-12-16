@@ -5,6 +5,7 @@
 Provides a class for particle swarm.
 """
 
+from typing import Any
 import os
 import time
 import tqdm
@@ -43,7 +44,7 @@ from gallop import files
 # ---------------------------------------------------------------------------
 
 
-def _kabsch_residual(A, B):
+def _kabsch_residual(A: np.ndarray, B: np.ndarray) -> float:
     """Max residual of the best rigid fit of A onto B (A, B: (n,3))."""
     Ac, Bc = A.mean(0), B.mean(0)
     H = (A - Ac).T @ (B - Bc)
@@ -53,7 +54,7 @@ def _kabsch_residual(A, B):
     return float(np.abs((A - Ac) @ R.T + Bc - B).max())
 
 
-def _dihedral(p0, p1, p2, p3):
+def _dihedral(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) -> float:
     """Return the signed dihedral angle for four Cartesian points."""
     b1, b2, b3 = p1 - p0, p2 - p1, p3 - p2
     n1, n2 = np.cross(b1, b2), np.cross(b2, b3)
@@ -61,7 +62,7 @@ def _dihedral(p0, p1, p2, p3):
     return np.arctan2(np.dot(m, n2), np.dot(n1, n2))
 
 
-def _mirror_representable(cart, bond, ang, tor, refinable):
+def _mirror_representable(cart: np.ndarray, bond: np.ndarray, ang: np.ndarray, tor: np.ndarray, refinable: set[int]) -> bool:
     """Can this fragment's shape represent its own mirror?
 
     The crystal is invariant under every space-group operation, so an
@@ -93,12 +94,12 @@ def _mirror_representable(cart, bond, ang, tor, refinable):
     return _kabsch_residual(cart * np.array([1.0, 1.0, -1.0]), cart) < 1e-3
 
 
-def _wrapped_norm(t):
+def _wrapped_norm(t: np.ndarray) -> np.ndarray:
     """Component-wise wrapped L2 norm of fractional translations (...,3)."""
     return np.linalg.norm(t - np.round(t), axis=-1)
 
 
-def _haar_quaternions(rng, n):
+def _haar_quaternions(rng: np.random.Generator, n: int) -> np.ndarray:
     """n quaternions, Haar-uniform on S^3 (Marsaglia), stratified by an LHC
     in 3D so the coverage stays quasi-random like the rest of the sampling."""
     u = qmc.LatinHypercube(3, rng=rng).random(n)
@@ -129,7 +130,7 @@ def _haar_quaternions(rng, n):
 #   GALLOP_PSO_ASU=0  revert: keep whatever placement the local run returned.
 #            (the module helpers below and the _canonicalise_external call).
 # ---------------------------------------------------------------------------
-def _rotation_matrices_np(q):
+def _rotation_matrices_np(q: np.ndarray) -> np.ndarray:
     """Pipeline convention: get_rotation_matrices(q) = conv(q)^T.
 
     q: (N, 4). Returns (N, 3, 3) with x_placed = s @ R + p.
@@ -143,7 +144,7 @@ def _rotation_matrices_np(q):
     return np.swapaxes(conv, 1, 2)
 
 
-def _quat_from_rotation_matrices_np(R):
+def _quat_from_rotation_matrices_np(R: np.ndarray) -> np.ndarray:
     """Inverse of _rotation_matrices_np (robust to all traces)."""
     M = np.swapaxes(R, 1, 2)                      # back to conv(q)
     n = M.shape[0]
@@ -189,12 +190,12 @@ def _quat_from_rotation_matrices_np(R):
     return out/np.maximum(nrm, 1e-12)
 
 
-def _wrap_frac(t):
+def _wrap_frac(t: np.ndarray) -> np.ndarray:
     """Fractional translations into [0,1) (equivalent mod 1)."""
     return t - np.floor(t)
 
 
-def _frames_from_points(p0, p1, p2):
+def _frames_from_points(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
     """Orthonormal basis (N,3,3) with columns built from three point sets."""
     e1 = p1 - p0
     e1 = e1/np.maximum(np.linalg.norm(e1, axis=1, keepdims=True), 1e-12)
@@ -207,11 +208,11 @@ def _frames_from_points(p0, p1, p2):
 
 
 class Swarm(object):
-    def __init__(self, Structure, n_particles=10000, n_swarms=10,
-        particle_best_position = None, best_chi_2 = None, velocity = None,
-        position = None, best_subswarm_chi2 = None, inertia="ranked", c1=1.5,
-        c2=1.5, inertia_bounds=(0.4,0.9), use_matrix=True, limit_velocity=True,
-        global_update=False, global_update_freq=10, vmax=1):
+    def __init__(self, Structure: Any, n_particles: int=10000, n_swarms: int=10,
+        particle_best_position: np.ndarray | None = None, best_chi_2: np.ndarray | None = None, velocity: np.ndarray | None = None,
+        position: np.ndarray | None = None, best_subswarm_chi2: list[float] | None = None, inertia: str | float="ranked", c1: float=1.5,
+        c2: float=1.5, inertia_bounds: tuple[float, float]=(0.4,0.9), use_matrix: bool=True, limit_velocity: bool=True,
+        global_update: bool=False, global_update_freq: int=10, vmax: float=1) -> None:
         """
         Class for the particle swarm optimiser used in GALLOP.
 
@@ -285,7 +286,7 @@ class Swarm(object):
         self.vmax = vmax
         self.distributions = None
 
-    def get_initial_positions(self, method="latin", MDB=None):
+    def get_initial_positions(self, method: str="latin", MDB: Any=None) -> tuple[np.ndarray, np.ndarray]:
         """
         Generate the initial starting points for a GALLOP attempt. The
         recommended method uses latin hypercube sampling which provides a
@@ -408,7 +409,7 @@ class Swarm(object):
         return init_external, init_internal
 
 
-    def update_best(self, chi_2):
+    def update_best(self, chi_2: np.ndarray) -> None:
         """
         Update the swarm with the best position and chi_2 for each particle
 
@@ -419,24 +420,24 @@ class Swarm(object):
         self.particle_best_position[better] = self.position[better]
         self.best_chi_2[better] = chi_2[better]
 
-    def _wrap_mode(self):
+    def _wrap_mode(self) -> bool:
         """GALLOP_PSO_WRAP: angles-as-angles swarm state (default on)."""
         return os.environ.get("GALLOP_PSO_WRAP", "1") != "0"
 
-    def _quat_mode(self):
+    def _quat_mode(self) -> bool:
         """GALLOP_PSO_QUAT: quaternion sign canonicalisation + tangent-space
         velocity projection (default on)."""
         return os.environ.get("GALLOP_PSO_QUAT", "1") != "0"
 
-    def _haar_mode(self):
+    def _haar_mode(self) -> bool:
         """GALLOP_PSO_HAAR: Haar-uniform seeded initial sampling (default on)."""
         return os.environ.get("GALLOP_PSO_HAAR", "1") != "0"
 
-    def _asu_mode(self):
+    def _asu_mode(self) -> bool:
         """GALLOP_PSO_ASU: canonicalise particle placements into one
         space-group representative (default on)."""
         return os.environ.get("GALLOP_PSO_ASU", "1") != "0"
-    def _perm_mode(self):
+    def _perm_mode(self) -> bool:
         """GALLOP_PSO_PERM: also match *exactly-identical* fragments as an
         assignment, not just per-fragment space-group images (default OFF).
 
@@ -448,7 +449,7 @@ class Swarm(object):
         """
         return os.environ.get("GALLOP_PSO_PERM", "0") != "0"
 
-    def _minimal_image_dispatch(self, ref_vec, pos_vec):
+    def _minimal_image_dispatch(self, ref_vec: np.ndarray, pos_vec: np.ndarray) -> np.ndarray:
         """_minimal_image, optionally extended with the S_k assignment.
 
         Accumulates swap statistics in ``self._perm_stats`` when the flag is on,
@@ -471,7 +472,7 @@ class Swarm(object):
             else:
                 self._perm_stats["groups"] = st["group"]
         return out
-    def _asu_setup(self):
+    def _asu_setup(self) -> dict[str, Any]:
         """Cached space-group data for the placement canonicalisation.
 
         ops      - [(W (3,3), w (3,))] for the operations with proper rotation
@@ -538,7 +539,7 @@ class Swarm(object):
         self._asu_cache = dict(ops=ops, Linv=Linv, Lmat=np.linalg.inv(Linv),
                                frags=frags, n_pos=n_pos_tot, n_rot=n_rot_tot)
         return self._asu_cache
-    def _placement_from_vec(self, vec, frag, wrap):
+    def _placement_from_vec(self, vec: np.ndarray, frag: dict[str, Any], wrap: bool) -> tuple[np.ndarray, np.ndarray | None]:
         """(turns, quaternion) of one fragment from a swarm position vector."""
         pos, rot = frag["pos"], frag["rot"]
         if wrap:
@@ -557,7 +558,7 @@ class Swarm(object):
             q = None if rot is None else np.asarray(vec)[:, rot]
         return t, q
 
-    def _write_placement(self, vec, frag, t, q, wrap):
+    def _write_placement(self, vec: np.ndarray, frag: dict[str, Any], t: np.ndarray, q: np.ndarray | None, wrap: bool) -> None:
         """Write (turns, quaternion) back into a swarm position vector."""
         pos, rot = frag["pos"], frag["rot"]
         if wrap:
@@ -570,7 +571,7 @@ class Swarm(object):
         if rot is not None and q is not None:
             vec[:, rot] = q
 
-    def _fragment_images(self, t, q, frag, st):
+    def _fragment_images(self, t: np.ndarray, q: np.ndarray | None, frag: dict[str, Any], st: dict[str, Any]) -> tuple[np.ndarray | None, np.ndarray | None]:
         """All representable images of a fragment placement.
 
         t: (n,3) fractional turns; q: (n,4) or None. Returns (cand_t (m,n,3),
@@ -608,7 +609,7 @@ class Swarm(object):
         return (np.stack(cand_t, axis=0),
                 None if cand_q[0] is None else np.stack(cand_q, axis=0))
 
-    def _minimal_image(self, ref_vec, pos_vec, st=None):
+    def _minimal_image(self, ref_vec: np.ndarray, pos_vec: np.ndarray, st: dict[str, Any] | None=None) -> np.ndarray:
         """Reference vector with each fragment replaced by the representable
         image CLOSEST to pos_vec (per particle).
 
@@ -661,7 +662,7 @@ class Swarm(object):
             self._write_placement(out, frag, ct[best, idx], cq_sel, wrap)
         return out
 
-    def _canonicalise_external(self, external, reference=None):
+    def _canonicalise_external(self, external: np.ndarray | None, reference: np.ndarray | None=None) -> np.ndarray | None:
         """Map each particle's placement onto one space-group representative.
 
         The crystal is invariant under the operations whose rotational part is
@@ -750,7 +751,7 @@ class Swarm(object):
             ext[:, cols] = q*sign[:, None]
         return ext
 
-    def _swarm_layout(self):
+    def _swarm_layout(self) -> tuple[np.ndarray | None, list[tuple[int, int]] | None]:
         """(col_period, quat_slices) describing the current position layout.
 
         col_period - per-column wrap period for the velocity differences:
@@ -785,7 +786,7 @@ class Swarm(object):
                            for i in range(n_rot // 4)]
         return col_period, quat_slices
 
-    def get_position_from_dof(self, external, internal):
+    def get_position_from_dof(self, external: np.ndarray, internal: np.ndarray) -> np.ndarray:
         """
         Particle position values are unbounded, which can cause some issues
         with the swarm updates. This can be remedied in part by normalising
@@ -838,7 +839,7 @@ class Swarm(object):
         return position
 
 
-    def get_new_external_internal(self, position):
+    def get_new_external_internal(self, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """
         Convert the swarm representation of position back to the external
         and internal degrees of freedom expected by GALLOP
@@ -885,7 +886,7 @@ class Swarm(object):
                             internal[:,total_torsional:])
 
         return external, internal
-    def get_position_from_dof_angles(self, external, internal):
+    def get_position_from_dof_angles(self, external: np.ndarray, internal: np.ndarray) -> np.ndarray:
         """Swarm position in angle space (the GALLOP_PSO_WRAP default).
 
         One column per degree of freedom: translations in fractional turns
@@ -905,7 +906,7 @@ class Swarm(object):
         blocks.append(torsions)
         return np.hstack(blocks)
 
-    def get_new_external_internal_angles(self, position):
+    def get_new_external_internal_angles(self, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Convert the angle-space swarm state back to external/internal DoF.
         Inverse of get_position_from_dof_angles."""
         n_pos = self.Structure.total_position_degrees_of_freedom
@@ -922,10 +923,10 @@ class Swarm(object):
         internal = np.mod(position[:, end_tors:] + np.pi, 2*np.pi) - np.pi
         return external, internal
 
-    def PSO_velocity_update(self, previous_velocity, position,
-        particle_best_pos, best_chi_2, inertia="random", c1=1.5, c2=1.5,
-        inertia_bounds=(0.4,0.9), use_matrix=True, col_period=None,
-        quat_slices=None):
+    def PSO_velocity_update(self, previous_velocity: np.ndarray, position: np.ndarray,
+        particle_best_pos: np.ndarray, best_chi_2: np.ndarray, inertia: str | float | np.ndarray="random", c1: float=1.5, c2: float=1.5,
+        inertia_bounds: tuple[float, float]=(0.4,0.9), use_matrix: bool=True, col_period: np.ndarray | None=None,
+        quat_slices: list[tuple[int, int]] | None=None) -> np.ndarray:
         """
         Update the velocity of the particles in the swarm
 
@@ -1045,7 +1046,7 @@ class Swarm(object):
 
         return new_velocity
 
-    def get_new_velocities(self, global_update=True, verbose=True):
+    def get_new_velocities(self, global_update: bool=True, verbose: bool=True) -> None:
         """
         Update the particle velocities using the PSO equations.
         Can either update all particles as a single swarm, or treat them as a
@@ -1145,8 +1146,8 @@ class Swarm(object):
                 self.velocity[unlimited > self.vmax] = self.vmax
                 self.velocity[unlimited < -1*self.vmax] = -1*self.vmax
 
-    def update_position(self, result=None, external=None, internal=None,
-        chi_2=None, run=None, global_update=False, verbose=False, n_swarms=None):
+    def update_position(self, result: Any=None, external: np.ndarray | None=None, internal: np.ndarray | None=None,
+        chi_2: np.ndarray | None=None, run: int | None=None, global_update: bool=False, verbose: bool=False, n_swarms: int=None) -> tuple[np.ndarray, np.ndarray]:
         """
         Take a set of results from the minimisation algorithm and use
         them to generate a new set of starting points to be minimised. This
@@ -1224,8 +1225,8 @@ class Swarm(object):
 
         return external, internal
 
-    def get_CIF_of_best(self, n_reflections=None, one_for_each_subswarm=True,
-                                filename_root=None, run=None, start_time=None):
+    def get_CIF_of_best(self, n_reflections: int | None=None, one_for_each_subswarm: bool=True,
+                                filename_root: str | None=None, run: int | None=None, start_time: float | None=None) -> Any:
         """
         Get a CIF of the best results found by the particle swarm
 
@@ -1292,7 +1293,7 @@ class Swarm(object):
                                     n_reflections, filename_root=filename_root
                                     +"_swarm_"+str(i))
 
-    def reset_position_and_velocity(self):
+    def reset_position_and_velocity(self) -> None:
         """
         Reset the Particle swarm
         """

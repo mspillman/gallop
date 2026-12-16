@@ -7,6 +7,8 @@ Famotidine Z-matrices (single and duplicated) so they exercise the real swarm
 layout without any external data.
 """
 from __future__ import annotations
+from pathlib import Path
+from typing import Any
 
 from copy import deepcopy
 from types import SimpleNamespace
@@ -41,7 +43,7 @@ def _synthetic_fragment() -> SimpleNamespace:
     )
 
 
-def test_detect_groups_accepts_identical_and_rejects_geometry_variant():
+def test_detect_groups_accepts_identical_and_rejects_geometry_variant() -> None:
     """Exact copies form an interchangeable pair; same topology with different geometry is rejected."""
     a = _synthetic_fragment()
     b = deepcopy(a)
@@ -56,7 +58,7 @@ def test_detect_groups_accepts_identical_and_rejects_geometry_variant():
     assert P.detect_groups([a, b, c]) == [[0, 1]]
 
 
-def test_detect_groups_rejects_element_or_connectivity_mismatch():
+def test_detect_groups_rejects_element_or_connectivity_mismatch() -> None:
     """Element sequence and connectivity differences are never interchangeable."""
     a = _synthetic_fragment()
     other_element = deepcopy(a)
@@ -68,7 +70,7 @@ def test_detect_groups_rejects_element_or_connectivity_mismatch():
     assert not P.identical(a, other_bond)[0]
 
 
-def _build_structure(data_dir, name: str, sdi: str, zms: list[str], copies: int):
+def _build_structure(data_dir: Path, name: str, sdi: str, zms: list[str], copies: int) -> Structure:
     """Build a Structure from repository example data with optional duplicate Z-matrices."""
     s = Structure(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
@@ -79,7 +81,7 @@ def _build_structure(data_dir, name: str, sdi: str, zms: list[str], copies: int)
     return s
 
 
-def _make_swarm(s: Structure, seed: int = 1234):
+def _make_swarm(s: Structure, seed: int = 1234) -> tuple[Swarm, np.ndarray]:
     """Seed RNG, build a small Swarm and return it with its initial position vector."""
     seed_everything(seed)
     sw = Swarm(s, n_particles=8, n_swarms=1)
@@ -91,7 +93,7 @@ def _make_swarm(s: Structure, seed: int = 1234):
 
 
 @pytest.fixture
-def _perm_env(monkeypatch):
+def _perm_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fixture pinning PSO layout and permutation environment flags."""
     monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
     monkeypatch.setenv("GALLOP_PSO_ASU", "1")
@@ -100,8 +102,8 @@ def _perm_env(monkeypatch):
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
-def test_permutation_minimal_image_noop_is_bit_identical(data_dir, _perm_env,
-                                                         monkeypatch, wrap, case):
+def test_permutation_minimal_image_noop_is_bit_identical(data_dir: Path, _perm_env: None,
+                                                         monkeypatch: pytest.MonkeyPatch, wrap: bool, case: tuple[str, str, str, list[str]]) -> None:
     """With no identical copies the permutation path returns exactly Swarm._minimal_image."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
@@ -113,7 +115,7 @@ def test_permutation_minimal_image_noop_is_bit_identical(data_dir, _perm_env,
     assert np.array_equal(a, b)
 
 
-def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs):
+def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs: list[np.ndarray]) -> list[np.ndarray]:
     """Return column indices for one fragment's position, rotation and torsion blocks."""
     out = []
     pos = np.asarray(st["frags"][fi]["pos"])
@@ -130,8 +132,8 @@ def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs):
 
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
-def test_permutation_swap_invariance_identical_copies(data_dir, _perm_env,
-                                                       monkeypatch, wrap):
+def test_permutation_swap_invariance_identical_copies(data_dir: Path, _perm_env: None,
+                                                       monkeypatch: pytest.MonkeyPatch, wrap: bool) -> None:
     """Swapping whole blocks of exact copies is repaired to within 1e-6."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     # Two exact copies of the repo-owned Famotidine fragment (repo-owned data).
