@@ -9,6 +9,9 @@ uses 40 (historical median solution iteration is ~35).
 The two arms are paired by seed: ASU does not change the initial positions, so
 seed s gives the same 100 starting particles in both arms. Existing complete
 cells are skipped, so the driver can simply be re-run after an interruption.
+
+Both datasets (D-sorbitol and Selexipag) are local-only external datasets:
+requested stages whose files are absent are skipped with an explicit message.
 """
 from collections.abc import Iterator
 from typing import Any
@@ -17,6 +20,8 @@ import os
 import subprocess
 import sys
 import time
+
+from tool_data import case_available
 
 # Legacy variant names accepted when looking for already-finished cells, so a
 # rename does not force a re-run.
@@ -54,6 +59,14 @@ PROTOCOLS = {
     "selex": dict(dataset="selexipag", n_particles=100000, n_swarms=100,
                   n_iters=40, thresh=100.0),
 }
+PROTOCOL_FILES = {
+    "sorb": ("gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+             [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
+              for i in (1, 2, 3)]),
+    "selex": ("gallop/example_data/Selexipag/Selexipag.sdi",
+              ["gallop/example_data/Selexipag/selexipag_1.zmatrix",
+               "gallop/example_data/Selexipag/selexipag_2.zmatrix"]),
+}
 
 
 def out_path(p: dict[str, Any], arm: str, seed: int) -> str:
@@ -86,9 +99,8 @@ def find_existing(p: dict[str, Any], arm: str, seed: int) -> str | None:
     return None
 
 
-def cells(stage: str) -> Iterator[tuple[str, dict[str, Any], str, int]]:
-    """Yield dataset, protocol, arm and seed combinations for a stage."""
-    stages = ["sorb", "selex"] if stage == "all" else [stage]
+def cells(stages: list[str]) -> Iterator[tuple[str, dict[str, Any], str, int]]:
+    """Yield dataset, protocol, arm and seed combinations for the selected stages."""
     for key in stages:
         p = PROTOCOLS[key]
         for seed in SEEDS:
@@ -99,11 +111,22 @@ def cells(stage: str) -> Iterator[tuple[str, dict[str, Any], str, int]]:
 stage = sys.argv[1] if len(sys.argv) > 1 else "all"
 if stage not in ("sorb", "selex", "all"):
     sys.exit("usage: pso_matrix.py [sorb|selex|all]")
-print(f"MATRIX stage={stage} seeds={SEEDS} arms={ARMS}", flush=True)
+requested_stages = ["sorb", "selex"] if stage == "all" else [stage]
+run_stages = []
+for _stage in requested_stages:
+    _sdi, _zms = PROTOCOL_FILES[_stage]
+    if case_available(_sdi, _zms):
+        run_stages.append(_stage)
+    else:
+        print(f"SKIP stage {_stage}: local-only external dataset is not present",
+              flush=True)
+if not run_stages:
+    raise SystemExit("No requested stages are available locally")
+print(f"MATRIX stage={','.join(run_stages)} seeds={SEEDS} arms={ARMS}", flush=True)
 
 t_all = time.time()
 n_run = n_skip = 0
-for key, p, arm, seed in cells(stage):
+for key, p, arm, seed in cells(run_stages):
     existing = find_existing(p, arm, seed)
     if existing is not None:
         print(f"SKIP complete {os.path.basename(existing)}", flush=True)
@@ -120,5 +143,5 @@ for key, p, arm, seed in cells(stage):
     print(f"=== done in {time.time()-t0:.0f} s ===", flush=True)
     n_run += 1
 
-print(f"\nMATRIX COMPLETE stage={stage}: ran {n_run}, skipped {n_skip}, "
+print(f"\nMATRIX COMPLETE stage={','.join(run_stages)}: ran {n_run}, skipped {n_skip}, "
       f"seeds={SEEDS}, elapsed {time.time()-t_all:.0f} s", flush=True)

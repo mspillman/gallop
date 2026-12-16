@@ -1,6 +1,9 @@
 """Definitive kernel comparison with everything tuned.
 
     .venv/bin/python tests/tools/final_bench.py [N]
+
+Runs the repo-owned Verapamil and Famotidine cases; optional local copies of
+external datasets are included when present and skipped otherwise.
 """
 from collections.abc import Callable
 from typing import Any
@@ -14,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from gallop.structure import Structure
 from gallop import tensor_prep, intensities, intensities_triton, chi2, zm_to_cart
+from tool_data import case_available
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
@@ -50,7 +54,12 @@ def bench(fn: Callable[[], Any], warmup: int = 3, reps: int = 10) -> float:
 
 
 print(f"N={N}, fwd+bwd in ms, peak memory for fwd+bwd\n")
+ran = 0
 for label, (sdi, zms) in CASES.items():
+    if not case_available(sdi, zms):
+        print(f"SKIP {label.strip()}: local-only external dataset is not present")
+        continue
+    ran += 1
     torch.cuda.empty_cache()
     s = Structure(name="X", ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
@@ -121,3 +130,6 @@ for label, (sdi, zms) in CASES.items():
 
     del t, intt, base, coords0
     torch.cuda.empty_cache()
+
+if ran == 0:
+    raise SystemExit("No requested datasets are available locally")

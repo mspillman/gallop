@@ -53,3 +53,54 @@ def test_dash_inverse_covariance_matrix_cutoff_and_diagonal() -> None:
     cut = dash.get_DASH_inverse_covariance_matrix(off_diag, sigma, percentage_cutoff_inv_cov=20)
     assert cut[0, 1] == pytest.approx(full[0, 1])
     assert cut[1, 2] == pytest.approx(0.0)
+
+
+def test_read_dash_pik_direct_profile_rows_and_offsets(
+        data_dir: Path, tmp_path: Path) -> None:
+    """The .pik reader returns profile, contributing counts and offset peak rows directly."""
+    profile, baseline_peaks, n_contributing = dash.read_DASH_pik(
+        str(data_dir / "Famotidine.pik"))
+    assert profile.shape == (6015, 3)
+    assert baseline_peaks.shape == (228, 6015)
+    assert n_contributing.shape == (6015,)
+    assert np.issubdtype(n_contributing.dtype, np.integer)
+    source_rows: list[list[float]] = []
+    source_counts: list[int] = []
+    peakinfo = False
+    npeaks = 0
+    temp: list[str] = []
+    for line in (data_dir / "Famotidine.pik").read_text().splitlines():
+        fields = line.split()
+        if peakinfo:
+            temp += fields
+            if len(temp) == npeaks * 2:
+                peakinfo = False
+                temp = []
+        else:
+            source_rows.append([float(token) for token in fields[:3]])
+            source_counts.append(int(fields[3]))
+            if fields[3] != "0":
+                npeaks = int(fields[3])
+                peakinfo = True
+                temp = []
+    assert np.allclose(profile, np.array(source_rows))
+    assert n_contributing.tolist() == source_counts
+    assert np.all(baseline_peaks.sum(axis=1) > 0)
+
+    pik = tmp_path / "synthetic.pik"
+    pik.write_text(
+        "9.0 10.0 1.0 0\n"
+        "10.0 20.0 2.0 1\n"
+        "1 0.25\n"
+        "11.0 30.0 3.0 2\n"
+        "1 0.5 2 2.0\n"
+        "12.0 40.0 4.0 0\n"
+    )
+    profile, baseline_peaks, n_contributing = dash.read_DASH_pik(str(pik))
+    assert np.allclose(profile, [[9.0, 10.0, 1.0], [10.0, 20.0, 2.0],
+                                 [11.0, 30.0, 3.0], [12.0, 40.0, 4.0]])
+    assert n_contributing.tolist() == [0, 1, 2, 0]
+    assert baseline_peaks.shape == (2, 4)
+    assert np.allclose(baseline_peaks,
+                       [[0.0, 0.25, 0.5, 0.0], [0.0, 0.0, 2.0, 0.0]])
+    assert np.allclose(baseline_peaks.sum(axis=1), [0.75, 2.0])

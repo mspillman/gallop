@@ -251,3 +251,214 @@ def test_reset_position_and_velocity_clears_state() -> None:
     assert swarm.velocity is None
     assert swarm.swarm_progress == []
     assert swarm.best_subswarm_chi2 == []
+
+
+def _synthetic_structure() -> Structure:
+    """Return an empty Structure with one positional and one torsional degree of freedom."""
+    structure = Structure()
+    structure.total_position_degrees_of_freedom = 1
+    structure.total_rotation_degrees_of_freedom = 0
+    structure.total_internal_degrees_of_freedom = 1
+    return structure
+
+
+def _uniform_ones(low: float, high: float,
+                  size: tuple[int, ...] | int = 1) -> np.ndarray:
+    """Return deterministic all-ones random weights for velocity-update tests."""
+    return np.ones(size, dtype=float)
+
+
+def test_get_new_velocities_global_and_subswarm_paths(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Global updates use one global best and append history; subswarm updates replace per block."""
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    for global_update in (True, False):
+        swarm = Swarm(_synthetic_structure(), n_particles=4, n_swarms=2,
+                      inertia=0.0, c1=1.0, c2=0.0, limit_velocity=False)
+        swarm.position = np.zeros((4, 2))
+        swarm.particle_best_position = np.array(
+            [[10.0, 10.0], [1.0, 1.0], [5.0, 5.0], [2.0, 2.0]])
+        swarm.best_chi_2 = np.array([4.0, 1.0, 9.0, 2.0])
+        swarm.velocity = np.zeros((4, 2))
+        swarm.get_new_velocities(global_update=global_update, verbose=False)
+        swarm.get_new_velocities(global_update=global_update, verbose=False)
+        if global_update:
+            expected_velocity = np.tile([0.0, 1.0], (4, 1))
+            expected_chi2 = [1.0, 2.0, 1.0, 2.0]
+        else:
+            expected_velocity = np.array(
+                [[0.0, 1.0], [0.0, 1.0], [0.0, 2.0], [0.0, 2.0]])
+            expected_chi2 = [1.0, 2.0]
+        assert np.allclose(swarm.velocity, expected_velocity)
+        assert swarm.best_subswarm_chi2 == expected_chi2
+        assert swarm.swarm_progress[-1] == expected_chi2
+
+
+def test_get_new_velocities_clipping_and_ranked_all(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clipping honours flat and wrapped limits; ranked_all ranks inertia by best chi-squared."""
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    flat_structure = Structure()
+    flat_structure.total_position_degrees_of_freedom = 1
+    flat_structure.total_rotation_degrees_of_freedom = 0
+    flat_structure.total_internal_degrees_of_freedom = 0
+    for limit_velocity, expected in ((True, 0.5), (False, 5.0)):
+        swarm = Swarm(flat_structure, n_particles=2, n_swarms=1, inertia=0.0,
+                      c1=1.0, c2=0.0, limit_velocity=limit_velocity, vmax=0.5)
+        swarm.position = np.zeros((2, 2))
+        swarm.particle_best_position = np.full((2, 2), 5.0)
+        swarm.best_chi_2 = np.array([1.0, 2.0])
+        swarm.velocity = np.zeros((2, 2))
+        swarm.get_new_velocities(global_update=True, verbose=False)
+        assert np.allclose(swarm.velocity, expected)
+
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    wrapped = Swarm(_synthetic_structure(), n_particles=1, n_swarms=1,
+                    inertia=0.0, c1=1.0, c2=0.0, limit_velocity=True, vmax=1.0)
+    wrapped.position = np.zeros((1, 2))
+    wrapped.particle_best_position = np.array([[10.0, 4.0]])
+    wrapped.best_chi_2 = np.array([1.0])
+    wrapped.velocity = np.zeros((1, 2))
+    wrapped.get_new_velocities(global_update=True, verbose=False)
+    assert np.allclose(wrapped.velocity, [[0.0, -np.pi / 2.0]])
+
+    ranked = Swarm(_synthetic_structure(), n_particles=4, n_swarms=1,
+                   inertia="ranked_all", inertia_bounds=(0.0, 1.0),
+                   c1=0.0, c2=0.0, limit_velocity=False)
+    ranked.position = np.zeros((4, 2))
+    ranked.particle_best_position = np.zeros((4, 2))
+    ranked.best_chi_2 = np.array([4.0, 1.0, 9.0, 2.0])
+    ranked.velocity = np.ones((4, 2))
+    ranked.get_new_velocities(global_update=True, verbose=False)
+    assert np.allclose(ranked.velocity,
+                       [[0.5, 0.5], [1.0, 1.0], [0.25, 0.25], [0.75, 0.75]])
+
+
+def test_velocity_update_wraps_translation_and_torsion_antipodal_differences(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wrapped velocity differences take the short path across translation and torsion boundaries."""
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(_synthetic_structure(), n_particles=1, n_swarms=1)
+    position = np.array([[0.99, -np.pi + 0.05]])
+    best = np.array([[0.01, np.pi - 0.05]])
+    velocity = swarm.PSO_velocity_update(
+        np.zeros((1, 2)), position, best, np.array([1.0]),
+        inertia=0.0, c1=1.0, c2=0.0, use_matrix=True,
+        col_period=np.array([1.0, 2.0 * np.pi]), quat_slices=None)
+    assert np.allclose(velocity, [[0.02, -0.1]], atol=1e-12)
+
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    chord_structure = Structure()
+    chord_structure.total_position_degrees_of_freedom = 0
+    chord_structure.total_rotation_degrees_of_freedom = 4
+    chord_structure.total_internal_degrees_of_freedom = 1
+    chord_swarm = Swarm(chord_structure, n_particles=1, n_swarms=1)
+    external = np.array([[1.0, 0.0, 0.0, 0.0]])
+    plus = chord_swarm.get_position_from_dof(external, np.array([[np.pi]]))
+    minus = chord_swarm.get_position_from_dof(external, np.array([[-np.pi]]))
+    assert np.allclose(plus, minus)
+
+
+def test_velocity_update_canonicalises_quaternion_sign_and_projects_tangent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Quaternion sign flips cancel reference pulls and radial velocity components are projected out."""
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(_synthetic_structure(), n_particles=1, n_swarms=1)
+    position = np.array([[1.0, 0.0, 0.0, 0.0]])
+    opposite = np.array([[-1.0, 0.0, 0.0, 0.0]])
+    sign_velocity = swarm.PSO_velocity_update(
+        np.zeros((1, 4)), position, opposite, np.array([1.0]),
+        inertia=0.0, c1=1.0, c2=1.0, use_matrix=False,
+        col_period=None, quat_slices=[(0, 4)])
+    assert np.allclose(sign_velocity, 0.0)
+
+    position = np.array([[0.0, 1.0, 0.0, 0.0]])
+    previous = np.array([[3.0, 2.0, 4.0, 5.0]])
+    projected = swarm.PSO_velocity_update(
+        previous, position, position, np.array([1.0]),
+        inertia=0.5, c1=0.0, c2=0.0, use_matrix=False,
+        col_period=None, quat_slices=[(0, 4)])
+    assert np.allclose(projected, [[1.5, 0.0, 2.0, 2.5]])
+    assert np.allclose(np.sum(projected * position, axis=1), 0.0)
+
+
+def test_update_position_initialises_state_and_accepts_result_or_arrays(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """First update initialises best/velocity state from result dicts; later explicit arrays are accepted."""
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(_synthetic_structure(), n_particles=4, n_swarms=1,
+                  inertia=0.5, c1=0.0, c2=0.0, limit_velocity=False)
+    external = np.array([[0.1], [0.2], [0.3], [0.4]])
+    internal = np.array([[-1.0], [0.0], [1.0], [2.0]])
+    chi_2 = np.array([4.0, 3.0, 2.0, 1.0])
+    result = {"external": external, "internal": internal,
+              "chi_2": chi_2, "GALLOP Iter": 0}
+    out_external, out_internal = swarm.update_position(
+        result=result, verbose=False)
+    assert swarm.particle_best_position is not None
+    assert np.array_equal(swarm.particle_best_position, swarm.position)
+    assert np.array_equal(swarm.best_chi_2, chi_2)
+    assert np.array_equal(swarm.velocity, np.zeros_like(swarm.position))
+    assert np.allclose(out_external, external)
+    assert np.allclose(out_internal, internal)
+
+    new_external = external + 0.1
+    new_internal = internal + 0.2
+    new_chi_2 = chi_2 - 0.5
+    out_external, out_internal = swarm.update_position(
+        external=new_external, internal=new_internal, chi_2=new_chi_2,
+        run=0, verbose=False)
+    assert np.allclose(out_external, new_external)
+    assert np.allclose(out_internal, new_internal)
+    assert np.array_equal(swarm.best_chi_2, new_chi_2)
+    with pytest.raises(SystemExit):
+        swarm.update_position(verbose=False)
+
+
+def test_update_position_global_update_frequency_and_n_swarms(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """update_position overrides n_swarms and triggers a global update on the configured run cadence."""
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    swarm = Swarm(_synthetic_structure(), n_particles=4, n_swarms=1,
+                  inertia=0.5, c1=1.0, c2=0.0, limit_velocity=False,
+                  global_update=True, global_update_freq=2)
+    calls: list[bool] = []
+
+    def fake_get_new_velocities(global_update: bool = True,
+                                verbose: bool = True) -> None:
+        """Record the global_update flag without changing the swarm velocity."""
+        calls.append(global_update)
+
+    monkeypatch.setattr(swarm, "get_new_velocities", fake_get_new_velocities)
+    external = np.array([[0.1], [0.2], [0.3], [0.4]])
+    internal = np.array([[0.0], [0.1], [0.2], [0.3]])
+    chi_2 = np.array([4.0, 3.0, 2.0, 1.0])
+    swarm.update_position(external=external, internal=internal, chi_2=chi_2,
+                          run=0, global_update=False, verbose=False, n_swarms=3)
+    assert swarm.n_swarms == 3
+    swarm.update_position(external=external, internal=internal, chi_2=chi_2,
+                          run=1, global_update=False, verbose=False)
+    swarm.update_position(external=external, internal=internal, chi_2=chi_2,
+                          run=2, global_update=False, verbose=False)
+    assert calls == [False, True, False]

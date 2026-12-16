@@ -29,7 +29,7 @@ present in `gallop/example_data/` (see `tests/data/README.md`).
 |---|---|
 | `integration_check.py` | Wired-in Triton ZM→Cart chain vs reference through the real χ² pipeline: coordinates, χ², weighted gradients, timing. |
 | `fallback_check.py` | Fused intensity kernels vs reference on the cases they cover. |
-| `fast_trig_check.py` | Fast-trig (`fast_cosf`/`fast_sinf`) paths against the accurate path, forward and **weighted** gradients, all datasets (external ones need local data). |
+| `fast_trig_check.py` | Fast-trig (`fast_cosf`/`fast_sinf`) paths against the accurate path, forward and **weighted** gradients, end-to-end χ², on available datasets (external ones skipped with a message when absent). |
 | `minimise_check.py` | End-to-end `local.minimise` run on both paths, results and wall time (GPU). |
 
 The CPU-only checks covering χ² identities, permutation invariance and ASU
@@ -43,10 +43,10 @@ coverage lands.
 | Tool | Purpose |
 |---|---|
 | `zmbench.py` | Baseline per-stage benchmark of the reference inner loop (fresh process per stage, CUDA events, median of N). |
-| `final_bench.py` | Shipped end-to-end stage timings (fresh process, all datasets available). |
+| `final_bench.py` | Shipped end-to-end stage timings (fresh process, available datasets; external cases skipped when absent). |
 | `fast_trig_bench.py` | Intensity-stage timing for fast vs accurate trig. |
-| `fast_trig_blocks.py` | Block-size sweep for the fused intensity kernels. |
-| `fast_trig_matrix.py` | Controlled four-configuration fast-trig/block matrix; writes local-only `fast_trig_matrix_results.json` (gitignored). |
+| `fast_trig_blocks.py` | Block-size sweep for the fused intensity kernels (defaults to repo-owned Verapamil; external cases skipped when absent). |
+| `fast_trig_matrix.py` | Controlled four-configuration fast-trig/block matrix on available datasets; writes local-only `fast_trig_matrix_results.json` (gitignored). |
 | `profile_bench.py` | Profile χ² identity timing. |
 | `profile_selex_bench.py` | Selexipag profile identity timing (external data). |
 | `inner_loop_breakdown.py` | Per-stage breakdown of a full iteration. |

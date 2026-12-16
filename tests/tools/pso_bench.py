@@ -22,10 +22,9 @@ Variants (every flag is set explicitly - nothing is inherited from the shell):
   haar_asu       : WRAP=0 QUAT=0 HAAR=1 ASU=1   old clamp
   new_q25        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q25  (new defaults)
   new_q25_noasu  : WRAP=1 QUAT=1 HAAR=1 ASU=0   q25
-  new_q50        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q50
+  new_q50        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q50  (0.5 turn / pi)
   new_q15        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q15
   new_q10        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q10
-  new_q50        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q50  (0.5 turn / pi)
   new_q75        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q75  (0.75 turn / 1.5pi)
   new_q100       : WRAP=1 QUAT=1 HAAR=1 ASU=1   q100 (= no clamping)
   new_q05        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q05  (0.05 turn / 0.1pi)
@@ -66,14 +65,18 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+from tool_data import case_available
+
 dataset, variant, seed = sys.argv[1], sys.argv[2], int(sys.argv[3])
 N_PARTICLES = int(sys.argv[4]) if len(sys.argv) > 4 else 20000
 N_SWARMS = int(sys.argv[5]) if len(sys.argv) > 5 else 20
 N_ITERS = int(sys.argv[6]) if len(sys.argv) > 6 else 10
 THRESH = float(sys.argv[7]) if len(sys.argv) > 7 else 100.0
 
-_ORIG = {"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "0"}
-_NEW = {"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "1"}
+_ORIG = {"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "0",
+         "GALLOP_PSO_PERM": "0"}
+_NEW = {"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "1",
+        "GALLOP_PSO_PERM": "0"}
 
 VARIANTS = {
     "orig":          dict(env={**_ORIG, "GALLOP_PSO_HAAR": "0",
@@ -114,16 +117,16 @@ VARIANTS = {
                                "GALLOP_PSO_PERM": "1"}, vmax=1.0),
     # leave-one-out from the new-defaults bundle: attributes a regression to a
     # single flag instead of the bundle. `new_q25` minus one.
-    "new_q25_noasu":  dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "0"}, vmax=1.0),
     "new_q25_nohaar": dict(env={**_NEW, "GALLOP_PSO_HAAR": "0",
                                 "GALLOP_PSO_ASU": "1"}, vmax=1.0),
     "new_q25_noquat": dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "1"}, vmax=1.0),
+                                "GALLOP_PSO_ASU": "1",
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     "new_q25_nowrap": dict(env={"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "1",
                                 "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "1"}, vmax=1.0),
+                                "GALLOP_PSO_ASU": "1",
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     # clamp axis at the bundle, for the "quarter turn is too loose" question
     "new_q10_noasu":  dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                                 "GALLOP_PSO_ASU": "0"}, vmax=0.4),
@@ -131,17 +134,20 @@ VARIANTS = {
                                 "GALLOP_PSO_ASU": "1"}, vmax=0.4),
     "new_q10_noquat": dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "1"}, vmax=0.4),
+                                "GALLOP_PSO_ASU": "1",
+                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
     # minimal angle-space candidate at the winning clamp: WRAP only, no Haar.
     # NB HAAR=0 means an unseeded LHC, so this arm is NOT paired with any
     # HAAR=1 arm - analyse it unpaired.
     "wrap_q10":       dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "0",
-                                "GALLOP_PSO_ASU": "0"}, vmax=0.4),
+                                "GALLOP_PSO_ASU": "0",
+                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
     # WRAP + seeded Haar, no QUAT/ASU: the paired minimal-candidate comparison
     "new_q10_min":    dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "0"}, vmax=0.4),
+                                "GALLOP_PSO_ASU": "0",
+                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
 }
 
 # Legacy names -> canonical. Kept so old commands and old result files resolve.
@@ -180,7 +186,7 @@ for k, v in (("GALLOP_TRITON", "1"),
              ("GALLOP_CHI2_IDENTITY", "1"),
              ("GALLOP_COMPILE_INTENSITIES", "1"),
              ("GALLOP_TRITON_FAST_TRIG", "1")):
-    os.environ.setdefault(k, v)
+    os.environ[k] = v
 
 from gallop.structure import Structure
 from gallop.optim import Swarm, local, seed_everything
@@ -202,6 +208,10 @@ DATASETS = {
               ["6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 name, sdi, zms = DATASETS[dataset]
+if not case_available(f"gallop/example_data/{sdi}",
+                      [f"gallop/example_data/{z}" for z in zms]):
+    raise SystemExit(
+        f"SKIPPED: dataset {dataset!r} requires a local-only external dataset copy")
 
 
 def _git_sha() -> str | None:

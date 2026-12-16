@@ -324,8 +324,10 @@ class Structure(object):
             affine_matrices.append(op.affine_matrix)
         return np.array(affine_matrices)
 
-    def get_expanded(self, just_asymmetric: bool, fractional_coords: np.ndarray, all_atoms_elements: list[Any],
-                    all_occus: np.ndarray, all_atoms_n_H_connected: Any, from_cif: bool) -> tuple[np.ndarray, Any, list[dict[str, float]]]:
+    def get_expanded(self, just_asymmetric: bool, fractional_coords: np.ndarray,
+                    all_atoms_elements: list[str] | np.ndarray,
+                    all_occus: np.ndarray, all_atoms_n_H_connected: np.ndarray | None,
+                    from_cif: bool) -> tuple[np.ndarray, np.ndarray | None, list[dict[str, float]]]:
         """
         Take the coordinates etc, and expand out for all atoms in the unit cell,
         assuming that only the asymmetric unit information has been provided.
@@ -368,7 +370,7 @@ class Structure(object):
 
         return fractional_expanded, n_H_connected_expanded, species_occus_expanded
 
-    def get_coords_occus_elements(self, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, Any, Any, np.ndarray, np.ndarray, bool]:
+    def get_coords_occus_elements(self, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, list[str] | np.ndarray, np.ndarray | None, np.ndarray, np.ndarray, bool]:
         """
         Get the atoms from each of the Z-matrices or CIF for use in the intensity
         prefix function.
@@ -414,7 +416,10 @@ class Structure(object):
         return all_atoms_coords, all_atoms_elements, all_atoms_n_H_connected, \
             all_occus, fractional_coords, just_asymmetric
 
-    def get_coeffs_dwfactors_occus(self, dummy_structure: Any, debye_waller_factors: dict[str, float], n_H_connected_expanded: Any, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    def get_coeffs_dwfactors_occus(self, dummy_structure: Any,
+                debye_waller_factors: dict[str, float],
+                n_H_connected_expanded: np.ndarray | None,
+                from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Look up atomic scattering coefficients, occupancies and Debye-Waller factors for the expanded structure.
 
         Args:

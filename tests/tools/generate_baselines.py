@@ -25,7 +25,8 @@ Usage:
                                                         [--dataset verap|fam|all]
                                                         [--suite chain|intensity|minimise|all]
 """
-from typing import Any
+from __future__ import annotations
+from typing import TYPE_CHECKING, Any
 import argparse
 import json
 import os
@@ -35,6 +36,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+    import torch
+    from gallop.structure import Structure
 
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "gallop" / "example_data"
@@ -95,7 +102,7 @@ def configure_backend(backend: str) -> None:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 
-def _device(torch: Any, backend: str) -> Any:
+def _device(torch: ModuleType, backend: str) -> torch.device:
     """Select the torch device requested by the backend name."""
     if backend == "reference":
         return torch.device("cpu")
@@ -104,7 +111,7 @@ def _device(torch: Any, backend: str) -> Any:
     return torch.device("cuda")
 
 
-def _load_structure(dataset: str) -> Any:
+def _load_structure(dataset: str) -> Structure:
     """Load a repository example structure and its Z-matrices."""
     from gallop.structure import Structure
 
@@ -117,7 +124,7 @@ def _load_structure(dataset: str) -> Any:
     return s
 
 
-def _load_cif_structure(dataset: str) -> Any:
+def _load_cif_structure(dataset: str) -> Structure:
     """Load a structure from the synthetic CIF inputs."""
     from gallop import files
     from gallop.structure import Structure
@@ -129,7 +136,7 @@ def _load_cif_structure(dataset: str) -> Any:
     return s
 
 
-def _fixed_dofs(s: Any, n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+def _fixed_dofs(s: Structure, n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
     """Deterministic input DoFs, independent of backend/device."""
     rng = np.random.default_rng(seed)
     pos = rng.random((n, s.total_position_degrees_of_freedom))
@@ -151,8 +158,9 @@ def _weighted_grad(shape: tuple[int, ...], seed: int) -> np.ndarray:
     return g
 
 
-def _tensors(s: Any, ext: np.ndarray, internal: np.ndarray, torch: Any,
-        dev: Any, requires_grad: bool) -> dict[str, Any]:
+def _tensors(s: Structure, ext: np.ndarray, internal: np.ndarray,
+        torch: ModuleType, dev: torch.device,
+        requires_grad: bool) -> dict[str, Any]:
     """Gather tensors required for the fixture suite."""
     from gallop import tensor_prep
 
@@ -161,7 +169,7 @@ def _tensors(s: Any, ext: np.ndarray, internal: np.ndarray, torch: Any,
         dtype=torch.float32, verbose=False, requires_grad=requires_grad)
 
 
-def _metadata(dataset: str, backend: str, suite: str, torch: Any,
+def _metadata(dataset: str, backend: str, suite: str, torch: ModuleType,
         triton_version: str | None, arrays: dict[str, Any],
         extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build fixture metadata including versions and environment."""
@@ -185,11 +193,12 @@ def _metadata(dataset: str, backend: str, suite: str, torch: Any,
         "git_sha": _sha(),
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "torch": torch.__version__,
-        "triton": triton_version,
+        "torch_version": torch.__version__,
+        "triton_version": (
+            triton_version if triton_version is not None else "absent"),
         "cuda_arch": (
             "sm_{}{}".format(*torch.cuda.get_device_capability())
-            if backend != "reference" and torch.cuda.is_available() else None
+            if backend != "reference" and torch.cuda.is_available() else "cpu"
         ),
         "resolved_dispatcher": "fused" if backend != "reference" else "reference",
         "env": {k: os.environ.get(k) for k in sorted(os.environ)

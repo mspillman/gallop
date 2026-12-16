@@ -51,7 +51,7 @@
     "prof_chi2": []
   },
   "backend": "reference",
-  "cuda_arch": null,
+  "cuda_arch": "cpu",
   "dataset": "fam",
   "device": "cpu",
   "dtype": "float32",
@@ -78,6 +78,6 @@
   "resolved_dispatcher": "reference",
   "seed": 2345,
   "suite": "minimise",
-  "torch": "2.7.1+cu126",
-  "triton": "3.3.1"
+  "torch_version": "2.7.1+cu126",
+  "triton_version": "3.3.1"
 }

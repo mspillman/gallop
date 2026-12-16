@@ -501,7 +501,7 @@ contracts, enforced in CI:
 
 ## 10. Numerical verification contract
 
-Per-backend golden fixtures (reference + fused; compile tier recorded where exercised) with metadata: git SHA, seed, dtype, device, backend, Triton/torch versions, PSO mode. **A.7 requires `cuda_arch` and the resolved dispatcher tier as well** — add them to the Phase 1.2/1.3 metadata before Phase 5 (currently recorded: backend, device, env, versions, seed/shapes). Quantities and gates:
+Per-backend golden fixtures (reference + fused; compile tier recorded where exercised) with metadata: git SHA, seed, dtype, device, backend, `torch_version`, `triton_version`, `cuda_arch` (`"cpu"` for the reference path or `sm_XY` for CUDA), `resolved_dispatcher` (`"reference"` or `"fused"`), environment flags and shape/dtype maps; identity-exercising fixtures also record `identity_original_max_rel_error`. These fields are present in the committed fixtures and written by `tests/tools/generate_baselines.py`. Quantities and gates:
 
 | Quantity | Gate (float32) | Notes |
 |---|---|---|

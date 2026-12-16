@@ -66,7 +66,7 @@ def get_shelx_data(filename: str, hklfile: str | None) -> dict[str, Any]:
     return data
 
 
-def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float]:
+def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float | None]:
     """Read cell, space group and wavelength from a SHELX .ins file."""
     wavelength = None
     with open(filename) as insfile:

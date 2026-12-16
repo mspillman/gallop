@@ -2,7 +2,8 @@
 
     .venv/bin/python tests/tools/fast_trig_matrix.py
 
-Four configurations, at N=2,000 and N=10,000, all four packaged datasets:
+Four configurations, at N=2,000 and N=10,000, on available repo-owned and
+locally present external datasets (missing external datasets are skipped):
 
   base      accurate trig, pre-fast-trig blocks (32,16,128,4) -> baseline configuration
   trig      fast trig,     pre-fast-trig blocks                -> trig only
@@ -19,6 +20,8 @@ import re
 import subprocess
 import sys
 
+from tool_data import case_available
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PY = sys.executable or ".venv/bin/python"
@@ -26,7 +29,25 @@ OLD_BLOCKS = "32,16,128,4"
 NEW_BLOCKS = "128,16,128,8"
 REPS = 11
 NS = [2000, 10000]
-CASES = ["verap", "fam", "sorb", "riton"]
+CASE_FILES = {
+    "verap": ("gallop/example_data/Verap.sdi",
+              ["gallop/example_data/CURHOM_1.zmatrix",
+               "gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
+    "fam": ("gallop/example_data/Famotidine.sdi",
+            ["gallop/example_data/FOGVIG03_1.zmatrix"]),
+    "sorb": ("gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+             [f"gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
+              for i in (1, 2, 3)]),
+    "riton": ("gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+              ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+}
+CASES = [case for case, (sdi, zms) in CASE_FILES.items()
+         if case_available(sdi, zms)]
+for _case, (_sdi, _zms) in CASE_FILES.items():
+    if _case not in CASES:
+        print(f"SKIP {_case}: local-only external dataset is not present")
+if not CASES:
+    raise SystemExit("No datasets are available locally")
 CONFIGS = [
     ("base",    "0", OLD_BLOCKS),
     ("trig",    "1", OLD_BLOCKS),

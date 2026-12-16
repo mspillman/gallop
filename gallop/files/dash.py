@@ -60,7 +60,9 @@ def get_data_from_DASH_sdi(filename: str, percentage_cutoff_inv_cov: float=20) -
 
 
 def get_DASH_inverse_covariance_matrix(
-                    off_diag_elements: Any, sigma: Any, percentage_cutoff_inv_cov: float=20) -> np.ndarray:
+                    off_diag_elements: list[list[float]],
+                    sigma: np.ndarray,
+                    percentage_cutoff_inv_cov: float=20) -> np.ndarray:
     """
     Read in a DASH-produced list of correlated peaks and produce
     a 2D numpy inverse covariance matrix.
@@ -150,7 +152,7 @@ def read_DASH_hcv(filename: str, percentage_cutoff_inv_cov: float = 20) -> tuple
                                 )
     return hkl, I, sigma, inverse_covariance
 
-def read_DASH_dsl(filename: str) -> Any:
+def read_DASH_dsl(filename: str) -> float | None:
     """
     Read a DASH dsl file to obtain the wavelength used
 
@@ -166,7 +168,7 @@ def read_DASH_dsl(filename: str) -> Any:
             if "rad" in line:
                 return float(line[1])
 
-def read_DASH_tic(filename: str) -> Any:
+def read_DASH_tic(filename: str) -> np.ndarray:
     """
     Read in a DASH-produced tic file, and return numpy array of
     twotheta values
@@ -186,7 +188,7 @@ def read_DASH_tic(filename: str) -> Any:
     twotheta = np.array(twotheta).astype(float)
     return twotheta
 
-def read_DASH_sdi(filename: str) -> Any:
+def read_DASH_sdi(filename: str) -> tuple[str, str, str, str, np.ndarray, int, str, float | str]:
     """
     Read a DASH .sdi file, and obtain the filenames for the the .hcv
     and .tic, as well as the unit cell lattice parameters and the
@@ -229,7 +231,7 @@ def read_DASH_sdi(filename: str) -> Any:
     return hcv, pik, tic, dsl, unit_cell, sg, sg_setting, PawleyChiSq
 
 
-def read_DASH_pik(filename: str) -> Any:
+def read_DASH_pik(filename: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Read a DASH .pik file, which is used for the calculation of profile chisqd
 

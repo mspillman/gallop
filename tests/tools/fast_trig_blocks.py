@@ -1,6 +1,9 @@
 """Block-size re-sweep for the intensity kernels with fast trig on.
 
-    .venv/bin/python tests/tools/fast_trig_blocks.py <verap|sorb|riton> [N]
+    .venv/bin/python tests/tools/fast_trig_blocks.py [verap|sorb|riton] [N]
+
+Defaults to the repo-owned Verapamil example; sorb and riton require local-only
+external dataset copies and are skipped with an explicit message if absent.
 
 Twelve earlier intensity block sizes were tuned when the libdevice trig was the
 bottleneck; the optimum can move once cos/sin are cheap. Sweeps the forward
@@ -22,9 +25,10 @@ os.environ.setdefault("GALLOP_TRITON_FAST_TRIG", "1")
 
 from gallop.structure import Structure
 from gallop import tensor_prep, zm_to_cart, intensities_triton as ti
+from tool_data import case_available
 
 DEV = torch.device("cuda")
-target = sys.argv[1] if len(sys.argv) > 1 else "riton"
+target = sys.argv[1] if len(sys.argv) > 1 else "verap"
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 10000
 REPS, WARMUP = 7, 3
 
@@ -38,6 +42,9 @@ CASES = {
         ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
 sdi, zms = CASES[target]
+if not case_available(sdi, zms):
+    raise SystemExit(
+        f"SKIPPED: {target} requires a local-only external dataset copy")
 
 s = Structure(name="X", ignore_H_atoms=True)
 s.add_data(sdi, source="DASH")
@@ -89,33 +96,34 @@ print(f"{target} N={N} fast_trig=ON n_refl={intt['hkl'].shape[1]} "
 print(f"current defaults: S_R={ti.BLOCK_S_FB}x{ti.BLOCK_R_FB} "
       f"S_A={ti.BLOCK_S_FBB}x{ti.BLOCK_A_FB}\n")
 
+base_sf, base_rf = ti.BLOCK_S_FB, ti.BLOCK_R_FB
 base_sbb, base_a = ti.BLOCK_S_FBB, ti.BLOCK_A_FB
-print("forward sweep (backward held at default)")
-best_f = None
-for bs, br in [(16, 16), (32, 16), (32, 32), (64, 16), (64, 32), (128, 16), (16, 32)]:
-    ms = timed(lambda: fwd(bs, br))
-    fwd(bs, br)
-    acc = None
-    print(f"  S={bs:<4}R={br:<4} {ms:7.3f} ms")
-    if best_f is None or ms < best_f[0]:
-        best_f = (ms, bs, br)
+try:
+    print("forward sweep (backward held at default)")
+    best_f = None
+    for bs, br in [(16, 16), (32, 16), (32, 32), (64, 16), (64, 32), (128, 16), (16, 32)]:
+        ms = timed(lambda: fwd(bs, br))
+        fwd(bs, br)
+        acc = None
+        print(f"  S={bs:<4}R={br:<4} {ms:7.3f} ms")
+        if best_f is None or ms < best_f[0]:
+            best_f = (ms, bs, br)
 
-bs, br = best_f[1], best_f[2]
-ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
-print(f"  -> best forward {bs}x{br} ({best_f[0]:.3f} ms)\n")
+    bs, br = best_f[1], best_f[2]
+    ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
+    print(f"  -> best forward {bs}x{br} ({best_f[0]:.3f} ms)\n")
 
-print(f"backward sweep (forward held at {bs}x{br})")
-best_b = None
-for sbb, ba in [(128, 4), (64, 4), (128, 8), (256, 4), (64, 8), (256, 2), (128, 2)]:
-    ms = timed(lambda: fwd_bwd(bs, br, sbb, ba))
-    print(f"  S={sbb:<4}A={ba:<4} {ms:7.3f} ms (fwd+bwd)")
-    if best_b is None or ms < best_b[0]:
-        best_b = (ms, sbb, ba)
+    print(f"backward sweep (forward held at {bs}x{br})")
+    best_b = None
+    for sbb, ba in [(128, 4), (64, 4), (128, 8), (256, 4), (64, 8), (256, 2), (128, 2)]:
+        ms = timed(lambda: fwd_bwd(bs, br, sbb, ba))
+        print(f"  S={sbb:<4}A={ba:<4} {ms:7.3f} ms (fwd+bwd)")
+        if best_b is None or ms < best_b[0]:
+            best_b = (ms, sbb, ba)
 
-print(f"  -> best backward {best_b[1]}x{best_b[2]} ({best_b[0]:.3f} ms)\n")
-print(f"RECOMMENDED: BLOCK_S_FB={bs} BLOCK_R_FB={br} "
-      f"BLOCK_S_FBB={best_b[1]} BLOCK_A_FB={best_b[2]}")
-
-# restore
-ti.BLOCK_S_FB, ti.BLOCK_R_FB = 32, 16
-ti.BLOCK_S_FBB, ti.BLOCK_A_FB = base_sbb, base_a
+    print(f"  -> best backward {best_b[1]}x{best_b[2]} ({best_b[0]:.3f} ms)\n")
+    print(f"RECOMMENDED: BLOCK_S_FB={bs} BLOCK_R_FB={br} "
+          f"BLOCK_S_FBB={best_b[1]} BLOCK_A_FB={best_b[2]}")
+finally:
+    ti.BLOCK_S_FB, ti.BLOCK_R_FB = base_sf, base_rf
+    ti.BLOCK_S_FBB, ti.BLOCK_A_FB = base_sbb, base_a

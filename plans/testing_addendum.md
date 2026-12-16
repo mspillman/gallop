@@ -160,19 +160,19 @@ Priorities follow the base-plan key (P0 = correctness-critical, CPU-cheap).
 ## A.7 Baseline policy delta (extends base-plan §4.4)
 
 Every baseline entry gains: `backend`, `triton_version` (or `"absent"`),
-`torch_version`, `cuda_arch` (or `"cpu"`), and the dispatcher resolution
-(`auto → <tier>`). Dual-path goldens (reference + fused) are captured for
+`torch_version`, `cuda_arch` (`"cpu"` for the reference path or `sm_XY` for a
+CUDA fused path), and `resolved_dispatcher` (the selected tier, `"reference"`
+or `"fused"`). Dual-path goldens (reference + fused) are captured for
 suites 2–5; suite 5 (`local.minimise`) additionally records per-seed
 improvement statistics, not trajectories. The regeneration tool gains
 `--backend {reference,fused,both}` and diffs are reviewed per-backend: a fused
 diff against a reference golden is a category error, not a regression.
 
-**Phase 1.2/1.3 status (review):** the captured metadata currently records
-backend, device, env, torch/triton versions, seed and array shapes, but **not**
-`cuda_arch` nor the resolved dispatcher tier (`auto → tier`). Add both to the
-fixture metadata and `generate_baselines.py` before Phase 5; also record the
-measured identity↔original χ² margin per fixture before the identity env
-switches are removed (TODO 1.2/5.3).
+**Phase 1.2/1.3 status (implemented):** the committed fixture metadata and
+`generate_baselines.py` record `backend`, `device`, `env`, `torch_version`,
+`triton_version`, `cuda_arch`, `resolved_dispatcher`, seed, array shapes/dtypes,
+and `identity_original_max_rel_error` (the measured identity↔original χ² margin
+for fixtures that exercise the identity). The Phase 5 re-base note remains.
 
 ## A.8 Definition-of-done deltas (extends base-plan §11)
 

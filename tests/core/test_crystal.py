@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from pymatgen.core import Lattice
+from pymatgen.core import Lattice, Structure as PmgStructure
 from pymatgen.symmetry import groups
 
 import gallop
@@ -270,3 +270,116 @@ def test_add_data_single_crystal_source_characterisation(
     assert s.source == "dash single crystal"
     assert s.centrosymmetric is False
     assert s.affine_matrices.shape == (1, 4, 4)
+
+
+def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> None:
+    """Scattering coefficients, occupancies and Debye-Waller factors follow radiation, source and H-absorption rules."""
+    with open(Path(gallop.__file__).parent / "atomic_scattering_params.json") as handle:
+        xray_params = json.load(handle)
+    with open(Path(gallop.__file__).parent / "neutron_scattering_length.json") as handle:
+        neutron_lengths = json.load(handle)
+    lattice = Lattice.cubic(10.0)
+    dummy = PmgStructure(lattice=lattice, species=[{"C": 0.75}], coords=[[0.0, 0.0, 0.0]])
+
+    xray = Structure(ignore_H_atoms=True, radiation="X-ray")
+    zs, coeffs, occus, dwfactors = xray.get_coeffs_dwfactors_occus(
+        dummy, {}, None, from_cif=False, just_asymmetric=False)
+    assert zs.tolist() == [6]
+    assert occus.tolist() == pytest.approx([0.75])
+    assert coeffs.shape == (1, 4, 2)
+    assert np.allclose(coeffs[0], xray_params["C"])
+    assert dwfactors.tolist() == pytest.approx([0.0])
+    assert xray.dwfactors.tolist() == pytest.approx([0.0])
+    assert xray.dwfactors_asymmetric is None
+    assert xray.cif_dwfactors is None
+
+    zs, coeffs, _occus, dwfactors = xray.get_coeffs_dwfactors_occus(
+        dummy, {"C": 2.5}, None, from_cif=False, just_asymmetric=True)
+    assert zs.tolist() == [6]
+    assert coeffs.shape == (1, 4, 2)
+    assert np.allclose(coeffs[0], xray_params["C"])
+    assert dwfactors.tolist() == pytest.approx([2.5])
+    assert xray.dwfactors_asymmetric.tolist() == pytest.approx([2.5])
+    assert xray.dwfactors.tolist() == pytest.approx([0.0])
+
+    zs, coeffs, _occus, dwfactors = xray.get_coeffs_dwfactors_occus(
+        dummy, {"C": 3.5}, None, from_cif=True, just_asymmetric=False)
+    assert zs.tolist() == [6]
+    assert coeffs.shape == (1, 4, 2)
+    assert xray.cif_dwfactors.tolist() == pytest.approx([3.5])
+
+    neutron = Structure(ignore_H_atoms=True, radiation="neutron")
+    zs, coeffs, occus, dwfactors = neutron.get_coeffs_dwfactors_occus(
+        dummy, {"C": 1.25}, None, from_cif=False, just_asymmetric=False)
+    assert zs.tolist() == [6]
+    assert occus.tolist() == pytest.approx([0.75])
+    assert coeffs.shape == (1, 1)
+    assert coeffs[0, 0] == pytest.approx(neutron_lengths["C"])
+    assert dwfactors.tolist() == pytest.approx([1.25])
+
+    absorbing = Structure(ignore_H_atoms=True, absorb_H_Z_increase=True,
+                          radiation="X-ray")
+    zs, coeffs, occus, _dwfactors = absorbing.get_coeffs_dwfactors_occus(
+        dummy, {"C": 2.0}, np.array([2]), from_cif=False, just_asymmetric=False)
+    assert zs.tolist() == [8]
+    assert occus.tolist() == pytest.approx([0.75])
+    assert np.allclose(coeffs[0], xray_params["O"])
+
+    unknown = Structure(ignore_H_atoms=True, radiation="X-ray")
+    unknown_dummy = PmgStructure(lattice=lattice, species=["Og"],
+                                 coords=[[0.0, 0.0, 0.0]])
+    with pytest.raises(ValueError, match="Unable to calculate intensity"):
+        unknown.get_coeffs_dwfactors_occus(
+            unknown_dummy, {}, None, from_cif=False, just_asymmetric=False)
+
+
+def test_add_restraint_atom_names_span_two_zmatrices_and_map_no_h_indices() -> None:
+    """Atom-name restraints use global indices across Z-matrices and the no-H atom table."""
+    structure = Structure(ignore_H_atoms=True)
+    structure.zmatrices = [
+        SimpleNamespace(atom_names=["C1", "H1", "N1"],
+                        atom_names_no_H=["C1", "N1"]),
+        SimpleNamespace(atom_names=["O1", "H2"],
+                        atom_names_no_H=["O1"]),
+    ]
+    structure.add_restraint({
+        "type": "distance", "atom1": "C1", "atom2": "O1",
+        "value": 2.0, "weight": 0.5,
+    })
+    assert structure.distance_restraints == [[0, 3, 2.0, 0.5]]
+    assert structure.distance_restraints_no_H == [[0, 2, 2.0, 0.5]]
+
+
+@pytest.mark.xfail(
+    reason="ZM-filename add_restraint path subscripts a Z_matrix object",
+    strict=True,
+)
+@pytest.mark.xfail_bug
+def test_add_restraint_zm_filename_path_documented_behaviour(data_dir: Path) -> None:
+    """Supplying Z-matrix filenames should add a distance restraint using 1-based atom indices."""
+    structure = _famotidine(data_dir)
+    structure.add_restraint({
+        "type": "distance", "zm1": "FOGVIG03_1.zmatrix", "atom1": 1,
+        "zm2": "FOGVIG03_1.zmatrix", "atom2": 2, "value": 2.0, "weight": 0.5,
+    })
+    assert len(structure.distance_restraints) == 1
+
+
+def test_add_restraint_zm_index_path_current_error(data_dir: Path) -> None:
+    """Integer Z-matrix indices currently error in the zip loop over ZM and atom lists."""
+    structure = _famotidine(data_dir)
+    with pytest.raises(ValueError, match="not enough values to unpack"):
+        structure.add_restraint({
+            "type": "distance", "zm1": 1, "atom1": 1,
+            "zm2": 1, "atom2": 2, "value": 2.0, "weight": 0.5,
+        })
+
+
+def test_add_restraint_zm_filename_path_current_error(data_dir: Path) -> None:
+    """Z-matrix filenames currently error because a Z_matrix object is subscripted."""
+    structure = _famotidine(data_dir)
+    with pytest.raises(TypeError, match="not subscriptable"):
+        structure.add_restraint({
+            "type": "distance", "zm1": "FOGVIG03_1.zmatrix", "atom1": 1,
+            "zm2": "FOGVIG03_1.zmatrix", "atom2": 2, "value": 2.0, "weight": 0.5,
+        })

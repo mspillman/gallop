@@ -2,9 +2,11 @@
 
     .venv/bin/python tests/tools/fast_trig_bench.py <verap|fam|sorb|riton|all> <N> <reps>
 
-Measures GALLOP_TRITON_FAST_TRIG=0 vs 1. Run ONE config per process for the
-adoption decision (allocator state and JIT caching otherwise leak between
-configs):
+Measures GALLOP_TRITON_FAST_TRIG=0 vs 1 on available datasets. Repo-owned
+Verapamil and Famotidine always run; external cases run only when a local copy
+is present and are reported as skipped otherwise. Run ONE config per process
+for the adoption decision (allocator state and JIT caching otherwise leak
+between configs):
 
     GALLOP_TRITON_FAST_TRIG=0 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
     GALLOP_TRITON_FAST_TRIG=1 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
@@ -24,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from gallop.structure import Structure
 from gallop import tensor_prep, zm_to_cart, intensities, chi2
+from tool_data import case_available
 
 DEV = torch.device("cuda")
 target = sys.argv[1] if len(sys.argv) > 1 else "all"
@@ -42,7 +45,17 @@ CASES = {
     "riton": ("Ritonavir   SG 19", "gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
         ["gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
 }
-keys = list(CASES) if target == "all" else [target]
+requested = list(CASES) if target == "all" else [target]
+keys = []
+for _key in requested:
+    _label, _sdi, _zms = CASES[_key]
+    if case_available(_sdi, _zms):
+        keys.append(_key)
+    else:
+        print(f"SKIP {_key} ({_label.strip()}): local-only external dataset "
+              "is not present")
+if not keys:
+    raise SystemExit("No requested cases are available locally")
 
 fast = os.environ.get("GALLOP_TRITON_FAST_TRIG", "0") != "0"
 

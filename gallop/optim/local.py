@@ -146,8 +146,8 @@ def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
     Args:
         chi_2 (Tensor): The chi2 for the current crystal structures
         restraint_penalty (Tensor): The penalty for restraints (if used) or 0
-        loss (str): How to combine the chi2s and restraints to get a single
-            scalar
+        loss (str, callable or None): How to combine the chi2s and restraints
+            into a single scalar; None defaults to the sum loss.
         restraint_weight_type (str): How to weight the restraint penalties
 
     Returns:

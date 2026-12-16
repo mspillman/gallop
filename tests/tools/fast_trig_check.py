@@ -3,16 +3,17 @@
     .venv/bin/python tests/tools/fast_trig_check.py [N]
 
 Compares GALLOP_TRITON_FAST_TRIG=0 (accurate libdevice trig) with =1
-(fast_cosf/fast_sinf after explicit phase reduction) on all four packaged
-datasets, including weighted gradients and the N=1 path.
+(fast_cosf/fast_sinf after explicit phase reduction) on available datasets,
+including weighted gradients and the N=1 path. The repo-owned Verapamil and
+Famotidine cases always run; optional local copies of the external datasets
+are used when present and reported as skipped otherwise.
 
 This script runs both variants in one process, so its timings are indicative.
 For the adoption decision, confirm the winner with a fresh process per
 configuration and an idle GPU (the PSO matrices must have finished).
 
-Gates: intensity forward rel <= 2e-4, weighted gradients <= 1e-5.
-End-to-end chi2 is reported; the existing 1e-6 gate is the likely breaker and
-any relaxation needs maintainer sign-off.
+Gates: intensity forward rel <= 2e-4, weighted gradients <= 1e-5,
+end-to-end chi2 rel <= 1e-6 (the existing kernel gate).
 """
 from collections.abc import Callable
 from typing import Any
@@ -26,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from gallop.structure import Structure
 from gallop import tensor_prep, chi2, zm_to_cart, intensities_triton
+from tool_data import case_available
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
@@ -84,7 +86,12 @@ print(f"{'case':<20}{'fwd rel':>10}{'wgrad rel':>11}{'wgrad max':>11}"
 print("-" * 84)
 
 failures = []
+ran = 0
 for label, (sdi, zms) in CASES.items():
+    if not case_available(sdi, zms):
+        print(f"SKIP {label.strip()}: local-only external dataset is not present")
+        continue
+    ran += 1
     torch.cuda.empty_cache()
     s = Structure(name="X", ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
@@ -152,13 +159,15 @@ for label, (sdi, zms) in CASES.items():
                         f"{e_grad_max:.2e} > 1e-5")
     if e_n1 > 2e-4:
         failures.append(f"{label.strip()}: N=1 rel {e_n1:.2e} > 2e-4")
-    if e_chi2 > 1e-5:
-        print(f"  REVIEW: end-to-end chi2 rel {e_chi2:.2e} exceeds 1e-5; "
-              "the existing 1e-6 gate needs maintainer sign-off")
+    if e_chi2 > 1e-6:
+        failures.append(
+            f"{label.strip()}: end-to-end chi2 rel {e_chi2:.2e} > 1e-6")
 
     del t, intt, coords0, slow, fast, gs, gf
     torch.cuda.empty_cache()
 
+if ran == 0:
+    failures.append("no requested datasets are available locally")
 print("\n" + ("PASS: all accuracy gates hold" if not failures
               else "FAIL:\n  " + "\n  ".join(failures)))
 sys.exit(1 if failures else 0)

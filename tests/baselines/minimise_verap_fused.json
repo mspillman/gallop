@@ -78,6 +78,6 @@
   "resolved_dispatcher": "fused",
   "seed": 2345,
   "suite": "minimise",
-  "torch": "2.7.1+cu126",
-  "triton": "3.3.1"
+  "torch_version": "2.7.1+cu126",
+  "triton_version": "3.3.1"
 }

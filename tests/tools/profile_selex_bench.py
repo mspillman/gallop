@@ -12,6 +12,9 @@ and separately the one-off profile-constant (M, b, c, D) precompute.
 The point is the ratio between the profile and intensity chi2 stages, not the
 absolute times: at N=1 kernel-launch overhead dominates, so N=100/1000 are the
 more meaningful comparison.
+
+Selexipag is a local-only external dataset, so this tool exits with an explicit
+skip message on a clean checkout without it.
 """
 from collections.abc import Callable
 from typing import Any
@@ -25,13 +28,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from gallop.structure import Structure
 from gallop import tensor_prep, chi2, zm_to_cart, intensities
+from tool_data import case_available
 
 DEV = torch.device("cuda")
 DATA = "gallop/example_data"
+SDI = f"{DATA}/Selexipag/Selexipag.sdi"
+ZMS = [f"{DATA}/Selexipag/{z}" for z in
+       ["selexipag_1.zmatrix", "selexipag_2.zmatrix"]]
+if not case_available(SDI, ZMS):
+    raise SystemExit("SKIPPED: Selexipag requires a local-only external dataset copy")
 s = Structure(name="Selexipag", ignore_H_atoms=True)
-s.add_data(f"{DATA}/Selexipag/Selexipag.sdi", source="DASH")
-for z in ["selexipag_1.zmatrix", "selexipag_2.zmatrix"]:
-    s.add_zmatrix(f"{DATA}/Selexipag/{z}")
+s.add_data(SDI, source="DASH")
+for z in ZMS:
+    s.add_zmatrix(z)
 s.get_total_degrees_of_freedom(verbose=False)
 import time
 _t0 = time.perf_counter()
