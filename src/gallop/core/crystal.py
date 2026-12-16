@@ -205,7 +205,7 @@ class Crystal(object):
         self.absorb_H_Z_increase = absorb_H_Z_increase
         self.absorb_H_occu_increase = absorb_H_occu_increase
         self.radiation = radiation.lower()
-        self.temperature = None
+        self.temperature: float | None = None
         self.original_sg_number = None
         self.total_dof_calculated = False
         self.sg_number = None

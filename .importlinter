@@ -28,6 +28,7 @@ forbidden_modules =
 ignore_imports =
     gallop.api.results -> gallop.config.request
     gallop.api.results -> gallop.config.settings
+    gallop.api.runner -> gallop.config.request
 
 [importlinter:contract:app-pydantic-boundary]
 name = Application modules do not import pydantic directly

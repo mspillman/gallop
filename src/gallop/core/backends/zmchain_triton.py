@@ -41,6 +41,7 @@ import logging
 import torch
 import triton
 import triton.language as tl
+from gallop.core.backends.cache import active_run_cache
 
 logger = logging.getLogger(__name__)
 
@@ -794,14 +795,21 @@ def _get_fragment(
     tors: torch.Tensor,
 ) -> _Fragment:
     """Return a cached fragment topology, building it on first use."""
-    frag = _FRAGMENT_CACHE.get(key)
+    run_cache = active_run_cache("fragment")
+    if run_cache is not None:
+        frag = run_cache.get(key)
+    else:
+        frag = _FRAGMENT_CACHE.get(key)
     if frag is not None:
         return frag
     frag = _build_fragment(initial_D2, ref_indices, bond, angle, tors)
-    _FRAGMENT_CACHE[key] = frag
-    _FRAGMENT_CACHE_ORDER.append(key)
-    while len(_FRAGMENT_CACHE_ORDER) > _MAX_CACHED:
-        _FRAGMENT_CACHE.pop(_FRAGMENT_CACHE_ORDER.pop(0), None)
+    if run_cache is not None:
+        run_cache[key] = frag
+    else:
+        _FRAGMENT_CACHE[key] = frag
+        _FRAGMENT_CACHE_ORDER.append(key)
+        while len(_FRAGMENT_CACHE_ORDER) > _MAX_CACHED:
+            _FRAGMENT_CACHE.pop(_FRAGMENT_CACHE_ORDER.pop(0), None)
     return frag
 
 
@@ -1071,7 +1079,11 @@ def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, 
     tensor to the shared (n_atoms, 3), verifying sample-invariance once per
     tensor (cached, so the torch.equal sync runs once, not per iteration)."""
     key = (cart.data_ptr(), tuple(cart.shape), str(cart.device))
-    hit = _CART_SHARED_CACHE.get(key)
+    run_cache = active_run_cache("cart")
+    if run_cache is not None:
+        hit = run_cache.get(key)
+    else:
+        hit = _CART_SHARED_CACHE.get(key)
     if hit is not None:
         return hit
     if cart.dim() != 3 or cart.shape[2] != 3:
@@ -1080,10 +1092,13 @@ def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, 
         raise Unsupported("rigid cart coords are not sample-invariant")
     shared = cart[0].contiguous()
     hit = (shared, (cart,))  # keepalive: data_ptr is part of the key
-    _CART_SHARED_CACHE[key] = hit
-    _CART_ORDER.append(key)
-    while len(_CART_ORDER) > _MAX_CART:
-        _CART_SHARED_CACHE.pop(_CART_ORDER.pop(0), None)
+    if run_cache is not None:
+        run_cache[key] = hit
+    else:
+        _CART_SHARED_CACHE[key] = hit
+        _CART_ORDER.append(key)
+        while len(_CART_ORDER) > _MAX_CART:
+            _CART_SHARED_CACHE.pop(_CART_ORDER.pop(0), None)
     return hit
 
 

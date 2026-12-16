@@ -19,6 +19,13 @@ class RunRequest(BaseModel):
     hkl_file: str | None = None
     name: str | None = None
     percentage_cutoff: float | None = None
+    profile: bool = False
+    step: int = Field(default=1, ge=1)
+    save_trajectories: bool = False
+    save_cif: bool = True
+    mdb_file: str | None = None
+    use_progress_bar: bool = False
+    verbose: bool = False
 
 
 class RunSummary(BaseModel):

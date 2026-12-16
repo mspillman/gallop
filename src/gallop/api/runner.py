@@ -1,0 +1,508 @@
+"""Top-level orchestration loop for programmatic GALLOP runs."""
+
+from __future__ import annotations
+
+import importlib.metadata
+import importlib.util
+import logging
+import multiprocessing as mp
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+import numpy as np
+import torch
+
+from gallop.api.results import RunResult, run_settings_to_settings
+from gallop.config.request import RunRequest
+from gallop.core import intensities as intensities_core
+from gallop.core.backends import (
+    Backend,
+    compile_unavailable_reason,
+    resolve_chain_backend,
+    resolve_intensity_backend,
+    run_cache_scope,
+)
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix, read_fragment
+from gallop.optim import local as local_optimiser
+from gallop.optim.seeding import seed_everything
+from gallop.optim.settings import Settings
+from gallop.optim.swarm import Swarm
+
+logger = logging.getLogger(__name__)
+
+_TOLERANCES = {
+    "geometry_relative": 1e-5,
+    "intensity_relative": 2e-4,
+    "chisqd_relative": 1e-6,
+    "weighted_gradient_relative": 5e-5,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ProgressUpdate:
+    """Progress payload sent to a Reporter before and after one optimisation iteration."""
+
+    run_index: int
+    total_runs: int
+    iteration: int
+    total_iterations: int
+    message: str
+    result: RunResult | None = None
+    elapsed_seconds: float = 0.0
+
+
+@runtime_checkable
+class Reporter(Protocol):
+    """Progress and warning callbacks implemented by callers of Runner."""
+
+    def progress(self, update: ProgressUpdate) -> None:
+        """Receive a progress or iteration-completion update."""
+
+    def warn(self, message: str) -> None:
+        """Receive a non-fatal warning message."""
+
+
+class NullReporter:
+    """Default reporter that logs warnings and ignores progress updates."""
+
+    def progress(self, update: ProgressUpdate) -> None:
+        """Ignore a progress update."""
+        del update
+
+    def warn(self, message: str) -> None:
+        """Log a warning message."""
+        logger.warning("%s", message)
+
+
+def _triton_available() -> bool:
+    """Return whether a Triton package can be imported in this environment."""
+    return importlib.util.find_spec("triton") is not None
+
+
+def _triton_version() -> str:
+    """Return the installed Triton package version, or 'absent'."""
+    try:
+        return importlib.metadata.version("triton")
+    except importlib.metadata.PackageNotFoundError:
+        return "absent"
+
+
+def _cuda_arch(device: torch.device) -> str:
+    """Return the CUDA compute-capability label for a device, or 'cpu'."""
+    if device.type != "cuda":
+        return "cpu"
+    index = 0 if device.index is None else int(device.index)
+    major, minor = torch.cuda.get_device_capability(index)
+    return f"sm_{major}{minor}"
+
+
+class Runner:
+    """Own the GALLOP run loop, backend selection, reporting and per-run caches."""
+
+    def __init__(
+        self,
+        request: RunRequest,
+        reporter: Reporter | None = None,
+    ) -> None:
+        """Validate the request, construct the structure and resolve run settings."""
+        self.request = request
+        self.reporter: Reporter = reporter if reporter is not None else NullReporter()
+        self.settings: Settings = run_settings_to_settings(request.settings)
+        self.structure: Crystal = self._build_structure()
+        self.swarm: Swarm | None = None
+        self.device: torch.device = self._resolve_device()
+        self.use_multi_gpu: bool = self._uses_multi_gpu()
+        self.n_reflections: int = self._reflection_count()
+        self.learning_rate: float = self.settings.lr
+        self.metadata: dict[str, Any] = self._build_metadata()
+        self.results: list[list[RunResult]] = []
+
+    def _build_structure(self) -> Crystal:
+        """Load PXRD data, Z-matrices and configured restraints into a Crystal."""
+        name = self.request.name or Path(self.request.data_file).stem
+        structure = Crystal(
+            name=name,
+            ignore_H_atoms=self.settings.ignore_H_atoms,
+        )
+        if self.settings.temperature > 0.0:
+            structure.temperature = self.settings.temperature
+        cutoff = (
+            self.request.percentage_cutoff
+            if self.request.percentage_cutoff is not None
+            else self.settings.percentage_cutoff
+        )
+        structure.add_data(
+            self.request.data_file,
+            hklfile=self.request.hkl_file,
+            source=self.request.source,
+            percentage_cutoff=cutoff,
+        )
+        for zmatrix_file in self.request.zmatrices:
+            check = read_fragment(zmatrix_file)
+            if self.settings.ignore_H_atoms and check.H_atom_torsion_defs:
+                self.reporter.warn(
+                    f"Z-matrix {zmatrix_file} defines refinable torsions using "
+                    "hydrogen atoms; including hydrogen atoms for this run"
+                )
+                structure.ignore_H_atoms = False
+            add_zmatrix(structure, zmatrix_file, verbose=False)
+        for restraint in self.settings.restraints:
+            structure.add_restraint(dict(restraint))
+        return structure
+
+    def _resolve_device(self) -> torch.device:
+        """Resolve the configured run device into a concrete torch device."""
+        if self.settings.device == "auto":
+            return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if self.settings.device == "multi":
+            division = self.settings.particle_division
+            if not division:
+                raise ValueError("multi-device requires particle_division")
+            return torch.device(f"cuda:{int(division[0][0])}")
+        return torch.device(self.settings.device)
+
+    def _uses_multi_gpu(self) -> bool:
+        """Return whether the run splits particles across multiple CUDA devices."""
+        division = self.settings.particle_division
+        if division is None:
+            return False
+        return torch.cuda.device_count() >= len(division)
+
+    def _reflection_count(self) -> int:
+        """Return the reflection subset selected by the configured percentage."""
+        n_available = len(getattr(self.structure, "hkl"))
+        n_reflections = int(
+            np.ceil((self.settings.reflection_percentage / 100.0) * n_available)
+        )
+        return min(n_reflections, n_available)
+
+    def _build_metadata(self) -> dict[str, Any]:
+        """Select backends up front and record versions, seed, device and tolerances."""
+        geometry_request = (
+            self.settings.geometry_backend
+            if self.settings.geometry_backend is not None
+            else self.settings.backend
+        )
+        intensity_request = (
+            self.settings.intensities_backend
+            if self.settings.intensities_backend is not None
+            else self.settings.backend
+        )
+        triton_available = _triton_available()
+        if self.device.type != "cuda":
+            fused_reason: str | None = "device is not CUDA"
+        elif not triton_available:
+            fused_reason = "Triton kernels are not available"
+        else:
+            fused_reason = None
+        geometry_backend = resolve_chain_backend(
+            geometry_request,
+            fused_reason,
+            fused_available=triton_available,
+        )
+        compiled_sgs: frozenset[int] = getattr(
+            intensities_core, "_COMPILED_SGS", frozenset()
+        )
+        compile_reason = compile_unavailable_reason(
+            int(getattr(self.structure, "sg_number")),
+            compiled_sgs,
+            allow_compile=self.settings.allow_compile,
+        )
+        compile_available = not getattr(intensities_core, "_compile_disabled", False)
+        intensity_backend = resolve_intensity_backend(
+            intensity_request,
+            fused_reason,
+            compile_reason,
+            fused_available=triton_available,
+            compile_available=compile_available,
+        )
+        if geometry_backend is intensity_backend:
+            resolved_backend = geometry_backend.value
+        else:
+            resolved_backend = f"{geometry_backend.value}+{intensity_backend.value}"
+        requested_backend = (
+            self.settings.backend.value
+            if isinstance(self.settings.backend, Backend)
+            else str(self.settings.backend)
+        )
+        return {
+            "requested_backend": requested_backend,
+            "resolved_backend": resolved_backend,
+            "geometry_backend": geometry_backend.value,
+            "intensities_backend": intensity_backend.value,
+            "torch_version": torch.__version__,
+            "triton_version": _triton_version(),
+            "cuda_arch": _cuda_arch(self.device),
+            "seed": self.settings.seed,
+            "device": str(self.device),
+            "tolerances": dict(_TOLERANCES),
+        }
+
+    def _make_swarm(self) -> Swarm:
+        """Construct a Swarm from the frozen run settings."""
+        settings = self.settings
+        inertia: str | float = (
+            settings.inertia
+            if settings.inertia_type == "constant"
+            else settings.inertia_type
+        )
+        return Swarm(
+            Crystal=self.structure,
+            settings=settings,
+            n_particles=int(settings.swarm_size * settings.n_swarms),
+            n_swarms=int(settings.n_swarms),
+            global_update=settings.global_update,
+            global_update_freq=settings.global_update_freq,
+            inertia_bounds=settings.inertia_bounds,
+            inertia=inertia,
+            c1=settings.c1,
+            c2=settings.c2,
+            limit_velocity=settings.limit_velocity,
+            vmax=settings.vmax,
+        )
+
+    def _initial_positions(self) -> tuple[np.ndarray, np.ndarray]:
+        """Generate initial particle positions from the current swarm."""
+        assert self.swarm is not None
+        external, internal = self.swarm.get_initial_positions(MDB=self.request.mdb_file)
+        return np.asarray(external), np.asarray(internal)
+
+    def _find_learning_rate(self, external: np.ndarray, internal: np.ndarray) -> float:
+        """Run the configured learning-rate search and return the selected rate."""
+        end = len(external)
+        if self.use_multi_gpu and self.settings.particle_division is not None:
+            percentage = self.settings.particle_division[0][1] / 100.0
+            end = int(np.ceil(len(external) * percentage))
+        with run_cache_scope():
+            result = local_optimiser.find_learning_rate(
+                self.structure,
+                external=external[0:end],
+                internal=internal[0:end],
+                multiplication_factor=(
+                    None if self.settings.find_lr_auto_mult else self.settings.mult
+                ),
+                min_lr=-4,
+                max_lr=float(np.log10(0.15)),
+                plot=False,
+                logplot=False,
+                settings=self.settings,
+                n_reflections=self.n_reflections,
+                device=self.device,
+                profile=self.request.profile,
+                step=self.request.step,
+                save_trajectories=self.request.save_trajectories,
+                use_progress_bar=False,
+                verbose=False,
+                streamlit=False,
+            )
+        if result is None:
+            raise RuntimeError("learning-rate search did not return an estimate")
+        return float(result[3])
+
+    def _optimise_iteration(
+        self,
+        iteration: int,
+        external: np.ndarray,
+        internal: np.ndarray,
+        settings: Settings,
+        start_time: float,
+        pool: Any,
+    ) -> RunResult:
+        """Run one local-minimisation iteration on the single- or multi-GPU path."""
+        if self.use_multi_gpu:
+            from gallop.api.multigpu import minimise as multigpu_minimise
+
+            division = [
+                [int(gpu), float(weight)]
+                for gpu, weight in (self.settings.particle_division or ())
+            ]
+            if self.swarm is None:
+                raise RuntimeError("swarm has not been initialised")
+            return multigpu_minimise(
+                iteration,
+                self.structure,
+                self.swarm,
+                external,
+                internal,
+                division,
+                settings,
+                n_reflections=self.n_reflections,
+                dtype=torch.float32,
+                learning_rate=self.learning_rate,
+                save_trajectories=self.request.save_trajectories,
+                profile=self.request.profile,
+                step=self.request.step,
+                pool=pool,
+                start_time=start_time,
+            )
+        return local_optimiser.minimise(
+            self.structure,
+            external=external,
+            internal=internal,
+            settings=settings,
+            n_reflections=self.n_reflections,
+            device=self.device,
+            dtype=torch.float32,
+            learning_rate=self.learning_rate,
+            n_iterations=settings.n_LO_iters,
+            n_cooldown=settings.n_cooldown,
+            learning_rate_schedule=settings.learning_rate_schedule,
+            optimizer=settings.optim,
+            loss=settings.loss,
+            include_dw_factors=settings.include_dw_factors,
+            torsion_shadowing=settings.torsion_shadowing,
+            Z_prime=settings.Z_prime,
+            restraint_weight_type=settings.restraint_weight_type,
+            include_PO=settings.include_PO,
+            PO_axis=settings.PO_axis,
+            profile=self.request.profile,
+            step=self.request.step,
+            save_trajectories=self.request.save_trajectories,
+            save_CIF=self.request.save_cif,
+            streamlit=False,
+            run=iteration,
+            start_time=start_time,
+            use_progress_bar=self.request.use_progress_bar,
+            verbose=self.request.verbose,
+        )
+
+    def run(self) -> RunResult:
+        """Execute all configured GALLOP runs and iterations and return the last result."""
+        if self.settings.seed != -1:
+            seed_everything(self.settings.seed, change_backend=False)
+        self.results = []
+        self.swarm = self._make_swarm()
+        external, internal = self._initial_positions()
+        self.learning_rate = (
+            self._find_learning_rate(external, internal)
+            if self.settings.find_lr
+            else self.settings.lr
+        )
+        last_result: RunResult | None = None
+        total_runs = int(self.settings.n_GALLOP_runs)
+        total_iterations = int(self.settings.n_GALLOP_iters)
+        for run_index in range(total_runs):
+            if run_index > 0:
+                self.swarm = self._make_swarm()
+                external, internal = self._initial_positions()
+            torsion_shadowing = self.settings.torsion_shadowing
+            current_settings = replace(
+                self.settings, torsion_shadowing=torsion_shadowing
+            )
+            run_start_time = time.time()
+            run_results: list[RunResult] = []
+            pool: Any = None
+            if self.use_multi_gpu:
+                context = mp.get_context("spawn")
+                pool = context.Pool(
+                    processes=len(self.settings.particle_division or ())
+                )
+            try:
+                with run_cache_scope():
+                    for iteration in range(total_iterations):
+                        self._report(
+                            run_index,
+                            total_runs,
+                            iteration,
+                            total_iterations,
+                            result=None,
+                            start_time=run_start_time,
+                        )
+                        try:
+                            result = self._optimise_iteration(
+                                iteration,
+                                external,
+                                internal,
+                                current_settings,
+                                run_start_time,
+                                pool,
+                            )
+                        except RuntimeError as exc:
+                            self.reporter.warn(f"Optimisation failed: {exc}")
+                            raise
+                        result.metadata.update(dict(self.metadata))
+                        run_results.append(result)
+                        last_result = result
+                        self._report(
+                            run_index,
+                            total_runs,
+                            iteration,
+                            total_iterations,
+                            result=result,
+                            start_time=run_start_time,
+                        )
+                        swarm = self.swarm
+                        if swarm is None:
+                            raise RuntimeError("swarm has not been initialised")
+                        external, internal = swarm.update_position(
+                            result=result, verbose=False
+                        )
+                        external = np.asarray(external)
+                        internal = np.asarray(internal)
+                        if self.settings.randomise_worst and (
+                            (iteration + 1) % self.settings.randomise_freq == 0
+                        ):
+                            best_chisqd = swarm.best_chisqd
+                            velocity = swarm.velocity
+                            if best_chisqd is None or velocity is None:
+                                raise RuntimeError(
+                                    "swarm has no state before randomise-worst"
+                                )
+                            percentage = self.settings.randomise_percentage / 100.0
+                            threshold = np.percentile(best_chisqd, 100.0 - percentage)
+                            to_randomise = best_chisqd >= threshold
+                            external[to_randomise] = np.random.uniform(
+                                -1.0, 1.0, size=external[to_randomise].shape
+                            )
+                            internal[to_randomise] = np.random.uniform(
+                                -np.pi,
+                                np.pi,
+                                size=internal[to_randomise].shape,
+                            )
+                            best_chisqd[to_randomise] = np.inf
+                            velocity[to_randomise] *= 0
+                        if (
+                            iteration + 1
+                        ) == self.settings.shadow_iters and torsion_shadowing:
+                            torsion_shadowing = False
+                            current_settings = replace(
+                                current_settings, torsion_shadowing=False
+                            )
+                            internal += np.random.uniform(
+                                -0.157, 0.157, size=internal.shape
+                            )
+            finally:
+                if pool is not None:
+                    pool.close()
+                    pool.join()
+            self.results.append(run_results)
+        if last_result is None:
+            raise RuntimeError("Runner completed no optimisation iterations")
+        return last_result
+
+    def _report(
+        self,
+        run_index: int,
+        total_runs: int,
+        iteration: int,
+        total_iterations: int,
+        result: RunResult | None,
+        start_time: float,
+    ) -> None:
+        """Send one structured progress update to the configured reporter."""
+        update = ProgressUpdate(
+            run_index=run_index,
+            total_runs=total_runs,
+            iteration=iteration,
+            total_iterations=total_iterations,
+            message=(
+                f"Run {run_index + 1} of {total_runs}, "
+                f"GALLOP iteration {iteration + 1} of {total_iterations}"
+            ),
+            result=result,
+            elapsed_seconds=time.time() - start_time,
+        )
+        self.reporter.progress(update)

@@ -50,6 +50,8 @@ import triton
 import triton.language as tl
 from triton.language.extra import libdevice
 
+from gallop.core.backends.cache import active_run_cache
+
 logger = logging.getLogger(__name__)
 
 
@@ -292,7 +294,11 @@ def _static_tensors(
     their data_ptrs (part of the key) cannot be recycled while the entry lives.
     """
     key = _static_cache_key(affine, hkl, full_prefix, centrosymmetric)
-    hit = _STATIC_CACHE.get(key)
+    run_cache = active_run_cache("static")
+    if run_cache is not None:
+        hit = run_cache.get(key)
+    else:
+        hit = _STATIC_CACHE.get(key)
     if hit is not None:
         return hit
 
@@ -329,10 +335,13 @@ def _static_tensors(
     prefixf = (fp_c.t() * fac[None, :]).contiguous()
 
     hit = (rep, psi, fac, prefixf, hkl_c, fp_c, affine_c, (affine, hkl, full_prefix))
-    _STATIC_CACHE[key] = hit
-    _STATIC_ORDER.append(key)
-    while len(_STATIC_ORDER) > _MAX_STATIC:
-        _STATIC_CACHE.pop(_STATIC_ORDER.pop(0), None)
+    if run_cache is not None:
+        run_cache[key] = hit
+    else:
+        _STATIC_CACHE[key] = hit
+        _STATIC_ORDER.append(key)
+        while len(_STATIC_ORDER) > _MAX_STATIC:
+            _STATIC_CACHE.pop(_STATIC_ORDER.pop(0), None)
     return hit
 
 
