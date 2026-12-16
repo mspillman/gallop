@@ -42,6 +42,7 @@ Toggle with GALLOP_TRITON_INTENSITIES=0.
 """
 
 from typing import Any
+import logging
 import os
 
 import numpy as np
@@ -49,6 +50,8 @@ import torch
 import triton
 import triton.language as tl
 from triton.language.extra import libdevice
+
+logger = logging.getLogger(__name__)
 
 
 class Unsupported(Exception):
@@ -173,8 +176,8 @@ def _select_blocks(fast_trig: bool) -> tuple[int, int, int, int]:
             s, r, sb, a = (int(v) for v in _BLOCKS_ENV.split(","))
             return s, r, sb, a
         except Exception:
-            print(f"[gallop] ignoring malformed GALLOP_TRITON_INT_BLOCKS="
-                  f"{_BLOCKS_ENV!r}")
+            logger.warning(
+                "ignoring malformed GALLOP_TRITON_INT_BLOCKS=%r", _BLOCKS_ENV)
     if fast_trig:
         return BLOCK_S_FB, BLOCK_R_FB, BLOCK_S_FBB, BLOCK_A_FB
     return BLOCK_S_FB_ACC, BLOCK_R_FB_ACC, BLOCK_S_FBB_ACC, BLOCK_A_FB_ACC
@@ -220,6 +223,16 @@ _STATIC_ORDER = []
 _MAX_STATIC = 4
 
 
+def _static_cache_key(affine: torch.Tensor, hkl: torch.Tensor,
+                      full_prefix: torch.Tensor, centrosymmetric: bool) -> tuple[Any, ...]:
+    """Return the cache key for static intensity tensors, including dtypes and devices."""
+    return (affine.data_ptr(), hkl.data_ptr(), full_prefix.data_ptr(),
+            tuple(affine.shape), tuple(hkl.shape), tuple(full_prefix.shape),
+            str(affine.device), str(hkl.device), str(full_prefix.device),
+            str(affine.dtype), str(hkl.dtype), str(full_prefix.dtype),
+            bool(centrosymmetric))
+
+
 def _static_tensors(affine: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.Tensor, centrosymmetric: bool) -> tuple[Any, ...]:
     """Cached static tensors for a given operator/reflection set.
 
@@ -239,9 +252,7 @@ def _static_tensors(affine: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.
     optimiser iteration. The raw input tensors are held in the cache value so
     their data_ptrs (part of the key) cannot be recycled while the entry lives.
     """
-    key = (affine.data_ptr(), hkl.data_ptr(), full_prefix.data_ptr(),
-           tuple(affine.shape), tuple(hkl.shape), tuple(full_prefix.shape),
-           str(affine.device), bool(centrosymmetric))
+    key = _static_cache_key(affine, hkl, full_prefix, centrosymmetric)
     hit = _STATIC_CACHE.get(key)
     if hit is not None:
         return hit
@@ -546,15 +557,17 @@ def calculate_fallback_intensities(asymmetric_frac_coords: torch.Tensor, hkl: to
     if "fallback" not in _ANNOUNCED_FB:
         _ANNOUNCED_FB.add("fallback")
         halving = rep.numel() < affine_c.shape[0]
-        print(f"[gallop] fused intensity fallback kernel: n_symops={affine_c.shape[0]}"
-              + (f", centrosymmetric halving -> {rep.numel()} representatives"
-                 if halving else ", no halving")
-              + "; GALLOP_TRITON_INTENSITIES=0 to disable")
+        logger.info(
+            "fused intensity fallback kernel: n_symops=%s"
+            "%s; GALLOP_TRITON_INTENSITIES=0 to disable",
+            affine_c.shape[0],
+            f", centrosymmetric halving -> {rep.numel()} representatives"
+            if halving else ", no halving")
     fast_trig = os.environ.get("GALLOP_TRITON_FAST_TRIG", "1") != "0"
     if fast_trig and "fast_trig" not in _ANNOUNCED_FB:
         _ANNOUNCED_FB.add("fast_trig")
-        print("[gallop] fast-trig intensity kernels "
-              "(GALLOP_TRITON_FAST_TRIG=0 to disable)")
+        logger.info(
+            "fast-trig intensity kernels (GALLOP_TRITON_FAST_TRIG=0 to disable)")
     return _FusedFallback.apply(coords, hkl_c, fp_c, affine_c, rep,
                                 psi, fac, prefixf, bool(centrosymmetric),
                                 coords_sample_major, fast_trig)

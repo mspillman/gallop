@@ -5,13 +5,17 @@
 Fast conversion from internal to Cartesian coordinates.
 """
 
+import logging
 import os
 from typing import Any
 
 import numpy as np
 import torch
 from torch import Tensor
+import gallop.backends as backends
 import gallop.tensor_prep as tensor_prep
+
+logger = logging.getLogger(__name__)
 
 
 @torch.jit.script
@@ -560,49 +564,93 @@ def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
 
 # ---------------------------------------------------------------------------
 # Fused Triton implementation of the ZM -> Cartesian chain. The kernels live in
-# gallop/zm_to_cart_triton.py; this dispatcher selects them when available and
-# falls back to the reference implementation otherwise.
+# gallop/zm_to_cart_triton.py; this dispatcher selects them when the capability
+# predicate holds and falls back to the reference implementation otherwise.
 #
 #   GALLOP_TRITON=0 in the environment forces the reference implementation.
 #   GALLOP_TRITON_BLOCK=<int> overrides the kernel block size (default 128).
+#   backend="fused"|"reference"|"auto" overrides automatic selection; an
+#   explicit incapable backend raises BackendUnavailableError.
 # ---------------------------------------------------------------------------
 _triton_unavailable_announced = False
 
 
-def get_asymmetric_coords(*args: Any, **kwargs: Any) -> Tensor:
+def get_asymmetric_coords(external: Tensor, internal: Tensor,
+    position: list[list[int]], rotation: list[list[int]],
+    torsion: list[list[int]], initial_D2: list[Tensor],
+    zmatrices_degrees_of_freedom: list[int],
+    bond_connection: list[Tensor], angle_connection: list[Tensor],
+    torsion_connection: list[Tensor],
+    torsion_refinable_indices: list[Tensor],
+    lattice_inv_matrix: Tensor, init_cart_coords: list[Tensor],
+    atom_major: bool=False, backend: str | None=None) -> Tensor:
     """Generate fractional coordinates of the asymmetric unit.
 
-    Dispatches to fused Triton kernels when they can handle the input, and to
-    the original PyTorch implementation otherwise (non-CUDA device, non-float32
-    dtype, torsion shadowing, or refinable torsions on the first three atoms of
-    a fragment).
+    Dispatches to fused Triton kernels when the capability predicate holds and
+    to the original PyTorch implementation otherwise (non-CUDA device,
+    non-float32 dtype, torsion shadowing, or refinable torsions on the first
+    three atoms of a fragment). An explicit backend requests one tier: an
+    incapable explicit fused request raises BackendUnavailableError naming the
+    unmet condition, while automatic selection falls back to the reference.
 
-    Accepts one extra keyword, atom_major (default False): when True the fused
-    kernels return coordinates as (n_atoms, 3, n_samples) - the internal layout
-    the fused intensity kernels consume directly. Only the Triton path can
-    produce it; the reference implementation raises NotImplementedError, which
-    callers (the fused pipeline in chi2.get_chi_2) treat as "fall back to the
-    standard sample-major path". The default remains the reference-compatible
-    (n_samples, n_atoms, 3) layout, so this is still a drop-in replacement.
+    atom_major=True returns coordinates as (n_atoms, 3, n_samples) - the
+    internal layout the fused intensity kernels consume directly. Only the
+    Triton path can produce it; the reference implementation raises
+    NotImplementedError, which callers (the fused pipeline in chi2.get_chi_2)
+    treat as "fall back to the standard sample-major path". The default remains
+    the reference-compatible (n_samples, n_atoms, 3) layout.
     """
     global _triton_unavailable_announced
-    atom_major = bool(kwargs.pop("atom_major", False))
-    if os.environ.get("GALLOP_TRITON", "1") != "0":
+    requested = backends.parse_backend(backend)
+    reason = backends.chain_unavailable_reason(
+        external, internal, position, rotation, torsion, initial_D2,
+        zmatrices_degrees_of_freedom, bond_connection, angle_connection,
+        torsion_connection, torsion_refinable_indices, lattice_inv_matrix,
+        init_cart_coords, atom_major=atom_major)
+    if requested is backends.Backend.COMPILE:
+        raise backends.BackendUnavailableError(
+            "compile backend is not available for ZM->Cart geometry")
+    if requested is backends.Backend.FUSED:
+        if reason is not None:
+            raise backends.BackendUnavailableError(
+                f"fused ZM->Cart backend unavailable: {reason}")
+        use_triton = True
+    elif requested is backends.Backend.REFERENCE:
+        use_triton = False
+    else:
+        use_triton = (os.environ.get("GALLOP_TRITON", "1") != "0"
+                      and reason is None)
+    if use_triton:
         try:
             from gallop import zm_to_cart_triton as _triton_impl
         except Exception as _exc:      # triton unavailable, or module broken
+            if requested is backends.Backend.FUSED:
+                raise backends.BackendUnavailableError(
+                    f"fused ZM->Cart backend unavailable: {_exc}") from _exc
             if not _triton_unavailable_announced:
                 _triton_unavailable_announced = True
-                print(f"[gallop] fused Triton kernels unavailable ({_exc}); "
-                      "using the reference implementation")
+                logger.warning(
+                    "fused Triton kernels unavailable (%s); using the reference implementation",
+                    _exc)
             _triton_impl = None
         if _triton_impl is not None:
             try:
                 return _triton_impl.get_asymmetric_coords(
-                    *args, atom_major=atom_major, **kwargs)
-            except _triton_impl.Unsupported:
-                pass                   # fall through to the reference
+                    external, internal, position, rotation, torsion,
+                    initial_D2, zmatrices_degrees_of_freedom,
+                    bond_connection, angle_connection, torsion_connection,
+                    torsion_refinable_indices, lattice_inv_matrix,
+                    init_cart_coords, atom_major=atom_major)
+            except _triton_impl.Unsupported as _exc:
+                if requested is backends.Backend.FUSED:
+                    raise backends.BackendUnavailableError(
+                        f"fused ZM->Cart backend unavailable: {_exc}") from _exc
+                # Automatic selection falls through to the reference path.
     if atom_major:
         raise NotImplementedError(
             "atom_major coordinates need the fused Triton ZM->Cart path")
-    return _get_asymmetric_coords_reference(*args, **kwargs)
+    return _get_asymmetric_coords_reference(
+        external, internal, position, rotation, torsion, initial_D2,
+        zmatrices_degrees_of_freedom, bond_connection, angle_connection,
+        torsion_connection, torsion_refinable_indices, lattice_inv_matrix,
+        init_cart_coords)

@@ -36,12 +36,15 @@ on the first three atoms.
 """
 
 from typing import Any
+import logging
 import os
 
 import numpy as np
 import torch
 import triton
 import triton.language as tl
+
+logger = logging.getLogger(__name__)
 
 
 class Unsupported(Exception):
@@ -592,6 +595,16 @@ def _build_fragment(initial_D2: torch.Tensor, ref_indices: torch.Tensor, bond: t
     return frag
 
 
+def _tensor_cache_key(tensor: torch.Tensor) -> tuple[int, tuple[int, ...], str, str]:
+    """Return identity, shape, dtype and device key fields for a cached tensor."""
+    return (id(tensor), tuple(tensor.shape), str(tensor.dtype), str(tensor.device))
+
+
+def _fragment_cache_key(tensors: tuple[torch.Tensor, ...]) -> tuple[tuple[int, tuple[int, ...], str, str], ...]:
+    """Return the complete cache key for one fragment's topology tensors."""
+    return tuple(_tensor_cache_key(tensor) for tensor in tensors)
+
+
 def _get_fragment(key: tuple[Any, ...], initial_D2: torch.Tensor, ref_indices: torch.Tensor, bond: torch.Tensor, angle: torch.Tensor, tors: torch.Tensor) -> _Fragment:
     """Return a cached fragment topology, building it on first use."""
     frag = _FRAGMENT_CACHE.get(key)
@@ -858,12 +871,13 @@ _ANNOUNCED = False
 
 
 def _announce() -> None:
-    """Print the one-time notice that the fused Triton ZM-to-Cart path is active."""
+    """Log the one-time notice that the fused Triton ZM-to-Cart path is active."""
     global _ANNOUNCED
     if not _ANNOUNCED:
         _ANNOUNCED = True
-        print(f"[gallop] using experimental Triton ZM->Cart kernels "
-              f"(GALLOP_TRITON=0 to disable, BLOCK_S={DEFAULT_BLOCK_S})")
+        logger.info(
+            "using experimental Triton ZM->Cart kernels "
+            "(GALLOP_TRITON=0 to disable, BLOCK_S=%s)", DEFAULT_BLOCK_S)
 
 
 def get_asymmetric_coords(external: torch.Tensor, internal: torch.Tensor, position: list[list[int]], rotation: list[list[int]], torsion: list[list[int]],
@@ -910,9 +924,10 @@ def get_asymmetric_coords(external: torch.Tensor, internal: torch.Tensor, positi
 
         if zm_dof >= 7:
             if zm_dof > 7:
-                key = (id(initial_D2[i]), id(torsion_refinable_indices[i]),
-                       id(bond_connection[i]), id(angle_connection[i]),
-                       id(torsion_connection[i]))
+                key = _fragment_cache_key((
+                    initial_D2[i], torsion_refinable_indices[i],
+                    bond_connection[i], angle_connection[i],
+                    torsion_connection[i]))
                 frag = _get_fragment(key, initial_D2[i],
                                      torsion_refinable_indices[i],
                                      bond_connection[i], angle_connection[i],

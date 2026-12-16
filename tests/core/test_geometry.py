@@ -116,7 +116,7 @@ def test_rotation_matrices_are_proper_orthogonal_and_match_scipy_transposed() ->
     for batch_index in range(8):
         values = q[batch_index].numpy()
         scipy_matrix = Rotation.from_quat([values[1], values[2], values[3], values[0]]).as_matrix()
-        assert np.allclose(rotations[batch_index].numpy(), scipy_matrix.T, atol=1e-5)
+        assert np.allclose(rotations[batch_index].detach().numpy(), scipy_matrix.T, atol=1e-5)
 
 
 def test_rotate_and_translate_applies_rotation_then_lattice_and_translation() -> None:

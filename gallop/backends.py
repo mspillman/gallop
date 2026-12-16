@@ -1,0 +1,201 @@
+"""Backend capability predicates and explicit-backend errors for GALLOP.
+
+The fused Triton paths are capability-gated rather than exception-driven at the
+public dispatcher boundary. These predicates are pure checks of tensor
+properties and topology; they do not import Triton and are testable without a
+GPU by replacing `_is_cuda`.
+"""
+from __future__ import annotations
+
+from enum import StrEnum
+
+import torch
+
+
+class Backend(StrEnum):
+    """Computation backend selected for a numerical domain."""
+
+    FUSED = "fused"
+    COMPILE = "compile"
+    REFERENCE = "reference"
+
+
+class BackendUnavailableError(ValueError):
+    """Raised when an explicitly requested backend cannot handle the input."""
+
+
+def _is_cuda(tensor: torch.Tensor) -> bool:
+    """Return whether a tensor is on a CUDA device (indirection for CPU tests)."""
+    return bool(tensor.is_cuda)
+
+
+def parse_backend(value: str | None) -> Backend | None:
+    """Parse an explicit backend name; None or 'auto' requests automatic selection."""
+    if value is None or value == "auto":
+        return None
+    try:
+        return Backend(value)
+    except ValueError as exc:
+        names = ", ".join(item.value for item in Backend)
+        raise ValueError(
+            f"unknown backend {value!r}; choose {names} or auto"
+        ) from exc
+
+
+def chain_unavailable_reason(
+    external: torch.Tensor,
+    internal: torch.Tensor,
+    position: list[list[int]],
+    rotation: list[list[int]],
+    torsion: list[list[int]],
+    initial_D2: list[torch.Tensor],
+    zmatrices_degrees_of_freedom: list[int],
+    bond_connection: list[torch.Tensor],
+    angle_connection: list[torch.Tensor],
+    torsion_connection: list[torch.Tensor],
+    torsion_refinable_indices: list[torch.Tensor],
+    lattice_inv_matrix: torch.Tensor,
+    init_cart_coords: list[torch.Tensor],
+    atom_major: bool = False,
+) -> str | None:
+    """Return why the fused ZM->Cart path cannot handle this input, or None if capable."""
+    del position, rotation, torsion, bond_connection, angle_connection
+    del torsion_connection, lattice_inv_matrix, init_cart_coords, atom_major
+    if not torch.is_tensor(external) or not _is_cuda(external):
+        return "external tensor is not on CUDA"
+    if external.dtype != torch.float32:
+        return f"dtype {external.dtype} is not float32"
+    if not torch.is_tensor(internal):
+        return "internal DoF tensor is missing"
+    if internal.shape[0] != external.shape[0]:
+        return "external/internal sample count mismatch"
+    flexible = [
+        i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7
+    ]
+    total_tors = sum(
+        int(torsion_refinable_indices[i].numel()) for i in flexible
+    )
+    if int(internal.shape[1]) != total_tors:
+        return (
+            f"internal width {int(internal.shape[1])} != {total_tors} "
+            "(torsion shadowing?)"
+        )
+    for i in flexible:
+        d2 = initial_D2[i]
+        if not torch.is_tensor(d2) or d2.ndim != 3 or d2.shape[2] != 3:
+            return "unexpected initial_D2 shape"
+        if d2.shape[0] != external.shape[0]:
+            return "initial_D2 sample count mismatch"
+        refs = torsion_refinable_indices[i].reshape(-1)
+        if refs.numel() and bool((refs < 3).any().item()):
+            return "refinable torsion defined on one of the first 3 atoms"
+        if d2.shape[1] < 4:
+            return "fragment too small for the fused path"
+    return None
+
+
+def chain_capable(
+    external: torch.Tensor,
+    internal: torch.Tensor,
+    position: list[list[int]],
+    rotation: list[list[int]],
+    torsion: list[list[int]],
+    initial_D2: list[torch.Tensor],
+    zmatrices_degrees_of_freedom: list[int],
+    bond_connection: list[torch.Tensor],
+    angle_connection: list[torch.Tensor],
+    torsion_connection: list[torch.Tensor],
+    torsion_refinable_indices: list[torch.Tensor],
+    lattice_inv_matrix: torch.Tensor,
+    init_cart_coords: list[torch.Tensor],
+    atom_major: bool = False,
+) -> bool:
+    """Return whether the fused ZM->Cart path can handle the supplied input."""
+    return chain_unavailable_reason(
+        external, internal, position, rotation, torsion, initial_D2,
+        zmatrices_degrees_of_freedom, bond_connection, angle_connection,
+        torsion_connection, torsion_refinable_indices, lattice_inv_matrix,
+        init_cart_coords, atom_major=atom_major,
+    ) is None
+
+
+def intensities_unavailable_reason(
+    asymmetric_frac_coords: torch.Tensor,
+    hkl: torch.Tensor,
+    intensity_calc_prefix_fs: torch.Tensor | None,
+    affine_matrices: torch.Tensor | None,
+    coords_sample_major: bool = True,
+) -> str | None:
+    """Return why the fused intensity path cannot handle this input, or None if capable."""
+    if intensity_calc_prefix_fs is None or affine_matrices is None:
+        return "the kernel needs the full-cell scattering prefix and the affine matrices"
+    if not torch.is_tensor(asymmetric_frac_coords) or not _is_cuda(asymmetric_frac_coords):
+        return "coordinates are not on CUDA"
+    if asymmetric_frac_coords.dtype != torch.float32:
+        return f"dtype {asymmetric_frac_coords.dtype} is not float32"
+    if asymmetric_frac_coords.ndim != 3:
+        return "coordinates must be a three-dimensional tensor"
+    if coords_sample_major:
+        if asymmetric_frac_coords.shape[2] != 3:
+            return "coords must be (n_samples, n_atoms, 3)"
+        n_atoms = asymmetric_frac_coords.shape[1]
+    else:
+        if asymmetric_frac_coords.shape[1] != 3:
+            return "coords must be (n_atoms, 3, n_samples)"
+        n_atoms = asymmetric_frac_coords.shape[0]
+    if not torch.is_tensor(hkl) or hkl.ndim != 2 or hkl.shape[0] != 3:
+        return "hkl must be (3, n_refl)"
+    if not _is_cuda(hkl):
+        return "hkl is not on CUDA"
+    if not torch.is_tensor(intensity_calc_prefix_fs) or not _is_cuda(intensity_calc_prefix_fs):
+        return "full-cell prefix is not on CUDA"
+    if intensity_calc_prefix_fs.dtype != torch.float32:
+        return f"full-cell prefix dtype {intensity_calc_prefix_fs.dtype} is not float32"
+    if intensity_calc_prefix_fs.ndim != 2:
+        return "full-cell prefix must be (n_cell, n_refl)"
+    if not torch.is_tensor(affine_matrices) or not _is_cuda(affine_matrices):
+        return "affine matrices are not on CUDA"
+    if affine_matrices.dtype != torch.float32:
+        return f"affine matrix dtype {affine_matrices.dtype} is not float32"
+    n_cell = affine_matrices.shape[0] * n_atoms
+    if intensity_calc_prefix_fs.shape[1] != n_cell:
+        return "full-cell prefix does not match n_symops * n_atoms"
+    return None
+
+
+def intensities_capable(
+    asymmetric_frac_coords: torch.Tensor,
+    hkl: torch.Tensor,
+    intensity_calc_prefix_fs: torch.Tensor | None,
+    affine_matrices: torch.Tensor | None,
+    coords_sample_major: bool = True,
+) -> bool:
+    """Return whether the fused intensity path can handle the supplied input."""
+    return intensities_unavailable_reason(
+        asymmetric_frac_coords, hkl, intensity_calc_prefix_fs, affine_matrices,
+        coords_sample_major=coords_sample_major,
+    ) is None
+
+
+def compile_unavailable_reason(
+    space_group_number: int,
+    compiled_space_groups: frozenset[int],
+    allow_compile: bool = True,
+) -> str | None:
+    """Return why the compile intensity tier cannot handle this request, or None if capable."""
+    if not allow_compile:
+        return "compilation is disabled"
+    if space_group_number not in compiled_space_groups:
+        return f"space group {space_group_number} has no dedicated branch to compile"
+    return None
+
+
+def compile_capable(
+    space_group_number: int,
+    compiled_space_groups: frozenset[int],
+    allow_compile: bool = True,
+) -> bool:
+    """Return whether the compile intensity tier can handle the supplied request."""
+    return compile_unavailable_reason(
+        space_group_number, compiled_space_groups, allow_compile=allow_compile,
+    ) is None
