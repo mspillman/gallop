@@ -17,6 +17,7 @@ from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
 import gallop.core.intensities as I
+import gallop.core.scattering as scattering
 import gallop.core.chisqd_inputs as chisqd_inputs
 
 LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
@@ -183,11 +184,12 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     elements = ["C", "N", "O"]
     st.zmatrices = [_SyntheticZM(frac @ lattice.matrix, elements)]
     full_prefix = np.asarray(
-        st.generate_intensity_calculation_prefix(just_asymmetric=False),
+        scattering.generate_intensity_calculation_prefix(st, just_asymmetric=False),
         dtype=np.float64,
     )
     asym_prefix = np.asarray(
-        st.generate_intensity_calculation_prefix(just_asymmetric=True), dtype=np.float64
+        scattering.generate_intensity_calculation_prefix(st, just_asymmetric=True),
+        dtype=np.float64,
     )
 
     def tensor(np_arr: Any, dtype: torch.dtype = torch.float64) -> torch.Tensor:

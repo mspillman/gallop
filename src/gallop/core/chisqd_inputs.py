@@ -18,6 +18,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from gallop.core import scattering
 from gallop.core.device import resolve_device
 
 logger = logging.getLogger(__name__)
@@ -589,12 +590,6 @@ def get_zm_related_tensors(
     for r in rotation_indices:
         r += max_position + 1
 
-    # Retain the legacy index attributes for callers that still inspect them.
-    Crystal.degrees_of_freedom = zm_degrees_of_freedom
-    Crystal.position_indices = position_indices
-    Crystal.rotation_indices = rotation_indices
-    Crystal.torsion_indices = torsion_indices
-
     zm_position_indices = [
         torch.from_numpy(p).type(torch.long).to(device) for p in position_indices
     ]
@@ -842,7 +837,7 @@ def build_chisqd_inputs(
 
     if include_dw_factors:
         if from_CIF:
-            dw_factors = Crystal.CIF_dw_factors
+            dw_factors = Crystal.CIF_dw_factors or {}
         else:
             dw_factors = get_dw_factors(Crystal)
     else:
@@ -883,12 +878,22 @@ def build_chisqd_inputs(
         assert zm_tensors is not None
         nsamples_ones = zm_tensors.nsamples_ones
 
-    full_prefix = Crystal.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw_factors, just_asymmetric=False, from_cif=from_CIF
-    )[:n_reflections_resolved]
-    asymm_prefix = Crystal.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw_factors, just_asymmetric=True, from_cif=from_CIF
-    )[:n_reflections_resolved]
+    full_prefix = scattering.generate_intensity_calculation_prefix(
+        Crystal,
+        debye_waller_factors=dw_factors,
+        just_asymmetric=False,
+        from_cif=from_CIF,
+    )
+    asymm_prefix = scattering.generate_intensity_calculation_prefix(
+        Crystal,
+        debye_waller_factors=dw_factors,
+        just_asymmetric=True,
+        from_cif=from_CIF,
+    )
+    if full_prefix is None or asymm_prefix is None:
+        raise ValueError("intensity calculation prefix could not be generated")
+    full_prefix = full_prefix[:n_reflections_resolved]
+    asymm_prefix = asymm_prefix[:n_reflections_resolved]
     prefix_full = (
         torch.from_numpy(np.ascontiguousarray(full_prefix))
         .type(resolved_dtype)

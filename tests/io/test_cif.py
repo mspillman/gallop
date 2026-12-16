@@ -43,7 +43,7 @@ def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
     )
     assert s.cif_species == ["C", "O"]
     assert s.cif_frac_coords.shape == (2, 3)
-    assert not hasattr(s, "CIF_dw_factors")
+    assert s.CIF_dw_factors is None
 
 
 def test_get_chisqd_from_cif_matches_manual_pipeline(

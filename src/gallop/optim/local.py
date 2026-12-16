@@ -12,6 +12,7 @@ the local-optimiser contract.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
@@ -999,9 +1000,10 @@ def _best_particle_reference(
     best_mask = result.chisqd == result.chisqd.min()
     best_index = int(np.flatnonzero(best_mask)[0])
     ignore_H_setting = Crystal.ignore_H_atoms
-    Crystal.ignore_H_atoms = False
+    best_crystal = copy.copy(Crystal)
+    best_crystal.ignore_H_atoms = False
     best_inputs = chisqd_inputs.build_chisqd_inputs(
-        Crystal,
+        best_crystal,
         external=result.external[best_index].reshape(1, -1),
         internal=result.internal[best_index].reshape(1, -1),
         n_reflections=config.n_reflections,
@@ -1010,7 +1012,6 @@ def _best_particle_reference(
         device=resolve_device("cpu"),
         verbose=False,
     )
-    Crystal.ignore_H_atoms = ignore_H_setting
 
     with torch.no_grad():
         best_asym = geometry.asymmetric_coords(

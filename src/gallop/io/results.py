@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from pathlib import Path
 from typing import Any, Protocol
@@ -37,20 +38,17 @@ def _best_result_cif_document(
         n_reflections = len(crystal.hkl)
     po_axis = result.po_axis
     po_factor = result.md_factor
-    ignore_h_setting = crystal.ignore_H_atoms
-    crystal.ignore_H_atoms = False
-    try:
-        if frac_coords_override is not None:
-            best_frac_coords = frac_coords_override
-        else:
-            best_frac_coords = geometry.get_asymmetric_coords_from_numpy(
-                crystal,
-                external[chisqd_values == chisqd_values.min()],
-                internal[chisqd_values == chisqd_values.min()],
-                verbose=False,
-            )
-    finally:
-        crystal.ignore_H_atoms = ignore_h_setting
+    if frac_coords_override is not None:
+        best_frac_coords = frac_coords_override
+    else:
+        best_crystal = copy.copy(crystal)
+        best_crystal.ignore_H_atoms = False
+        best_frac_coords = geometry.get_asymmetric_coords_from_numpy(
+            best_crystal,
+            external[chisqd_values == chisqd_values.min()],
+            internal[chisqd_values == chisqd_values.min()],
+            verbose=False,
+        )
     species: list[str] = []
     occus: list[float] = []
     for zmatrix in crystal.zmatrices:

@@ -356,16 +356,11 @@ def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
     )
 
 
-@pytest.mark.xfail(
-    reason="ignore_H_atoms is restored only after the optimisation loop, so a failure during post-processing leaks the flag",
-    strict=True,
-)
-@pytest.mark.xfail_bug
 def test_minimise_restores_ignore_h_after_post_processing_failure(
     _famotidine: Crystal,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failure during post-loop intensity evaluation still restores ignore_H_atoms."""
+    """A failure during post-loop evaluation leaves the input crystal untouched."""
     external, internal = _fixed_dofs(_famotidine)
     original = local.chisqd_inputs.build_chisqd_inputs
     calls = {"count": 0}

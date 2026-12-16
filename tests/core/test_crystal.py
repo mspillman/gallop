@@ -13,6 +13,7 @@ from pymatgen.symmetry import groups
 
 import gallop
 from gallop.io.models import DataSource, PxrdData
+from gallop.core import scattering
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 
@@ -103,21 +104,25 @@ def test_structure_dict_round_trip_and_derived_space_group(data_dir: Path) -> No
 def test_expansion_prefix_and_degrees_of_freedom(data_dir: Path) -> None:
     """Coordinate expansion, intensity prefixes and degree-of-freedom totals match the loaded structure."""
     s = _famotidine(data_dir)
-    coords, elements, n_h, occus, frac, just_asym = s.get_coords_occus_elements(
-        False, False
+    coords, elements, n_h, occus, frac, just_asym = (
+        scattering.get_coords_occus_elements(s, False, False)
     )
     assert coords.shape == (20, 3)
     assert len(elements) == 20
     assert occus.shape == (20,)
     assert just_asym is False
-    n_h_expanded, species_occus = s.get_expanded(
-        False, frac, elements, occus, n_h, False
+    n_h_expanded, species_occus = scattering.get_expanded(
+        s, False, frac, elements, occus, n_h, False
     )[1:]
     assert len(species_occus) == 80
     assert n_h_expanded is not None
     assert len(n_h_expanded) == 80
-    asym_prefix = s.generate_intensity_calculation_prefix(just_asymmetric=True)
-    full_prefix = s.generate_intensity_calculation_prefix(just_asymmetric=False)
+    asym_prefix = scattering.generate_intensity_calculation_prefix(
+        s, just_asymmetric=True
+    )
+    full_prefix = scattering.generate_intensity_calculation_prefix(
+        s, just_asymmetric=False
+    )
     assert asym_prefix.shape == (228, 20)
     assert full_prefix.shape == (228, 80)
     assert s.total_degrees_of_freedom == 14
@@ -213,8 +218,8 @@ def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas
     hkl = np.array([[0, 0, 0], [1, 0, 0], [2, 1, 0]], dtype=float)
     structure = _single_atom_prefix_structure("X-ray", occu=0.5, hkl=hkl)
     dw = {"C": 2.0}
-    prefix = structure.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw, just_asymmetric=True
+    prefix = scattering.generate_intensity_calculation_prefix(
+        structure, debye_waller_factors=dw, just_asymmetric=True
     )
     g = np.sqrt(
         np.sum(
@@ -235,11 +240,10 @@ def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas
     assert prefix is not None
     assert np.allclose(prefix, expected_xray, atol=1e-10)
     assert prefix[0, 0] == pytest.approx(3.0)
-    assert structure.fs is not None and structure.prefix is not None
 
     electron_structure = _single_atom_prefix_structure("electron", occu=0.5)
-    electron_prefix = electron_structure.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw, just_asymmetric=True
+    electron_prefix = scattering.generate_intensity_calculation_prefix(
+        electron_structure, debye_waller_factors=dw, just_asymmetric=True
     )
     non_zero = electron_structure.hkl.shape[0]
     g_e = np.sqrt(
@@ -264,8 +268,8 @@ def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas
     assert np.allclose(electron_prefix, expected_electron, atol=1e-10)
 
     neutron_structure = _single_atom_prefix_structure("neutron", occu=0.5)
-    neutron_prefix = neutron_structure.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw, just_asymmetric=True
+    neutron_prefix = scattering.generate_intensity_calculation_prefix(
+        neutron_structure, debye_waller_factors=dw, just_asymmetric=True
     )
     g_n = np.sqrt(
         np.sum(
@@ -287,12 +291,12 @@ def test_intensity_prefix_absorbs_h_occupancy_and_uses_dw_factors() -> None:
     """Absorbing hydrogen increases non-H occupancy by (1+n_H)/Z in the prefix."""
     structure = _single_atom_prefix_structure("X-ray", occu=0.5, n_h=2)
     structure.absorb_H_occu_increase = True
-    prefix = structure.generate_intensity_calculation_prefix(
-        debye_waller_factors={"C": 2.0}, just_asymmetric=True
+    prefix = scattering.generate_intensity_calculation_prefix(
+        structure, debye_waller_factors={"C": 2.0}, just_asymmetric=True
     )
     base = _single_atom_prefix_structure("X-ray", occu=0.5)
-    base_prefix = base.generate_intensity_calculation_prefix(
-        debye_waller_factors={"C": 2.0}, just_asymmetric=True
+    base_prefix = scattering.generate_intensity_calculation_prefix(
+        base, debye_waller_factors={"C": 2.0}, just_asymmetric=True
     )
     assert prefix is not None and base_prefix is not None
     assert np.allclose(prefix, base_prefix * (3.0 / 6.0), atol=1e-12)
@@ -302,10 +306,13 @@ def test_prefix_empty_zmatrix_guard_logs_and_returns_none(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Calling prefix generation without Z-matrices logs a warning and returns None."""
-    caplog.set_level("WARNING", logger="gallop.core.crystal")
+    caplog.set_level("WARNING", logger="gallop.core.scattering")
     structure = Crystal(ignore_H_atoms=True)
     assert (
-        structure.generate_intensity_calculation_prefix(just_asymmetric=False) is None
+        scattering.generate_intensity_calculation_prefix(
+            structure, just_asymmetric=False
+        )
+        is None
     )
     assert "No Z-matrices have been added" in caplog.text
 
@@ -384,38 +391,34 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     )
 
     xray = Crystal(ignore_H_atoms=True, radiation="X-ray")
-    zs, coeffs, occus, dwfactors = xray.get_coeffs_dwfactors_occus(
-        dummy, {}, None, from_cif=False, just_asymmetric=False
+    zs, coeffs, occus, dwfactors = scattering.get_coeffs_dwfactors_occus(
+        xray, dummy, {}, None, from_cif=False
     )
     assert zs.tolist() == [6]
     assert occus.tolist() == pytest.approx([0.75])
     assert coeffs.shape == (1, 4, 2)
     assert np.allclose(coeffs[0], xray_params["C"])
     assert dwfactors.tolist() == pytest.approx([0.0])
-    assert xray.dwfactors.tolist() == pytest.approx([0.0])
-    assert xray.dwfactors_asymmetric is None
-    assert xray.cif_dwfactors is None
+    assert xray.CIF_dw_factors is None
 
-    zs, coeffs, _occus, dwfactors = xray.get_coeffs_dwfactors_occus(
-        dummy, {"C": 2.5}, None, from_cif=False, just_asymmetric=True
+    zs, coeffs, _occus, dwfactors = scattering.get_coeffs_dwfactors_occus(
+        xray, dummy, {"C": 2.5}, None, from_cif=False
     )
     assert zs.tolist() == [6]
     assert coeffs.shape == (1, 4, 2)
     assert np.allclose(coeffs[0], xray_params["C"])
     assert dwfactors.tolist() == pytest.approx([2.5])
-    assert xray.dwfactors_asymmetric.tolist() == pytest.approx([2.5])
-    assert xray.dwfactors.tolist() == pytest.approx([0.0])
 
-    zs, coeffs, _occus, dwfactors = xray.get_coeffs_dwfactors_occus(
-        dummy, {"C": 3.5}, None, from_cif=True, just_asymmetric=False
+    zs, coeffs, _occus, dwfactors = scattering.get_coeffs_dwfactors_occus(
+        xray, dummy, {"C": 3.5}, None, from_cif=True
     )
     assert zs.tolist() == [6]
     assert coeffs.shape == (1, 4, 2)
-    assert xray.cif_dwfactors.tolist() == pytest.approx([3.5])
+    assert dwfactors.tolist() == pytest.approx([3.5])
 
     neutron = Crystal(ignore_H_atoms=True, radiation="neutron")
-    zs, coeffs, occus, dwfactors = neutron.get_coeffs_dwfactors_occus(
-        dummy, {"C": 1.25}, None, from_cif=False, just_asymmetric=False
+    zs, coeffs, occus, dwfactors = scattering.get_coeffs_dwfactors_occus(
+        neutron, dummy, {"C": 1.25}, None, from_cif=False
     )
     assert zs.tolist() == [6]
     assert occus.tolist() == pytest.approx([0.75])
@@ -426,8 +429,8 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     absorbing = Crystal(
         ignore_H_atoms=True, absorb_H_Z_increase=True, radiation="X-ray"
     )
-    zs, coeffs, occus, _dwfactors = absorbing.get_coeffs_dwfactors_occus(
-        dummy, {"C": 2.0}, np.array([2]), from_cif=False, just_asymmetric=False
+    zs, coeffs, occus, _dwfactors = scattering.get_coeffs_dwfactors_occus(
+        absorbing, dummy, {"C": 2.0}, np.array([2]), from_cif=False
     )
     assert zs.tolist() == [8]
     assert occus.tolist() == pytest.approx([0.75])
@@ -438,8 +441,8 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
         lattice=lattice, species=["Og"], coords=[[0.0, 0.0, 0.0]]
     )
     with pytest.raises(ValueError, match="Unable to calculate intensity"):
-        unknown.get_coeffs_dwfactors_occus(
-            unknown_dummy, {}, None, from_cif=False, just_asymmetric=False
+        scattering.get_coeffs_dwfactors_occus(
+            unknown, unknown_dummy, {}, None, from_cif=False
         )
 
 

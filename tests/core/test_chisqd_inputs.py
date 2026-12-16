@@ -39,9 +39,6 @@ def test_zm_related_tensors_shapes_indices_and_dtypes(data_dir: Path) -> None:
     assert tensors.bond_connection[0].dtype == torch.int64
     assert tensors.torsion_refinable_indices[0].dtype == torch.int64
     assert tensors.init_cart_coords == (None,)
-    assert s.position_indices[0].tolist() == [0, 1, 2]
-    assert s.rotation_indices[0].tolist() == [3, 4, 5, 6]
-    assert s.torsion_indices[0].tolist() == list(range(7))
 
 
 def test_data_related_tensors_shapes_and_reflection_slicing(data_dir: Path) -> None:
