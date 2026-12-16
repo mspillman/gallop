@@ -77,8 +77,11 @@ coordinates/intensities, profile χ²).
 
 | Tool | Purpose |
 |---|---|
-| `sg_oracle_probe.py` | Audit evidence: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (defects D20–D22). |
-| `reconcile_sg.py` | Verdict gate for the Phase 1.4 SG reconciliation: **fails loudly** on any of the 22 branches whose status is neither `verified_equal` nor an allowed `adjudicated:D2x` verdict. |
+| `sg_oracle_probe.py` | Audit evidence: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (defects D20–D22); `--json` writes structured rows. |
+| `sg_branch_compare.py` | Phase 1.4 fused-vs-branch-vs-fallback per-SG comparison (small-N CUDA; forward + weighted gradients + full-pool absence check); `--json` writes structured rows. |
+| `sg_oracle_probe_results.json`, `sg_branch_compare_results.json` | Committed Phase 1.4 evidence records (synthetic 3-atom/2-sample probe; see `SG_RECONCILIATION.md`). |
+| `SG_RECONCILIATION.md` | One-page Phase 1.4 reconciliation note: 19 verified-equal SGs; SG 5/88/148 waiting on maintainer adjudication (D20/D21/D22); HANDOVER 22/22 discrepancy recorded. |
+| `reconcile_sg.py` | Verdict gate for the Phase 1.4 SG reconciliation: **fails loudly** on any of the 22 branches whose status is neither `verified_equal` nor an allowed `adjudicated:D2x` verdict (currently exits 1 listing SG 5/88/148). |
 
 ## `repro/` — archived probes and negative results
 

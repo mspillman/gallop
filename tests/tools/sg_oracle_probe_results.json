@@ -1,0 +1,281 @@
+{
+  "probe": "sg_oracle_probe",
+  "generated_utc": "2026-12-16T13:54:12.446377+00:00",
+  "parameters": {
+    "seed": 2024,
+    "n_atoms": 3,
+    "n_samples": 2,
+    "hkl_pool": 1200,
+    "hkl_range": [
+      -8,
+      8
+    ]
+  },
+  "settings": {
+    "GALLOP_COMPILE_INTENSITIES": "0",
+    "GALLOP_TRITON_INTENSITIES": "0"
+  },
+  "versions": {
+    "python": "3.12.14",
+    "numpy": "2.3.0",
+    "torch": "2.7.1+cu126"
+  },
+  "rows": [
+    {
+      "sg": 1,
+      "symbol": "P1",
+      "n_ops": 1,
+      "n_allowed": 1200,
+      "rel_dev": 0.0,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 2,
+      "symbol": "P-1",
+      "n_ops": 2,
+      "n_allowed": 1200,
+      "rel_dev": 6.0913397266000104e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 3,
+      "symbol": "P121",
+      "n_ops": 2,
+      "n_allowed": 1200,
+      "rel_dev": 6.405884930328944e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 4,
+      "symbol": "P12_11",
+      "n_ops": 2,
+      "n_allowed": 1198,
+      "rel_dev": 4.527914083821863e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 5,
+      "symbol": "C121",
+      "n_ops": 4,
+      "n_allowed": 611,
+      "rel_dev": 3.3123701105223563e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 7,
+      "symbol": "P1c1",
+      "n_ops": 2,
+      "n_allowed": 1163,
+      "rel_dev": 4.941622349722587e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 9,
+      "symbol": "C1c1",
+      "n_ops": 4,
+      "n_allowed": 594,
+      "rel_dev": 4.645842274814077e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 11,
+      "symbol": "P12_1/m1",
+      "n_ops": 4,
+      "n_allowed": 1198,
+      "rel_dev": 5.6043165635311924e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 12,
+      "symbol": "C12/m1",
+      "n_ops": 8,
+      "n_allowed": 611,
+      "rel_dev": 4.500952425519272e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 13,
+      "symbol": "P12/c1",
+      "n_ops": 4,
+      "n_allowed": 1163,
+      "rel_dev": 3.2902871044424605e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 14,
+      "symbol": "P12_1/c1",
+      "n_ops": 4,
+      "n_allowed": 1161,
+      "rel_dev": 5.35706834042518e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 15,
+      "symbol": "C12/c1",
+      "n_ops": 8,
+      "n_allowed": 594,
+      "rel_dev": 8.069476113550184e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 18,
+      "symbol": "P2_12_12",
+      "n_ops": 4,
+      "n_allowed": 1196,
+      "rel_dev": 5.7651595486294694e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 19,
+      "symbol": "P2_12_12_1",
+      "n_ops": 4,
+      "n_allowed": 1194,
+      "rel_dev": 3.468467671068602e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 29,
+      "symbol": "Pca2_1",
+      "n_ops": 4,
+      "n_allowed": 1135,
+      "rel_dev": 3.2561818567989106e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 33,
+      "symbol": "Pna2_1",
+      "n_ops": 4,
+      "n_allowed": 1128,
+      "rel_dev": 2.8848786684088394e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 60,
+      "symbol": "Pbcn",
+      "n_ops": 8,
+      "n_allowed": 1092,
+      "rel_dev": 3.9217856476673834e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 61,
+      "symbol": "Pbca",
+      "n_ops": 8,
+      "n_allowed": 1086,
+      "rel_dev": 4.10979283235591e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 62,
+      "symbol": "Pnma",
+      "n_ops": 8,
+      "n_allowed": 1126,
+      "rel_dev": 4.7164758611768365e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 88,
+      "symbol": "I4_1/a",
+      "n_ops": 16,
+      "n_allowed": 428,
+      "rel_dev": 1.0369323949667657,
+      "status": "*** MISMATCH ***",
+      "fallback_only": false
+    },
+    {
+      "sg": 92,
+      "symbol": "P4_12_12",
+      "n_ops": 8,
+      "n_allowed": 1193,
+      "rel_dev": 4.214066968228636e-15,
+      "status": "hard-coded MATCH",
+      "fallback_only": false
+    },
+    {
+      "sg": 148,
+      "symbol": "R-3",
+      "n_ops": 18,
+      "n_allowed": 380,
+      "rel_dev": 0.9937739010980804,
+      "status": "*** MISMATCH ***",
+      "fallback_only": false
+    },
+    {
+      "sg": 167,
+      "symbol": "R-3c",
+      "n_ops": 36,
+      "n_allowed": 352,
+      "rel_dev": 0.0,
+      "status": "fallback-only (sanity)",
+      "fallback_only": true
+    },
+    {
+      "sg": 194,
+      "symbol": "P6_3/mmc",
+      "n_ops": 24,
+      "n_allowed": 1137,
+      "rel_dev": 0.0,
+      "status": "fallback-only (sanity)",
+      "fallback_only": true
+    },
+    {
+      "sg": 225,
+      "symbol": "Fm-3m",
+      "n_ops": 192,
+      "n_allowed": 305,
+      "rel_dev": 0.0,
+      "status": "fallback-only (sanity)",
+      "fallback_only": true
+    }
+  ],
+  "agreeing_hard_coded": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    18,
+    19,
+    29,
+    33,
+    60,
+    61,
+    62,
+    92
+  ],
+  "disagreeing_hard_coded": [
+    88,
+    148
+  ],
+  "sg148_commented_hexagonal": {
+    "n_allowed": 380,
+    "rel_dev": 0.9801168826437526,
+    "matches": false
+  }
+}

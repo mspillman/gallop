@@ -44,8 +44,19 @@ Promoted to tests/tools/ (Phase 1.1). The verdict table it feeds lives in
 reconcile_sg.py.
 """
 
+import argparse
+import datetime
+import json
 import os
+import platform
 import sys
+from pathlib import Path
+
+# Pin the dispatch tier: the probe must compare against the branch body, not a
+# torch.compile'd copy of it (compile is the production tier for these 22 SGs
+# on CPU too). Set before importing gallop.intensities.
+os.environ["GALLOP_COMPILE_INTENSITIES"] = "0"
+os.environ["GALLOP_TRITON_INTENSITIES"] = "0"
 
 import numpy as np
 import torch
@@ -153,18 +164,27 @@ def probe_hexagonal_form_for_R3(hkl_pool, rng):
     return deviation, len(hkl)
 
 
-def main():
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Compare the 22 hard-coded SG branches against the generic fallback.")
+    parser.add_argument("--json", dest="json_path", default=None, help="write structured results JSON to this path")
+    args = parser.parse_args(argv)
+
     rng = np.random.default_rng(2024)
     hkl_pool = rng.integers(-8, 9, size=(1200, 3)).astype(float)
     hkl_pool = hkl_pool[~np.all(hkl_pool == 0, axis=1)]
 
     agreeing, disagreeing = [], []
+    rows = []
     print(f"{'SG':>4} {'symbol':<10} {'n_ops':>5} {'n_allowed':>9} {'rel dev':>10}  status")
     for sg_number in HARD_CODED + FALLBACK_ONLY:
         relative, n_allowed = compare_branch(sg_number, hkl_pool, rng)
         symbol = groups.SpaceGroup.from_int_number(sg_number).symbol
+        n_ops = len(groups.SpaceGroup.from_int_number(sg_number).symmetry_ops)
         if relative is None:
             print(f"{sg_number:>4} {symbol:<10} {'-':>5} {n_allowed:>9} {'-':>10}  too few allowed reflections")
+            rows.append(dict(sg=sg_number, symbol=symbol, n_ops=n_ops, n_allowed=n_allowed,
+                             rel_dev=None, status="too few allowed reflections",
+                             fallback_only=sg_number in FALLBACK_ONLY))
             continue
         if sg_number in FALLBACK_ONLY:
             status = "fallback-only (sanity)"
@@ -172,17 +192,40 @@ def main():
             status = "hard-coded MATCH" if relative < 1e-10 else "*** MISMATCH ***"
             (agreeing if relative < 1e-10 else disagreeing).append(sg_number)
         print(f"{sg_number:>4} {symbol:<10} "
-              f"{len(groups.SpaceGroup.from_int_number(sg_number).symmetry_ops):>5} "
-              f"{n_allowed:>9} {relative:>10.3e}  {status}")
+              f"{n_ops:>5} {n_allowed:>9} {relative:>10.3e}  {status}")
+        rows.append(dict(sg=sg_number, symbol=symbol, n_ops=n_ops, n_allowed=n_allowed,
+                         rel_dev=relative, status=status,
+                         fallback_only=sg_number in FALLBACK_ONLY))
 
     print(f"\nhard-coded branches agreeing with the fallback : {sorted(agreeing)}")
     print(f"hard-coded branches disagreeing               : {sorted(disagreeing)}")
 
-    relative, n_allowed = probe_hexagonal_form_for_R3(hkl_pool, rng)
+    relative_hex, n_allowed_hex = probe_hexagonal_form_for_R3(hkl_pool, rng)
     print(f"\nSG 148 commented hexagonal expression vs fallback: "
-          f"{n_allowed} allowed reflections, rel dev {relative:.3e} -> "
-          f"{'MATCH' if relative < 1e-10 else 'MISMATCH'}")
+          f"{n_allowed_hex} allowed reflections, rel dev {relative_hex:.3e} -> "
+          f"{'MATCH' if relative_hex < 1e-10 else 'MISMATCH'}")
+
+    payload = dict(
+        probe="sg_oracle_probe",
+        generated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        parameters=dict(seed=2024, n_atoms=N_ATOMS, n_samples=N_SAMPLES,
+                        hkl_pool=1200, hkl_range=[-8, 8]),
+        settings=dict(GALLOP_COMPILE_INTENSITIES=os.environ.get("GALLOP_COMPILE_INTENSITIES"),
+                      GALLOP_TRITON_INTENSITIES=os.environ.get("GALLOP_TRITON_INTENSITIES")),
+        versions=dict(python=platform.python_version(), numpy=np.__version__,
+                      torch=torch.__version__),
+        rows=rows,
+        agreeing_hard_coded=sorted(agreeing),
+        disagreeing_hard_coded=sorted(disagreeing),
+        sg148_commented_hexagonal=dict(n_allowed=n_allowed_hex,
+                                       rel_dev=relative_hex,
+                                       matches=bool(relative_hex < 1e-10)),
+    )
+    if args.json_path:
+        Path(args.json_path).write_text(json.dumps(payload, indent=2) + "\n")
+        print(f"\nwrote {args.json_path}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv[1:]))

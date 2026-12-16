@@ -179,6 +179,8 @@ The probe supplies scattering factors directly instead of generating them via `g
 
 Consequence for the plan: INT-3's oracle covers **20 of 22** branches, not 22. §8 Phase 1, §11.4 and INT-3 have been corrected accordingly.
 
+**Phase 1.4 addendum (worktree):** the fused kernel was also compared per SG against both the branch and the generic fallback on small synthetic inputs (see `tests/tools/SG_RECONCILIATION.md`): the fused kernel reproduces the fallback for all 22 (max rel 4.1e-6), matches the branch on allowed reflections for 20/22, and mismatches SG 88/148 (~1 / ~8.8), so the HANDOVER §4 22/22 claim is not reproduced by current code. 19 branches are recorded `verified_equal`; SG 5/88/148 await maintainer adjudication before Phase 8.
+
 ### 4.3 Determinism, dtypes, tolerances
 
 * Every stochastic test calls `gallop.optim.seed_everything(seed)` (plus `np.random.seed`) and passes an explicit `device=torch.device("cpu")`.

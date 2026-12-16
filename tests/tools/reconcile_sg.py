@@ -12,8 +12,13 @@ whose status is neither:
   * ``verified_equal``               — branch and fallback agree;
   * ``adjudicated:D20`` / ``:D21`` / ``:D22`` — disagreement is documented.
 
-Phase 1.1: skeleton + gate. Phase 1.4: fill `VERDICTS` after running the
-probe (`sg_oracle_probe.py`) for each branch and reviewing the adjudication.
+Phase 1.1: skeleton + gate. Phase 1.4: evidence captured in
+`tests/tools/sg_oracle_probe_results.json` (branch vs fallback) and
+`tests/tools/sg_branch_compare_results.json` (fused vs branch vs fallback),
+summarised in `tests/tools/SG_RECONCILIATION.md`. The 19 branches that agree
+exactly on allowed reflections are `verified_equal`; SG 5 (D20 absent
+leakage), SG 88 (D21 disagreement on allowed reflections) and SG 148 (D22
+rhombohedral-vs-hexagonal setting) remain pending maintainer adjudication.
 
 Usage:
     .venv/bin/python tests/tools/reconcile_sg.py [--list]
@@ -29,9 +34,32 @@ from gallop.intensities import _COMPILED_SGS  # noqa: E402  (22 branch space gro
 ADJUDICATED = {"D20", "D21", "D22"}
 
 # sg_number -> "verified_equal" | "adjudicated:D2x" | "pending"
-# Phase 1.4 fills this from the probe + maintainer review. Left empty on
-# purpose: an empty/unrecognised status is an unadjudicated branch.
-VERDICTS: dict[int, str] = {}
+# Filled from the Phase 1.4 probes (see SG_RECONCILIATION.md). SG 5, 88 and 148
+# deliberately stay pending until the maintainer adjudicates D20/D21/D22.
+VERDICTS: dict[int, str] = {
+    1: "verified_equal",
+    2: "verified_equal",
+    3: "verified_equal",
+    4: "verified_equal",
+    # 5: pending -- D20 (allowed agrees; non-zero on systematically absent)
+    7: "verified_equal",
+    9: "verified_equal",
+    11: "verified_equal",
+    12: "verified_equal",
+    13: "verified_equal",
+    14: "verified_equal",
+    15: "verified_equal",
+    18: "verified_equal",
+    19: "verified_equal",
+    29: "verified_equal",
+    33: "verified_equal",
+    60: "verified_equal",
+    61: "verified_equal",
+    62: "verified_equal",
+    # 88: pending -- D21 (disagrees on allowed reflections)
+    92: "verified_equal",
+    # 148: pending -- D22 (rhombohedral-vs-hexagonal setting)
+}
 
 
 def is_adjudicated(status: str | None) -> bool:

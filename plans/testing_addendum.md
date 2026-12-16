@@ -28,6 +28,15 @@ as specified; a new tool, `tests/tools/reconcile_sg.py`, owns the verdicts and
 fails loudly on any SG whose status is neither "verified equal" nor
 "adjudicated, see D20/D21/D22".
 
+**Phase 1.4 evidence status (worktree):** `tests/tools/sg_oracle_probe_results.json`
+(branch vs fallback) and `tests/tools/sg_branch_compare_results.json`
+(fused vs branch vs fallback, small-N CUDA, weighted grads) are committed,
+with the one-page summary in `tests/tools/SG_RECONCILIATION.md`. 19 branches
+are `verified_equal`; SG 5/88/148 remain pending maintainer adjudication
+(D20/D21/D22). The current probes do not reproduce HANDOVER §4's "22/22"
+branch-agreement claim (SG 88/148 disagree on allowed reflections; the fused
+kernel matches the generic fallback for all 22).
+
 ## A.2 Markers: split `gpu` from `triton`
 
 Base plan §5.2's single `gpu` marker conflates three distinct requirements
