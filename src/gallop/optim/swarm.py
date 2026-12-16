@@ -13,6 +13,7 @@ import numpy as np
 from scipy.stats import gaussian_kde
 from scipy.stats import qmc
 
+from gallop.api.results import RunResult
 from gallop.report.cif import save_CIF_of_best_result
 from gallop.optim.settings import Settings
 
@@ -1341,7 +1342,7 @@ class Swarm(object):
         velocity.
 
         Args:
-            result (dict, optional): The result dict from a GALLOP minimise run.
+            result (RunResult, optional): The result from a GALLOP minimise run.
                 Defaults to None.
             external (numpy array, optional): If no result dict is supplied,
                 then pass a numpy array of the external DoF. Defaults to None.
@@ -1368,10 +1369,10 @@ class Swarm(object):
                 degrees of freedom
         """
         if result is not None:
-            external = result["external"]
-            internal = result["internal"]
-            chi_2 = result["chi_2"]
-            run = result["GALLOP Iter"]
+            external = result.external
+            internal = result.internal
+            chi_2 = result.chisqd
+            run = result.iteration
         else:
             if external is None and internal is None:
                 raise ValueError("No DoFs supplied!")
@@ -1476,14 +1477,12 @@ class Swarm(object):
         if filename_root is None:
             filename_root = self.Crystal.name
         for i in range(external.shape[0]):
-            result = {}
-            result["external"] = external[i]
-            result["internal"] = internal[i]
-            result["chi_2"] = chi2s[i]
-            if run is None:
-                result["GALLOP Iter"] = len(self.swarm_progress)
-            else:
-                result["GALLOP Iter"] = run
+            result = RunResult(
+                external=np.asarray(external[i]).reshape(1, -1),
+                internal=np.asarray(internal[i]).reshape(1, -1),
+                chisqd=np.atleast_1d(np.asarray(chi2s[i])),
+                iteration=len(self.swarm_progress) if run is None else run,
+            )
             if start_time is None:
                 start_time = time.time()
             save_CIF_of_best_result(

@@ -7,10 +7,12 @@ Provides functions for the web app focussed on files
 
 from typing import Any
 import streamlit as st
+
+from gallop.api.results import RunResult
+from gallop.config import RunSettings, UIState, load_settings_document
 from io import StringIO
 import os
 import gallop
-import json
 import datetime
 from zipfile import ZipFile, ZIP_DEFLATED
 import base64
@@ -55,6 +57,87 @@ settings_labels = [
     "vmax",
     "lr",
 ]
+
+
+_FIELD_SECTIONS: dict[str, tuple[str, str]] = {
+    "n_GALLOP_runs": ("run", "n_GALLOP_runs"),
+    "n_GALLOP_iters": ("run", "n_GALLOP_iters"),
+    "seed": ("run", "seed"),
+    "device": ("run", "device"),
+    "particle_division": ("run", "particle_division"),
+    "temperature": ("structure", "temperature"),
+    "ignore_H_atoms": ("structure", "ignore_H_atoms"),
+    "include_PO": ("calculation", "include_PO"),
+    "PO_axis": ("calculation", "PO_axis"),
+    "reflection_percentage": ("calculation", "reflection_percentage"),
+    "include_dw_factors": ("calculation", "include_dw_factors"),
+    "percentage_cutoff": ("calculation", "percentage_cutoff"),
+    "optim": ("optimiser", "optim"),
+    "n_LO_iters": ("optimiser", "n_LO_iters"),
+    "find_lr": ("optimiser", "find_lr"),
+    "find_lr_auto_mult": ("optimiser", "find_lr_auto_mult"),
+    "mult": ("optimiser", "mult"),
+    "lr": ("optimiser", "lr"),
+    "learning_rate_schedule": ("optimiser", "learning_rate_schedule"),
+    "n_cooldown": ("optimiser", "n_cooldown"),
+    "loss": ("optimiser", "loss"),
+    "torsion_shadowing": ("optimiser", "torsion_shadowing"),
+    "Z_prime": ("optimiser", "Z_prime"),
+    "shadow_iters": ("optimiser", "shadow_iters"),
+    "restraint_weight_type": ("optimiser", "restraint_weight_type"),
+    "restraints": ("optimiser", "restraints"),
+    "n_swarms": ("pso", "n_swarms"),
+    "swarm_size": ("pso", "swarm_size"),
+    "global_update": ("pso", "global_update"),
+    "global_update_freq": ("pso", "global_update_freq"),
+    "randomise_worst": ("pso", "randomise_worst"),
+    "randomise_percentage": ("pso", "randomise_percentage"),
+    "randomise_freq": ("pso", "randomise_freq"),
+    "c1": ("pso", "c1"),
+    "c2": ("pso", "c2"),
+    "inertia": ("pso", "inertia"),
+    "inertia_bounds": ("pso", "inertia_bounds"),
+    "limit_velocity": ("pso", "limit_velocity"),
+    "vmax": ("pso", "vmax"),
+    "inertia_type": ("pso", "inertia_type"),
+    "pso_representation": ("pso", "pso_representation"),
+    "pso_quat_correct": ("pso", "pso_quat_correct"),
+    "pso_haar_init": ("pso", "pso_haar_init"),
+    "pso_asu": ("pso", "pso_asu"),
+    "pso_perm": ("pso", "pso_perm"),
+    "pso_clamp_frac": ("pso", "pso_clamp_frac"),
+    "backend": ("backend", "backend"),
+    "geometry_backend": ("backend", "geometry_backend"),
+    "intensities_backend": ("backend", "intensities_backend"),
+    "triton_block_s": ("backend", "triton_block_s"),
+    "allow_compile": ("backend", "allow_compile"),
+    "compile_mode": ("backend", "compile_mode"),
+}
+_UI_FIELDS = set(UIState.model_fields)
+
+
+def apply_selected_settings(
+    run_settings: RunSettings,
+    ui_state: UIState,
+    uploaded_run: RunSettings,
+    uploaded_ui: UIState,
+    selection: list[str],
+) -> tuple[RunSettings, UIState]:
+    """Merge selected fields from an uploaded settings document into current models."""
+    merged_run = run_settings.model_copy(deep=True)
+    merged_ui = ui_state.model_copy(deep=True)
+    for label in selection:
+        mapping = _FIELD_SECTIONS.get(label)
+        if mapping is not None:
+            section_name, field_name = mapping
+            setattr(
+                getattr(merged_run, section_name),
+                field_name,
+                getattr(getattr(uploaded_run, section_name), field_name),
+            )
+        elif label in _UI_FIELDS:
+            setattr(merged_ui, label, getattr(uploaded_ui, label))
+    return merged_run, merged_ui
 
 
 def get_files() -> list[Any]:
@@ -203,14 +286,14 @@ def get_files() -> list[Any]:
             sdi = os.path.join(filedir, "example_data", "Famotidine.sdi")
             zms = [os.path.join(filedir, "example_data", "FOGVIG03_1.zmatrix")]
 
+    typed_json_settings: tuple[RunSettings, UIState, list[str]] | None = None
     if load_settings_from_file and json_settings is not None:
-        with open(json_settings, "r") as f:
-            json_settings = json.load(f)
-        f.close()
-
-        for s in settings_labels:
-            if s not in selection:
-                json_settings.pop(s, None)
+        try:
+            uploaded_run, uploaded_ui = load_settings_document(json_settings)
+            typed_json_settings = (uploaded_run, uploaded_ui, list(selection))
+        except (OSError, ValueError) as exc:
+            st.error(f"Could not load settings document {json_settings}: {exc}")
+    json_settings = typed_json_settings
 
     return [
         uploaded_files,
@@ -246,14 +329,14 @@ def remove_uploaded_files(clear_files: Any, uploaded_files: Any) -> None:
                     print("Failed to remove file", name)
 
 
-def get_zipname(struct: Any, all_settings: dict[str, Any], run: int) -> tuple[str, str]:
+def get_zipname(struct: Any, run_settings: RunSettings, run: int) -> tuple[str, str]:
     """Create the dated results directory and return the archive path and display name."""
     now = datetime.datetime.now()
     current_time = str(now.strftime("%H-%M"))
     zipname = f"{struct.name}_run_{run + 1}_{current_time}_\
-            {all_settings['n_swarms']}_swarms_\
-            {all_settings['swarm_size']}_particles_\
-            {all_settings['optim']}.zip"
+            {run_settings.pso.n_swarms}_swarms_\
+            {run_settings.pso.swarm_size}_particles_\
+            {run_settings.optimiser.optim.value}.zip"
     zipname = zipname.replace(" ", "")
     if not os.path.exists("GALLOP_results"):
         os.mkdir("GALLOP_results")
@@ -270,8 +353,9 @@ def get_download_link(
     run: int,
     i: int,
     zipname: str,
-    result: dict[str, Any],
-    all_settings: dict[str, Any],
+    result: RunResult,
+    run_settings: RunSettings,
+    ui_state: UIState,
     filename: str,
     struct: Any,
 ) -> str:
@@ -283,8 +367,9 @@ def get_download_link(
         os.remove(settings_file)
     else:
         zipObj = ZipFile(zipname, "a", ZIP_DEFLATED)
-    if all_settings["animate_structure"]:
-        html = f"plot_iter_{result['GALLOP Iter'] + 1}_both_anim.html"
+    del run_settings
+    if ui_state.animate_structure:
+        html = f"plot_iter_{result.iteration + 1}_both_anim.html"
         zipObj.write(html)
         os.remove(html)
 

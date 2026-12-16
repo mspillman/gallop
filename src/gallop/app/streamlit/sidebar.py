@@ -12,12 +12,17 @@ import streamlit as st
 import torch
 
 from gallop import optim
+from gallop.api.results import run_settings_to_settings
+from gallop.config import RunSettings, UIState
 from gallop.core import chisqd, chisqd_inputs
 
 from . import settings
+from .structure import minimiser_device, reflection_count
 
 
-def improve_GPU_memory_use(struct: Any, minimiser_settings: dict[str, Any]) -> None:
+def improve_GPU_memory_use(
+    struct: Any, run_settings: RunSettings, ui_state: UIState
+) -> None:
     """
     This function improves the use of GPU memory, at the expense of worse
     performance in terms of number of chi2 evaluations per second.
@@ -27,31 +32,35 @@ def improve_GPU_memory_use(struct: Any, minimiser_settings: dict[str, Any]) -> N
     benefits so not really recommended unless you really need an extra few
     particles.
     """
-    swarm = optim.swarm.Swarm(Crystal=struct, n_particles=1, n_swarms=1)
+    del ui_state
+    swarm = optim.swarm.Swarm(
+        Crystal=struct,
+        settings=run_settings_to_settings(run_settings),
+        n_particles=1,
+        n_swarms=1,
+    )
     external, internal = swarm.get_initial_positions()
     tensors = chisqd_inputs.get_all_required_tensors(
         struct,
         external=external,
         internal=internal,
         n_samples=external.shape[0],
-        device=minimiser_settings["device"],
-        dtype=minimiser_settings["dtype"],
-        n_reflections=minimiser_settings["n_reflections"],
-        verbose=minimiser_settings["verbose"],
-        include_dw_factors=minimiser_settings["include_dw_factors"],
+        device=minimiser_device(run_settings),
+        dtype=torch.float32,
+        n_reflections=reflection_count(struct, run_settings),
+        verbose=False,
+        include_dw_factors=run_settings.calculation.include_dw_factors,
         requires_grad=False,
     )
     chi_2 = chisqd.get_chisqd(**tensors)
     del tensors, chi_2
 
 
-def sidebar() -> dict[str, Any]:
-    """Render the sidebar reset control and return loaded settings."""
-    all_settings, filename = settings.load_settings()
-
-    all_settings = settings.get_all_settings(all_settings)
-
-    settings.save_settings(all_settings, filename)
+def sidebar() -> tuple[RunSettings, UIState, str]:
+    """Render the sidebar reset control and return typed settings and filename."""
+    loaded_run, loaded_ui, filename = settings.load_settings()
+    run_settings, ui_state = settings.get_all_settings(loaded_run, loaded_ui)
+    settings.save_settings(run_settings, ui_state, filename)
 
     st.sidebar.write("")
     reset = st.sidebar.button("Reset GALLOP")
@@ -91,36 +100,36 @@ def sidebar() -> dict[str, Any]:
             reset_script.close()
             os.system("python3 " + os.path.join(filedir, "reset.py") + " &>/dev/null")
 
-    return all_settings
+    return run_settings, ui_state, filename
 
 
 def display_info(
     struct: Any,
-    all_settings: dict[str, Any],
-    minimiser_settings: dict[str, Any],
+    run_settings: RunSettings,
+    n_reflections: int,
     pawley_program: str,
 ) -> None:
     """Display structure, cell and degree-of-freedom information in Streamlit tables."""
     # Display info about GALLOP and the structure in collapsible tables
     st.markdown("**GALLOP and structure information**")
-    if all_settings["device"] == "Auto":
+    if run_settings.run.device == "auto":
         device_name = "cuda" if torch.cuda.is_available() else "cpu"
         if device_name == "cuda":
             device_name = torch.cuda.get_device_name(0).split(" = ")[-1]
     else:
-        device_name = all_settings["device"].split(" = ")[-1]
+        device_name = run_settings.run.device
 
     col1, col2 = st.columns([2, 2])
     with col1:
         with st.expander(label="GALLOP parameters used", expanded=False):
             gallop_info = [
-                ["Number of swarms", str(all_settings["n_swarms"])],
-                ["Particles per swarm", str(all_settings["swarm_size"])],
+                ["Number of swarms", str(run_settings.pso.n_swarms)],
+                ["Particles per swarm", str(run_settings.pso.swarm_size)],
                 [
                     "Total particles",
-                    str(all_settings["n_swarms"] * all_settings["swarm_size"]),
+                    str(run_settings.pso.n_swarms * run_settings.pso.swarm_size),
                 ],
-                ["Local optimiser", all_settings["optim"]],
+                ["Local optimiser", run_settings.optimiser.optim.value],
                 ["Local optimiser hardware", device_name],
             ]
             gallop_info = pd.DataFrame(gallop_info, columns=["Parameter", "Value"])
@@ -132,12 +141,12 @@ def display_info(
                 ["Wavelength", str(struct.wavelength)],
                 [
                     "Percentage of reflections used",
-                    str(all_settings["reflection_percentage"]),
+                    str(run_settings.calculation.reflection_percentage),
                 ],
-                ["Number of reflections", str(minimiser_settings["n_reflections"])],
+                ["Number of reflections", str(n_reflections)],
                 [
                     "Data resolution",
-                    str(struct.dspacing[minimiser_settings["n_reflections"] - 1]),
+                    str(struct.dspacing[n_reflections - 1]),
                 ],
                 ["Pawley Refinement Software", pawley_program],
             ]

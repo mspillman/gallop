@@ -31,28 +31,9 @@ from scipy.stats import binomtest, fisher_exact, mannwhitneyu, wilcoxon
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTDIR = os.environ.get("PSO_OUTDIR", os.path.join(HERE, "pso_bench_results"))
 
-ALIASES = {
-    "orig_asu_off": "orig",
-    "original": "orig",
-    "orig_asu_on": "orig_asu",
-    "haar_asu_on": "haar_asu",
-    "pso_v025": "new_q25",
-    "v025_asu_on": "new_q25",
-    "v025_asu_off": "new_q25_noasu",
-    "pso_v050": "new_q50",
-    "v050_asu_on": "new_q50",
-    "pso_v015": "new_q15",
-    "pso_v010": "new_q10",
-}
-
-DATASET_ALIASES = {"selex": "selexipag"}
-
 dataset = sys.argv[1] if len(sys.argv) > 1 else "all"
-dataset = DATASET_ALIASES.get(dataset, dataset)
 arm_a = sys.argv[2] if len(sys.argv) > 2 else "orig"
 arm_b = sys.argv[3] if len(sys.argv) > 3 else "new_q10"
-arm_a = ALIASES.get(arm_a, arm_a)
-arm_b = ALIASES.get(arm_b, arm_b)
 
 
 def load() -> dict[tuple[str, str, int], dict[str, Any]]:
@@ -71,8 +52,7 @@ def load() -> dict[tuple[str, str, int], dict[str, Any]]:
             continue
         if d.get("n_swarms") != 100 or d.get("n_particles") != 100000:
             continue
-        variant = ALIASES.get(d["variant"], d["variant"])
-        runs[(d["dataset"], variant, d["seed"])] = d
+        runs[(d["dataset"], d["variant"], d["seed"])] = d
     return runs
 
 

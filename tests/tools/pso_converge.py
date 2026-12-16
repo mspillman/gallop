@@ -375,26 +375,16 @@ def run_cell(args: argparse.Namespace) -> int:
         + np.ascontiguousarray(internal, dtype=np.float64).tobytes()
     ).hexdigest()
 
-    settings = local.get_minimiser_settings(s)
-    settings.update(
-        dict(
-            save_CIF=False,
-            use_progress_bar=False,
-            verbose=False,
-            profile=False,
-            device=device,
-        )
+    local_iterations = 500 if local_iters is None else int(local_iters)
+    local_cooldown = min(100, max(1, local_iterations // 5))
+    local_schedule = "constant" if local_iterations <= 5 else "1cycle"
+    _local_settings = Settings(
+        loss="xlogx",
+        lr=0.05,
+        n_LO_iters=local_iterations,
+        n_cooldown=local_cooldown,
+        learning_rate_schedule=local_schedule,
     )
-    if local_iters is not None:
-        settings["n_iterations"] = int(local_iters)
-        if int(local_iters) <= 5:
-            # tiny smoke / shortened runs: constant LR avoids degenerate
-            # 1-cycle schedules for very short minimiser runs.
-            settings["learning_rate_schedule"] = "constant"
-        else:
-            settings["n_cooldown"] = min(
-                settings.get("n_cooldown", 100), max(1, int(local_iters) // 5)
-            )
 
     first_global: dict[str, int | None] = {str(t): None for t in thresholds}
     first_subswarm: dict[str, list[int | None]] = {
@@ -426,7 +416,7 @@ def run_cell(args: argparse.Namespace) -> int:
             n_particles=n_particles,
             n_swarms=n_swarms,
             n_iters=n_iters,
-            local_iters=settings["n_iterations"],
+            local_iters=local_iterations,
             device=str(device),
             solve_threshold=solve_threshold,
             thresholds=thresholds,
@@ -458,7 +448,14 @@ def run_cell(args: argparse.Namespace) -> int:
             internal=np.asarray(internal),
             run=i,
             start_time=t_start,
-            **settings,
+            settings=_local_settings,
+            n_reflections=len(s.hkl),
+            check_min=100,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            profile=False,
+            device=device,
         )
         t_min = time.perf_counter() - t0
         external, internal = swarm.update_position(result=result, verbose=False)

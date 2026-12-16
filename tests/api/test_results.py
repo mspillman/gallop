@@ -8,12 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from gallop.api.results import (
-    LEGACY_KEY_MAP,
-    RunResult,
-    RunSummary,
-    run_settings_to_settings,
-)
+from gallop.api.results import RunResult, RunSummary, run_settings_to_settings
 from gallop.api import RunSummary as ApiRunSummary
 from gallop.config import DistanceRestraint, RunSettings
 from gallop.core import chisqd, chisqd_inputs
@@ -23,30 +18,40 @@ from gallop.optim.settings import Settings
 
 
 def test_run_settings_conversion_maps_all_runtime_fields() -> None:
-    """RunSettings converts once into a frozen Settings with backend, block and PSO fields."""
+    """Grouped RunSettings converts once into a frozen Settings with all runtime fields."""
     run = RunSettings(
-        n_GALLOP_runs=2,
-        n_GALLOP_iters=17,
-        seed=42,
-        optim="diffgrad",
-        loss="xlogx",
-        learning_rate_schedule="sqrt",
-        inertia_type="constant",
-        restraint_weight_type="min_chi2",
-        PO_axis=[0, 1, 0],
-        particle_division=[(0, 60.0), (1, 40.0)],
-        backend=Backend.REFERENCE,
-        geometry_backend=Backend.REFERENCE,
-        intensities_backend=Backend.COMPILE,
-        triton_block_s=64,
-        allow_compile=False,
-        compile_mode="reduce-overhead",
-        pso_representation="sincos",
-        pso_quat_correct=False,
-        pso_haar_init=False,
-        pso_asu=False,
-        pso_perm=True,
-        pso_clamp_frac=0.2,
+        run={
+            "n_GALLOP_runs": 2,
+            "n_GALLOP_iters": 17,
+            "seed": 42,
+            "particle_division": [[0, 60.0], [1, 40.0]],
+        },
+        optimiser={
+            "optim": "diffgrad",
+            "loss": "xlogx",
+            "learning_rate_schedule": "sqrt",
+            "restraint_weight_type": "min_chi2",
+            "n_LO_iters": 50,
+            "n_cooldown": 10,
+        },
+        calculation={"PO_axis": [0, 1, 0]},
+        pso={
+            "inertia_type": "constant",
+            "pso_representation": "sincos",
+            "pso_quat_correct": False,
+            "pso_haar_init": False,
+            "pso_asu": False,
+            "pso_perm": True,
+            "pso_clamp_frac": 0.2,
+        },
+        backend={
+            "backend": Backend.REFERENCE,
+            "geometry_backend": Backend.REFERENCE,
+            "intensities_backend": Backend.COMPILE,
+            "triton_block_s": 64,
+            "allow_compile": False,
+            "compile_mode": "reduce-overhead",
+        },
     )
     settings = run_settings_to_settings(run)
     assert isinstance(settings, Settings)
@@ -79,7 +84,7 @@ def test_restraints_cross_configuration_conversion_and_crystal_model_path(
 ) -> None:
     """Restraint models convert into Settings and are accepted directly by Crystal.add_restraint."""
     restraint = DistanceRestraint(atom1="S2", atom2="C3", value=2.0, weight=0.5)
-    run = RunSettings(restraints=[restraint])
+    run = RunSettings(optimiser={"restraints": [restraint]})
     settings = run_settings_to_settings(run)
     assert settings.restraints == (
         {"type": "distance", "atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5},
@@ -94,26 +99,22 @@ def test_restraints_cross_configuration_conversion_and_crystal_model_path(
     assert ApiRunSummary is RunSummary
 
 
-def test_run_result_legacy_key_mapping_round_trip_and_summary() -> None:
-    """RunResult maps every legacy key both ways and produces a scalar RunSummary."""
-    legacy = {
-        "external": np.ones((2, 3), dtype=np.float32),
-        "internal": np.zeros((2, 4), dtype=np.float32),
-        "chi_2": np.array([4.0, 2.0], dtype=np.float32),
-        "GALLOP Iter": 7,
-        "best_chi_2_with_H": 1.5,
-        "prof_chi_2": 3.5,
-        "calc_profile": np.array([1.0, 2.0], dtype=np.float32),
-        "trajectories": [[1, 2]],
-        "losses": np.array([2.0, 1.0], dtype=np.float32),
-        "gradients": [[3, 4]],
-        "MD_factor": np.array([[0.8], [0.9]], dtype=np.float32),
-        "PO_axis": (0, 1, 0),
-    }
-    result = RunResult.from_legacy_dict(
-        legacy,
-        resolved_backend="reference",
-        settings=Settings(backend=Backend.REFERENCE),
+def test_run_result_summary_and_scalar_projection() -> None:
+    """RunResult exposes typed fields and produces a scalar RunSummary."""
+    result = RunResult(
+        external=np.ones((2, 3), dtype=np.float32),
+        internal=np.zeros((2, 4), dtype=np.float32),
+        chisqd=np.array([4.0, 2.0], dtype=np.float32),
+        iteration=7,
+        best_chisqd_with_h=1.5,
+        profile_chisqd=3.5,
+        calculated_profile=np.array([1.0, 2.0], dtype=np.float32),
+        trajectories=[[1, 2]],
+        losses=np.array([2.0, 1.0], dtype=np.float32),
+        gradients=[[3, 4]],
+        md_factor=np.array([[0.8], [0.9]], dtype=np.float32),
+        po_axis=(0, 1, 0),
+        metadata={"resolved_backend": "reference"},
     )
     assert result.chisqd.tolist() == [4.0, 2.0]
     assert result.iteration == 7
@@ -121,16 +122,6 @@ def test_run_result_legacy_key_mapping_round_trip_and_summary() -> None:
     assert result.profile_chisqd == pytest.approx(3.5)
     assert result.po_axis == (0, 1, 0)
     assert result.metadata["resolved_backend"] == "reference"
-    assert LEGACY_KEY_MAP["chisqd"] == "chi_2"
-    assert LEGACY_KEY_MAP["iteration"] == "GALLOP Iter"
-    assert LEGACY_KEY_MAP["best_chisqd_with_h"] == "best_chi_2_with_H"
-    assert LEGACY_KEY_MAP["profile_chisqd"] == "prof_chi_2"
-    assert LEGACY_KEY_MAP["calculated_profile"] == "calc_profile"
-    assert LEGACY_KEY_MAP["md_factor"] == "MD_factor"
-    assert LEGACY_KEY_MAP["po_axis"] == "PO_axis"
-    restored = result.to_legacy_dict()
-    assert set(restored) == set(legacy)
-    assert np.array_equal(restored["chi_2"], legacy["chi_2"])
     summary = result.to_summary(elapsed_seconds=12.0, cif_path="best.cif")
     assert isinstance(summary, RunSummary)
     assert summary.iteration == 7
@@ -194,7 +185,7 @@ def test_backend_selection_from_config_without_environment(data_dir: Path) -> No
         requires_grad=False,
     )
     settings = run_settings_to_settings(
-        RunSettings(backend="reference", allow_compile=False)
+        RunSettings(backend={"backend": "reference", "allow_compile": False})
     )
     assert settings.backend is Backend.REFERENCE
     reference = chisqd.get_chisqd(

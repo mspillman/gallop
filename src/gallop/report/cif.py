@@ -262,7 +262,7 @@ class DASHCifWriter:
 
 def save_CIF_of_best_result(
     Crystal: Any,
-    result: dict[str, Any],
+    result: Any,
     start_time: float | None = None,
     n_reflections: int | None = None,
     filename_root: str | None = None,
@@ -278,7 +278,7 @@ def save_CIF_of_best_result(
 
     Args:
         Crystal (class): GALLOP structure object
-        result (dict): Dictionary of results obtained by minimise
+        result (RunResult): Typed results obtained by minimise
         start_time (time): time.time() when the runs began
         n_reflections (int, optional): the number of reflections used for chi_2
         calc. Defaults to None.
@@ -286,17 +286,17 @@ def save_CIF_of_best_result(
             Crystal. Root of the filename can be overwritten with this
             argument. Defaults to None.
     """
-    external = result["external"]
-    internal = result["internal"]
-    chi_2 = result["chi_2"]
-    run = result["GALLOP Iter"] + 1
+    external = result.external
+    internal = result.internal
+    chi_2 = result.chisqd
+    run = result.iteration + 1
     if n_reflections is None:
         n_reflections = len(Crystal.hkl)
     elif n_reflections > len(Crystal.hkl):
         n_reflections = len(Crystal.hkl)
-    if "PO_axis" in result.keys():
-        axis = result["PO_axis"]
-        factor = result["MD_factor"]
+    if result.po_axis is not None:
+        axis = result.po_axis
+        factor = result.md_factor
         PO_comment = True
     else:
         PO_comment = False
@@ -352,8 +352,8 @@ def save_CIF_of_best_result(
         PO = {"axis": axis, "magnitude": factor[chi_2 == chi_2.min()][0]}
     else:
         PO = None
-    if Crystal.source.lower() == "dash" and "prof_chi_2" in result.keys():
-        comment += "\n# Profile chisqd = " + str(np.around(result["prof_chi_2"], 3))
+    if Crystal.source.lower() == "dash" and result.profile_chisqd is not None:
+        comment += "\n# Profile chisqd = " + str(np.around(result.profile_chisqd, 3))
     if Crystal.original_sg_number is not None:
         sg_number = Crystal.original_sg_number
     else:

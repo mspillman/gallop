@@ -44,9 +44,7 @@ Leave-one-out from the new bundle (for attributing a regression to one flag):
   new_q25_noquat : WRAP=1 QUAT=0 HAAR=1 ASU=1   q25
   new_q25_nowrap : WRAP=0 QUAT=1 HAAR=1 ASU=1   old clamp (WRAP off)
 
-Legacy names (original, pso_v025, v025_asu_on, v050_asu_on, ...) are accepted
-as aliases and resolve to the same configuration; the alias used is recorded in
-`variant_legacy` in the JSON.
+Variant names are canonical; legacy alias names are rejected.
 
 A subswarm counts as solved if its best chi2 after the final iteration is
 below the threshold. Per-subswarm first-crossing iterations are recorded, so
@@ -186,28 +184,6 @@ VARIANTS = {
     ),
 }
 
-# Legacy names -> canonical. Kept so old commands and old result files resolve.
-ALIASES = {
-    "orig_asu_off": "orig",
-    "original": "orig",
-    "orig_asu_on": "orig_asu",
-    "haar_asu_on": "haar_asu",
-    "pso_v025": "new_q25",
-    "v025_asu_on": "new_q25",
-    "v025_asu_off": "new_q25_noasu",
-    "pso_v050": "new_q50",
-    "v050_asu_on": "new_q50",
-    "pso_v015": "new_q15",
-    "pso_v010": "new_q10",
-}
-
-variant_legacy = variant if variant in ALIASES else None
-if variant in ALIASES:
-    print(
-        f"[pso_bench] variant {variant!r} is a legacy alias for {ALIASES[variant]!r}",
-        flush=True,
-    )
-    variant = ALIASES[variant]
 if variant not in VARIANTS:
     sys.exit(f"unknown variant {variant!r}; choose from {sorted(VARIANTS)}")
 cfg = VARIANTS[variant]
@@ -374,14 +350,13 @@ _INITIAL_DIGEST = hashlib.sha256(
     np.ascontiguousarray(external, dtype=np.float64).tobytes()
     + np.ascontiguousarray(internal, dtype=np.float64).tobytes()
 ).hexdigest()
-settings = local.get_minimiser_settings(s)
-settings.update(
-    dict(
-        save_CIF=False,
-        use_progress_bar=False,
-        verbose=False,
-        profile=os.environ.get("PSO_PROFILE", "0") != "0",
-    )
+_profile = os.environ.get("PSO_PROFILE", "0") != "0"
+_local_settings = Settings(
+    loss="xlogx",
+    lr=0.05,
+    n_LO_iters=500,
+    n_cooldown=100,
+    learning_rate_schedule="1cycle",
 )
 
 first_solved = [None] * N_SWARMS
@@ -402,7 +377,6 @@ def write_out(complete: bool) -> None:
     out = dict(
         dataset=dataset,
         variant=variant,
-        variant_legacy=variant_legacy,
         seed=seed,
         vmax=cfg["vmax"],
         profile=_PROFILE,
@@ -435,7 +409,13 @@ for i in range(N_ITERS):
         internal=np.asarray(internal),
         run=i,
         start_time=t_start,
-        **settings,
+        settings=_local_settings,
+        n_reflections=len(s.hkl),
+        check_min=100,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        profile=_profile,
     )
     t_min = time.perf_counter() - t0
     external, internal = swarm.update_position(result=result, verbose=False)

@@ -16,6 +16,8 @@ import altair as alt
 import glob
 import os
 
+from gallop.api.results import RunResult
+from gallop.config import RunSettings, UIState
 from gallop.report import (
     get_multiple_CIFs_from_trajectory,
     save_animation_from_trajectory,
@@ -23,14 +25,15 @@ from gallop.report import (
 )
 
 
-def plot_swarms(chi_2: np.ndarray, all_settings: dict[str, Any]) -> Any:
+def plot_swarms(chi_2: np.ndarray, run_settings: RunSettings) -> Any:
     """Plot per-particle chi-squared values grouped by subswarm."""
     st.write("")
     st.write("")
     labels = np.ones_like(chi_2)
-    for j in range(all_settings["n_swarms"]):
-        begin = j * all_settings["swarm_size"]
-        end = (j + 1) * all_settings["swarm_size"]
+    pso = run_settings.pso
+    for j in range(pso.n_swarms):
+        begin = j * pso.swarm_size
+        end = (j + 1) * pso.swarm_size
         labels[begin:end] *= j
         labels[begin:end] += 1
     chi2_info = pd.DataFrame({"chi^2": chi_2, "swarm": labels})
@@ -44,9 +47,9 @@ def plot_swarms(chi_2: np.ndarray, all_settings: dict[str, Any]) -> Any:
 
 
 def plot_structure(
-    result: dict[str, Any],
+    result: RunResult,
     Crystal: Any,
-    all_settings: dict[str, Any],
+    ui_state: UIState,
     i: int,
     hide_H: bool = True,
     interval: int = 30,
@@ -56,7 +59,7 @@ def plot_structure(
         st.write(f"Iteration {i + 1}. H hidden for clarity")
     else:
         st.write(f"Iteration {i + 1}")
-    animation = all_settings["animate_structure"]
+    animation = ui_state.animate_structure
     if not animation:
         save_CIF_of_best_result(Crystal, result, filename_root="plot")
         fn = glob.glob("plot*.cif")[0]
@@ -94,16 +97,14 @@ def plot_structure(
     st.components.v1.html(html, width=600, height=400)
 
 
-def plot_profile(struct: Any, result: dict[str, Any], i: int) -> Any:
+def plot_profile(struct: Any, result: RunResult, i: int) -> Any:
     """Plot observed and calculated profiles and residuals when DASH profile data is available."""
     if struct.source.lower() == "dash":
         if struct.ignore_H_atoms:
             st.write("Stats with H-atoms included:")
-        st.write(
-            "$\\chi^{2}_{int}$ = " + str(np.around(result["best_chi_2_with_H"], 3))
-        )
-        st.write("$\\chi^{2}_{prof}$ = " + str(np.around(result["prof_chi_2"], 3)))
-        ratio = np.around(result["prof_chi_2"] / struct.PawleyChiSq, 3)
+        st.write("$\\chi^{2}_{int}$ = " + str(np.around(result.best_chisqd_with_h, 3)))
+        st.write("$\\chi^{2}_{prof}$ = " + str(np.around(result.profile_chisqd, 3)))
+        ratio = np.around(result.profile_chisqd / struct.PawleyChiSq, 3)
         st.write(
             "$\\frac{\\chi^{2}_{prof}}" + "{\\chi^{2}_{Pawley}}$ =" + " " + str(ratio)
         )
@@ -113,16 +114,16 @@ def plot_profile(struct: Any, result: dict[str, Any], i: int) -> Any:
         )
 
         ax[0].plot(struct.profile[:, 0], struct.profile[:, 1])
-        ax[0].plot(struct.profile[:, 0], result["calc_profile"])
+        ax[0].plot(struct.profile[:, 0], result.calculated_profile)
         ax[1].plot(
             struct.profile[:, 0],
-            (struct.profile[:, 1] - result["calc_profile"]) / struct.profile[:, 2],
+            (struct.profile[:, 1] - result.calculated_profile) / struct.profile[:, 2],
         )
 
         ax[0].title.set_text(
             f"Iteration {i + 1}, "
             + "Profile χ² = "
-            + str(np.around(result["prof_chi_2"], 3))
+            + str(np.around(result.profile_chisqd, 3))
         )
         ax[0].set_ylabel("Intensity")
         ax[0].legend(["Obs", "Calc"])

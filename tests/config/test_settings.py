@@ -1,7 +1,8 @@
-"""Configuration-model validation, round-trip and environment-binding tests."""
+"""Configuration-model composition, validation, round-trip and environment tests."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -9,89 +10,132 @@ from pydantic import TypeAdapter, ValidationError
 
 from gallop.config import (
     AngleRestraint,
+    BackendSettings,
+    CalculationSettings,
     DistanceRestraint,
+    LocalOptimiserSettings,
+    ParticleSwarmSettings,
     Restraint,
+    RunControlSettings,
     RunRequest,
     RunSettings,
     RunSummary,
+    StructureSettings,
     TorsionRestraint,
     UIState,
-    load_settings_file,
-    split_settings_mapping,
+    load_settings_document,
+    save_settings_document,
 )
 from gallop.core.backends.selector import Backend
 
 
-def test_run_settings_has_no_legacy_chisqd_form_switches() -> None:
-    """Identity is canonical; legacy chi-squared oracle switches are absent."""
+def test_run_settings_has_section_composition_and_no_legacy_switches() -> None:
+    """RunSettings composes six section models and has no flat legacy fields."""
     fields = set(RunSettings.model_fields)
+    assert fields == {"run", "structure", "calculation", "optimiser", "pso", "backend"}
     assert "chisqd_form" not in fields
     assert "profile_chisqd_form" not in fields
+    settings = RunSettings()
+    assert isinstance(settings.run, RunControlSettings)
+    assert isinstance(settings.structure, StructureSettings)
+    assert isinstance(settings.calculation, CalculationSettings)
+    assert isinstance(settings.optimiser, LocalOptimiserSettings)
+    assert isinstance(settings.pso, ParticleSwarmSettings)
+    assert isinstance(settings.backend, BackendSettings)
 
 
-def test_run_settings_json_round_trip_identity() -> None:
-    """A fully-populated RunSettings round-trips through JSON without losing fields."""
+def test_run_settings_grouped_json_round_trip_identity() -> None:
+    """A fully-populated grouped RunSettings round-trips through JSON without losing fields."""
     settings = RunSettings(
-        backend=Backend.REFERENCE,
-        geometry_backend=Backend.REFERENCE,
-        intensities_backend=Backend.REFERENCE,
-        triton_block_s=64,
-        allow_compile=False,
-        compile_mode="reduce-overhead",
-        device="CUDA:0",
-        PO_axis="1, 2, 3",
-        optim="diffgrad",
-        loss="xlogx",
-        learning_rate_schedule="sqrt",
-        inertia_type="random",
-        restraint_weight_type="min_chi2",
-        particle_division=[(0, 50.0), (1, 50.0)],
-        pso_representation="sincos",
-        pso_quat_correct=False,
-        pso_haar_init=False,
-        pso_asu=False,
-        pso_perm=True,
-        pso_clamp_frac=0.25,
-        restraints=[
-            {
-                "type": "distance",
-                "atom1": "C1",
-                "atom2": "O1",
-                "value": 1.5,
-                "weight": 0.5,
-            }
-        ],
+        run={
+            "n_GALLOP_runs": 2,
+            "n_GALLOP_iters": 17,
+            "seed": 42,
+            "device": "CUDA:0",
+            "particle_division": [[0, 50.0], [1, 50.0]],
+        },
+        structure={"temperature": 100.0, "ignore_H_atoms": False},
+        calculation={"PO_axis": "1, 2, 3", "reflection_percentage": 80.0},
+        optimiser={
+            "optim": "diffgrad",
+            "n_LO_iters": 120,
+            "n_cooldown": 20,
+            "loss": "xlogx",
+            "learning_rate_schedule": "sqrt",
+            "restraint_weight_type": "min_chi2",
+            "restraints": [
+                {
+                    "type": "distance",
+                    "atom1": "C1",
+                    "atom2": "O1",
+                    "value": 1.5,
+                    "weight": 0.5,
+                }
+            ],
+        },
+        pso={
+            "inertia_type": "random",
+            "pso_representation": "sincos",
+            "pso_quat_correct": False,
+            "pso_haar_init": False,
+            "pso_asu": False,
+            "pso_perm": True,
+            "pso_clamp_frac": 0.25,
+        },
+        backend={
+            "backend": Backend.REFERENCE,
+            "geometry_backend": "reference",
+            "intensities_backend": "reference",
+            "triton_block_s": 64,
+            "allow_compile": False,
+            "compile_mode": "reduce-overhead",
+        },
     )
     dumped = settings.model_dump(mode="json")
+    assert set(dumped) == {
+        "run",
+        "structure",
+        "calculation",
+        "optimiser",
+        "pso",
+        "backend",
+    }
     restored = RunSettings.model_validate(dumped)
     assert restored == settings
-    assert restored.device == "cuda:0"
-    assert restored.PO_axis == (1, 2, 3)
-    assert restored.optim.value == "DiffGrad"
-    assert restored.restraints[0].type == "distance"
+    assert restored.run.device == "cuda:0"
+    assert restored.calculation.PO_axis == (1, 2, 3)
+    assert restored.optimiser.optim.value == "DiffGrad"
+    assert restored.optimiser.restraints[0].type == "distance"
+    assert restored.backend.backend is Backend.REFERENCE
 
 
-def test_run_settings_rejects_unknown_and_out_of_range_fields(
+def test_run_settings_rejects_nested_unknown_and_invalid_values(
     tmp_path: Path,
 ) -> None:
-    """Unknown keys and invalid field values fail with clear validation errors."""
+    """Unknown keys, invalid nested fields and cross-section constraints fail clearly."""
     with pytest.raises(ValidationError):
         RunSettings(unknown_key=1)
     with pytest.raises(ValidationError):
-        RunSettings(triton_block_s=0)
+        RunSettings(run={"unknown_key": 1})
     with pytest.raises(ValidationError):
-        RunSettings(compile_mode="max-autotune")
+        RunSettings(backend={"triton_block_s": 0})
     with pytest.raises(ValidationError):
-        RunSettings(pso_clamp_frac=0.0)
+        RunSettings(backend={"compile_mode": "max-autotune"})
     with pytest.raises(ValidationError):
-        RunSettings(particle_division=[(0, 40.0), (1, 40.0)])
+        RunSettings(pso={"pso_clamp_frac": 0.0})
     with pytest.raises(ValidationError):
-        RunSettings(inertia_bounds=(0.9, 0.4))
+        RunSettings(run={"particle_division": [[0, 40.0], [1, 40.0]]})
     with pytest.raises(ValidationError):
-        RunSettings(device="not-a-device")
+        RunSettings(pso={"inertia_bounds": [0.9, 0.4]})
+    with pytest.raises(ValidationError):
+        RunSettings(run={"device": "not-a-device"})
+    with pytest.raises(ValidationError, match="n_cooldown"):
+        RunSettings(optimiser={"n_LO_iters": 10, "n_cooldown": 20})
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"PO_axis": "1, 2"})
 
     invalid_json = tmp_path / "bad.json"
-    invalid_json.write_text('{"n_GALLOP_iters": 0}', encoding="utf-8")
+    invalid_json.write_text('{"optimiser": {"n_LO_iters": 0}}', encoding="utf-8")
     with pytest.raises(ValidationError):
         RunSettings.from_json_file(invalid_json)
     invalid_shape = tmp_path / "not_object.json"
@@ -100,19 +144,34 @@ def test_run_settings_rejects_unknown_and_out_of_range_fields(
         RunSettings.from_json_file(invalid_shape)
 
 
-def test_run_settings_env_prefix_binds_new_names_not_legacy_names(
+def test_run_settings_env_prefix_binds_flat_section_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """pydantic-settings reads GALLOP_<FIELD> and ignores removed legacy switches."""
+    """pydantic-settings maps flat GALLOP_<FIELD> names into the owning sections."""
     monkeypatch.setenv("GALLOP_BACKEND", "reference")
     monkeypatch.setenv("GALLOP_TRITON_BLOCK_S", "64")
+    monkeypatch.setenv("GALLOP_N_GALLOP_ITERS", "7")
+    monkeypatch.setenv("GALLOP_LOSS", "xlogx")
+    monkeypatch.setenv("GALLOP_PO_AXIS", "1, 0, 0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "1")
     monkeypatch.setenv("GALLOP_TRITON", "0")
     settings = RunSettings()
-    assert settings.backend is Backend.REFERENCE
-    assert settings.triton_block_s == 64
-    monkeypatch.delenv("GALLOP_BACKEND")
-    monkeypatch.delenv("GALLOP_TRITON_BLOCK_S")
-    assert RunSettings().backend == "auto"
+    assert settings.backend.backend is Backend.REFERENCE
+    assert settings.backend.triton_block_s == 64
+    assert settings.run.n_GALLOP_iters == 7
+    assert settings.optimiser.loss.value == "xlogx"
+    assert settings.calculation.PO_axis == (1, 0, 0)
+    assert settings.pso.pso_perm is True
+    for name in (
+        "GALLOP_BACKEND",
+        "GALLOP_TRITON_BLOCK_S",
+        "GALLOP_N_GALLOP_ITERS",
+        "GALLOP_LOSS",
+        "GALLOP_PO_AXIS",
+        "GALLOP_PSO_PERM",
+    ):
+        monkeypatch.delenv(name)
+    assert RunSettings().backend.backend == "auto"
 
 
 def test_restraint_union_discriminates_distance_angle_and_torsion() -> None:
@@ -172,8 +231,8 @@ def test_restraint_union_discriminates_distance_angle_and_torsion() -> None:
         )
 
 
-def test_default_settings_file_splits_into_run_settings_and_ui_state() -> None:
-    """The shipped combined settings file validates after splitting scientific and UI fields."""
+def test_default_settings_document_round_trip_and_ui_state(tmp_path: Path) -> None:
+    """The shipped document validates separate run settings and UI state and saves back identically."""
     default_path = (
         Path(__file__).resolve().parents[2]
         / "src"
@@ -181,27 +240,34 @@ def test_default_settings_file_splits_into_run_settings_and_ui_state() -> None:
         / "user_settings"
         / "Default.json"
     )
-    run_settings, ui_state = load_settings_file(default_path)
-    assert run_settings.device == "auto"
-    assert run_settings.n_GALLOP_iters == 100
+    run_settings, ui_state = load_settings_document(default_path)
+    assert run_settings.run.device == "auto"
+    assert run_settings.run.n_GALLOP_iters == 100
     assert ui_state.distance_restraints is None
-    raw = run_settings.model_dump(mode="json")
-    raw["animate_structure"] = False
-    split_run, split_ui = split_settings_mapping(raw)
-    assert split_run == run_settings
-    assert split_ui.animate_structure is False
+    assert ui_state.animate_structure is False
+    output = tmp_path / "saved.json"
+    save_settings_document(output, run_settings, ui_state)
+    assert load_settings_document(output) == (run_settings, ui_state)
+    raw = json.loads(output.read_text(encoding="utf-8"))
+    assert set(raw) == {"run_settings", "ui_state"}
+    raw["extra"] = 1
+    bad_document = tmp_path / "bad-document.json"
+    bad_document.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="exactly"):
+        load_settings_document(bad_document)
     with pytest.raises(ValidationError):
         UIState(extra_field=True)
 
 
 def test_run_request_and_summary_contract_validation() -> None:
-    """RunRequest embeds RunSettings and RunSummary keeps small scalar report fields."""
+    """RunRequest embeds grouped RunSettings and RunSummary keeps scalar report fields."""
     request = RunRequest(
-        settings=RunSettings(n_GALLOP_iters=5, backend="auto"),
+        settings=RunSettings(run={"n_GALLOP_iters": 5}, backend={"backend": "auto"}),
         data_file="Famotidine.sdi",
         zmatrices=["FOGVIG03_1.zmatrix"],
     )
-    assert request.settings.n_GALLOP_iters == 5
+    assert request.settings.run.n_GALLOP_iters == 5
+    assert request.settings.backend.backend == "auto"
     assert request.source == "DASH"
     summary = RunSummary(
         iteration=3,

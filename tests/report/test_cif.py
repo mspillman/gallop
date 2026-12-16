@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -128,8 +127,8 @@ def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
         learning_rate_schedule="constant",
         learning_rate=0.01,
     )
-    result["PO_axis"] = (0, 0, 1)
-    result["MD_factor"] = np.ones((256, 1), dtype=np.float32)
+    result.po_axis = (0, 0, 1)
+    result.md_factor = np.ones((256, 1), dtype=np.float32)
     report_cif.save_CIF_of_best_result(
         s, result, start_time=None, n_reflections=32, filename_root="unit_test"
     )
@@ -177,12 +176,14 @@ def test_save_cif_uses_start_time_in_filename(
     external_values[:, structure.total_position_degrees_of_freedom :] = np.array(
         [1.0, 0.0, 0.0, 0.0]
     )
-    result: dict[str, Any] = {
-        "external": external_values,
-        "internal": internal_values,
-        "chi_2": np.arange(1, 257, dtype=np.float32),
-        "GALLOP Iter": 1,
-    }
+    from gallop.api.results import RunResult
+
+    result = RunResult(
+        external=external_values,
+        internal=internal_values,
+        chisqd=np.arange(1, 257, dtype=np.float32),
+        iteration=1,
+    )
     monkeypatch.setattr("gallop.report.cif.time.time", lambda: 1000.0)
     report_cif.save_CIF_of_best_result(
         structure, result, start_time=940.0, n_reflections=16, filename_root="timed"

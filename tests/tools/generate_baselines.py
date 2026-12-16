@@ -488,19 +488,6 @@ def compute_minimise(
     e, i = _fixed_dofs(s, MIN_N, MIN_SEED)
     arrays = {"initial_external": e, "initial_internal": i}
     seed_everything(MIN_SEED)
-    settings = local.get_minimiser_settings(s)
-    settings.update(
-        {
-            "n_iterations": MIN_ITERS,
-            "n_cooldown": 3,
-            "save_CIF": False,
-            "use_progress_bar": False,
-            "verbose": False,
-            "print_every": 1000,
-            "device": dev,
-            "dtype": torch.float32,
-        }
-    )
     from gallop.core.backends.selector import Backend
     from gallop.optim.settings import Settings
 
@@ -511,12 +498,25 @@ def compute_minimise(
         settings=Settings(
             backend=Backend.FUSED if backend != "reference" else Backend.REFERENCE,
             allow_compile=False,
+            loss="xlogx",
+            lr=0.05,
         ),
-        **settings,
+        n_reflections=len(s.hkl),
+        n_iterations=MIN_ITERS,
+        n_cooldown=3,
+        check_min=100,
+        learning_rate=0.05,
+        learning_rate_schedule="1cycle",
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        print_every=1000,
+        device=dev,
+        dtype=torch.float32,
     )
-    chi = np.asarray(res["chi_2"], dtype=np.float64)
-    ext_f = np.asarray(res["external"], dtype=np.float32)
-    int_f = np.asarray(res["internal"], dtype=np.float32)
+    chi = np.asarray(res.chisqd, dtype=np.float64)
+    ext_f = np.asarray(res.external, dtype=np.float32)
+    int_f = np.asarray(res.internal, dtype=np.float32)
     best_idx = int(np.argmin(chi))
     best_ext = ext_f[best_idx]
     best_int = int_f[best_idx]
@@ -528,8 +528,11 @@ def compute_minimise(
             "best_index": np.asarray(best_idx, dtype=np.int64),
             "best_external": best_ext,
             "best_internal": best_int,
-            "best_chi2_with_H": np.asarray(res["best_chi_2_with_H"], dtype=np.float64),
-            "prof_chi2": np.asarray(res.get("prof_chi_2", np.nan), dtype=np.float64),
+            "best_chi2_with_H": np.asarray(res.best_chisqd_with_h, dtype=np.float64),
+            "prof_chi2": np.asarray(
+                np.nan if res.profile_chisqd is None else res.profile_chisqd,
+                dtype=np.float64,
+            ),
         }
     )
     # best coordinates and intensities (no optimiser involved)
@@ -561,10 +564,10 @@ def compute_minimise(
         {
             "n_iterations": MIN_ITERS,
             "n_cooldown": 3,
-            "optimizer": settings.get("optimizer"),
-            "loss": settings.get("loss"),
-            "learning_rate": settings.get("learning_rate"),
-            "learning_rate_schedule": settings.get("learning_rate_schedule"),
+            "optimizer": "adam",
+            "loss": "xlogx",
+            "learning_rate": 0.05,
+            "learning_rate_schedule": "1cycle",
         },
     )
     return f"minimise_{dataset}_{backend}", arrays, meta

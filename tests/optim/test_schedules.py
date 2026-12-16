@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import torch
@@ -20,47 +18,6 @@ class _FakeOptimizer:
             {"lr": 0.0, "betas": [0.9, 0.999]},
             {"lr": 0.0, "betas": [0.9, 0.999]},
         ]
-
-
-def test_get_minimiser_settings_defaults_and_fresh_mutable_values() -> None:
-    """Default minimiser settings match the documented contract and copy mutable lists."""
-    structure = SimpleNamespace(hkl=np.zeros((17, 3)))
-    settings = local.get_minimiser_settings(structure)
-    expected_keys = {
-        "n_reflections",
-        "include_dw_factors",
-        "chi2_solved",
-        "n_iterations",
-        "n_cooldown",
-        "learning_rate",
-        "learning_rate_schedule",
-        "verbose",
-        "use_progress_bar",
-        "print_every",
-        "check_min",
-        "dtype",
-        "device",
-        "optimizer",
-        "loss",
-        "eps",
-        "save_CIF",
-        "streamlit",
-        "torsion_shadowing",
-        "Z_prime",
-        "use_restraints",
-        "include_PO",
-        "PO_axis",
-    }
-    assert set(settings) == expected_keys
-    assert settings["n_reflections"] == 17
-    assert settings["n_iterations"] == 500
-    assert settings["learning_rate"] == pytest.approx(5e-2)
-    assert settings["learning_rate_schedule"] == "1cycle"
-    assert settings["optimizer"] == "adam"
-    assert settings["loss"] == "xlogx"
-    assert settings["PO_axis"] == [0, 0, 1]
-    settings["PO_axis"].append(9)
-    assert local.get_minimiser_settings(structure)["PO_axis"] == [0, 0, 1]
 
 
 def test_inverse_sqrt_schedule_matches_closed_form() -> None:

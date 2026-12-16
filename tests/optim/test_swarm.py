@@ -546,12 +546,12 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
     external = np.array([[0.1], [0.2], [0.3], [0.4]])
     internal = np.array([[-1.0], [0.0], [1.0], [2.0]])
     chi_2 = np.array([4.0, 3.0, 2.0, 1.0])
-    result = {
-        "external": external,
-        "internal": internal,
-        "chi_2": chi_2,
-        "GALLOP Iter": 0,
-    }
+    result = swarm_module.RunResult(
+        external=external,
+        internal=internal,
+        chisqd=chi_2,
+        iteration=0,
+    )
     out_external, out_internal = swarm.update_position(result=result, verbose=False)
     assert swarm.particle_best_position is not None
     assert np.array_equal(swarm.particle_best_position, swarm.position)

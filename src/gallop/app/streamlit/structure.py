@@ -7,17 +7,20 @@ Provides functions for the web app for working with gallop structures
 
 from typing import Any
 import os
-import streamlit as st
 import numpy as np
+import streamlit as st
 import torch
 import matplotlib.pyplot as plt
 
+from gallop.api.results import run_settings_to_settings
+from gallop.config import RunSettings, UIState
 from gallop.core import fragments
 from gallop import optim
 
 
 def get_name(
-    all_settings: dict[str, Any],
+    run_settings: RunSettings,
+    ui_state: UIState,
     pawley_program: str,
     sdi: str | None,
     gpx: str | None,
@@ -25,8 +28,9 @@ def get_name(
     cif: str | None,
     ins: str | None,
 ) -> str:
-    """Derive the structure name from settings or the input filename."""
-    name = all_settings["structure_name"]
+    """Derive the structure name from UI state or the input filename."""
+    del run_settings
+    name = ui_state.structure_name
     if name == "Enter_structure_name" or len(name) == 0:
         if pawley_program == "DASH":
             structure_name = os.path.split(sdi)[-1].split(".sdi")[0]
@@ -49,7 +53,7 @@ def get_name(
 
 def add_data(
     struct: Any,
-    all_settings: dict[str, Any],
+    run_settings: RunSettings,
     pawley_program: str,
     sdi: str | None,
     gpx: str | None,
@@ -63,18 +67,13 @@ def add_data(
     GSAS-II ``.gpx`` inputs are Python pickle streams, so opening an untrusted
     ``.gpx`` file can execute arbitrary code; only trusted files should be used.
     """
+    cutoff = run_settings.calculation.percentage_cutoff
     if pawley_program == "DASH":
-        struct.add_data(
-            sdi, source="DASH", percentage_cutoff=all_settings["percentage_cutoff"]
-        )
+        struct.add_data(sdi, source="DASH", percentage_cutoff=cutoff)
     elif pawley_program == "GSAS-II":
-        struct.add_data(
-            gpx, source="GSAS", percentage_cutoff=all_settings["percentage_cutoff"]
-        )
+        struct.add_data(gpx, source="GSAS", percentage_cutoff=cutoff)
     elif pawley_program == "TOPAS (experimental)":
-        struct.add_data(
-            out, source="TOPAS", percentage_cutoff=all_settings["percentage_cutoff"]
-        )
+        struct.add_data(out, source="TOPAS", percentage_cutoff=cutoff)
     else:
         if cif is not None:
             struct.add_data(cif, hklfile=hkl, source="SHELX")
@@ -82,13 +81,14 @@ def add_data(
             struct.add_data(ins, hklfile=hkl, source="SHELX")
 
 
-def add_zmatrices(struct: Any, zms: list[Any], all_settings: dict[str, Any]) -> None:
+def add_zmatrices(struct: Any, zms: list[Any], run_settings: RunSettings) -> None:
     """Add Z-matrices, enforcing the hydrogen-atom torsion rule."""
+    ignore_h = run_settings.structure.ignore_H_atoms
     for z in sorted(zms):
         check = fragments.Fragment(z)
-        if all_settings["ignore_H_atoms"] and not check.H_atom_torsion_defs:
+        if ignore_h and not check.H_atom_torsion_defs:
             struct.add_zmatrix(z)
-        elif all_settings["ignore_H_atoms"] and check.H_atom_torsion_defs:
+        elif ignore_h and check.H_atom_torsion_defs:
             st.markdown(
                 "**Problem with z-matrix " + z + " - H-atoms used to "
                 "define refineable torsion angles. Please generate a new ZM "
@@ -102,162 +102,141 @@ def add_zmatrices(struct: Any, zms: list[Any], all_settings: dict[str, Any]) -> 
             struct.add_zmatrix(z)
 
 
-def get_minimiser_settings(
-    struct: Any, all_settings: dict[str, Any], use_profile: bool, step: int
-) -> dict[str, Any]:
-    """Build and override local-minimiser settings from the UI state."""
-    minimiser_settings = optim.local.get_minimiser_settings(struct)
-    minimiser_settings["streamlit"] = True
-    minimiser_settings["include_dw_factors"] = all_settings["include_dw_factors"]
-    minimiser_settings["n_iterations"] = all_settings["n_LO_iters"]
-    minimiser_settings["learning_rate_schedule"] = all_settings[
-        "learning_rate_schedule"
-    ]
+def _add_ui_restraint(struct: Any, fields: list[str], restraint_type: str) -> None:
+    """Parse one comma-separated UI restraint string and add it to the structure."""
+    if restraint_type == "distance" and len(fields) >= 4:
+        struct.add_restraint(
+            {
+                "type": "distance",
+                "atom1": fields[0],
+                "atom2": fields[1],
+                "value": float(fields[2]),
+                "weight": float(fields[3]),
+            }
+        )
+    elif restraint_type == "angle" and len(fields) >= 6:
+        struct.add_restraint(
+            {
+                "type": "angle",
+                "atom1": fields[0],
+                "atom2": fields[1],
+                "atom3": fields[2],
+                "atom4": fields[3],
+                "value": float(fields[4]),
+                "weight": float(fields[5]),
+            }
+        )
+    elif restraint_type == "angle" and len(fields) == 5:
+        struct.add_restraint(
+            {
+                "type": "angle",
+                "atom1": fields[1],
+                "atom2": fields[0],
+                "atom3": fields[1],
+                "atom4": fields[2],
+                "value": float(fields[3]),
+                "weight": float(fields[4]),
+            }
+        )
+    elif restraint_type == "torsion" and len(fields) >= 6:
+        struct.add_restraint(
+            {
+                "type": "torsion",
+                "atom1": fields[0],
+                "atom2": fields[1],
+                "atom3": fields[2],
+                "atom4": fields[3],
+                "value": float(fields[4]),
+                "weight": float(fields[5]),
+            }
+        )
+
+
+def apply_ui_restraints(struct: Any, ui_state: UIState) -> None:
+    """Apply validated UI restraint rows to the Crystal before minimisation."""
+    groups = (
+        (ui_state.use_distance_restraints, ui_state.distance_restraints, "distance"),
+        (ui_state.use_angle_restraints, ui_state.angle_restraints, "angle"),
+        (ui_state.use_torsion_restraints, ui_state.torsion_restraints, "torsion"),
+    )
+    for enabled, rows, restraint_type in groups:
+        if not enabled or rows is None:
+            continue
+        for raw in rows.values():
+            fields = [part.strip() for part in raw.replace(" ", "").split(",")]
+            if fields and fields != [""]:
+                _add_ui_restraint(struct, fields, restraint_type)
+
+
+def reflection_count(struct: Any, run_settings: RunSettings) -> int:
+    """Return the reflection subset size selected by the UI percentage."""
     n_refs = int(
-        np.ceil((all_settings["reflection_percentage"] / 100.0) * len(struct.hkl))
+        np.ceil(
+            (run_settings.calculation.reflection_percentage / 100.0) * len(struct.hkl)
+        )
     )
-    if n_refs > len(struct.hkl):
-        n_refs = len(struct.hkl)
-    minimiser_settings["n_reflections"] = n_refs
-
-    if all_settings["learning_rate_schedule"] == "1cycle":
-        minimiser_settings["n_cooldown"] = all_settings["n_cooldown"]
-
-    if all_settings["device"] == "CPU":
-        minimiser_settings["device"] = torch.device("cpu")
-    elif all_settings["device"] == "Auto":
-        minimiser_settings["device"] = None
-    elif all_settings["device"] == "Multiple GPUs":
-        minimiser_settings["device"] = torch.device(
-            "cuda:" + all_settings["particle_division"][0][0]
-        )
-    else:
-        minimiser_settings["device"] = torch.device(
-            "cuda:" + all_settings["device"].split(" = ")[0]
-        )
-    minimiser_settings["loss"] = all_settings["loss"]
-    minimiser_settings["optimizer"] = all_settings["optim"].lower()
-    minimiser_settings["torsion_shadowing"] = all_settings["torsion_shadowing"]
-    minimiser_settings["Z_prime"] = all_settings["Z_prime"]
-    if all_settings["include_PO"]:
-        minimiser_settings["include_PO"] = True
-        PO_axis_split = all_settings["PO_axis"].replace(" ", "").split(",")
-        PO_axis_split = [int(x) for x in PO_axis_split]
-        minimiser_settings["PO_axis"] = PO_axis_split
-    if all_settings["use_distance_restraints"]:
-        if all_settings["distance_restraints"] is not None:
-            for r in all_settings["distance_restraints"].keys():
-                r = all_settings["distance_restraints"][r]
-                r = r.replace(" ", "").split(",")
-                struct.add_restraint(
-                    {
-                        "type": "distance",
-                        "atom1": r[0],
-                        "atom2": r[1],
-                        "value": float(r[2]),
-                        "weight": float(r[3]),
-                    }
-                )
-        minimiser_settings["use_restraints"] = True
-
-    if all_settings["use_angle_restraints"]:
-        if all_settings["angle_restraints"] is not None:
-            for r in all_settings["angle_restraints"].keys():
-                r = all_settings["angle_restraints"][r]
-                r = r.replace(" ", "").split(",")
-                if len(r) == 5:
-                    struct.add_restraint(
-                        {
-                            "type": "angle",
-                            "atom1": r[1],
-                            "atom2": r[0],
-                            "atom3": r[1],
-                            "atom4": r[2],
-                            "value": float(r[3]),
-                            "weight": float(r[4]),
-                        }
-                    )
-                else:
-                    struct.add_restraint(
-                        {
-                            "type": "angle",
-                            "atom1": r[0],
-                            "atom2": r[1],
-                            "atom3": r[2],
-                            "atom4": r[3],
-                            "value": float(r[4]),
-                            "weight": float(r[5]),
-                        }
-                    )
-        minimiser_settings["use_restraints"] = True
-
-    if all_settings["use_torsion_restraints"]:
-        if all_settings["torsion_restraints"] is not None:
-            for r in all_settings["torsion_restraints"].keys():
-                r = all_settings["torsion_restraints"][r]
-                r = r.replace(" ", "").split(",")
-                struct.add_restraint(
-                    {
-                        "type": "torsion",
-                        "atom1": r[0],
-                        "atom2": r[1],
-                        "atom3": r[2],
-                        "atom4": r[3],
-                        "value": float(r[4]),
-                        "weight": float(r[5]),
-                    }
-                )
-        minimiser_settings["use_restraints"] = True
-
-    minimiser_settings["restraint_weight_type"] = all_settings["restraint_weight_type"]
-    minimiser_settings["profile"] = use_profile
-    minimiser_settings["step"] = step
-
-    if all_settings["animate_structure"]:
-        minimiser_settings["save_trajectories"] = True
-    return minimiser_settings
+    return min(n_refs, len(struct.hkl))
 
 
-def get_swarm(struct: Any, all_settings: dict[str, Any]) -> Any:
-    """Construct a Swarm from the current UI settings."""
-    n_particles = all_settings["swarm_size"] * all_settings["n_swarms"]
-    if all_settings["inertia_type"] == "constant":
-        inertia = all_settings["inertia"]
-    else:
-        inertia = all_settings["inertia_type"]
-    swarm = optim.swarm.Swarm(
+def minimiser_device(run_settings: RunSettings) -> torch.device | None:
+    """Translate the validated run device setting into a torch device or auto."""
+    device = run_settings.run.device
+    if device == "auto":
+        return None
+    if device == "cpu":
+        return torch.device("cpu")
+    if device == "multi":
+        division = run_settings.run.particle_division
+        if not division:
+            raise ValueError("multi-device requires particle_division")
+        return torch.device(f"cuda:{int(division[0][0])}")
+    return torch.device(device)
+
+
+def get_swarm(struct: Any, run_settings: RunSettings) -> Any:
+    """Construct a Swarm from the current typed UI settings."""
+    pso = run_settings.pso
+    n_particles = pso.swarm_size * pso.n_swarms
+    inertia: float | str = (
+        pso.inertia if pso.inertia_type.value == "constant" else pso.inertia_type.value
+    )
+    return optim.swarm.Swarm(
         Crystal=struct,
+        settings=run_settings_to_settings(run_settings),
         n_particles=int(n_particles),
-        n_swarms=int(all_settings["n_swarms"]),
-        global_update=all_settings["global_update"],
-        global_update_freq=all_settings["global_update_freq"],
-        inertia_bounds=all_settings["inertia_bounds"],
+        n_swarms=int(pso.n_swarms),
+        global_update=pso.global_update,
+        global_update_freq=pso.global_update_freq,
+        inertia_bounds=pso.inertia_bounds,
         inertia=inertia,
-        c1=all_settings["c1"],
-        c2=all_settings["c2"],
-        limit_velocity=all_settings["limit_velocity"],
-        vmax=all_settings["vmax"],
+        c1=pso.c1,
+        c2=pso.c2,
+        limit_velocity=pso.limit_velocity,
+        vmax=pso.vmax,
     )
-    return swarm
 
 
 def find_learning_rate(
-    all_settings: dict[str, Any],
-    minimiser_settings: dict[str, Any],
+    run_settings: RunSettings,
+    ui_state: UIState,
     struct: Any,
     external: Any,
     internal: Any,
-) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    use_profile: bool,
+    step: int,
+) -> tuple[RunSettings, float, bool]:
     """Run the learning-rate finder and display its diagnostic plot."""
-    # Learning rate finder interface
     col1, col2 = st.columns(2)
     with col1:
         st.write("Finding the learning rate")
-    if not all_settings["find_lr_auto_mult"]:
-        st.write("Using multiplication_factor", all_settings["mult"])
+    if not run_settings.optimiser.find_lr_auto_mult:
+        st.write("Using multiplication_factor", run_settings.optimiser.mult)
+    failed = False
+    learning_rate = run_settings.optimiser.lr
     try:
-        if all_settings["device"] == "Multiple GPUs":
-            percentage = all_settings["particle_division"][0][1] / 100.0
+        if run_settings.run.device == "multi":
+            division = run_settings.run.particle_division or []
+            percentage = division[0][1] / 100.0
             end = int(np.ceil(len(external) * percentage))
         else:
             end = len(external)
@@ -265,84 +244,91 @@ def find_learning_rate(
             struct,
             external=external[0:end],
             internal=internal[0:end],
-            multiplication_factor=all_settings["mult"],
+            multiplication_factor=run_settings.optimiser.mult,
             min_lr=-4,
             max_lr=np.log10(0.15),
             plot=False,
             logplot=False,
-            minimiser_settings=minimiser_settings,
+            settings=run_settings_to_settings(run_settings),
+            n_reflections=reflection_count(struct, run_settings),
+            device=minimiser_device(run_settings),
+            profile=use_profile,
+            step=step,
+            save_trajectories=ui_state.animate_structure,
+            verbose=False,
+            streamlit=True,
         )
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        lrs = lr[0].copy()
-        losses = lr[1].copy()
-        lrs -= lrs.min()
-        losses -= losses.min()
-        lrs /= lrs.max()
-        losses /= losses.max()
-        with col2:
-            with st.expander(label=" ", expanded=False):
-                minpoint = np.argmin(losses)
-                fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(10, 2))
-                ax[0].plot(lr[0], lr[1])
-                ax[1].plot(
-                    lrs[minpoint:] - lrs[minpoint:].min(),
-                    lrs[minpoint:] - lrs[minpoint:].min(),
-                    ":",
-                    alpha=0.5,
-                    c="k",
-                )
-                ax[1].plot(
-                    lrs[minpoint:] - lrs[minpoint:].min(),
-                    0.5 * (lrs[minpoint:] - lrs[minpoint:].min()),
-                    "-.",
-                    alpha=0.5,
-                    c="k",
-                )
-                ax[1].plot(
-                    lrs[minpoint:] - lrs[minpoint:].min(),
-                    0.25 * (lrs[minpoint:] - lrs[minpoint:].min()),
-                    "--",
-                    alpha=0.5,
-                    c="k",
-                )
-                ax[1].plot(lrs[minpoint:] - lrs[minpoint:].min(), losses[minpoint:])
-                gradient = (losses[-1] - losses[minpoint]) / (lrs[-1] - lrs[minpoint])
-                ax[1].plot(
-                    lrs[minpoint:] - lrs[minpoint:].min(),
-                    gradient * (lrs[minpoint:] - lrs[minpoint:].min()),
-                    c="r",
-                )
-                ax[0].set_xlabel("learning rate")
-                ax[1].set_xlabel("normalised learning rate")
-                ax[0].set_ylabel("sum of $\\chi^{2}$ vals")
-                ax[1].set_ylabel("rescaled sum")
-                ax[1].legend(
-                    ["y=x", "y=0.5x", "y=0.25x", "rescaled sum", "approx"],
-                    loc=2,
-                    prop={"size": 8},
-                )
-                st.pyplot(fig)
-                if all_settings["find_lr_auto_mult"]:
-                    final_1 = (lrs[minpoint:] - lrs[minpoint:].min())[-1]
-                    final_0pt5 = 0.5 * final_1
-                    final_0pt25 = 0.25 * final_1
-                    if losses[-1] < final_0pt25:
-                        mult = 1.0
-                    elif losses[-1] < final_0pt5:
-                        mult = 0.75
+        if lr is not None:
+            lrs = lr[0].copy()
+            losses = lr[1].copy()
+            lrs -= lrs.min()
+            losses -= losses.min()
+            lrs /= lrs.max()
+            losses /= losses.max()
+            with col2:
+                with st.expander(label=" ", expanded=False):
+                    minpoint = np.argmin(losses)
+                    fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(10, 2))
+                    ax[0].plot(lr[0], lr[1])
+                    ax[1].plot(
+                        lrs[minpoint:] - lrs[minpoint:].min(),
+                        lrs[minpoint:] - lrs[minpoint:].min(),
+                        ":",
+                        alpha=0.5,
+                        c="k",
+                    )
+                    ax[1].plot(
+                        lrs[minpoint:] - lrs[minpoint:].min(),
+                        0.5 * (lrs[minpoint:] - lrs[minpoint:].min()),
+                        "-.",
+                        alpha=0.5,
+                        c="k",
+                    )
+                    ax[1].plot(
+                        lrs[minpoint:] - lrs[minpoint:].min(),
+                        0.25 * (lrs[minpoint:] - lrs[minpoint:].min()),
+                        "--",
+                        alpha=0.5,
+                        c="k",
+                    )
+                    ax[1].plot(lrs[minpoint:] - lrs[minpoint:].min(), losses[minpoint:])
+                    gradient = (losses[-1] - losses[minpoint]) / (
+                        lrs[-1] - lrs[minpoint]
+                    )
+                    ax[1].plot(
+                        lrs[minpoint:] - lrs[minpoint:].min(),
+                        gradient * (lrs[minpoint:] - lrs[minpoint:].min()),
+                        c="r",
+                    )
+                    ax[0].set_xlabel("learning rate")
+                    ax[1].set_xlabel("normalised learning rate")
+                    ax[0].set_ylabel("sum of $\\chi^{2}$ vals")
+                    ax[1].set_ylabel("rescaled sum")
+                    ax[1].legend(
+                        ["y=x", "y=0.5x", "y=0.25x", "rescaled sum", "approx"],
+                        loc=2,
+                        prop={"size": 8},
+                    )
+                    st.pyplot(fig)
+                    if run_settings.optimiser.find_lr_auto_mult:
+                        final_1 = (lrs[minpoint:] - lrs[minpoint:].min())[-1]
+                        final_0pt5 = 0.5 * final_1
+                        final_0pt25 = 0.25 * final_1
+                        if losses[-1] < final_0pt25:
+                            mult = 1.0
+                        elif losses[-1] < final_0pt5:
+                            mult = 0.75
+                        else:
+                            mult = 0.5
+                        learning_rate = float(lr[-1] * mult)
+                        st.write("Learning rate:", np.around(learning_rate, 4))
+                        st.write("Mult:", np.around(mult, 4))
+                        run_settings.optimiser.mult = mult
                     else:
-                        mult = 0.5
-                    # mult = max(0.5, min(1.0, 1.25
-                    #                - (losses[-1] / (lrs[-1] - lrs[minpoint]))))
-                    minimiser_settings["learning_rate"] = lr[-1] * mult
-                    st.write("Learning rate:", np.around(lr[-1] * mult, 4))
-                    st.write("Mult:", np.around(mult, 4))
-                    all_settings["mult"] = mult
-                else:
-                    minimiser_settings["learning_rate"] = lr[-1]
-                    st.write("Learning rate:", np.around(lr[-1], 4))
-        failed = False
+                        learning_rate = float(lr[-1])
+                        st.write("Learning rate:", np.around(learning_rate, 4))
     except RuntimeError as e:
         if "memory" in str(e):
             st.error("GPU memory error! Reset GALLOP, then:")
@@ -359,6 +345,5 @@ def find_learning_rate(
             st.write("")
             st.text(str(e))
         failed = True
-    all_settings["lr"] = minimiser_settings["learning_rate"]
-
-    return all_settings, minimiser_settings, failed
+    run_settings.optimiser.lr = learning_rate
+    return run_settings, learning_rate, failed

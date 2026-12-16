@@ -8,7 +8,7 @@ from .trajectory import get_multiple_CIFs_from_trajectory
 
 
 def save_animation_from_trajectory(
-    result: dict[str, Any],
+    result: Any,
     Crystal: Any,
     cifs: list[Any] | None = None,
     just_full_cell: bool = False,
@@ -45,9 +45,7 @@ def save_animation_from_trajectory(
         view.addUnitCell()
         view.zoomTo()
         t = view.js()
-        f = open(
-            filename_root + f"_iter_{result['GALLOP Iter'] + 1}_cell_anim.html", "w"
-        )
+        f = open(filename_root + f"_iter_{result.iteration + 1}_cell_anim.html", "w")
         f.write(t.startjs)
         f.write(t.endjs)
         f.close()
@@ -68,9 +66,7 @@ def save_animation_from_trajectory(
         )
         view.zoomTo()
         t = view.js()
-        f = open(
-            filename_root + f"_iter_{result['GALLOP Iter'] + 1}_asym_anim.html", "w"
-        )
+        f = open(filename_root + f"_iter_{result.iteration + 1}_asym_anim.html", "w")
         f.write(t.startjs)
         f.write(t.endjs)
         f.close()
@@ -103,9 +99,7 @@ def save_animation_from_trajectory(
         view.addUnitCell(viewer=(0, 0))
         view.zoomTo()
         t = view.js()
-        f = open(
-            filename_root + f"_iter_{result['GALLOP Iter'] + 1}_both_anim.html", "w"
-        )
+        f = open(filename_root + f"_iter_{result.iteration + 1}_both_anim.html", "w")
         f.write(t.startjs)
         f.write(t.endjs)
         f.close()

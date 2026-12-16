@@ -185,6 +185,7 @@ import time
 from gallop.core.crystal import Crystal
 from gallop.optim import local
 from gallop.optim import Swarm
+from gallop.optim.settings import Settings
 
 # Create a Crystal object, then add data and Z-matrices
 mystructure = Crystal(name="Famotidine", ignore_H_atoms=True)
@@ -194,18 +195,21 @@ mystructure.add_zmatrix("./src/gallop/example_data/FOGVIG03_1.zmatrix")
 # Create swarm object and get the initial particle positions.
 # This will initialise 10k particles, split into
 # 10 independent swarms.
-swarm = Swarm(mystructure, n_particles=10000, n_swarms=10)
+settings = Settings(loss="xlogx", lr=0.05)
+swarm = Swarm(mystructure, settings=settings, n_particles=10000, n_swarms=10)
 external, internal = swarm.get_initial_positions()
 
-# Get the minimiser settings and optionally modify them
-minimiser_settings = local.get_minimiser_settings(mystructure)
-minimiser_settings["n_iterations"] = 500
-minimiser_settings["save_CIF"] = True
-
 # Automatically set the learning rate (aka step size) for the local optimiser
-lr = local.find_learning_rate(mystructure, external=external,
-        internal=internal, minimiser_settings=minimiser_settings)
-minimiser_settings["learning_rate"] = lr[-1]
+lr = local.find_learning_rate(
+    mystructure,
+    external=external,
+    internal=internal,
+    settings=settings,
+    n_reflections=len(mystructure.hkl),
+)
+if lr is None:
+    raise RuntimeError("learning-rate search did not run")
+learning_rate = lr[3]
 
 # Set the total number of iterations for the GALLOP run
 gallop_iters = 10
@@ -214,11 +218,20 @@ gallop_iters = 10
 start_time = time.time()
 for i in range(gallop_iters):
     # Local optimisation of particle positions
-    result = local.minimise(mystructure, external=external, internal=internal,
-                run=i, start_time=start_time, **minimiser_settings)
+    result = local.minimise(
+        mystructure,
+        external=external,
+        internal=internal,
+        settings=settings,
+        learning_rate=learning_rate,
+        n_iterations=500,
+        save_CIF=True,
+        run=i,
+        start_time=start_time,
+    )
     # Particle swarm update generates new positions to be optimised
     external, internal = swarm.update_position(result=result)
-    # Print out the best chi2 value found by each subswarm
+    # Inspect the best chi-squared value found by each subswarm
     print(swarm.best_subswarm_chi2)
 
 ```
@@ -226,6 +239,7 @@ For more sophisticated control of the optimisation, add the following imports:
 
 ```python
 import torch
+from gallop.api.results import RunResult
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities
 from gallop.report import save_CIF_of_best_result
 ```
@@ -241,10 +255,10 @@ for i in range(gallop_iters):
 
     optimizer = torch.optim.Adam(
         [tensors["zm"]["external"], tensors["zm"]["internal"]],
-        lr=minimiser_settings["learning_rate"],
+        lr=learning_rate,
         betas=[0.9, 0.9],
     )
-    local_iters = range(minimiser_settings["n_iterations"])
+    local_iters = range(500)
 
     for j in local_iters:
         # Zero the gradients before each iteration otherwise they accumulate
@@ -267,21 +281,21 @@ for i in range(gallop_iters):
 
         # For the last iteration, don't step the optimiser, otherwise the chi2
         # value won't correspond to the DoFs
-        if j != minimiser_settings["n_iterations"] - 1:
+        if j != 499:
             # Backwards pass through computational graph gives the gradients
             L.backward()
             optimizer.step()
         # Print out some info during the runs
         if j == 0 or (j + 1) % 10 == 0:
             print(i, j, chisquared.min().item())
-    # Save the results in a dictionary which is expected by the files and swarm
+    # Save the results in the typed RunResult expected by the files and swarm
     # functions. The tensors should be converted to CPU-based numpy arrays.
-    result = {
-        "external": tensors["zm"]["external"].detach().cpu().numpy(),
-        "internal": tensors["zm"]["internal"].detach().cpu().numpy(),
-        "chi_2": chisquared.detach().cpu().numpy(),
-        "GALLOP Iter": i,
-    }
+    result = RunResult(
+        external=tensors["zm"]["external"].detach().cpu().numpy(),
+        internal=tensors["zm"]["internal"].detach().cpu().numpy(),
+        chisqd=chisquared.detach().cpu().numpy(),
+        iteration=i,
+    )
     # Output a CIF of the best result
     save_CIF_of_best_result(mystructure, result, start_time)
     # Swarm update step
@@ -296,7 +310,7 @@ And then define the optimiser:
 ```python
 optimizer = torch_optimizer.DiffGrad(
     [tensors["zm"]["external"], tensors["zm"]["internal"]],
-    lr=minimiser_settings["learning_rate"],
+    lr=learning_rate,
     betas=[0.9, 0.9],
 )
 ```
@@ -313,13 +327,14 @@ while not es.stop():
         mystructure,
         external=external,
         internal=internal,
+        settings=settings,
+        learning_rate=learning_rate,
         run=i,
         start_time=start_time,
-        **minimiser_settings,
     )
     # Optionally overwrite the starting positions
-    # solutions = np.hstack([result["external"], result["internal"]])
-    es.tell(solutions, result["chi_2"])
+    # solutions = np.hstack([result.external, result.internal])
+    es.tell(solutions, result.chisqd)
     es.disp()
 es.result_pretty()
 ```

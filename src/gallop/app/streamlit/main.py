@@ -7,15 +7,18 @@ GALLOP web app, built with Streamlit.
 
 import time
 import os
-import json
+from dataclasses import replace
+
 import torch
 import streamlit as st
 import numpy as np
 import pandas as pd
 from gallop.app import streamlit as su
 from gallop import optim
+from gallop.api.multigpu import minimise as multigpu_minimise
+from gallop.api.results import run_settings_to_settings
+from gallop.config import save_settings_document
 from gallop.core import crystal
-from gallop.api import multigpu
 
 st.set_page_config(
     page_title="GALLOP Web App",
@@ -46,7 +49,7 @@ if "View" in function:
 elif function == "GALLOP":
     # First get the settings for the runs
     st.sidebar.markdown("**Settings**")
-    all_settings = su.sidebar()
+    run_settings, ui_state, _filename = su.sidebar()
 
     # Now we upload the files needed for GALLOP - DASH fit files and Z-matrices
     (
@@ -75,7 +78,10 @@ elif function == "GALLOP":
         st.write("No files uploaded. Upload files or select from examples")
     elif all_files and len(zms) > 0:
         if load_settings_from_file and json_settings is not None:
-            all_settings.update(json_settings)
+            uploaded_run, uploaded_ui, selection = json_settings
+            run_settings, ui_state = su.files.apply_selected_settings(
+                run_settings, ui_state, uploaded_run, uploaded_ui, selection
+            )
 
         st.text("")
         st.text("")
@@ -84,35 +90,34 @@ elif function == "GALLOP":
 
         # If the structure name hasn't been changed, use the Pawley files to
         # give it a meaningful name
-        all_settings["structure_name"] = su.structure.get_name(
-            all_settings, pawley_program, sdi, gpx, out, cif, ins
+        ui_state.structure_name = su.structure.get_name(
+            run_settings, ui_state, pawley_program, sdi, gpx, out, cif, ins
         )
         struct = crystal.Crystal(
-            name=all_settings["structure_name"],
-            ignore_H_atoms=all_settings["ignore_H_atoms"],
+            name=ui_state.structure_name,
+            ignore_H_atoms=run_settings.structure.ignore_H_atoms,
         )
-        if all_settings["temperature"] > 0.0:
-            struct.temperature = all_settings["temperature"]
+        if run_settings.structure.temperature > 0.0:
+            struct.temperature = run_settings.structure.temperature
 
         su.structure.add_data(
-            struct, all_settings, pawley_program, sdi, gpx, out, cif, ins, hkl
+            struct, run_settings, pawley_program, sdi, gpx, out, cif, ins, hkl
         )
+        su.structure.add_zmatrices(struct, zms, run_settings)
+        su.structure.apply_ui_restraints(struct, ui_state)
+        min_settings = run_settings_to_settings(run_settings)
+        n_reflections = su.structure.reflection_count(struct, run_settings)
+        device = su.structure.minimiser_device(run_settings)
 
-        su.structure.add_zmatrices(struct, zms, all_settings)
-
-        minimiser_settings = su.structure.get_minimiser_settings(
-            struct, all_settings, use_profile, step
-        )
-
-        if all_settings["memory_opt"]:
-            su.improve_GPU_memory_use(struct, minimiser_settings)
+        if ui_state.memory_opt:
+            su.improve_GPU_memory_use(struct, run_settings, ui_state)
             st.write(
                 "Attempting to reduce GPU memory use at the expense of "
                 "reduced Local Optimisation speed"
             )
 
         # Create the swarm object and generate initial positions for the particles
-        swarm = su.structure.get_swarm(struct, all_settings)
+        swarm = su.structure.get_swarm(struct, run_settings)
         external, internal = swarm.get_initial_positions(MDB=dbf)
         external = np.array(external)
         internal = np.array(internal)
@@ -120,33 +125,34 @@ elif function == "GALLOP":
 
         su.files.remove_uploaded_files(clear_files, uploaded_files)
 
-        su.display_info(struct, all_settings, minimiser_settings, pawley_program)
+        su.display_info(struct, run_settings, n_reflections, pawley_program)
 
         st.write("")
         st.write("")
         st.markdown("**Progress**")
-        if all_settings["find_lr"]:
-            all_settings, minimiser_settings, failed = su.structure.find_learning_rate(
-                all_settings, minimiser_settings, struct, external, internal
+        if run_settings.optimiser.find_lr:
+            run_settings, learning_rate, failed = su.structure.find_learning_rate(
+                run_settings, ui_state, struct, external, internal, use_profile, step
             )
         else:
-            minimiser_settings["learning_rate"] = all_settings["lr"]
+            learning_rate = run_settings.optimiser.lr
 
         if not failed:
             # Now dump all of the settings used to a JSON so it can be inspected
             # or read in at a later stage. This will be included with the zip
             # that the user downloads to get their CIFs.
             settings_file = struct.name + "_GALLOP_Settings.json"
-            with open(os.path.join(os.getcwd(), settings_file), "w") as f:
-                json.dump(all_settings, f, indent=4)
-            f.close()
+            save_settings_document(
+                os.path.join(os.getcwd(), settings_file), run_settings, ui_state
+            )
 
             # Outer loop over the number of independent runs requested
-            nruns = int(all_settings["n_GALLOP_runs"])
+            nruns = int(run_settings.run.n_GALLOP_runs)
+            torsion_shadowing = run_settings.optimiser.torsion_shadowing
             for run in range(nruns):
                 if run > 0:
                     # New swarm and starting positions for each independent run
-                    swarm = su.structure.get_swarm(struct, all_settings)
+                    swarm = su.structure.get_swarm(struct, run_settings)
                     external, internal = swarm.get_initial_positions(MDB=dbf)
                     external = np.array(external)
                     internal = np.array(internal)
@@ -157,9 +163,7 @@ elif function == "GALLOP":
                 iter_placeholder = st.empty()  # Which iteration of run N
                 progress_bar_placeholder = st.empty()
                 result_placeholder = st.empty()
-                lr = minimiser_settings["learning_rate"]
-
-                GPU_split = all_settings["particle_division"]
+                GPU_split = run_settings.run.particle_division
                 n_GPUs = torch.cuda.device_count()
                 if GPU_split is not None and n_GPUs >= len(GPU_split):
                     import torch.multiprocessing as mp
@@ -174,25 +178,34 @@ elif function == "GALLOP":
                     else:
                         st.write(f"Run {run + 1} of {nruns}...")
 
-                zipname, filename = su.files.get_zipname(struct, all_settings, run)
+                zipname, filename = su.files.get_zipname(struct, run_settings, run)
+                current_settings = replace(
+                    min_settings, torsion_shadowing=torsion_shadowing
+                )
 
                 # Inner loop over GALLOP iterations
-                for i in range(int(all_settings["n_GALLOP_iters"])):
-                    itertext = su.get_itertext(i, all_settings)
+                for i in range(int(run_settings.run.n_GALLOP_iters)):
+                    itertext = su.get_itertext(i, run_settings)
                     iter_placeholder.text(itertext)
                     # Run the local optimisation component of GALLOP
                     with progress_bar_placeholder:
                         try:
                             if GPU_split is not None and n_GPUs >= len(GPU_split):
-                                result = multigpu.minimise(
+                                result = multigpu_minimise(
                                     i,
                                     struct,
                                     swarm,
                                     external,
                                     internal,
                                     GPU_split,
-                                    minimiser_settings,
-                                    pool,
+                                    current_settings,
+                                    n_reflections=n_reflections,
+                                    dtype=torch.float32,
+                                    learning_rate=learning_rate,
+                                    save_trajectories=ui_state.animate_structure,
+                                    profile=use_profile,
+                                    step=step,
+                                    pool=pool,
                                     start_time=start_time,
                                 )
 
@@ -201,9 +214,35 @@ elif function == "GALLOP":
                                     struct,
                                     external=external,
                                     internal=internal,
+                                    settings=current_settings,
+                                    n_reflections=n_reflections,
+                                    device=device,
+                                    dtype=torch.float32,
+                                    learning_rate=learning_rate,
+                                    n_iterations=run_settings.optimiser.n_LO_iters,
+                                    n_cooldown=run_settings.optimiser.n_cooldown,
+                                    learning_rate_schedule=(
+                                        run_settings.optimiser.learning_rate_schedule.value
+                                    ),
+                                    optimizer=run_settings.optimiser.optim.value,
+                                    loss=run_settings.optimiser.loss.value,
+                                    include_dw_factors=(
+                                        run_settings.calculation.include_dw_factors
+                                    ),
+                                    torsion_shadowing=torsion_shadowing,
+                                    Z_prime=run_settings.optimiser.Z_prime,
+                                    restraint_weight_type=(
+                                        run_settings.optimiser.restraint_weight_type.value
+                                    ),
+                                    include_PO=run_settings.calculation.include_PO,
+                                    PO_axis=run_settings.calculation.PO_axis,
+                                    profile=use_profile,
+                                    step=step,
+                                    save_trajectories=ui_state.animate_structure,
+                                    save_CIF=True,
+                                    streamlit=True,
                                     run=i,
                                     start_time=start_time,
-                                    **minimiser_settings,
                                 )
                         except RuntimeError as e:
                             if "memory" in str(e):
@@ -221,7 +260,7 @@ elif function == "GALLOP":
                                 st.error("An unknown error occurred:")
                                 st.text(str(e))
                             break
-                    chi_2 = result["chi_2"]
+                    chi_2 = result.chisqd
 
                     result_info.append(
                         [chi_2.min().item(), (time.time() - start_time) / 60]
@@ -238,7 +277,14 @@ elif function == "GALLOP":
                         # Zip and then delete the cifs, then make a download
                         # link for the zip file
                         su.files.get_download_link(
-                            run, i, zipname, result, all_settings, filename, struct
+                            run,
+                            i,
+                            zipname,
+                            result,
+                            run_settings,
+                            ui_state,
+                            filename,
+                            struct,
                         )
                         st.table(result_info_df.iloc[::-1])
                     with col2:
@@ -247,10 +293,10 @@ elif function == "GALLOP":
                         )
                         # Show the swarms
                         with swarm_plot:
-                            su.plots.plot_swarms(chi_2, all_settings)
+                            su.plots.plot_swarms(chi_2, run_settings)
                         # Display the structure
                         with structure_plot:
-                            su.plots.plot_structure(result, struct, all_settings, i)
+                            su.plots.plot_structure(result, struct, ui_state, i)
                         # If using DASH data, plot the diffraction data
                         with profile_plot:
                             su.plots.plot_profile(struct, result, i)
@@ -262,9 +308,9 @@ elif function == "GALLOP":
 
                     # Now optionally randomise the worst performing particles if
                     # requested by the user.
-                    if all_settings["randomise_worst"]:
-                        if (i + 1) % all_settings["randomise_freq"] == 0:
-                            pcnt = all_settings["randomise_percentage"] / 100.0
+                    if run_settings.pso.randomise_worst:
+                        if (i + 1) % run_settings.pso.randomise_freq == 0:
+                            pcnt = run_settings.pso.randomise_percentage / 100.0
                             to_randomise = swarm.best_chi_2 >= np.percentile(
                                 swarm.best_chi_2, 100.0 - pcnt
                             )
@@ -278,10 +324,13 @@ elif function == "GALLOP":
                             swarm.velocity[to_randomise] *= 0
                     # If using torsion shadowing, check if the number of assigned
                     # iterations has passed, and if so, disable shadowing.
-                    if (i + 1) == all_settings["shadow_iters"] and all_settings[
-                        "torsion_shadowing"
-                    ]:
-                        minimiser_settings["torsion_shadowing"] = False
+                    if (i + 1) == run_settings.optimiser.shadow_iters and (
+                        torsion_shadowing
+                    ):
+                        torsion_shadowing = False
+                        current_settings = replace(
+                            current_settings, torsion_shadowing=False
+                        )
                         # Add a little random noise to the internal DoF as they
                         # will all be the same. This is roughly +/- 10 deg
                         internal += np.random.uniform(

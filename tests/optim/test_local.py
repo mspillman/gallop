@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -99,14 +98,14 @@ def test_minimise_result_contract_and_profile_outputs(_famotidine: Crystal) -> N
         learning_rate=0.02,
         run=4,
     )
-    assert result["external"].shape == external.shape
-    assert result["internal"].shape == internal.shape
-    assert result["chi_2"].shape == (N_SAMPLES,)
-    assert result["GALLOP Iter"] == 4
-    assert np.isfinite(result["chi_2"]).all()
-    assert np.isfinite(result["best_chi_2_with_H"])
-    assert result["calc_profile"].shape == (_famotidine.profile.shape[0],)
-    assert np.isfinite(result["prof_chi_2"])
+    assert result.external.shape == external.shape
+    assert result.internal.shape == internal.shape
+    assert result.chisqd.shape == (N_SAMPLES,)
+    assert result.iteration == 4
+    assert np.isfinite(result.chisqd).all()
+    assert np.isfinite(result.best_chisqd_with_h)
+    assert result.calculated_profile.shape == (_famotidine.profile.shape[0],)
+    assert np.isfinite(result.profile_chisqd)
 
 
 def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) -> None:
@@ -129,8 +128,8 @@ def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) ->
         learning_rate_schedule="constant",
         learning_rate=0.05,
     )
-    assert float(result["chi_2"].min()) < float(initial.min())
-    assert np.isfinite(result["chi_2"]).all()
+    assert float(result.chisqd.min()) < float(initial.min())
+    assert np.isfinite(result.chisqd).all()
 
 
 def test_minimise_restores_ignore_H_atoms_and_writes_no_cif_when_disabled(
@@ -188,20 +187,27 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
 ) -> None:
     """find_learning_rate logs an error without settings and computes the adjusted best rate from losses."""
     caplog.set_level("ERROR", logger="gallop.optim.local")
-    assert local.find_learning_rate(_famotidine, minimiser_settings=None) is None
+    assert local.find_learning_rate(_famotidine, settings=None) is None
     assert "Minimiser Settings are needed" in caplog.text
     captured: dict[str, object] = {}
 
-    def fake_minimise(**kwargs: object) -> dict[str, np.ndarray]:
+    def fake_minimise(Crystal: object, **kwargs: object) -> local.RunResult:
         """Record arguments and return a fixed loss trace."""
+        del Crystal
         captured.update(kwargs)
-        return {"losses": np.array([5.0, 2.0, 3.0, 4.0, 6.0])}
+        return local.RunResult(
+            external=np.zeros((1, 1)),
+            internal=np.zeros((1, 1)),
+            chisqd=np.array([1.0]),
+            iteration=-1,
+            losses=np.array([5.0, 2.0, 3.0, 4.0, 6.0]),
+        )
 
     monkeypatch.setattr(local, "minimise", fake_minimise)
-    settings = local.get_minimiser_settings(_famotidine)
+    settings = Settings(backend="reference")
     result = local.find_learning_rate(
         _famotidine,
-        minimiser_settings=settings,
+        settings=settings,
         min_lr=-3,
         max_lr=-1,
         n_trials=5,
@@ -242,11 +248,11 @@ def test_minimise_optional_outputs_and_po_factor(_famotidine: Crystal) -> None:
         save_grad=True,
         save_loss=True,
     )
-    assert result["PO_axis"] == (0, 1, 0)
-    assert result["MD_factor"].shape == (N_SAMPLES, 1)
-    assert len(result["losses"]) == 2
-    assert len(result["trajectories"]) == 2
-    assert len(result["gradients"]) == 2
+    assert result.po_axis == (0, 1, 0)
+    assert result.md_factor.shape == (N_SAMPLES, 1)
+    assert len(result.losses) == 2
+    assert len(result.trajectories) == 2
+    assert len(result.gradients) == 2
 
 
 def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
@@ -270,7 +276,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
             learning_rate_schedule="constant",
             learning_rate=0.01,
         )
-        assert result["chi_2"].shape == (N_SAMPLES,)
+        assert result.chisqd.shape == (N_SAMPLES,)
     with pytest.raises(ValueError):
         local.minimise(
             _famotidine,
@@ -325,7 +331,7 @@ def test_minimise_h_inclusive_chi2_contract(_famotidine: Crystal) -> None:
         learning_rate_schedule="constant",
         learning_rate=0.01,
     )
-    assert kept["best_chi_2_with_H"] == pytest.approx(float(kept["chi_2"].min()))
+    assert kept.best_chisqd_with_h == pytest.approx(float(kept.chisqd.min()))
     _famotidine.ignore_H_atoms = True
     ignored = local.minimise(
         _famotidine,
@@ -343,9 +349,9 @@ def test_minimise_h_inclusive_chi2_contract(_famotidine: Crystal) -> None:
         learning_rate_schedule="constant",
         learning_rate=0.01,
     )
-    assert np.isfinite(ignored["best_chi_2_with_H"])
-    assert ignored["best_chi_2_with_H"] != pytest.approx(
-        float(ignored["chi_2"].min()), rel=1e-6
+    assert np.isfinite(ignored.best_chisqd_with_h)
+    assert ignored.best_chisqd_with_h != pytest.approx(
+        float(ignored.chisqd.min()), rel=1e-6
     )
 
 
@@ -402,7 +408,7 @@ def test_minimise_fused_matches_reference_contract_and_values(
     """A short CUDA minimisation run matches the reference contract and numeric result arrays."""
     external, internal = _fixed_dofs(_famotidine)
 
-    def run(fused: bool) -> dict[str, Any]:
+    def run(fused: bool) -> local.RunResult:
         """Run one short CUDA minimisation on the fused or reference backend."""
         return local.minimise(
             _famotidine,
@@ -424,18 +430,18 @@ def test_minimise_fused_matches_reference_contract_and_values(
 
     fused = run(True)
     reference = run(False)
-    assert set(fused.keys()) >= {
-        "external",
-        "internal",
-        "chi_2",
-        "GALLOP Iter",
-        "best_chi_2_with_H",
-        "prof_chi_2",
-    }
-    for key in ("external", "internal", "chi_2"):
-        assert fused[key].shape == reference[key].shape
-        assert np.isfinite(fused[key]).all()
-        assert _rel_max(fused[key], reference[key]) <= 1e-4
-    assert fused["GALLOP Iter"] == reference["GALLOP Iter"]
-    for key in ("best_chi_2_with_H", "prof_chi_2"):
-        assert _rel_max(np.asarray([fused[key]]), np.asarray([reference[key]])) <= 1e-4
+    for field in ("external", "internal", "chisqd"):
+        fused_values = getattr(fused, field)
+        reference_values = getattr(reference, field)
+        assert fused_values.shape == reference_values.shape
+        assert np.isfinite(fused_values).all()
+        assert _rel_max(fused_values, reference_values) <= 1e-4
+    assert fused.iteration == reference.iteration
+    for field in ("best_chisqd_with_h", "profile_chisqd"):
+        assert (
+            _rel_max(
+                np.asarray([getattr(fused, field)]),
+                np.asarray([getattr(reference, field)]),
+            )
+            <= 1e-4
+        )

@@ -9,17 +9,20 @@ import os
 import numpy as np
 
 from gallop.core import geometry
+from gallop.api.results import RunResult
 from .cif import save_CIF_of_best_result
 
 
 def get_multiple_CIFs_from_trajectory(
     Crystal: Any,
-    result: dict[str, Any],
+    result: Any,
     decimals: int = 3,
     filename_root: str | None = "plot",
 ) -> list[str]:
     """Build one CIF text per trajectory frame for the best particle."""
-    trajectory = result["trajectories"]
+    trajectory = result.trajectories
+    if trajectory is None:
+        raise ValueError("result does not contain saved trajectories")
     best_particle = np.argmin(trajectory[-1][2])
 
     external = []
@@ -37,12 +40,12 @@ def get_multiple_CIFs_from_trajectory(
     frac = np.around(frac, decimals)
     save_CIF_of_best_result(
         Crystal,
-        {
-            "external": external[0].reshape(1, -1),
-            "internal": internal[0].reshape(1, -1),
-            "chi_2": chi_2[0].reshape(1),
-            "GALLOP Iter": 0,
-        },
+        RunResult(
+            external=external[0].reshape(1, -1),
+            internal=internal[0].reshape(1, -1),
+            chisqd=chi_2[0].reshape(1),
+            iteration=0,
+        ),
         filename_root=filename_root,
     )
 

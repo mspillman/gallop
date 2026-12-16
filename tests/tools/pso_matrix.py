@@ -24,22 +24,6 @@ import time
 
 from tool_data import case_available
 
-# Legacy variant names accepted when looking for already-finished cells, so a
-# rename does not force a re-run.
-ALIASES = {
-    "orig_asu_off": "orig",
-    "original": "orig",
-    "orig_asu_on": "orig_asu",
-    "haar_asu_on": "haar_asu",
-    "pso_v025": "new_q25",
-    "v025_asu_on": "new_q25",
-    "v025_asu_off": "new_q25_noasu",
-    "pso_v050": "new_q50",
-    "v050_asu_on": "new_q50",
-    "pso_v015": "new_q15",
-    "pso_v010": "new_q10",
-}
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 OUTDIR = os.environ.get("PSO_OUTDIR", os.path.join(HERE, "pso_bench_results"))
@@ -103,16 +87,9 @@ def is_complete(path: str) -> bool:
 
 
 def find_existing(p: dict[str, Any], arm: str, seed: int) -> str | None:
-    """Canonical result path if complete, else any legacy-named equivalent."""
+    """Return the complete canonical result path for one cell, if present."""
     path = out_path(p, arm, seed)
-    if is_complete(path):
-        return path
-    legacy = [old for old, new in ALIASES.items() if new == arm]
-    for old in legacy:
-        alt = out_path(p, old, seed)
-        if is_complete(alt):
-            return alt
-    return None
+    return path if is_complete(path) else None
 
 
 def cells(stages: list[str]) -> Iterator[tuple[str, dict[str, Any], str, int]]:
