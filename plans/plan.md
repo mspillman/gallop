@@ -237,7 +237,7 @@ improvement-gated. **Gaps.** DT-9 is not carried into the dispatch schedule;
 DT-4c asserts the cache keys are already hardened in Phase 2 while the phase
 plan schedules the hardening in Phase 7 (resolved in the revised sheet); and the
 PSO release gate is under-powered relative to the evidence already present in
-`triton_kernels/pso_bench_results/`.
+`tests/tools/pso_bench_results/`.
 
 ## 4. Target deltas (vs structure_analysis §6)
 
@@ -325,6 +325,18 @@ Version single-sourced in `gallop.__version__ = 0.1.13` via setuptools
 not source).
 
 ### Phase 1 — Dual-path numerical baseline + oracle reconciliation (2–3 days + 0.5–1 day for the 1.6 probe)
+
+**1.1 outcome (done in worktree `refactor`).** Harness promoted from
+`triton_kernels/` to `tests/tools/`: 19 scripts + `pso_bench_results/` +
+`fast_trig_matrix_results.json` + `sg_oracle_probe.py`; 24 archived under
+`tests/tools/repro/` (incl. the superseded `triton_zm.py` prototype with its
+three dependent harnesses — `test_triton_zm.py` was promoted in the original
+inventory, but it imports `triton_zm`); `tests/tools/README.md` rewritten;
+`tests/tools/reconcile_sg.py` skeleton fails loudly (exit 1) on the 22
+unadjudicated branches. Repo-root resolution fixed for the new depth and the
+venue's editable install; absolute `/home/mark/...` data paths removed. CPU
+tools pass from the new home; N=128 Triton checks pass (no impact on the
+running PSO batch).
 
 Promote the curated `triton_kernels/` harness + `sg_oracle_probe.py` to
 `tests/tools/` using the inventory agreed in Phase 0.2 (keep→tools,
