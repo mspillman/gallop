@@ -905,9 +905,11 @@ the clamp tightens.
 flags (QUAT, HAAR, ASU) are net-neutral on sorbitol.
 
 **4. `new_q10` is the first configuration this session to beat the original
-baseline** (12.6% vs 9.4%, 1.34x) — significant on the paired continuous test
-(p=0.0015), underpowered on the binary one (p=0.13), consistent across all five
-seeds.
+baseline** (12.6% vs 9.4%, 1.34x) — unpaired Mann-Whitney on chi2 p=3.5e-4,
+Fisher exact on the binary count p=0.129, consistent across all five seeds.
+**Caveat (see §13.4): `orig` is not paired with the HAAR=1 arms** — HAAR=0 uses
+an unseeded LHC — so the paired p=0.0015 originally quoted here is invalid and
+the unpaired values above are the correct statement.
 
 **5. Every arm reaches the same global best chi2 (26.33 on sorbitol).** The
 clamp governs the *reliability of finding* the solution, not its quality.
@@ -1056,3 +1058,60 @@ Recorded because all three were stated confidently and were wrong:
 default path except the §12 fast-trig change; `GALLOP_PSO_PERM` is off, and the
 four original PSO flags remain on (i.e. the configuration the evidence says is
 *worse* than the baseline — the T-D38 decision is the thing that resolves this).
+
+
+---
+
+## 14. Profile-χ² algebraic identity (adopted; documentation added after review)
+
+`chi2.calc_prof_chisqd` expanded
+
+```
+P = I @ B;  s = k / sum(P);  chi2 = sum(w (s P - obs)^2) / (n_pts - 2)
+```
+
+into dataset-level constants computed once in `tensor_prep.get_profile_tensors`
+(accumulated in float64, then cast):
+
+```
+M = B diag(w) Bᵀ   (n_refl × n_refl)
+b = B 1
+c = B (w ⊙ obs)
+D = sum(w obs²)
+```
+
+and per-particle
+
+```
+S = I b;  C = I c;  A = ((I @ M) * I).sum(1);  s = k / S
+chi2 = (s² A - 2 s C + D) / (n_pts - 2)
+```
+
+Backward: dA = g s²/(P−2); dC = −2 g s/(P−2); dS = g (2 s A − 2 C)/(P−2) · (−s/S);
+dI = dS b + dC c + 2 dA (I M). Gated by `GALLOP_PROFILE_IDENTITY` (default on;
+`=0` restores the original `I @ B` formulation). The constants are cached on the
+`Structure` (`_profile_tensor_cache`) keyed on `(id(profile),
+id(baseline_peaks), step, dtype, device)` — **not yet bounded/hardened**.
+
+**Measured effect** (RTX 2060): forward microbench verap 3.63 → 0.61 ms (6.0×),
+famotidine 6.13 → 0.62 ms (9.9×) at N=10k; selexipag 2.86 → 0.62 ms (4.6×,
+fwd+bwd, N=1000); end-to-end verap (10 swarms × 1k, 20 it × 500 steps)
+136 s → 38 s (3.6×). The `calc_profiles` `(N × n_pts)` intermediate is removed;
+per-call memory is O(N·R). At N=1 the identity is not faster (launch-bound).
+
+**Verification** (all four datasets, N=2000): forward rel 1.3–2.3e-6; weighted
+gradients (max denom) 4.5–6.6e-7; top-50 ranking identical 50/50. Run-level:
+identity on/off both 5/10 solved and global best 19.03 (verap, 20 it).
+
+**Caveats / open:**
+- `M,b,c,D` are precomputed even when `GALLOP_PROFILE_IDENTITY=0` (~15 ms on
+  selexipag: 556² × 3427 in float64) → the revert is not cost-neutral; fix
+  pending.
+- `_profile_tensor_cache` is unbounded and keyed on `id()` (fragility class
+  D30; no owner/invalidation) → harden.
+- profile χ² threshold calibration (100 in the harness) is provisional.
+
+**Files**: `gallop/chi2.py` (`_ProfChi2Identity`, dispatch, announcement),
+`gallop/tensor_prep.py` (`get_profile_tensors` returns `M,b,c,D,n_points`),
+`triton_kernels/profile_identity_check.py`, `profile_bench.py`,
+`profile_selex_bench.py`.

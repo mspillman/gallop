@@ -38,6 +38,8 @@ from reality again.
 | `zm_to_cart.get_asymmetric_coords` | Triton → reference | `GALLOP_TRITON=0` forces reference; `GALLOP_TRITON_BLOCK` sets block size; Triton import failure prints and falls back; `Unsupported` falls through; `atom_major=True` with reference raises `NotImplementedError` |
 | `intensities.calculate_intensities` | Triton → `torch.compile` (22 SGs) → TorchScript | `GALLOP_TRITON_INTENSITIES=0`, `GALLOP_COMPILE_INTENSITIES=0`, `GALLOP_COMPILE_MODE`; compile-trace failure disables compile for the process; `coords_sample_major=False` permuted back for non-Triton tiers |
 | `chi2.calc_int_chisqd` | identity → reference | `GALLOP_CHI2_IDENTITY=0`; pure-torch both tiers, no device gating |
+| `chi2.calc_prof_chisqd` | algebraic identity → reference | `GALLOP_PROFILE_IDENTITY=0`; identity needs `M,b,c,D,n_points` from `get_profile_tensors` (cached on `Structure`; unbounded id-keyed — to harden) |
+| `intensities_triton.calculate_fallback_intensities` | fast trig (`fast_cosf`/`fast_sinf` after `_reduce_phase`) ← accurate libdevice | `GALLOP_TRITON_FAST_TRIG=0`; block sizes follow the trig path (`BLOCK_S_FB_ACC=32` vs 128); test override `GALLOP_TRITON_INT_BLOCKS` |
 | `chi2.get_chi_2` | fused-layout pipeline → sample-major pipeline | `try: atom_major=True` / `except NotImplementedError` |
 
 **0.2 The Triton intensity path is space-group-agnostic.** It implements only
@@ -86,7 +88,7 @@ entry (intensity `_static_tensors` materialises `hkl_c`; the chain path relies
 on dispatcher normalisation). This bit twice during HANDOVER. Disposition: one
 normalisation function at the boundary, plus a permanent regression test.
 
-**0.9 A PSO rework is present but absent from HANDOVER.** `git diff` shows ~250 changed lines in `gallop/optim/swarm.py` (three ambient flags `GALLOP_PSO_WRAP` / `GALLOP_PSO_QUAT` / `GALLOP_PSO_HAAR`, all default-on, each independently revertible) that HANDOVER §11.5's file list omits and no section describes. In brief: swarm state moves from `(sin,cos)` pairs to angles-as-angles (halved width; wrapped minimal-image differences so antipodal pulls don't vanish); best-position quaternions are sign-canonicalised (double-cover short-way pull) with velocity projected to the tangent space; initial rotations are Haar-uniform on S³ (Marsaglia, LHC-stratified) with LHCs seeded from the global RNG (the old unseeded LHC was unreproducible); velocity clamping becomes per-DoF in native units. This is **not** a performance refactor — it deliberately changes optimisation dynamics — so the equivalence rule does not apply to it (§1 amendment, §10 contract). The old-width code paths are intact behind the flags and downstream consumers use the converters / `shape` dynamically, so the width change is contained; the missing HANDOVER-style write-up (measured quality effect, §11.5 correction) is a Phase 1 task (plan.md §5).
+**0.9 A PSO rework is present but absent from HANDOVER.** `git diff` shows ~744 changed lines in `gallop/optim/swarm.py` plus a new `gallop/optim/permutation.py` (~410 lines): **four** default-on ambient flags `GALLOP_PSO_WRAP` / `GALLOP_PSO_QUAT` / `GALLOP_PSO_HAAR` / `GALLOP_PSO_ASU`, plus `GALLOP_PSO_PERM` (default off). HANDOVER §13 describes the work and its measurements; **the defaults are provisional** — the q25 bundle regresses vs `orig` on sorbitol and selexipag, the clamp is the cause (0.10-turn optimum on sorbitol so far), and T-D38 is open. `ASU` adds space-group minimal-image matching per fragment; `PERM` (off) adds the identical-fragment `S_k` assignment. In brief: swarm state moves from `(sin,cos)` pairs to angles-as-angles (halved width; wrapped minimal-image differences so antipodal pulls don't vanish); best-position quaternions are sign-canonicalised (double-cover short-way pull) with velocity projected to the tangent space; initial rotations are Haar-uniform on S³ (Marsaglia, LHC-stratified) with LHCs seeded from the global RNG (the old unseeded LHC was unreproducible); velocity clamping becomes per-DoF in native units. This is **not** a performance refactor — it deliberately changes optimisation dynamics — so the equivalence rule does not apply to it (§1 amendment, §10 contract). The old-width code paths are intact behind the flags and downstream consumers use the converters / `shape` dynamically, so the width change is contained; the missing HANDOVER-style write-up (measured quality effect, §11.5 correction) is a Phase 1 task (plan.md §5).
 
 ---
 
@@ -157,6 +159,7 @@ gallop/files/__init__.py       →     gallop/report/cif.py
                                      gallop/report/trajectory.py
 gallop/optim/local.py          →     gallop/optim/local.py
 gallop/optim/swarm.py          →     gallop/optim/swarm.py
+gallop/optim/permutation.py    →     gallop/optim/permutation.py   (NEW: S_k assignment, behind GALLOP_PSO_PERM, default off)
                                      gallop/optim/schedules.py  ← extracted (F13)
                                      gallop/optim/settings.py   Settings (frozen dataclass, + backend fields)
                                      gallop/api/runner.py       ← NEW (F3; owns backend + caches)
@@ -297,6 +300,12 @@ Rules (all are test-asserted, see the addendum):
 | `GALLOP_PSO_WRAP=0` | `pso_representation: Literal["angles","sincos"]` | `"angles"` | Behavioural (§0.9); revert window one release, acceptance per §10 PSO contract |
 | `GALLOP_PSO_QUAT=0` | `pso_quat_correct: bool` | `True` | Sign canonicalisation + tangent projection; same window |
 | `GALLOP_PSO_HAAR=0` | `pso_haar_init: bool` | `True` | Haar-uniform seeded init; same window |
+| `GALLOP_PSO_ASU=0` | `pso_asu: bool` | `True` | Space-group minimal-image matching; same window; **provisional (T-D38)** |
+| `GALLOP_PSO_PERM=0` | `pso_perm: bool` | `False` | Identical-fragment S_k assignment; validated, not adopted |
+| `GALLOP_TRITON_FAST_TRIG=0` | (kernel detail; no field) | `True` | Fast trig + path-dependent block sizes; §12; revert is cost-neutral |
+| `GALLOP_TRITON_INT_BLOCKS` | (test override only; no field) | unset | `S_fwd,R_fwd,S_bwd,A_bwd`; harness sweeps only |
+| `GALLOP_PROFILE_IDENTITY=0` | `profile_chi2_form: Literal["identity","original"]` (or drop, if canonical) | `"identity"` | Same canonical-vs-oracle question as `chi2_form`; currently precomputes M/b/c/D even when off |
+| clamp fraction (hard-coded 0.25 in `swarm.py`) | `pso_clamp_frac: float` | TBD — 0.10 is the candidate | **Needs a field before the Phase 5 field list freezes**; T-D38 |
 
 `pydantic-settings` binds the `GALLOP_` prefix so existing workflows keep
 working through a typed, validated, `extra="forbid"` front door. `api/`

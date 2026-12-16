@@ -2,10 +2,12 @@
 
 **Goal.** A modern, idiomatic, well-tested GALLOP codebase that keeps the
 HANDOVER performance wins (7.1–9.4× per iteration at N=10⁴ at handover, ~12.5×
-cumulative after the follow-up session; 11.5–14.2× at N=2×10³; peak memory
-14–18× lower end-to-end at N=10⁴ and 26–38× lower on the intensity stage alone
-for the larger cases), is easier to maintain, and stays on Streamlit for now. UI redesign
-/ front-end swap is explicitly out of scope.
+cumulative after the follow-up session, ~15× after the fast-trig work
+(HANDOVER §12), and a further ~3.6× end-to-end on the profile-χ² path from the
+algebraic identity (§14); 11.5–14.2× at N=2×10³; peak memory 14–18× lower
+end-to-end at N=10⁴ and 26–38× lower on the intensity stage alone for the
+larger cases), is easier to maintain, and stays on Streamlit for now. UI
+redesign / front-end swap is explicitly out of scope.
 
 **Non-goals.** No algorithmic change (tolerance-equivalence everywhere). No
 Streamlit replacement. No TPU work. No behaviour fixes smuggled inside
@@ -45,8 +47,8 @@ or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
    scripts plus `sg_oracle_probe.py` — valuable, but not a regression suite.
 4. **Known defects are catalogued** (testing plan §9 D1–D29; HANDOVER §6
    pre-existing bugs; structure findings F1–F33). None are fixed yet.
-5. **A PSO rework is present but undocumented** (~250 lines in `optim/swarm.py`: angle-space state, wrapped differences, quaternion canonicalisation + tangent projection, Haar-uniform seeded init; three default-on flags). Behavioural, not numerical — handled under an improvement gate, never equivalence.
-6. **A follow-up kernel session landed** (HANDOVER §11): quat→R→L fusion, rigid-body kernels, atom-major unification, centric-B elimination — ~12.5× cumulative at N=10⁴. Its re-ranked opportunity list (§11.7: intensity ~70% of loop, syncs ~2%, ZM glue launch-bound) replaces §10's.
+5. **A PSO rework is present and measured** (~744 changed lines in `optim/swarm.py` plus new `optim/permutation.py`: angle-space state, wrapped differences, quaternion canonicalisation + tangent projection, Haar-uniform seeded init, space-group minimal-image matching (ASU) and identical-fragment permutation assignment (PERM)). **Four** default-on flags (`WRAP/QUAT/HAAR/ASU`) plus `GALLOP_PSO_PERM` (default off). Behavioural, not numerical — handled under an improvement gate, never equivalence. HANDOVER §13: the default q25 clamp regresses vs baseline on sorbitol and selexipag; the clamp is the cause; the optimum so far is 0.10 turn on sorbitol; **T-D38 is open and the defaults are provisional**. Pairing caveat: only `HAAR=1` arms share initial particles (`HAAR=0` uses an unseeded LHC).
+6. **A follow-up kernel session landed** (HANDOVER §11): quat→R→L fusion, rigid-body kernels, atom-major unification, centric-B elimination — ~12.5× cumulative at N=10⁴. Its re-ranked opportunity list (§11.7: intensity ~70% of loop, syncs ~2%, ZM glue launch-bound) replaces §10's. Fast-trig (§12) lifts this to ~15× at N=10⁴; the profile-χ² algebraic identity (§14) adds a further ~3.6× end-to-end on the profile path.
 
 ## 2. How HANDOVER changes the other two documents
 
@@ -360,14 +362,48 @@ is deliberately before the selexipag matrix: a validated gain makes 40
 iterations of the much slower selexipag benchmark materially cheaper.
 *Result (adopted).* All gates held at N=10⁴, **including end-to-end χ² at
 2.5e-7–4.2e-7** against the existing 1e-6 gate, so no gate relaxation was
-needed. Intensity fwd+bwd 1.42–2.43×, end-to-end 1.18–2.18× (acentric 1.9–2.2×,
-centric 1.05–1.25×). The probe scope grew in two ways that were not planned:
-the intensity block sizes were re-tuned (`BLOCK_S_FB` 32→128, `BLOCK_A_FB` 4→8),
-which supplies much of the combined gain, and both gradient denominators are
-now reported (`max|ref|` is the §10 convention; `mean|ref|` is ~45–80× larger).
-`GALLOP_TRITON_FAST_TRIG` defaults on; §12 of HANDOVER carries the evidence.
+needed. Shipped end-to-end: **1.29× (Verapamil), 1.33× (Famotidine), 1.92×
+(D-sorbitol), 2.09× (Ritonavir)**; intensity fwd+bwd 1.54–2.41×. **Attribution
+correction** (four-config experiment, `fast_trig_matrix.py`): the block
+re-tune is *not* independently good — with accurate trig it costs 30 % on
+acentric groups (0.70×) and gains only 23–26 % on centric ones — so block
+sizes now follow the trig path (`BLOCK_S_FB_ACC = 32` when `FAST_TRIG=0`);
+without that, `GALLOP_TRITON_FAST_TRIG=0` would be a performance regression,
+not a revert. Both gradient denominators are reported (`max|ref|` is the §10
+convention; `mean|ref|` is ~45–80× larger). `GALLOP_TRITON_FAST_TRIG` defaults
+on; §12 of HANDOVER carries the evidence.
 *Exit:* met — `fast_trig_check.py` green, timing table and error band recorded,
-selexipag matrix running on the adopted path.
+selexipag matrix ran on the adopted path.
+
+**1.7 PSO flag isolation and clamp sweep — RUNNING (quick round).** See TODO
+1.7 and HANDOVER §13. The 9-arm sorbitol isolation (100×1k, 20 it, 5 seeds)
+found the **clamp** is the cause of the new-defaults regression: `new_q10`
+63/500 (12.6 %) vs `orig` 47/500 (9.4 %) vs `new_q25` 31/500 (6.2 %); large
+clamps are catastrophic (q50 17, q75 8, q100 11). The clamp is a fraction of the
+**cell edge**, so the optimum need not transfer (0.10 turn is 2.43/2.06/0.49 Å
+on sorbitol vs 3.80/0.61/2.25 Å on selexipag). Pairing caveat: `HAAR=0` runs
+use an unseeded LHC — only `HAAR=1` arms are paired; `orig` comparisons are
+unpaired (Fisher exact). Quick round: selexipag `new_q10` 3 seeds, sorbitol
+`new_q05`, sorbitol `new_q10_noasu`, selexipag `new_q15` seed 1234.
+
+**1.8 Permutation (S_k) invariance — IMPLEMENTED, VALIDATED, WIRED behind
+`GALLOP_PSO_PERM` (default off).** `gallop/optim/permutation.py` implements
+exact-identity detection (selexipag S₂ accepted; D-sorbitol rejected — Z'=3,
+internal geometry differs), layout-aware torsion columns, and per-particle
+assignment. Validated by `permutation_check.py` (no-op bit-identical; swap
+invariance 1.9e-15 / 2.3e-15 in both layouts); a live selexipag run repaired
+27 % of crossed particle-copies. Not adopted — needs a multi-seed selexipag
+comparison. See TODO 1.8.
+
+**1.9 Profile χ² algebraic identity — IMPLEMENTED, default on; docs/tests
+pending.** `chi2._ProfChi2Identity` + `M, b, c, D` constants from
+`tensor_prep.get_profile_tensors` (cached on `Structure`). Validated: forward
+1.3–2.3e-6, weighted gradients 4.5–6.6e-7 (max denom), top-50 ranking identical
+on all four datasets; ~4.6× at N=1000 on selexipag, ~3.6× end-to-end on a
+20-iteration verapamil run with the same 5/10 solved and same global best.
+Open: document (HANDOVER §14), add test deltas (A.11), fix the cache
+(unbounded, id-keyed) and make `GALLOP_PROFILE_IDENTITY=0` skip the M/b/c/D
+precompute; decide canonical-vs-switch.
 
 ### Phase 2 — Test scaffold + core equivalence tests (3–4 days)
 
@@ -389,7 +425,8 @@ fused tests skip cleanly without CUDA/Triton.
 
 ### Phase 3 — Packaging, imports, tooling guardrails (1 day)
 
-Single-source version already done; declare missing deps (matplotlib, pandas,
+Single-source version (Phase 0.1 fixes the current drift 0.1.13 vs 0.1.3);
+declare missing deps (matplotlib, pandas,
 monty or lazy-import them); declare the `cuda` extra (`triton==3.3.*`;
 `triton-windows==3.3.*` on win32 — `uv.lock` already carries triton 3.3.1 on
 Linux x86_64 through torch 2.7.1, but the dependency must be explicit and
@@ -517,7 +554,7 @@ phase invalidates nothing above.
 (17–23.5 with Phase 10 dropped), not the 12–19 first written: that figure did
 not add up against its own per-phase numbers (vs 9.5–13 in the testing plan,
 which under-counts fixture synthesis, baseline review, and the Triton
-maintenance surface). The 1.6 probe added 0.5–1 day to Phase 1, and its finding opened 1.7 (sorbitol flag isolation, ~4 h) — not in the original estimate. Phases 0–3 are
+maintenance surface). The 1.6 probe added 0.5–1 day to Phase 1, and its finding opened 1.7 (flag isolation + clamp sweep) and 1.8 (permutation, ~410 lines) — in practice ≥3–4 GPU-days and a further ~1 day of documentation/tests (1.9), none of it in the original estimate. Phases 0–3 are
 the shippable core safety net; stop-or-continue decisions happen there, not
 mid-rename.
 

@@ -159,7 +159,7 @@ tiers, the rest is labour, not risk.
 
 ## A.10 PSO rework test deltas (undocumented in HANDOVER)
 
-**A.10.1 Mode-parametrise, don't rewrite.** SW-2 (latin/uniform shapes, bounds, seed determinism), SW-7/SW-8 (representation width and round-trip), SW-9 (velocity arithmetic), SW-10 (clamping, subswarm bookkeeping) all become mode-parametrised over `{wrap,quat,haar} × {on,off}`: the flags-off leg asserts the base plan's existing expectations unchanged; the flags-on leg asserts the new semantics (halved width, wrapped differences, tangent projection, per-DoF clamp, Haar shapes). No base-plan ID is deleted.
+**A.10.1 Mode-parametrise, don't rewrite.** SW-2 (latin/uniform shapes, bounds, seed determinism), SW-7/SW-8 (representation width and round-trip), SW-9 (velocity arithmetic), SW-10 (clamping, subswarm bookkeeping) all become mode-parametrised over `{wrap,quat,haar,asu,perm} × {on,off}` plus the clamp fraction (the `new_q*` arms; leave-one-out variants `new_q10_{noasu,nohaar,noquat}`, `new_q10_min`, `wrap_q10`): **note `HAAR=0` uses an unseeded LHC** so HAAR-off arms are not paired with HAAR-on arms in baselines; the flags-off leg asserts the base plan's existing expectations unchanged; the flags-on leg asserts the new semantics (halved width, wrapped differences, tangent projection, per-DoF clamp, Haar shapes). No base-plan ID is deleted.
 
 **A.10.2 New rows** (extend §7.9, same priority key).
 
@@ -172,3 +172,9 @@ tiers, the rest is labour, not risk.
 | PS-5 | P1 (`slow`, manual release gate) | Convergence non-regression protocol: seeds × examples, iterations-to-threshold + final best-χ², flags on vs off. Recorded, never CI-gated |
 
 **A.10.3 Paperwork before defaults.** HANDOVER has no PSO section: require the missing write-up (measured quality effect + §11.5 file-list correction adding `gallop/optim/swarm.py`) before D38 is decided. SW baselines record PSO mode alongside backend (extends A.7). D4 (uniform-torsion range quirk) is untouched by this rework — confirm, don't assume, when parametrising SW-3.
+
+**A.11 Profile χ² identity and permutation test deltas (post-HANDOVER §14).**
+
+- **CH-3/CH-4 must be mode-parametrised.** A direct `calc_prof_chisqd(I, B, k, w, profile)` call has no `M,b,c,D` kwargs and therefore exercises only the *original* phylogeny; the shipped default via `get_profile_tensors` is the identity. Test both (`GALLOP_PROFILE_IDENTITY=0/1`), assert forward rel ≤ 1e-5, weighted gradients rel ≤ 1e-5 (max denom), and the top-50 ranking identical.
+- **New row (CH-6).** `M,b,c,D` are derived from `B,w,obs` and cached; assert the cache is keyed on the dataset identity and cannot go stale after a tensor reallocation (same discipline as DT-4).
+- **New row (PS-6).** `permutation.detect_groups` accepts selexipag (identical) and **rejects D-sorbitol** (same connectivity, different internal geometry); `permutation_minimal_image` is bit-identical to `_minimal_image` for every structure with no identical copies; swap invariance ≤ 1e-6 in both WRAP layouts. Prototype: `triton_kernels/permutation_check.py` (CPU only).

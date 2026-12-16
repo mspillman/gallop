@@ -20,6 +20,11 @@ parentheses for the historical tables.
 | `new_q50` | `pso_v050`, `v050_asu_on` | angle space + QUAT + Haar + ASU | 0.50 turn / π |
 | `new_q15` | `pso_v015` | angle space + QUAT + Haar + ASU | 0.15 turn / 0.3π |
 | `new_q10` | `pso_v010` | angle space + QUAT + Haar + ASU | 0.10 turn / 0.2π |
+| `new_q05` | — | angle space + QUAT + Haar + ASU | 0.05 turn / 0.1π |
+| `new_q10_noasu` / `new_q10_nohaar` / `new_q10_noquat` | — | leave-one-out at q10 | 0.10 turn |
+| `new_q10_min` | — | WRAP + Haar only (no QUAT, no ASU) | 0.10 turn |
+| `wrap_q10` | — | WRAP only, no Haar (unpaired: HAAR=0) | 0.10 turn |
+| `new_q10_perm` / `new_q25_perm` | — | as new_q10/new_q25 + `GALLOP_PSO_PERM=1` | — |
 
 `qNN` is the clamp per iteration as a fraction of the wrap period, not the
 `vmax` argument (`q25` ⇒ `vmax=1.0`). The old names still work as aliases in
@@ -373,7 +378,7 @@ differ (particles per swarm, inertia/vmax, n_swarms). The paired comparison abov
 is unaffected - it compares two arms under one protocol - but the absolute rates
 should not be quoted as reproducing the historical baseline until calibrated.
 
-## Permutation (S_k) symmetry — implemented and validated, NOT yet wired in
+## Permutation (S_k) symmetry — implemented, validated and wired (default off)
 
 ### CORRECTION (measured): D-sorbitol has no permutation symmetry
 
@@ -411,7 +416,7 @@ torsion block (`permutation_minimal_image`), and exhaustive permutation
 enumeration for k <= 4 with a Hungarian fallback. Validated standalone by
 `triton_kernels/permutation_check.py` (CPU only): selexipag accepted, sorbitol
 rejected, no-op bit-identical in every case, swap invariance 1.9e-15 / 2.3e-15
-in the two layouts. **Nothing imports it yet**, so no existing result changes.
+in the two layouts. Wired into `Swarm._minimal_image` behind `GALLOP_PSO_PERM` (default off); nothing changes unless enabled.
 The integration point is `Swarm._minimal_image`, behind a `GALLOP_PSO_PERM` flag
 (default off), to be wired once the sorbitol isolation run finishes (editing
 `swarm.py` mid-run is what killed a matrix cell earlier in this session).

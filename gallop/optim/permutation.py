@@ -42,10 +42,12 @@ fragment and must be a strict no-op.
 
 Status
 ------
-Standalone and **not wired in**: nothing imports this module, so it cannot
-change any existing result. Integration point is ``Swarm._minimal_image``;
-``permutation_minimal_image`` is the drop-in, kept separate so the no-op case can
-be shown bit-identical to current behaviour before anything calls it.
+Wired into ``Swarm._minimal_image`` behind ``GALLOP_PSO_PERM`` (default **off**,
+via ``Swarm._minimal_image_dispatch``). Validated by
+``triton_kernels/permutation_check.py``: no-op bit-identical when there are no
+identical copies, swap invariance ~2e-15 in both WRAP layouts. Not adopted — it
+needs a multi-seed selexipag comparison; selexipag is the only packaged
+structure with identical fragments (sorbitol is rejected by detection).
 """
 
 import itertools
