@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Mapping
 from functools import lru_cache
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -283,20 +285,23 @@ def get_coords_occus_elements(
 
 
 @lru_cache(maxsize=2)
-def _load_scattering_table(is_neutron: bool) -> dict[str, Any]:
-    """Load and cache a scattering-parameter table for one radiation class.
+def _load_scattering_table(is_neutron: bool) -> Mapping[str, Any]:
+    """Load and cache a read-only scattering-parameter table.
+
+    The returned mapping is shared by all callers through the cache and must
+    not be mutated.
 
     Args:
         is_neutron: Whether to load neutron scattering lengths rather than the
             X-ray/electron atomic scattering parameter coefficients.
 
     Returns:
-        Parsed JSON mapping from element symbol to its scattering parameters.
+        Read-only mapping from element symbol to its scattering parameters.
     """
     file_name = _NEUTRON_SCATTERING_FILE if is_neutron else _XRAY_SCATTERING_FILE
     with open(os.path.join(_PACKAGE_DIR, file_name), encoding="utf-8") as handle:
         table: dict[str, Any] = json.load(handle)
-    return table
+    return MappingProxyType(table)
 
 
 def get_coeffs_dwfactors_occus(

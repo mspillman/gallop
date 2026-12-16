@@ -129,7 +129,10 @@ def _loop_prefix_oracle(
                 * x
                 * np.sum(coeffs[:, :, 0] * np.exp(-coeffs[:, :, 1] * x), axis=1)
             )
-        fs_arr = np.array(fs_parts)
+        if fs_parts:
+            fs_arr = np.array(fs_parts)
+        else:
+            fs_arr = np.empty((0, zs.shape[0]), dtype=np.float64)
         if "electron" in crystal.radiation:
             prefactor = 0.023934
             fs_arr = prefactor * (zs.reshape(1, -1) - fs_arr) / s2.reshape(-1, 1)
@@ -313,6 +316,47 @@ def test_vectorised_prefix_matches_scalar_loop_oracle(
                 _check_prefix_against_oracle(
                     variant, debye, just_asymmetric, from_cif=True
                 )
+
+
+def test_vectorised_prefix_with_explicit_hydrogens_matches_oracle(
+    data_dir: Path,
+) -> None:
+    """Vectorised prefixes including explicit hydrogens match the scalar-loop oracle."""
+    base = _example_crystal(data_dir, "fam")
+    debye = chisqd_inputs.get_dw_factors(base)
+    for radiation in ("X-ray", "electron", "neutron"):
+        for just_asymmetric, n_atoms in ((False, 140), (True, 35)):
+            variant = copy(base)
+            variant.ignore_H_atoms = False
+            variant.radiation = radiation
+            actual = _check_prefix_against_oracle(
+                variant, debye, just_asymmetric, from_cif=False
+            )
+            assert actual.shape == (base.hkl.shape[0], n_atoms)
+
+
+def test_zero_reflection_prefix_shape_and_oracle_equivalence(
+    data_dir: Path,
+) -> None:
+    """Empty reflection lists give a (0, n_atoms) prefix matching the oracle."""
+    base = _example_crystal(data_dir, "fam")
+    debye = chisqd_inputs.get_dw_factors(base)
+    atom_counts = {
+        (True, False): 80,
+        (True, True): 20,
+        (False, False): 140,
+        (False, True): 35,
+    }
+    for (ignore_h_atoms, just_asymmetric), n_atoms in atom_counts.items():
+        for radiation in ("X-ray", "electron", "neutron"):
+            variant = copy(base)
+            variant.ignore_H_atoms = ignore_h_atoms
+            variant.radiation = radiation
+            variant.hkl = np.zeros((0, 3), dtype=np.int64)
+            actual = _check_prefix_against_oracle(
+                variant, debye, just_asymmetric, from_cif=False
+            )
+            assert actual.shape == (0, n_atoms)
 
 
 def test_vectorised_prefix_chunk_boundaries_match_oracle(data_dir: Path) -> None:
