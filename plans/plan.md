@@ -497,13 +497,14 @@ explicit lazy-import code workstream — `matplotlib` in `optim/local.py`,
 Triton importer), `pre-commit`, CI (lint → types → contracts → import → CPU
 suite). Logging replaces dispatch `print`s (core scope; the UI files follow in
 Phase 10); `.gpx` trust boundary documented (F32). **Licensing cleanup
-(maintainer request):** replace the GPL-3.0 license with MIT, update
-`pyproject.toml` license metadata, and remove per-file
-`# Copyright (c) Mark Spillman.` / GPL notice headers from all source files
-(confirm the MIT copyright holder/year line in `LICENSE` before executing).
+(deferred to submission/release, maintainer decision):** at submission replace
+the GPL-3.0 `LICENSE` with MIT, update `pyproject.toml` license metadata, and
+remove the existing per-file `# Copyright (c) Mark Spillman.` / GPL notice
+headers from all source files; add no copyright headers to source. If the MIT
+`LICENSE` needs a copyright notice line, confirm its wording at submission.
 *Exit:* CI green; a core-only install (no `ui`, no `cuda`) imports and runs the
-Python API on CPU; `LICENSE` and package metadata report MIT and no active
-source file carries a GPL or `Copyright (c) Mark Spillman` notice.
+Python API on CPU; at submission `LICENSE` and package metadata report MIT and
+no active source file carries a GPL or `Copyright (c) Mark Spillman` notice.
 
 ### Phase 4 — Mechanical rename to the §6.2 layout (1 day)
 
