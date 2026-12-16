@@ -88,7 +88,7 @@ coordinates/intensities, profile χ²).
 for reproducibility: the Langevin/anneal/reheat experiments (negative — do not
 promote), the old self-contained `triton_zm.py` prototype with its
 `test_triton_zm.py` / `bench_triton_zm.py` / `debug_fwd.py` harnesses, and
-earlier probe scripts (`chi2_*`, `pso_*_probe`, `dsorbitol_check.py`,
+earlier probe scripts (`chisqd_*`, `pso_*_probe`, `dsorbitol_check.py`,
 `selexipag_check.py`, `intensity_check.py`, `fallback_bench.py`,
 `split_probe.py`, `prep_intensity_probe.py`). They are not maintained and are exempt from the docstring/plan-jargon
 rule; use the promoted tools above for current checks.

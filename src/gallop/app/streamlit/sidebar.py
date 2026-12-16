@@ -25,9 +25,9 @@ def improve_GPU_memory_use(
 ) -> None:
     """
     This function improves the use of GPU memory, at the expense of worse
-    performance in terms of number of chi2 evaluations per second.
+    performance in terms of number of chisqd evaluations per second.
     This works by initialising the JIT compilation to optimise for gradient-free
-    chi2 calcs, which slows down the backward pass used to find the gradients,
+    chisqd calcs, which slows down the backward pass used to find the gradients,
     but reduces the memory requirements a little. Doesn't result in massive
     benefits so not really recommended unless you really need an extra few
     particles.
@@ -52,8 +52,8 @@ def improve_GPU_memory_use(
         include_dw_factors=run_settings.calculation.include_dw_factors,
         requires_grad=False,
     )
-    chi_2 = chisqd.get_chisqd(**tensors)
-    del tensors, chi_2
+    chisqd_result = chisqd.get_chisqd(**tensors)
+    del tensors, chisqd_result
 
 
 def sidebar() -> tuple[RunSettings, UIState, str]:

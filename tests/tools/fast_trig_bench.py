@@ -11,7 +11,7 @@ between configs):
     FAST_TRIG=0 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
     FAST_TRIG=1 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
 
-Also reports the stage split (chain / intensities / chi2 / glue) so the share
+Also reports the stage split (chain / intensities / chisqd / glue) so the share
 being changed is explicit.
 """
 
@@ -108,7 +108,9 @@ print(
     f"triton={__import__('triton').__version__}, torch={torch.__version__}"
 )
 print(f"device={torch.cuda.get_device_name(0)}\n")
-print(f"{'case':<20}{'int fwd':>9}{'int fwd+bwd':>13}{'chain':>8}{'chi2':>8}{'e2e':>8}")
+print(
+    f"{'case':<20}{'int fwd':>9}{'int fwd+bwd':>13}{'chain':>8}{'chisqd':>8}{'e2e':>8}"
+)
 
 # Names assigned inside the loop and read by the timing callbacks below.
 asym = intt = ext = intn = zmg = calc = None
@@ -185,7 +187,7 @@ for key in keys:
                 int_fwd=int_f,
                 int_fwb=int_fb,
                 chain=chain,
-                chi2=chi,
+                chisqd=chi,
                 e2e=e2e,
                 blocks=",".join(str(v) for v in blocks) if blocks else "default",
             )

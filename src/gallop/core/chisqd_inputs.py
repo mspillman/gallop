@@ -297,7 +297,7 @@ def get_data_related_tensors(
         logger.info("Resolution with %s reflections: %s", n_reflections, res)
 
     intensity_tensors = {}
-    chi2_tensors = {}
+    chisqd_tensors = {}
     intensity_tensors["affine_matrices"] = (
         torch.from_numpy(Crystal.affine_matrices).type(dtype).to(device)
     )
@@ -312,16 +312,17 @@ def get_data_related_tensors(
     inverse_covariance_matrix = inverse_covariance_matrix[
         :n_reflections, :n_reflections
     ]
-    chi2_tensors["inverse_covariance_matrix"] = (
+    chisqd_tensors["inverse_covariance_matrix"] = (
         torch.from_numpy(inverse_covariance_matrix).type(dtype).to(device)
     )
-    chi2_tensors["observed_intensities"] = (
+    chisqd_tensors["observed_intensities"] = (
         torch.from_numpy(Crystal.intensities[:n_reflections]).type(dtype).to(device)
     )
-    chi2_tensors["chisqd_scale_sum_1_1"] = torch.mv(
-        chi2_tensors["inverse_covariance_matrix"], chi2_tensors["observed_intensities"]
+    chisqd_tensors["chisqd_scale_sum_1_1"] = torch.mv(
+        chisqd_tensors["inverse_covariance_matrix"],
+        chisqd_tensors["observed_intensities"],
     )
-    return intensity_tensors, chi2_tensors
+    return intensity_tensors, chisqd_tensors
 
 
 def get_all_required_tensors(
@@ -426,7 +427,7 @@ def get_all_required_tensors(
     else:
         dw_factors = {}
 
-    intensity_tensors, chi2_tensors = get_data_related_tensors(
+    intensity_tensors, chisqd_tensors = get_data_related_tensors(
         Crystal, n_reflections, dtype, device, verbose=verbose
     )
 
@@ -481,7 +482,7 @@ def get_all_required_tensors(
         del intensity_tensors["lattice_inv_matrix"]
 
     tensors["int_tensors"] = intensity_tensors
-    tensors["chisqd_tensors"] = chi2_tensors
+    tensors["chisqd_tensors"] = chisqd_tensors
     return tensors
 
 
@@ -507,7 +508,7 @@ def get_PO_tensors(
         Crystal (GALLOP Crystal): GALLOP Crystal object
         PO_axis (list): List of Miller indices for the axis to apply PO
             correction to.
-        n_reflections (int): Number of reflections to consider for chi2 calcs
+        n_reflections (int): Number of reflections to consider for chisqd calcs
         n_samples (int): Number of independent samples to optimise
         device (torch.device): Device to run calculations on
         dtype (torch.dtype): Data type to use for calculations
@@ -690,8 +691,8 @@ def get_profile_tensors(
         "n_points": profile.shape[0],
     }
 
-    # Identity constants for the profile chi2 (see chisqd.calc_prof_chisqd):
-    #   P = I @ B, chi2 = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
+    # Identity constants for the profile chisqd (see chisqd.calc_prof_chisqd):
+    #   P = I @ B, chisqd = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
     # expands to   (s^2 A - 2 s C + D)/(n_pts-2)  with
     #   M = B diag(w) B^T, b = B 1, c = B (w*obs), D = obs^T diag(w) obs.
     # Accumulated in float64 once per dataset, then cast to the working dtype.

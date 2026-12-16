@@ -1,6 +1,6 @@
 {
   "array_dtypes": {
-    "cif_chi2": "float64",
+    "cif_chisqd": "float64",
     "cif_frac_coords_no_H": "float64",
     "cif_intensities": "float32",
     "external": "float32",
@@ -12,7 +12,7 @@
     "internal": "float32"
   },
   "array_shapes": {
-    "cif_chi2": [
+    "cif_chisqd": [
       1
     ],
     "cif_frac_coords_no_H": [

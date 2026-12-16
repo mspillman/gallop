@@ -140,7 +140,7 @@ def test_int_chisqd_scale_invariance() -> None:
     s11 = a @ obs
     base = chisqd._calc_int_chisqd_reference(x, a, obs, s11)
     # Scaling the calculated intensities rescales the optimal scale factor
-    # inversely and leaves the residual (and therefore chi2) unchanged.
+    # inversely and leaves the residual (and therefore chisqd) unchanged.
     scaled = chisqd._calc_int_chisqd_reference(3.0 * x, a, obs, s11)
     assert torch.allclose(base, scaled, rtol=0.0, atol=1e-12)
 
@@ -274,7 +274,7 @@ def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
     from gallop.core import intensities, geometry
     from gallop.core.crystal import Crystal
 
-    structure = Crystal(name="Famotidine_chi2_pipeline", ignore_H_atoms=True)
+    structure = Crystal(name="Famotidine_chisqd_pipeline", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)

@@ -232,7 +232,7 @@ for i in range(gallop_iters):
     # Particle swarm update generates new positions to be optimised
     external, internal = swarm.update_position(result=result)
     # Inspect the best chi-squared value found by each subswarm
-    print(swarm.best_subswarm_chi2)
+    print(swarm.best_subswarm_chisqd)
 
 ```
 For more sophisticated control of the optimisation, add the following imports:
@@ -279,7 +279,7 @@ for i in range(gallop_iters):
         # the gradients will be correctly propagated to the relevant DoFs.
         L = torch.sum(chisquared)
 
-        # For the last iteration, don't step the optimiser, otherwise the chi2
+        # For the last iteration, don't step the optimiser, otherwise the chisqd
         # value won't correspond to the DoFs
         if j != 499:
             # Backwards pass through computational graph gives the gradients

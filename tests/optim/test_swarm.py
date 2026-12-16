@@ -167,16 +167,16 @@ def test_swarm_defaults_and_update_best() -> None:
     swarm = Swarm(structure, n_particles=3, n_swarms=1)
     assert swarm.n_particles == 3
     assert swarm.n_swarms == 1
-    assert swarm.best_subswarm_chi2 == []
+    assert swarm.best_subswarm_chisqd == []
     assert swarm.c1 == 1.5
     assert swarm.c2 == 1.5
     assert swarm.use_matrix is True
     assert swarm.limit_velocity is True
     swarm.position = np.array([[1.0, 2.0], [3.0, 4.0]])
     swarm.particle_best_position = np.zeros((2, 2))
-    swarm.best_chi_2 = np.array([10.0, 10.0])
+    swarm.best_chisqd = np.array([10.0, 10.0])
     swarm.update_best(np.array([12.0, 5.0]))
-    assert swarm.best_chi_2.tolist() == [10.0, 5.0]
+    assert swarm.best_chisqd.tolist() == [10.0, 5.0]
     assert swarm.particle_best_position[0].tolist() == [0.0, 0.0]
     assert swarm.particle_best_position[1].tolist() == [3.0, 4.0]
 
@@ -309,12 +309,12 @@ def test_reset_position_and_velocity_clears_state() -> None:
     swarm.particle_best_position = np.ones((2, 2))
     swarm.velocity = np.ones((2, 2))
     swarm.swarm_progress = [[1, 2]]
-    swarm.best_subswarm_chi2 = [1.0]
+    swarm.best_subswarm_chisqd = [1.0]
     swarm.reset_position_and_velocity()
     assert swarm.particle_best_position is None
     assert swarm.velocity is None
     assert swarm.swarm_progress == []
-    assert swarm.best_subswarm_chi2 == []
+    assert swarm.best_subswarm_chisqd == []
 
 
 def _synthetic_structure() -> Crystal:
@@ -354,21 +354,21 @@ def test_get_new_velocities_global_and_subswarm_paths(
         swarm.particle_best_position = np.array(
             [[10.0, 10.0], [1.0, 1.0], [5.0, 5.0], [2.0, 2.0]]
         )
-        swarm.best_chi_2 = np.array([4.0, 1.0, 9.0, 2.0])
+        swarm.best_chisqd = np.array([4.0, 1.0, 9.0, 2.0])
         swarm.velocity = np.zeros((4, 2))
         swarm.get_new_velocities(global_update=global_update, verbose=False)
         swarm.get_new_velocities(global_update=global_update, verbose=False)
         if global_update:
             expected_velocity = np.tile([0.0, 1.0], (4, 1))
-            expected_chi2 = [1.0, 2.0, 1.0, 2.0]
+            expected_chisqd = [1.0, 2.0, 1.0, 2.0]
         else:
             expected_velocity = np.array(
                 [[0.0, 1.0], [0.0, 1.0], [0.0, 2.0], [0.0, 2.0]]
             )
-            expected_chi2 = [1.0, 2.0]
+            expected_chisqd = [1.0, 2.0]
         assert np.allclose(swarm.velocity, expected_velocity)
-        assert swarm.best_subswarm_chi2 == expected_chi2
-        assert swarm.swarm_progress[-1] == expected_chi2
+        assert swarm.best_subswarm_chisqd == expected_chisqd
+        assert swarm.swarm_progress[-1] == expected_chisqd
 
 
 def test_get_new_velocities_clipping_and_ranked_all(
@@ -395,7 +395,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
         )
         swarm.position = np.zeros((2, 2))
         swarm.particle_best_position = np.full((2, 2), 5.0)
-        swarm.best_chi_2 = np.array([1.0, 2.0])
+        swarm.best_chisqd = np.array([1.0, 2.0])
         swarm.velocity = np.zeros((2, 2))
         swarm.get_new_velocities(global_update=True, verbose=False)
         assert np.allclose(swarm.velocity, expected)
@@ -413,7 +413,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
     )
     wrapped.position = np.zeros((1, 2))
     wrapped.particle_best_position = np.array([[10.0, 4.0]])
-    wrapped.best_chi_2 = np.array([1.0])
+    wrapped.best_chisqd = np.array([1.0])
     wrapped.velocity = np.zeros((1, 2))
     wrapped.get_new_velocities(global_update=True, verbose=False)
     assert np.allclose(wrapped.velocity, [[0.0, -0.2 * np.pi]])
@@ -431,7 +431,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
     )
     ranked.position = np.zeros((4, 2))
     ranked.particle_best_position = np.zeros((4, 2))
-    ranked.best_chi_2 = np.array([4.0, 1.0, 9.0, 2.0])
+    ranked.best_chisqd = np.array([4.0, 1.0, 9.0, 2.0])
     ranked.velocity = np.ones((4, 2))
     ranked.get_new_velocities(global_update=True, verbose=False)
     assert np.allclose(
@@ -545,34 +545,34 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
     )
     external = np.array([[0.1], [0.2], [0.3], [0.4]])
     internal = np.array([[-1.0], [0.0], [1.0], [2.0]])
-    chi_2 = np.array([4.0, 3.0, 2.0, 1.0])
+    chisqd = np.array([4.0, 3.0, 2.0, 1.0])
     result = swarm_module.RunResult(
         external=external,
         internal=internal,
-        chisqd=chi_2,
+        chisqd=chisqd,
         iteration=0,
     )
     out_external, out_internal = swarm.update_position(result=result, verbose=False)
     assert swarm.particle_best_position is not None
     assert np.array_equal(swarm.particle_best_position, swarm.position)
-    assert np.array_equal(swarm.best_chi_2, chi_2)
+    assert np.array_equal(swarm.best_chisqd, chisqd)
     assert np.array_equal(swarm.velocity, np.zeros_like(swarm.position))
     assert np.allclose(out_external, external)
     assert np.allclose(out_internal, internal)
 
     new_external = external + 0.1
     new_internal = internal + 0.2
-    new_chi_2 = chi_2 - 0.5
+    new_chisqd = chisqd - 0.5
     out_external, out_internal = swarm.update_position(
         external=new_external,
         internal=new_internal,
-        chi_2=new_chi_2,
+        chisqd=new_chisqd,
         run=0,
         verbose=False,
     )
     assert np.allclose(out_external, new_external)
     assert np.allclose(out_internal, new_internal)
-    assert np.array_equal(swarm.best_chi_2, new_chi_2)
+    assert np.array_equal(swarm.best_chisqd, new_chisqd)
     with pytest.raises(ValueError):
         swarm.update_position(verbose=False)
 
@@ -595,18 +595,18 @@ def test_update_position_overrides_n_swarms_with_real_subswarm_bookkeeping(
     )
     external = np.linspace(0.1, 0.6, 6).reshape(6, 1)
     internal = np.linspace(0.0, 0.5, 6).reshape(6, 1)
-    chi_2 = np.array([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
+    chisqd = np.array([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
     swarm.update_position(
         external=external,
         internal=internal,
-        chi_2=chi_2,
+        chisqd=chisqd,
         run=0,
         global_update=False,
         verbose=False,
         n_swarms=3,
     )
     assert swarm.n_swarms == 3
-    assert swarm.best_subswarm_chi2 == [5.0, 3.0, 1.0]
+    assert swarm.best_subswarm_chisqd == [5.0, 3.0, 1.0]
     expected_velocity = np.zeros((6, 2))
     expected_velocity[[0, 2, 4]] = [0.1, 0.1]
     assert np.allclose(swarm.velocity, expected_velocity, atol=1e-12)
@@ -633,34 +633,34 @@ def test_update_position_global_update_frequency_uses_real_velocity_path(
     )
     external = np.zeros((6, 1))
     internal = np.zeros((6, 1))
-    chi_2 = np.array([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
+    chisqd = np.array([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
     swarm.update_position(
         external=external,
         internal=internal,
-        chi_2=chi_2,
+        chisqd=chisqd,
         run=0,
         global_update=False,
         verbose=False,
     )
-    assert len(swarm.best_subswarm_chi2) == 3
+    assert len(swarm.best_subswarm_chisqd) == 3
     swarm.update_position(
         external=external,
         internal=internal,
-        chi_2=chi_2,
+        chisqd=chisqd,
         run=1,
         global_update=False,
         verbose=False,
     )
-    assert len(swarm.best_subswarm_chi2) == 6
+    assert len(swarm.best_subswarm_chisqd) == 6
     swarm.update_position(
         external=external,
         internal=internal,
-        chi_2=chi_2,
+        chisqd=chisqd,
         run=2,
         global_update=False,
         verbose=False,
     )
-    assert len(swarm.best_subswarm_chi2) == 3
+    assert len(swarm.best_subswarm_chisqd) == 3
 
 
 def test_custom_wrapped_velocity_clamp_scales_with_settings(
@@ -690,7 +690,7 @@ def test_custom_wrapped_velocity_clamp_scales_with_settings(
     )
     swarm.position = np.array([[0.0, 1.0, 0.0, 0.0, 0.0, 0.0]])
     swarm.particle_best_position = np.array([[0.75, 0.0, 1.0, 0.0, 0.0, 4.0]])
-    swarm.best_chi_2 = np.array([1.0])
+    swarm.best_chisqd = np.array([1.0])
     swarm.velocity = np.zeros((1, 6))
     swarm.get_new_velocities(global_update=True, verbose=False)
     assert np.allclose(swarm.velocity, [[-0.2, -0.4, 0.4, 0.0, 0.0, -0.4 * np.pi]])
@@ -718,7 +718,7 @@ def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
     )
     swarm.position = np.array([[0.0, 1.0, 0.0, 0.0, 0.0, 0.0]])
     swarm.particle_best_position = np.array([[0.75, 0.0, 1.0, 0.0, 0.0, 4.0]])
-    swarm.best_chi_2 = np.array([1.0])
+    swarm.best_chisqd = np.array([1.0])
     swarm.velocity = np.zeros((1, 6))
     swarm.get_new_velocities(global_update=True, verbose=False)
     assert np.allclose(swarm.velocity, [[-0.1, -0.2, 0.2, 0.0, 0.0, -0.2 * np.pi]])

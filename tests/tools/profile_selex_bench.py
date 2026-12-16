@@ -1,15 +1,15 @@
-"""Selexipag: profile chi2 vs intensity chi2, single/few-point timing.
+"""Selexipag: profile chisqd vs intensity chisqd, single/few-point timing.
 
     .venv/bin/python tests/tools/profile_selex_bench.py
 
 Measures, for N = 1, 10, 100, 1000:
   * intensity structure-factor calculation (fwd / fwd+bwd)
-  * intensity chi2 (default algebraic identity) fwd / fwd+bwd
-  * profile chi2 current formulation fwd / fwd+bwd
-  * profile chi2 algebraic identity fwd / fwd+bwd
+  * intensity chisqd (default algebraic identity) fwd / fwd+bwd
+  * profile chisqd current formulation fwd / fwd+bwd
+  * profile chisqd algebraic identity fwd / fwd+bwd
 and separately the one-off profile-constant (M, b, c, D) precompute.
 
-The point is the ratio between the profile and intensity chi2 stages, not the
+The point is the ratio between the profile and intensity chisqd stages, not the
 absolute times: at N=1 kernel-launch overhead dominates, so N=100/1000 are the
 more meaningful comparison.
 
@@ -78,7 +78,7 @@ t_const = timed(
 )
 print(f"profile constants: cold {t_cold:.3f} ms, cached {t_const:.3f} ms\n")
 print(
-    f"{'N':>6}{'int calc':>10}{'int chi2':>10}{'prof cur':>10}"
+    f"{'N':>6}{'int calc':>10}{'int chisqd':>10}{'prof cur':>10}"
     f"{'prof id':>10}{'id/cur':>8}{'prof id/int':>12}"
 )
 # Assigned per case and read by the timing callbacks inside the loop.
@@ -106,7 +106,7 @@ for N in (1, 10, 100, 1000):
 
     t_ic = timed(int_calc)
 
-    # intensity chi2 (default identity formulation)
+    # intensity chisqd (default identity formulation)
     def int_chi() -> None:
         """Time the profile chi-squared calculation."""
         x = I0.clone().requires_grad_(True)

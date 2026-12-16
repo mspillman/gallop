@@ -29,7 +29,7 @@ def _calc_int_chisqd_reference(
 ) -> Tensor:
     """
     Given sets of calculated intensities, the Pawley-derived inverse covariance
-    matrix, and the extracted observed intensities, calculate intensity chi2
+    matrix, and the extracted observed intensities, calculate intensity chisqd
     according to the equation described by David et al.
 
     Args:
@@ -44,7 +44,7 @@ def _calc_int_chisqd_reference(
             torch.mv(inverse_covariance_matrix, observed_intensities)
 
     Returns:
-        Tensor: the chi2 value for each calculated pattern
+        Tensor: the chisqd value for each calculated pattern
     """
     sum_1_2 = torch.einsum("ij,j->i", calculated_intensities, chisqd_scale_sum_1_1)
 
@@ -70,7 +70,7 @@ def _calc_int_chisqd_reference(
 
     # Finally calculate chisqd - d.A.d
     # chi_1 = torch.einsum("ij,kj->ki",inverse_covariance_matrix,diff) # A.d
-    # chi_2 = torch.einsum("ij,ij->i",diff,chi_1) # d.(A.d)
+    # chisqd = torch.einsum("ij,ij->i",diff,chi_1) # d.(A.d)
     chisqd = torch.einsum("ij,jk,ik->i", diff, inverse_covariance_matrix, diff)
     return chisqd / (calculated_intensities.shape[1] - 2)
 
@@ -79,13 +79,13 @@ _PROFILE_IDENTITY_ANNOUNCED = False
 
 
 class _ProfChisqdIdentity(torch.autograd.Function):
-    """Profile chi2 via dataset constants, without materialising the profiles.
+    """Profile chisqd via dataset constants, without materialising the profiles.
 
     Exact rewrite of
-        P = I @ B;  s = k / sum(P);  chi2 = sum(w (sP - obs)^2) / (n_pts-2)
+        P = I @ B;  s = k / sum(P);  chisqd = sum(w (sP - obs)^2) / (n_pts-2)
     using M = B diag(w) B^T, b = B 1, c = B (w*obs), D = sum(w obs^2):
         S = I b, C = I c, A = I M I^T, s = k/S
-        chi2 = (s^2 A - 2 s C + D) / (n_pts-2)
+        chisqd = (s^2 A - 2 s C + D) / (n_pts-2)
     The backward needs no saved profiles, only another (N x n_refl^2) GEMM.
     """
 
@@ -160,7 +160,7 @@ def calc_prof_chisqd(
     if M is not None and b is not None and c is not None and D is not None:
         if not _PROFILE_IDENTITY_ANNOUNCED:
             _PROFILE_IDENTITY_ANNOUNCED = True
-            logger.info("using the profile chi2 algebraic identity")
+            logger.info("using the profile chisqd algebraic identity")
         return _ProfChisqdIdentity.apply(
             calculated_intensities,
             M,
@@ -202,9 +202,9 @@ def get_chisqd(
     triton_block_s: int = 128,
 ) -> Tensor:
     """
-    Convenience function to get chi2 directly from external/internal rather
+    Convenience function to get chisqd directly from external/internal rather
     than performing the three steps required:
-    1. coords, 2. intensities, 3. chi2
+    1. coords, 2. intensities, 3. chisqd
 
     The required arguments are produced and packaged into a dictionary by the
     gallop.core.chisqd_inputs code
@@ -351,7 +351,7 @@ def get_chisqd_from_cif(
             Defaults to None.
 
     Returns:
-        numpy array: The chi_2 value obtained from the CIF
+        numpy array: The chisqd value obtained from the CIF
     """
     tensors = chisqd_inputs.get_all_required_tensors(
         Crystal,

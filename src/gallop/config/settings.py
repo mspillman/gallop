@@ -59,8 +59,8 @@ class InertiaType(StrEnum):
 class RestraintWeightType(StrEnum):
     """How restraint penalties are weighted relative to chi-squared."""
 
-    MIN_CHI2 = "min_chi2"
-    CHI2 = "chi2"
+    MIN_CHISQD = "min_chisqd"
+    CHISQD = "chisqd"
     CONSTANT = "constant"
 
 
@@ -172,7 +172,7 @@ class LocalOptimiserSettings(_TypedSection):
     torsion_shadowing: bool = False
     Z_prime: int = Field(default=1, ge=1)
     shadow_iters: int = Field(default=10, ge=0)
-    restraint_weight_type: RestraintWeightType = RestraintWeightType.CHI2
+    restraint_weight_type: RestraintWeightType = RestraintWeightType.CHISQD
     restraints: list[Restraint] = Field(default_factory=list)
 
     @field_validator("optim", mode="before")

@@ -27,36 +27,36 @@ import generate_baselines as G  # noqa: E402  (stdlib/numpy only at import)
 
 # documented tolerance gates (relative, max-denominator convention)
 REL_GATES = {
-    # suite A: chain + chi2
+    # suite A: chain + chisqd
     "chain_coords": 1e-5,
     "chain_grad_external": 5e-5,
     "chain_grad_internal": 5e-5,
-    "iteration_chi2": 1e-6,
+    "iteration_chisqd": 1e-6,
     "iteration_grad_norm_external": 2e-4,
     "iteration_grad_norm_internal": 2e-4,
-    "chi2_grad_external_0": 2e-4,
-    "chi2_grad_internal_0": 2e-4,
-    "chi2_input_intensities": 2e-4,
-    "chi2_identity_values": 1e-6,
-    "chi2_original_values": 1e-6,
-    "chi2_n1": 1e-6,
-    "chi2_cif": 1e-6,
+    "chisqd_grad_external_0": 2e-4,
+    "chisqd_grad_internal_0": 2e-4,
+    "chisqd_input_intensities": 2e-4,
+    "chisqd_identity_values": 1e-6,
+    "chisqd_original_values": 1e-6,
+    "chisqd_n1": 1e-6,
+    "chisqd_cif": 1e-6,
     # suite B: intensities
     "intensities": 2e-4,
     "intensity_grad_coords": 1e-5,
     "hkl_noncontig_intensities": 2e-4,
     "hkl_noncontig_grad_coords": 1e-5,
     "cif_intensities": 2e-4,
-    "cif_chi2": 1e-6,
+    "cif_chisqd": 1e-6,
     # suite B: minimise (not in the section-10 table; chosen loose enough for
     # CUDA non-determinism, tight enough to catch semantic changes)
     "external_final": 1e-4,
     "internal_final": 1e-4,
-    "chi2_final": 1e-4,
+    "chisqd_final": 1e-4,
     "best_external": 1e-4,
     "best_internal": 1e-4,
-    "best_chi2_with_H": 1e-4,
-    "prof_chi2": 1e-4,
+    "best_chisqd_with_h": 1e-4,
+    "profile_chisqd": 1e-4,
     "best_asymmetric_coords": 1e-4,
     "best_intensities": 2e-4,
 }
@@ -64,9 +64,9 @@ REL_GATES = {
 EXACT_KEYS = {
     "iteration_external",
     "iteration_internal",
-    "chi2_grad_out_0",
+    "chisqd_grad_out_0",
     "chain_grad_out",
-    "chi2_identity_rank",
+    "chisqd_identity_rank",
     "external",
     "internal",
     "intensity_grad_out",
@@ -95,7 +95,7 @@ def _rank_check(
     order_new = np.argsort(new_id, kind="stable")
     scale = max(float(np.max(np.abs(old_id))), 1e-30)
     tol = gate * scale
-    # gap across the rank-50 boundary (index 49 vs 50, ascending chi2)
+    # gap across the rank-50 boundary (index 49 vs 50, ascending chisqd)
     gap_old = float(old_id[order_old[50]] - old_id[order_old[49]])
     gap_new = float(new_id[order_new[50]] - new_id[order_new[49]])
     same = np.array_equal(order_old[:50], order_new[:50])
@@ -161,18 +161,18 @@ def compare_suite(stem: str, new_arrays: dict[str, np.ndarray], backend: str) ->
         if not ok:
             failures.append(f"{key}: rel={err:.3e} > gate={gate:.1e}")
     # special ranking check
-    if "chi2_identity_values" in ref.files:
+    if "chisqd_identity_values" in ref.files:
         ok, msg = _rank_check(
-            np.asarray(ref["chi2_identity_values"], dtype=np.float64),
-            np.asarray(new_arrays["chi2_identity_values"], dtype=np.float64),
-            np.asarray(ref["chi2_identity_rank"]),
+            np.asarray(ref["chisqd_identity_values"], dtype=np.float64),
+            np.asarray(new_arrays["chisqd_identity_values"], dtype=np.float64),
+            np.asarray(ref["chisqd_identity_rank"]),
         )
-        lines.append(f"  {'PASS' if ok else 'FAIL'} chi2_identity_rank: {msg}")
+        lines.append(f"  {'PASS' if ok else 'FAIL'} chisqd_identity_rank: {msg}")
         if not ok:
-            failures.append(f"chi2_identity_rank: {msg}")
+            failures.append(f"chisqd_identity_rank: {msg}")
         # identity vs original form on the current run (same device)
-        id_v = np.asarray(new_arrays["chi2_identity_values"], dtype=np.float64)
-        orig_v = np.asarray(new_arrays["chi2_original_values"], dtype=np.float64)
+        id_v = np.asarray(new_arrays["chisqd_identity_values"], dtype=np.float64)
+        orig_v = np.asarray(new_arrays["chisqd_original_values"], dtype=np.float64)
         err = rel_err(id_v, orig_v)
         ok2 = err <= 1e-6
         lines.append(

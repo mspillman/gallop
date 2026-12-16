@@ -1,24 +1,24 @@
 {
   "array_dtypes": {
     "best_asymmetric_coords": "float32",
-    "best_chi2_with_H": "float64",
+    "best_chisqd_with_h": "float64",
     "best_external": "float32",
     "best_index": "int64",
     "best_intensities": "float32",
     "best_internal": "float32",
-    "chi2_final": "float64",
+    "chisqd_final": "float64",
     "external_final": "float32",
     "initial_external": "float32",
     "initial_internal": "float32",
     "internal_final": "float32",
-    "prof_chi2": "float64"
+    "profile_chisqd": "float64"
   },
   "array_shapes": {
     "best_asymmetric_coords": [
       20,
       3
     ],
-    "best_chi2_with_H": [],
+    "best_chisqd_with_h": [],
     "best_external": [
       7
     ],
@@ -29,7 +29,7 @@
     "best_internal": [
       7
     ],
-    "chi2_final": [
+    "chisqd_final": [
       256
     ],
     "external_final": [
@@ -48,7 +48,7 @@
       256,
       7
     ],
-    "prof_chi2": []
+    "profile_chisqd": []
   },
   "backend": "reference",
   "config": {

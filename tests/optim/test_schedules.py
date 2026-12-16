@@ -111,43 +111,43 @@ def test_update_learning_rate_array_too_short_uses_last_or_raises() -> None:
 
 def test_get_loss_string_and_callable_variants() -> None:
     """Loss composition matches analytic formulas for string names and callables."""
-    chi_2 = torch.tensor([1.0, 2.0, 4.0], requires_grad=True)
+    chisqd = torch.tensor([1.0, 2.0, 4.0], requires_grad=True)
     penalty = torch.tensor([0.5, 1.0, 1.5])
-    min_chi = chi_2.detach().min()
+    min_chi = chisqd.detach().min()
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, "sum", "constant"), (chi_2 + penalty).sum()
+        local.get_loss(chisqd, penalty, "sum", "constant"), (chisqd + penalty).sum()
     )
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, "sum", "min_chi2"),
-        (chi_2 + min_chi * penalty).sum(),
+        local.get_loss(chisqd, penalty, "sum", "min_chisqd"),
+        (chisqd + min_chi * penalty).sum(),
     )
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, "sse", "constant"),
-        ((chi_2 + penalty) ** 2).sum(),
+        local.get_loss(chisqd, penalty, "sse", "constant"),
+        ((chisqd + penalty) ** 2).sum(),
     )
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, "xlogx", "constant"),
-        ((torch.log(chi_2) * chi_2) + penalty).sum(),
+        local.get_loss(chisqd, penalty, "xlogx", "constant"),
+        ((torch.log(chisqd) * chisqd) + penalty).sum(),
     )
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, None, "constant"), (chi_2 + penalty).sum()
+        local.get_loss(chisqd, penalty, None, "constant"), (chisqd + penalty).sum()
     )
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, lambda c, p: (c + p).mean(), "constant"),
-        (chi_2 + penalty).mean(),
+        local.get_loss(chisqd, penalty, lambda c, p: (c + p).mean(), "constant"),
+        (chisqd + penalty).mean(),
     )
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, lambda c: c.sum(), "constant"), chi_2.sum()
+        local.get_loss(chisqd, penalty, lambda c: c.sum(), "constant"), chisqd.sum()
     )
 
 
 def test_get_loss_restraint_weight_detaches_chi_scale() -> None:
     """Non-constant restraint weighting uses a detached chi-squared scale."""
-    chi_2 = torch.tensor([1.0, 3.0], requires_grad=True)
+    chisqd = torch.tensor([1.0, 3.0], requires_grad=True)
     penalty = torch.tensor([2.0, 4.0], requires_grad=True)
-    result = local.get_loss(chi_2, penalty, "sum", "min_chi2")
+    result = local.get_loss(chisqd, penalty, "sum", "min_chisqd")
     result.backward()
-    assert chi_2.grad is not None
+    assert chisqd.grad is not None
     assert penalty.grad is not None
-    assert torch.allclose(chi_2.grad, torch.ones(2))
+    assert torch.allclose(chisqd.grad, torch.ones(2))
     assert torch.allclose(penalty.grad, torch.tensor([1.0, 1.0]))

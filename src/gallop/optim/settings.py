@@ -42,7 +42,7 @@ class Settings:
     torsion_shadowing: bool = False
     Z_prime: int = 1
     shadow_iters: int = 10
-    restraint_weight_type: str = "chi2"
+    restraint_weight_type: str = "chisqd"
     n_swarms: int = 10
     swarm_size: int = 1000
     global_update: bool = False

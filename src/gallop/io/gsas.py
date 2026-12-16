@@ -250,7 +250,7 @@ def get_GSAS_inv_cov_matrix(
         else:
             inv_cor_matrix[i][i] = 1.0
 
-    # Finally, get the inverse covariance matrix needed for chi2 calcs.
+    # Finally, get the inverse covariance matrix needed for chisqd calcs.
     inverse_covariance_matrix = (
         np.diag(inv_sigma_mod) @ inv_cor_matrix @ np.diag(inv_sigma_mod)
     )

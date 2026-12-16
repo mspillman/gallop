@@ -265,10 +265,10 @@ class Swarm(object):
         n_particles: int = 10000,
         n_swarms: int = 10,
         particle_best_position: np.ndarray | None = None,
-        best_chi_2: np.ndarray | None = None,
+        best_chisqd: np.ndarray | None = None,
         velocity: np.ndarray | None = None,
         position: np.ndarray | None = None,
-        best_subswarm_chi2: list[float] | None = None,
+        best_subswarm_chisqd: list[float] | None = None,
         inertia: str | float = "ranked",
         c1: float = 1.5,
         c2: float = 1.5,
@@ -291,18 +291,18 @@ class Swarm(object):
                 are represented by the n_particles. Defaults to 20.
             particle_best_position (numpy array, optional): the best position
                 on the hypersurface obtained by each particle. Defaults to None.
-            best_chi_2 (numpy array, optional): The best chi_2 obtained by each
+            best_chisqd (numpy array, optional): The best chisqd obtained by each
                 particle. Defaults to None.
             velocity (numpy array, optional): The current velocity of the
                 particles. Defaults to None.
             position (numpy array, optional): The current position of the
                 particles. Defaults to None.
-            best_subswarm_chi2 (list, optional): The best chi_2 found in each
+            best_subswarm_chisqd (list, optional): The best chisqd found in each
                 subswarm. Defaults to [].
             inertia (float or str, optional): The inertia to use in the velocity
                 update. If random, sample the inertia from a uniform
                 distribution. If "ranked", then solutions ranked in order of
-                increasing chisqd. Lowest chi2 assigned lowest inertia, as defined
+                increasing chisqd. Lowest chisqd assigned lowest inertia, as defined
                 by bounds in inertia_bounds. Defaults to "ranked".
             c1 (int, optional): c1 (social) parameter in PSO equation.
                 Defaults to 1.5
@@ -335,14 +335,14 @@ class Swarm(object):
         """
         self.Crystal = Crystal
         self.particle_best_position = particle_best_position
-        self.best_chi_2 = best_chi_2
+        self.best_chisqd = best_chisqd
         self.velocity = velocity
         self.position = position
         self.n_swarms = n_swarms
-        if best_subswarm_chi2 is not None:
-            self.best_subswarm_chi2 = best_subswarm_chi2
+        if best_subswarm_chisqd is not None:
+            self.best_subswarm_chisqd = best_subswarm_chisqd
         else:
-            self.best_subswarm_chi2 = []
+            self.best_subswarm_chisqd = []
         self.inertia = inertia
         self.c1 = c1
         self.c2 = c2
@@ -351,8 +351,8 @@ class Swarm(object):
         self.swarm_progress = []
         self.limit_velocity = limit_velocity
         self.n_particles = n_particles
-        self.best_low_res_chi_2 = None
-        self.best_high_res_chi_2 = None
+        self.best_low_res_chisqd = None
+        self.best_high_res_chisqd = None
         self.global_update = global_update
         self.global_update_freq = global_update_freq
         self.vmax = vmax
@@ -489,16 +489,16 @@ class Swarm(object):
                 init_internal = new_internal
         return init_external, init_internal
 
-    def update_best(self, chi_2: np.ndarray) -> None:
+    def update_best(self, chisqd: np.ndarray) -> None:
         """
-        Update the swarm with the best position and chi_2 for each particle
+        Update the swarm with the best position and chisqd for each particle
 
         Args:
-            chi_2 (numpy array): the most recently obtained chi_2 values
+            chisqd (numpy array): the most recently obtained chisqd values
         """
-        better = chi_2 < self.best_chi_2
+        better = chisqd < self.best_chisqd
         self.particle_best_position[better] = self.position[better]
-        self.best_chi_2[better] = chi_2[better]
+        self.best_chisqd[better] = chisqd[better]
 
     def _wrap_mode(self) -> bool:
         """Return whether angles-as-angles swarm state is enabled."""
@@ -1063,7 +1063,7 @@ class Swarm(object):
         previous_velocity: np.ndarray,
         position: np.ndarray,
         particle_best_pos: np.ndarray,
-        best_chi_2: np.ndarray,
+        best_chisqd: np.ndarray,
         inertia: str | float | np.ndarray = "random",
         c1: float = 1.5,
         c2: float = 1.5,
@@ -1079,7 +1079,7 @@ class Swarm(object):
             previous_velocity (numpy array): Current velocity
             position (numpy array): Current position
             particle_best_pos (numpy array): Best position for each particle
-            best_chi_2 (numpy array): Best chi_2 for each particle
+            best_chisqd (numpy array): Best chisqd for each particle
             inertia (str, numpy array or float, optional): Inertia to use.
                 If string, can be "random", "ranked" or "r_ranked".
                 "random" sets a draw for each particle within inertia_bounds;
@@ -1108,7 +1108,7 @@ class Swarm(object):
         Returns:
             numpy array: The updated velocity of each particle
         """
-        global_best_pos = particle_best_pos[best_chi_2 == best_chi_2.min()]
+        global_best_pos = particle_best_pos[best_chisqd == best_chisqd.min()]
         if global_best_pos.shape[0] > 1:
             global_best_pos = global_best_pos[0]
         # Implementation note: compare against the
@@ -1129,14 +1129,14 @@ class Swarm(object):
                     size=(previous_velocity.shape[0], 1),
                 )
             elif inertia.lower() == "ranked":
-                ranks = np.argsort(best_chi_2) + 1
+                ranks = np.argsort(best_chisqd) + 1
                 inertia = (
                     inertia_bounds[0]
                     + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
                 )
                 inertia = inertia.reshape(-1, 1)
             elif inertia.lower() == "r_ranked":
-                ranks = np.argsort(1 / best_chi_2) + 1
+                ranks = np.argsort(1 / best_chisqd) + 1
                 inertia = (
                     inertia_bounds[0]
                     + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
@@ -1220,7 +1220,7 @@ class Swarm(object):
         use_ranked_all = False
         if isinstance(self.inertia, str):
             if self.inertia.lower() == "ranked_all":
-                ranks = np.argsort(self.best_chi_2) + 1
+                ranks = np.argsort(self.best_chisqd) + 1
                 ranked_inertia = (
                     self.inertia_bounds[0]
                     + (ranks * (self.inertia_bounds[1] - self.inertia_bounds[0]))
@@ -1236,7 +1236,7 @@ class Swarm(object):
                     self.velocity,
                     self.position,
                     self.particle_best_position,
-                    self.best_chi_2,
+                    self.best_chisqd,
                     inertia=ranked_inertia,
                     c1=self.c1,
                     c2=self.c2,
@@ -1250,7 +1250,7 @@ class Swarm(object):
                     self.velocity,
                     self.position,
                     self.particle_best_position,
-                    self.best_chi_2,
+                    self.best_chisqd,
                     inertia=self.inertia,
                     c1=self.c1,
                     c2=self.c2,
@@ -1262,8 +1262,8 @@ class Swarm(object):
             for j in range(self.n_swarms):
                 begin = j * subswarm
                 end = (j + 1) * subswarm
-                self.best_subswarm_chi2.append(self.best_chi_2[begin:end].min())
-            self.swarm_progress.append(self.best_subswarm_chi2)
+                self.best_subswarm_chisqd.append(self.best_chisqd[begin:end].min())
+            self.swarm_progress.append(self.best_subswarm_chisqd)
         else:
             subswarm_best = []
             for j in range(self.n_swarms):
@@ -1272,14 +1272,14 @@ class Swarm(object):
                 swarm_v = self.velocity[begin:end]
                 swarm_pos = self.position[begin:end]
                 swarm_best_pos = self.particle_best_position[begin:end]
-                swarm_chi2 = self.best_chi_2[begin:end]
+                swarm_chisqd = self.best_chisqd[begin:end]
                 if use_ranked_all:
                     swarm_ranked_inertia = ranked_inertia[begin:end]
                     new_vel = self.PSO_velocity_update(
                         swarm_v,
                         swarm_pos,
                         swarm_best_pos,
-                        swarm_chi2,
+                        swarm_chisqd,
                         inertia=swarm_ranked_inertia,
                         c1=self.c1,
                         c2=self.c2,
@@ -1293,7 +1293,7 @@ class Swarm(object):
                         swarm_v,
                         swarm_pos,
                         swarm_best_pos,
-                        swarm_chi2,
+                        swarm_chisqd,
                         inertia=self.inertia,
                         c1=self.c1,
                         c2=self.c2,
@@ -1303,9 +1303,9 @@ class Swarm(object):
                         quat_slices=quat_slices,
                     )
                 self.velocity[begin:end] = new_vel
-                subswarm_best.append(swarm_chi2.min())
-            self.best_subswarm_chi2 = subswarm_best
-            self.swarm_progress.append(self.best_subswarm_chi2)
+                subswarm_best.append(swarm_chisqd.min())
+            self.best_subswarm_chisqd = subswarm_best
+            self.swarm_progress.append(self.best_subswarm_chisqd)
 
         if self.limit_velocity:
             if self._wrap_mode():
@@ -1329,7 +1329,7 @@ class Swarm(object):
         result: Any = None,
         external: np.ndarray | None = None,
         internal: np.ndarray | None = None,
-        chi_2: np.ndarray | None = None,
+        chisqd: np.ndarray | None = None,
         run: int | None = None,
         global_update: bool = False,
         verbose: bool = False,
@@ -1348,8 +1348,8 @@ class Swarm(object):
                 then pass a numpy array of the external DoF. Defaults to None.
             internal (numpy array, optional): If no result dict is supplied,
                 then pass a numpy array of the internal DoF. Defaults to None.
-            chi_2 (numpy array, optional): If no result dict is supplied,
-                then pass a numpy array of the chi_2 values. Defaults to None.
+            chisqd (numpy array, optional): If no result dict is supplied,
+                then pass a numpy array of the chisqd values. Defaults to None.
             run (int, optional): If no result dict is supplied, then pass the
                 run number. Defaults to None.
             global_update (bool, optional): If True, update all of the particles
@@ -1371,7 +1371,7 @@ class Swarm(object):
         if result is not None:
             external = result.external
             internal = result.internal
-            chi_2 = result.chisqd
+            chisqd = result.chisqd
             run = result.iteration
         else:
             if external is None and internal is None:
@@ -1389,10 +1389,10 @@ class Swarm(object):
 
         if self.particle_best_position is None:
             self.particle_best_position = np.copy(self.position)
-            self.best_chi_2 = np.copy(chi_2)
+            self.best_chisqd = np.copy(chisqd)
         if self.velocity is None:
             self.velocity = np.zeros_like(self.position)
-        self.update_best(chi_2)
+        self.update_best(chisqd)
 
         if not global_update:
             if self.global_update_freq is not None and self.global_update:
@@ -1446,33 +1446,33 @@ class Swarm(object):
             external, internal = self.get_new_external_internal(
                 self.particle_best_position
             )
-            chi_2 = self.best_chi_2
-            external = external[chi_2 == chi_2.min()]
-            internal = internal[chi_2 == chi_2.min()]
+            chisqd = self.best_chisqd
+            external = external[chisqd == chisqd.min()]
+            internal = internal[chisqd == chisqd.min()]
             if external.shape[0] > 1:
                 external = external[0]
                 internal = internal[0]
-            chi2s = [chi_2.min()]
+            chisqd_values = [chisqd.min()]
             external = external.reshape(1, -1)
             internal = internal.reshape(1, -1)
         else:
-            positions, chi2s = [], []
+            positions, chisqd_values = [], []
             for i in range(self.n_swarms):
                 subswarm = self.n_particles // self.n_swarms
                 begin = i * subswarm
                 end = (i + 1) * subswarm
                 swarm_best_pos = self.particle_best_position[begin:end]
-                swarm_chi2 = self.best_chi_2[begin:end]
-                best_pos = swarm_best_pos[swarm_chi2 == swarm_chi2.min()]
-                # If more than one particle has the same chi2, only save one
+                swarm_chisqd = self.best_chisqd[begin:end]
+                best_pos = swarm_best_pos[swarm_chisqd == swarm_chisqd.min()]
+                # If more than one particle has the same chisqd, only save one
                 # of them.
                 if best_pos.shape[0] > 1:
                     best_pos = best_pos[0].reshape(1, -1)
-                best_chi_2 = swarm_chi2.min()
+                best_chisqd = swarm_chisqd.min()
                 positions.append(best_pos)
-                chi2s.append(best_chi_2)
+                chisqd_values.append(best_chisqd)
             positions = np.vstack(positions)
-            chi2s = np.array(chi2s)
+            chisqd_values = np.array(chisqd_values)
             external, internal = self.get_new_external_internal(positions)
         if filename_root is None:
             filename_root = self.Crystal.name
@@ -1480,7 +1480,7 @@ class Swarm(object):
             result = RunResult(
                 external=np.asarray(external[i]).reshape(1, -1),
                 internal=np.asarray(internal[i]).reshape(1, -1),
-                chisqd=np.atleast_1d(np.asarray(chi2s[i])),
+                chisqd=np.atleast_1d(np.asarray(chisqd_values[i])),
                 iteration=len(self.swarm_progress) if run is None else run,
             )
             if start_time is None:
@@ -1500,4 +1500,4 @@ class Swarm(object):
         self.particle_best_position = None
         self.velocity = None
         self.swarm_progress = []
-        self.best_subswarm_chi2 = []
+        self.best_subswarm_chisqd = []

@@ -27,15 +27,15 @@ def get_multiple_CIFs_from_trajectory(
 
     external = []
     internal = []
-    chi_2 = []
+    chisqd = []
     for t in trajectory:
         external.append(t[0][best_particle])
         internal.append(t[1][best_particle])
-        chi_2.append(t[2][best_particle])
+        chisqd.append(t[2][best_particle])
 
     external = np.vstack(external)
     internal = np.vstack(internal)
-    chi_2 = np.asarray(chi_2)
+    chisqd = np.asarray(chisqd)
     frac = geometry.get_asymmetric_coords_from_numpy(Crystal, external, internal)
     frac = np.around(frac, decimals)
     save_CIF_of_best_result(
@@ -43,7 +43,7 @@ def get_multiple_CIFs_from_trajectory(
         RunResult(
             external=external[0].reshape(1, -1),
             internal=internal[0].reshape(1, -1),
-            chisqd=chi_2[0].reshape(1),
+            chisqd=chisqd[0].reshape(1),
             iteration=0,
         ),
         filename_root=filename_root,

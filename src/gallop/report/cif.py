@@ -270,8 +270,8 @@ def save_CIF_of_best_result(
     """
     Save a CIF of the best result obtained in a minimise run.
     Filename contains information about the run. For example, if the result
-    is the first run, and the best chi_2 value is 50.1, 300 reflections were
-    used in the chi_2 calculation and the time taken to obtain this solution was
+    is the first run, and the best chisqd value is 50.1, 300 reflections were
+    used in the chisqd calculation and the time taken to obtain this solution was
     1.2 minutes, then the filename would be:
 
         filename_root_001_50.1_chisqd_300_refs_1.2_mins.cif
@@ -280,7 +280,7 @@ def save_CIF_of_best_result(
         Crystal (class): GALLOP structure object
         result (RunResult): Typed results obtained by minimise
         start_time (time): time.time() when the runs began
-        n_reflections (int, optional): the number of reflections used for chi_2
+        n_reflections (int, optional): the number of reflections used for chisqd
         calc. Defaults to None.
         filename_root (str, optional): If None, takes the name from the
             Crystal. Root of the filename can be overwritten with this
@@ -288,7 +288,7 @@ def save_CIF_of_best_result(
     """
     external = result.external
     internal = result.internal
-    chi_2 = result.chisqd
+    chisqd = result.chisqd
     run = result.iteration + 1
     if n_reflections is None:
         n_reflections = len(Crystal.hkl)
@@ -310,8 +310,8 @@ def save_CIF_of_best_result(
     # Save a CIF of the best particle found
     best_frac_coords = geometry.get_asymmetric_coords_from_numpy(
         Crystal,
-        external[chi_2 == chi_2.min()],
-        internal[chi_2 == chi_2.min()],
+        external[chisqd == chisqd.min()],
+        internal[chisqd == chisqd.min()],
         verbose=False,
     )
 
@@ -342,14 +342,14 @@ def save_CIF_of_best_result(
         coords=best_frac_coords[0][: len(species)],
     )
     ext_comment = "# GALLOP External Coords = " + ",".join(
-        list(external[chi_2 == chi_2.min()][0].astype(str))
+        list(external[chisqd == chisqd.min()][0].astype(str))
     )
     int_comment = "# GALLOP Internal Coords = " + ",".join(
-        list(internal[chi_2 == chi_2.min()][0].astype(str))
+        list(internal[chisqd == chisqd.min()][0].astype(str))
     )
     comment = ext_comment + "\n" + int_comment
     if PO_comment:
-        PO = {"axis": axis, "magnitude": factor[chi_2 == chi_2.min()][0]}
+        PO = {"axis": axis, "magnitude": factor[chisqd == chisqd.min()][0]}
     else:
         PO = None
     if Crystal.source.lower() == "dash" and result.profile_chisqd is not None:
@@ -375,11 +375,11 @@ def save_CIF_of_best_result(
     if start_time is not None:
         filename = filename_root + "_{:04d}_{:.3f}_chisqd_{}_refs_{:.1f}_mins.cif"
         filename = filename.format(
-            run, chi_2.min(), n_reflections, (time.time() - start_time) / 60
+            run, chisqd.min(), n_reflections, (time.time() - start_time) / 60
         )
     else:
         filename = filename_root + "_{:04d}_{:.3f}_chisqd_{}_refs.cif"
-        filename = filename.format(run, chi_2.min(), n_reflections)
+        filename = filename.format(run, chisqd.min(), n_reflections)
     ciffile = writer.cf.data[list(writer.cf.data.keys())[0]]
     # Add the filename to the data_ string in the CIF to make it easier to
     # navigate multiple structures in Mercury

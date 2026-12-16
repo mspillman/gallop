@@ -217,9 +217,9 @@ def int_fwd_bwd() -> None:
 
 results["intensities (fwd+bwd)"] = timed(int_fwd_bwd)
 
-# chi2
+# chisqd
 calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
-results["chi2 (fwd)"] = timed(lambda: chisqd.calc_int_chisqd(calc, **chit))
+results["chisqd (fwd)"] = timed(lambda: chisqd.calc_int_chisqd(calc, **chit))
 
 
 def chi_fwd_bwd() -> None:
@@ -229,7 +229,7 @@ def chi_fwd_bwd() -> None:
     c.sum().backward()
 
 
-results["chi2 (fwd+bwd)"] = timed(chi_fwd_bwd)
+results["chisqd (fwd+bwd)"] = timed(chi_fwd_bwd)
 
 # full pipeline
 
@@ -266,14 +266,14 @@ print("\n=== share of full fwd+bwd ===")
 for k in [
     "asymmetric_coords am (fwd+bwd)",
     "intensities (fwd+bwd)",
-    "chi2 (fwd+bwd)",
+    "chisqd (fwd+bwd)",
 ]:
     print(f"  {k:38s} {results[k]:7.3f} ms  ({results[k] / full * 100:5.1f}%)")
 resid = (
     full
     - results["asymmetric_coords am (fwd+bwd)"]
     - results["intensities (fwd+bwd)"]
-    - results["chi2 (fwd+bwd)"]
+    - results["chisqd (fwd+bwd)"]
 )
 print(f"  {'residual (loss, backward glue)':38s} {resid:7.3f} ms")
 
@@ -288,11 +288,11 @@ def run_loop(sync_every: int, iters: int) -> None:
     z = dict(zm, external=e, internal=n)
     o = torch.optim.Adam([e, n], lr=1e-2)
     for i in range(1, iters + 1):
-        chi_2 = chisqd.get_chisqd(zm=z, int_tensors=intt, chisqd_tensors=chit)
-        L = chi_2.sum()
+        chisqd_values = chisqd.get_chisqd(zm=z, int_tensors=intt, chisqd_tensors=chit)
+        L = chisqd_values.sum()
         L.backward()
         if sync_every and i % sync_every == 0:
-            torch.min(chi_2).item()
+            torch.min(chisqd_values).item()
         o.step()
     torch.cuda.synchronize()
 

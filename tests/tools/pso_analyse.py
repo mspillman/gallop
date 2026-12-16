@@ -147,8 +147,8 @@ for ds in datasets:
             missing.append(seed)
             continue
         n = min(da["n_swarms"], db["n_swarms"])
-        sa = [c < da["thresh"] for c in da["subswarm_chi2"][:n]]
-        sb = [c < db["thresh"] for c in db["subswarm_chi2"][:n]]
+        sa = [c < da["thresh"] for c in da["subswarm_chisqd"][:n]]
+        sb = [c < db["thresh"] for c in db["subswarm_chisqd"][:n]]
         it = da["n_iters"]
         fsa = [it if x is None else x for x in da["first_solved_iter"][:n]]
         fsb = [it if x is None else x for x in db["first_solved_iter"][:n]]
@@ -163,10 +163,10 @@ for ds in datasets:
                 fsb=fsb,
                 auc_a=auc_a,
                 auc_b=auc_b,
-                chis_a=np.array(da["subswarm_chi2"][:n]),
-                chis_b=np.array(db["subswarm_chi2"][:n]),
-                best_a=min(da["subswarm_chi2"]),
-                best_b=min(db["subswarm_chi2"]),
+                chis_a=np.array(da["subswarm_chisqd"][:n]),
+                chis_b=np.array(db["subswarm_chisqd"][:n]),
+                best_a=min(da["subswarm_chisqd"]),
+                best_b=min(db["subswarm_chisqd"]),
                 it=it,
                 n=n,
             )
@@ -174,7 +174,7 @@ for ds in datasets:
         print(
             f"  seed {seed}: {arm_a} {sum(sa):3d}/{n}  "
             f"{arm_b} {sum(sb):3d}/{n}  | best "
-            f"{min(da['subswarm_chi2']):8.2f} vs {min(db['subswarm_chi2']):8.2f}"
+            f"{min(da['subswarm_chisqd']):8.2f} vs {min(db['subswarm_chisqd']):8.2f}"
         )
     if missing:
         print(f"  INCOMPLETE seeds (skipped): {missing}")
@@ -226,13 +226,13 @@ for ds in datasets:
     ca = np.concatenate([r["chis_a"] for r in rows])
     cb = np.concatenate([r["chis_b"] for r in rows])
     if paired:
-        wilcox(ca, cb, "paired subswarm chi2 (all pairs)")
+        wilcox(ca, cb, "paired subswarm chisqd (all pairs)")
     else:
-        mannwhitney(ca, cb, "subswarm chi2")
+        mannwhitney(ca, cb, "subswarm chisqd")
     for t in (150, 120, 100, 80, 60, 50):
         na, nb = int((ca < t).sum()), int((cb < t).sum())
         print(
-            f"    chi2 < {t:<4} {arm_a} {na:3d}  {arm_b} {nb:3d}  (delta {nb - na:+d})"
+            f"    chisqd < {t:<4} {arm_a} {na:3d}  {arm_b} {nb:3d}  (delta {nb - na:+d})"
         )
     if paired:
         wilcox(

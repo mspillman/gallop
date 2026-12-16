@@ -4,17 +4,17 @@
     "chain_grad_external": "float32",
     "chain_grad_internal": "float32",
     "chain_grad_out": "float32",
-    "chi2_cif": "float64",
-    "chi2_grad_external_0": "float32",
-    "chi2_grad_internal_0": "float32",
-    "chi2_grad_out_0": "float32",
-    "chi2_identity_rank": "int64",
-    "chi2_identity_values": "float64",
-    "chi2_input_intensities": "float32",
-    "chi2_n1": "float64",
-    "chi2_original_values": "float64",
+    "chisqd_cif": "float64",
+    "chisqd_grad_external_0": "float32",
+    "chisqd_grad_internal_0": "float32",
+    "chisqd_grad_out_0": "float32",
+    "chisqd_identity_rank": "int64",
+    "chisqd_identity_values": "float64",
+    "chisqd_input_intensities": "float32",
+    "chisqd_n1": "float64",
+    "chisqd_original_values": "float64",
     "cif_frac_coords_no_H": "float64",
-    "iteration_chi2": "float64",
+    "iteration_chisqd": "float64",
     "iteration_external": "float32",
     "iteration_grad_norm_external": "float64",
     "iteration_grad_norm_internal": "float64",
@@ -39,41 +39,41 @@
       34,
       3
     ],
-    "chi2_cif": [
+    "chisqd_cif": [
       1
     ],
-    "chi2_grad_external_0": [
+    "chisqd_grad_external_0": [
       64,
       10
     ],
-    "chi2_grad_internal_0": [
+    "chisqd_grad_internal_0": [
       64,
       13
     ],
-    "chi2_grad_out_0": [
+    "chisqd_grad_out_0": [
       64
     ],
-    "chi2_identity_rank": [
+    "chisqd_identity_rank": [
       50
     ],
-    "chi2_identity_values": [
+    "chisqd_identity_values": [
       64
     ],
-    "chi2_input_intensities": [
+    "chisqd_input_intensities": [
       64,
       252
     ],
-    "chi2_n1": [
+    "chisqd_n1": [
       1
     ],
-    "chi2_original_values": [
+    "chisqd_original_values": [
       64
     ],
     "cif_frac_coords_no_H": [
       2,
       3
     ],
-    "iteration_chi2": [
+    "iteration_chisqd": [
       3,
       64
     ],

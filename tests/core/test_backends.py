@@ -1075,22 +1075,24 @@ def test_fast_trig_kernel_matches_accurate_trig(
         )
         grad_one = torch.autograd.grad((grad_one_out * weights_one).sum(), leaf_one)[0]
         with torch.no_grad():
-            chi2_fast = chisqd.get_chisqd(
+            chisqd_fast = chisqd.get_chisqd(
                 zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit
             )
         outcomes["fast" if fast else "accurate"] = (
             forward.detach(),
             grad.detach(),
             forward_one.detach(),
-            chi2_fast.detach(),
+            chisqd_fast.detach(),
         )
         assert grad_one.shape == coords[:1].shape
-    accurate_forward, accurate_grad, accurate_one, accurate_chi2 = outcomes["accurate"]
-    fast_forward, fast_grad, fast_one, fast_chi2 = outcomes["fast"]
+    accurate_forward, accurate_grad, accurate_one, accurate_chisqd = outcomes[
+        "accurate"
+    ]
+    fast_forward, fast_grad, fast_one, fast_chisqd = outcomes["fast"]
     assert _rel_max(fast_forward, accurate_forward) <= 2e-4
     assert _rel_max(fast_grad, accurate_grad) <= 1e-5
     assert _rel_max(fast_one, accurate_one) <= 2e-4
-    assert _rel_max(fast_chi2, accurate_chi2) <= 1e-6
+    assert _rel_max(fast_chisqd, accurate_chisqd) <= 1e-6
 
 
 @pytest.mark.triton

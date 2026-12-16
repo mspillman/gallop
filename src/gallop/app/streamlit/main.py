@@ -260,13 +260,13 @@ elif function == "GALLOP":
                                 st.error("An unknown error occurred:")
                                 st.text(str(e))
                             break
-                    chi_2 = result.chisqd
+                    chisqd = result.chisqd
 
                     result_info.append(
-                        [chi_2.min().item(), (time.time() - start_time) / 60]
+                        [chisqd.min().item(), (time.time() - start_time) / 60]
                     )
                     result_info_df = pd.DataFrame(
-                        result_info, columns=["best chi2", "time / min"]
+                        result_info, columns=["best chisqd", "time / min"]
                     )
                     result_info_df.index = np.arange(1, len(result_info_df) + 1)
 
@@ -293,7 +293,7 @@ elif function == "GALLOP":
                         )
                         # Show the swarms
                         with swarm_plot:
-                            su.plots.plot_swarms(chi_2, run_settings)
+                            su.plots.plot_swarms(chisqd, run_settings)
                         # Display the structure
                         with structure_plot:
                             su.plots.plot_structure(result, struct, ui_state, i)
@@ -311,8 +311,8 @@ elif function == "GALLOP":
                     if run_settings.pso.randomise_worst:
                         if (i + 1) % run_settings.pso.randomise_freq == 0:
                             pcnt = run_settings.pso.randomise_percentage / 100.0
-                            to_randomise = swarm.best_chi_2 >= np.percentile(
-                                swarm.best_chi_2, 100.0 - pcnt
+                            to_randomise = swarm.best_chisqd >= np.percentile(
+                                swarm.best_chisqd, 100.0 - pcnt
                             )
                             external[to_randomise] = np.random.uniform(
                                 -1, 1, size=external[to_randomise].shape
@@ -320,7 +320,7 @@ elif function == "GALLOP":
                             internal[to_randomise] = np.random.uniform(
                                 -np.pi, np.pi, size=internal[to_randomise].shape
                             )
-                            swarm.best_chi_2[to_randomise] = np.inf
+                            swarm.best_chisqd[to_randomise] = np.inf
                             swarm.velocity[to_randomise] *= 0
                     # If using torsion shadowing, check if the number of assigned
                     # iterations has passed, and if so, disable shadowing.

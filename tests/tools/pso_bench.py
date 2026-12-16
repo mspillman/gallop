@@ -1,7 +1,7 @@
 """PSO variant benchmark: count subswarm solutions after N GALLOP iterations.
 
     .venv/bin/python tests/tools/pso_bench.py <dataset> <variant> <seed> \
-        [n_particles] [n_swarms] [n_GALLOP_iters] [chi2_solution_threshold]
+        [n_particles] [n_swarms] [n_GALLOP_iters] [chisqd_solution_threshold]
 
 A *subswarm* is one independent PSO swarm of n_particles/n_swarms particles.
 The historical GALLOP protocol is 100 swarms x 1000 particles: with the
@@ -46,7 +46,7 @@ Leave-one-out from the new bundle (for attributing a regression to one flag):
 
 Variant names are canonical; legacy alias names are rejected.
 
-A subswarm counts as solved if its best chi2 after the final iteration is
+A subswarm counts as solved if its best chisqd after the final iteration is
 below the threshold. Per-subswarm first-crossing iterations are recorded, so
 the result can be analysed as survival data rather than only as a binary
 outcome at the final iteration.
@@ -363,9 +363,9 @@ first_solved = [None] * N_SWARMS
 per_iter = []
 
 
-def _subswarm_chi2() -> list[float]:
+def _subswarm_chisqd() -> list[float]:
     """Return the current best chi-squared value per subswarm."""
-    chi = swarm.best_chi_2
+    chi = swarm.best_chisqd
     return [
         float(chi[j * subswarm : (j + 1) * subswarm].min()) for j in range(N_SWARMS)
     ]
@@ -373,7 +373,7 @@ def _subswarm_chi2() -> list[float]:
 
 def write_out(complete: bool) -> None:
     """Atomically write the current result JSON."""
-    subs = _subswarm_chi2()
+    subs = _subswarm_chisqd()
     out = dict(
         dataset=dataset,
         variant=variant,
@@ -388,7 +388,7 @@ def write_out(complete: bool) -> None:
         thresh=THRESH,
         complete=bool(complete),
         n_solved=int(sum(c < THRESH for c in subs)),
-        subswarm_chi2=subs,
+        subswarm_chisqd=subs,
         first_solved_iter=first_solved,
         global_best=float(min(subs)),
         per_iter=per_iter,
@@ -419,13 +419,13 @@ for i in range(N_ITERS):
     )
     t_min = time.perf_counter() - t0
     external, internal = swarm.update_position(result=result, verbose=False)
-    subs = _subswarm_chi2()
+    subs = _subswarm_chisqd()
     for j, c in enumerate(subs):
         if first_solved[j] is None and c < THRESH:
             first_solved[j] = i
     solved = int(sum(c < THRESH for c in subs))
     per_iter.append(
-        dict(iter=i, best_chi2=float(min(subs)), n_solved=solved, t_minimise_s=t_min)
+        dict(iter=i, best_chisqd=float(min(subs)), n_solved=solved, t_minimise_s=t_min)
     )
     write_out(complete=False)
     print(
@@ -435,7 +435,7 @@ for i in range(N_ITERS):
     )
 
 write_out(complete=True)
-subs = _subswarm_chi2()
+subs = _subswarm_chisqd()
 n_solved = int(sum(c < THRESH for c in subs))
 print(
     f"RESULT {dataset} {variant} seed={seed}: solved {n_solved}/{N_SWARMS} "

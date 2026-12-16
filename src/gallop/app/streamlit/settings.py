@@ -386,7 +386,7 @@ def local_settings(
                 key=None,
             )
             include_dw_factors = st.checkbox(
-                "Include DW factors in chi2 calcs",
+                "Include DW factors in chisqd calcs",
                 value=loaded_run.calculation.include_dw_factors,
                 key=None,
             )
@@ -529,7 +529,7 @@ def local_settings(
                 n_torsion_restraints = 0
             options = get_options(
                 loaded_run.optimiser.restraint_weight_type.value,
-                ["min_chi2", "chi2", "constant"],
+                ["min_chisqd", "chisqd", "constant"],
             )
             restraint_weight_type = st.selectbox("Restraint weight type", options)
 

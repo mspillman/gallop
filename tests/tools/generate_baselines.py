@@ -4,8 +4,8 @@
 Fixtures are small numerical snapshots (tests/fixtures/*.npz) plus metadata
 (tests/baselines/*.json), captured from the current code using repo-owned data:
 
-  chain_*      suite A: chain forward + weighted gradients, per-iteration chi2
-               and gradient norms (fixed DoF states), chi2-identity ranking,
+  chain_*      suite A: chain forward + weighted gradients, per-iteration chisqd
+               and gradient norms (fixed DoF states), chisqd-identity ranking,
                N=1 and CIF paths.
   intensity_*  suite B: intensity forward + weighted gradients, non-contiguous
                hkl case, CIF-path intensities/coordinates.
@@ -240,7 +240,7 @@ def _save(stem: str, arrays: dict[str, Any], meta: dict[str, Any]) -> None:
 def compute_chain(
     dataset: str, backend: str
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """Suite A: chain forward/grads, chi2 iteration snapshots, identity, N=1/CIF."""
+    """Suite A: chain forward/grads, chisqd iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
     from gallop.core import chisqd, intensities, geometry
@@ -265,18 +265,18 @@ def compute_chain(
     arrays["iteration_external"] = np.stack(iters_ext)
     arrays["iteration_internal"] = np.stack(iters_int)
 
-    # --- per-iteration chi2 + weighted gradient norms -----------------------
-    chi2_iters = np.zeros((ITER_STEPS, FIXED_N), dtype=np.float64)
+    # --- per-iteration chisqd + weighted gradient norms -----------------------
+    chisqd_iters = np.zeros((ITER_STEPS, FIXED_N), dtype=np.float64)
     grad_norm_ext = np.zeros(ITER_STEPS, dtype=np.float64)
     grad_norm_int = np.zeros(ITER_STEPS, dtype=np.float64)
     for k in range(ITER_STEPS):
         e, i = iters_ext[k], iters_int[k]
         w_np = _weighted_grad((FIXED_N,), SEED + 100 + k)
         if k == 0:
-            arrays["chi2_grad_out_0"] = w_np
+            arrays["chisqd_grad_out_0"] = w_np
         t = _tensors(s, e, i, torch, dev, requires_grad=True)
         chi = chisqd.get_chisqd(**t, backend=backend, allow_compile=False)
-        chi2_iters[k] = chi.detach().cpu().numpy()
+        chisqd_iters[k] = chi.detach().cpu().numpy()
         w = torch.from_numpy(w_np).to(dev)
         (chi * w).sum().backward()
         ge = t["zm"]["external"].grad.detach()
@@ -284,10 +284,10 @@ def compute_chain(
         grad_norm_ext[k] = ge.norm().item()
         grad_norm_int[k] = gi.norm().item()
         if k == 0:
-            arrays["chi2_grad_external_0"] = ge.cpu().numpy()
-            arrays["chi2_grad_internal_0"] = gi.cpu().numpy()
+            arrays["chisqd_grad_external_0"] = ge.cpu().numpy()
+            arrays["chisqd_grad_internal_0"] = gi.cpu().numpy()
         del t, chi, w
-    arrays["iteration_chi2"] = chi2_iters
+    arrays["iteration_chisqd"] = chisqd_iters
     arrays["iteration_grad_norm_external"] = grad_norm_ext
     arrays["iteration_grad_norm_internal"] = grad_norm_int
 
@@ -306,13 +306,13 @@ def compute_chain(
         X = intensities.calculate_intensities(
             coords.detach(), backend=backend, allow_compile=False, **t["int_tensors"]
         ).detach()
-    arrays["chi2_input_intensities"] = X.cpu().numpy()
+    arrays["chisqd_input_intensities"] = X.cpu().numpy()
     del coords, go, t
 
-    # --- chi2 identity vs original form on fixed calculated intensities -----
+    # --- chisqd identity vs original form on fixed calculated intensities -----
     t0 = _tensors(s, e, i, torch, dev, requires_grad=False)
     ct = t0["chisqd_tensors"]
-    X_dev = torch.from_numpy(arrays["chi2_input_intensities"]).to(dev)
+    X_dev = torch.from_numpy(arrays["chisqd_input_intensities"]).to(dev)
     with torch.no_grad():
         id_vals = chisqd.calc_int_chisqd(
             X_dev,
@@ -328,15 +328,15 @@ def compute_chain(
         )
     id_np = id_vals.detach().cpu().numpy().astype(np.float64)
     orig_np = orig_vals.detach().cpu().numpy().astype(np.float64)
-    arrays["chi2_identity_values"] = id_np
-    arrays["chi2_original_values"] = orig_np
-    arrays["chi2_identity_rank"] = np.argsort(id_np, kind="stable")[:50]
+    arrays["chisqd_identity_values"] = id_np
+    arrays["chisqd_original_values"] = orig_np
+    arrays["chisqd_identity_rank"] = np.argsort(id_np, kind="stable")[:50]
 
     # --- N=1 path -----------------------------------------------------------
     e1, i1 = e[:1], i[:1]
     t1 = _tensors(s, e1, i1, torch, dev, requires_grad=False)
     with torch.no_grad():
-        arrays["chi2_n1"] = (
+        arrays["chisqd_n1"] = (
             chisqd.get_chisqd(**t1, backend=backend, allow_compile=False)
             .detach()
             .cpu()
@@ -350,14 +350,14 @@ def compute_chain(
     arrays["cif_frac_coords_no_H"] = np.asarray(
         s_cif.cif_frac_coords_no_H, dtype=np.float64
     )
-    cif_chi2 = chisqd.get_chisqd_from_cif(
+    cif_chisqd = chisqd.get_chisqd_from_cif(
         s_cif,
         dtype=torch.float32,
         device=dev,
         backend="reference",
         allow_compile=False,
     )
-    arrays["chi2_cif"] = np.asarray(cif_chi2, dtype=np.float64).reshape(-1)
+    arrays["chisqd_cif"] = np.asarray(cif_chisqd, dtype=np.float64).reshape(-1)
 
     identity_margin = float(
         np.max(np.abs(id_np - orig_np)) / max(float(np.max(np.abs(orig_np))), 1e-30)
@@ -444,7 +444,7 @@ def compute_intensity(
             backend="reference", allow_compile=False, **t_cif["int_tensors"]
         )
     arrays["cif_intensities"] = I_cif.detach().cpu().numpy()
-    arrays["cif_chi2"] = np.asarray(
+    arrays["cif_chisqd"] = np.asarray(
         chisqd.get_chisqd_from_cif(
             s_cif,
             dtype=torch.float32,
@@ -524,12 +524,12 @@ def compute_minimise(
         {
             "external_final": ext_f,
             "internal_final": int_f,
-            "chi2_final": chi,
+            "chisqd_final": chi,
             "best_index": np.asarray(best_idx, dtype=np.int64),
             "best_external": best_ext,
             "best_internal": best_int,
-            "best_chi2_with_H": np.asarray(res.best_chisqd_with_h, dtype=np.float64),
-            "prof_chi2": np.asarray(
+            "best_chisqd_with_h": np.asarray(res.best_chisqd_with_h, dtype=np.float64),
+            "profile_chisqd": np.asarray(
                 np.nan if res.profile_chisqd is None else res.profile_chisqd,
                 dtype=np.float64,
             ),

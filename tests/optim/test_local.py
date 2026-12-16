@@ -54,7 +54,7 @@ def _fixed_dofs(structure: Crystal) -> tuple[np.ndarray, np.ndarray]:
     return external, internal
 
 
-def _initial_chi2(
+def _initial_chisqd(
     structure: Crystal, external: np.ndarray, internal: np.ndarray
 ) -> np.ndarray:
     """Evaluate reference chi-squared values for the supplied degrees of freedom."""
@@ -111,7 +111,7 @@ def test_minimise_result_contract_and_profile_outputs(_famotidine: Crystal) -> N
 def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) -> None:
     """Optimisation lowers the best chi-squared relative to the same fixed starting points."""
     external, internal = _fixed_dofs(_famotidine)
-    initial = _initial_chi2(_famotidine, external, internal)
+    initial = _initial_chisqd(_famotidine, external, internal)
     result = local.minimise(
         _famotidine,
         external=external,
@@ -311,7 +311,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
         )
 
 
-def test_minimise_h_inclusive_chi2_contract(_famotidine: Crystal) -> None:
+def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
     """H-inclusive chi-squared matches the minimum with H kept and differs when H is ignored."""
     external, internal = _fixed_dofs(_famotidine)
     _famotidine.ignore_H_atoms = False

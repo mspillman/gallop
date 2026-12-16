@@ -1,4 +1,4 @@
-"""Profile-chi2 benchmark: where does the time go?
+"""Profile-chisqd benchmark: where does the time go?
 
     .venv/bin/python tests/tools/profile_bench.py [N] [step]
 
@@ -123,10 +123,10 @@ for label, (sdi, zms) in CASES.items():
         ).squeeze(1)
 
     t_elem = timed(elementwise)
-    # --- full profile chi2 fwd
+    # --- full profile chisqd fwd
     t_prof_f = timed(lambda: chisqd.calc_prof_chisqd(I, B, k, w, prof))
 
-    # --- full profile chi2 fwd+bwd
+    # --- full profile chisqd fwd+bwd
     def prof_fb() -> None:
         """Time the profile chi-squared forward and backward pass."""
         x = I.clone().requires_grad_(True)
@@ -158,8 +158,8 @@ for label, (sdi, zms) in CASES.items():
 
     print(f"  profile GEMM                  {t_gemm:8.3f} ms")
     print(f"  elementwise (scale+residual)  {t_elem:8.3f} ms")
-    print(f"  profile chi2 fwd              {t_prof_f:8.3f} ms")
-    print(f"  profile chi2 fwd+bwd          {t_prof_fb:8.3f} ms")
+    print(f"  profile chisqd fwd              {t_prof_f:8.3f} ms")
+    print(f"  profile chisqd fwd+bwd          {t_prof_fb:8.3f} ms")
     print(f"  intensity fwd+bwd (reference) {t_int_fb:8.3f} ms")
     print(f"  FULL get_chisqd(profile) f+b    {t_full:8.3f} ms")
 

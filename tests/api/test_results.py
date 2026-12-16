@@ -30,7 +30,7 @@ def test_run_settings_conversion_maps_all_runtime_fields() -> None:
             "optim": "diffgrad",
             "loss": "xlogx",
             "learning_rate_schedule": "sqrt",
-            "restraint_weight_type": "min_chi2",
+            "restraint_weight_type": "min_chisqd",
             "n_LO_iters": 50,
             "n_cooldown": 10,
         },
@@ -60,7 +60,7 @@ def test_run_settings_conversion_maps_all_runtime_fields() -> None:
     assert settings.loss == "xlogx"
     assert settings.learning_rate_schedule == "sqrt"
     assert settings.inertia_type == "constant"
-    assert settings.restraint_weight_type == "min_chi2"
+    assert settings.restraint_weight_type == "min_chisqd"
     assert settings.PO_axis == (0, 1, 0)
     assert settings.particle_division == ((0, 60.0), (1, 40.0))
     assert settings.backend is Backend.REFERENCE

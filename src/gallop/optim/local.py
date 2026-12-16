@@ -13,7 +13,7 @@ import torch
 import numpy as np
 import torch_optimizer as t_optim
 
-from gallop.core import chisqd
+from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
 from gallop.report.cif import save_CIF_of_best_result
 from gallop.api.results import RunResult
@@ -113,7 +113,7 @@ def adjust_lr_1_cycle(
 
 
 def get_loss(
-    chi_2: torch.Tensor,
+    chisqd: torch.Tensor,
     restraint_penalty: torch.Tensor,
     loss: str | Callable[..., torch.Tensor] | None,
     restraint_weight_type: str,
@@ -121,9 +121,9 @@ def get_loss(
     """Calculate the loss function - what is actually optimised by pytorch
 
     Args:
-        chi_2 (Tensor): The chi2 for the current crystal structures
+        chisqd (Tensor): The chisqd for the current crystal structures
         restraint_penalty (Tensor): The penalty for restraints (if used) or 0
-        loss (str, callable or None): How to combine the chi2s and restraints
+        loss (str, callable or None): How to combine the chisqd_values and restraints
             into a single scalar; None defaults to the sum loss.
         restraint_weight_type (str): How to weight the restraint penalties
 
@@ -131,46 +131,46 @@ def get_loss(
         Tensor: Scalar loss combining chi-squared and any restraint penalty.
     """
     # PyTorch expects a single value for backwards pass.
-    # Need a function to convert all of the chi_2 values into a scalar
-    if "chi2" in restraint_weight_type.lower():
+    # Need a function to convert all of the chisqd values into a scalar
+    if "chisqd" in restraint_weight_type.lower():
         if "min" in restraint_weight_type.lower():
             with torch.no_grad():
-                chi2_no_grad = chi_2.min()
+                chisqd_no_grad = chisqd.min()
         else:
             with torch.no_grad():
-                chi2_no_grad = chi_2.clone().detach()
+                chisqd_no_grad = chisqd.clone().detach()
     if isinstance(loss, str):
         if loss.lower() == "sse":
             if restraint_weight_type == "constant":
-                L = ((chi_2 + restraint_penalty) ** 2).sum()
+                L = ((chisqd + restraint_penalty) ** 2).sum()
             else:
-                L = ((chi_2 + chi2_no_grad * restraint_penalty) ** 2).sum()
+                L = ((chisqd + chisqd_no_grad * restraint_penalty) ** 2).sum()
         elif loss.lower() == "sum":
             if restraint_weight_type == "constant":
-                L = (chi_2 + restraint_penalty).sum()
+                L = (chisqd + restraint_penalty).sum()
             else:
-                L = (chi_2 + chi2_no_grad * restraint_penalty).sum()
+                L = (chisqd + chisqd_no_grad * restraint_penalty).sum()
         elif loss.lower() == "xlogx":
             if restraint_weight_type == "constant":
-                L = ((torch.log(chi_2) * chi_2) + restraint_penalty).sum()
+                L = ((torch.log(chisqd) * chisqd) + restraint_penalty).sum()
             else:
                 L = (
-                    (torch.log(chi_2) * chi_2) + chi2_no_grad * restraint_penalty
+                    (torch.log(chisqd) * chisqd) + chisqd_no_grad * restraint_penalty
                 ).sum()
 
     else:
         if loss is None:
             # Default to the sum operation if loss is None
             if restraint_weight_type == "constant":
-                L = (chi_2 + restraint_penalty).sum()
+                L = (chisqd + restraint_penalty).sum()
             else:
-                L = (chi_2 + chi2_no_grad * restraint_penalty).sum()
+                L = (chisqd + chisqd_no_grad * restraint_penalty).sum()
         else:
             try:
-                L = loss(chi_2, restraint_penalty)
+                L = loss(chisqd, restraint_penalty)
             except TypeError:
                 try:
-                    L = loss(chi_2)
+                    L = loss(chisqd)
                 except RuntimeError:
                     logger.error("Unknown / incompatible loss function %s", loss)
     return L
@@ -368,7 +368,7 @@ def minimise(
     save_grad: bool = False,
     save_loss: bool = False,
     include_dw_factors: bool | None = None,
-    chi2_solved: float | None = None,
+    chisqd_solved: float | None = None,
     use_progress_bar: bool = True,
     save_CIF: bool = True,
     streamlit: bool = False,
@@ -412,7 +412,7 @@ def minimise(
         dtype (torch datatype, optional): What datatype to use. Defaults to
             torch.float32.
         n_reflections (int, optional): The number of reflections to use for the
-            chi_2 calculation. If None, use all available.
+            chisqd calculation. If None, use all available.
         learning_rate_schedule (str, optional): How to modify the learning rate
             during the optimisation process.
             One of: "1cycle", "sqrt", "constant", "array".
@@ -437,7 +437,7 @@ def minimise(
             then the following values will be used:
             {"upperb1":0.95, "lowb1":0.85, "upperb2":0.9, "lowb2":0.9}
         check_min (int, optional):  The number of iterations after which the
-            best value of chi2 obtained so far is checked. Defaults to 1.
+            best value of chisqd obtained so far is checked. Defaults to 1.
         optimizer (str or torch-compatible optimizer): Either a string or a
             torch-compatible optimizer. The only strings currently used are
             "Adam", "DiffGrad" and "Yogi".
@@ -445,29 +445,29 @@ def minimise(
             Defaults to False.
         print_every (int, optional):    If verbose is True, then how frequently
             to print out the information on the run progress. Also controls
-            how often the best chi2 value is updated for the progress-bar.
+            how often the best chisqd value is updated for the progress-bar.
         betas (list, optional): beta1 and beta2 values to use in Adam. Defaults
             to [0.9, 0.9] (if None set) which is equivalent to
             [beta1=0.9, beta2=0.9]
         eps (float, optional): Epsilon value to use in Adam or Adam derived
             optimizers. Defaults to 1e-8.
         loss (str or function, optional):   Pytorch requires a scalar to
-            determine the gradients so the series of chi2 values obtained from
+            determine the gradients so the series of chisqd values obtained from
             the n_samples must be combined through some function before the
             gradient is determined. Different functions can be used to scaled
             the gradients in different ways. This may be advantageous if there
             is a significant difference in the magnitude of the gradient when
-            chi2 is large vs when it is small. If string, must be one of:
+            chisqd is large vs when it is small. If string, must be one of:
             sum, sse, xlogx
-                sum     -   add all the chi2 values together. The gradient for
-                            each independent run will be the derivative of chi2
+                sum     -   add all the chisqd values together. The gradient for
+                            each independent run will be the derivative of chisqd
                             with respect to the degrees of freedom.
-                sse     -   sum(chi2^2) (sum of squared errors). The gradient
+                sse     -   sum(chisqd^2) (sum of squared errors). The gradient
                             for each independent run will be the derivative of
-                            chi2 (wrt DoF) multiplied by 2*chisqd.
-                xlogx   -   sum(chi2 * log(chi2)). The gradient for each
-                            independent run will be the derivative of chi2 (wrt
-                            DoF) multiplied by log(chi2) + 1.
+                            chisqd (wrt DoF) multiplied by 2*chisqd.
+                xlogx   -   sum(chisqd * log(chisqd)). The gradient for each
+                            independent run will be the derivative of chisqd (wrt
+                            DoF) multiplied by log(chisqd) + 1.
             If a function, this function must must take as input a pytorch
             tensor and return a scalar.
             Defaults to "sum".
@@ -487,18 +487,18 @@ def minimise(
             permuting the mapped torsions by factors of + and -1 for all of the
             different fragments. This is automatically used for structures in
             non-centrosymmetric space groups.
-        save_trajectories (bool, optional): Store the DoF, chi_2 and loss value
+        save_trajectories (bool, optional): Store the DoF, chisqd and loss value
             after every iteration. This will be slow, as it requires transfer
             from the GPU to CPU. Defaults to False.
         save_grad (bool, optional): Store the gradients of the internal and
-            external DoF with respect to the chi_2 / loss values after every
+            external DoF with respect to the chisqd / loss values after every
             iteration. This will be slow, as it requires transfer from the GPU
             to CPU. Defaults to False.
         save_loss (bool, optional) : Save the value of the loss at each
             iteration. Used by find_learning_rate. Defaults to False.
         include_dw_factors (bool, optional): Include Debye-Waller factors in
             the intensity calculations. Defaults to True.
-        chi2_solved (float, optional):  The value below which a structure is
+        chisqd_solved (float, optional):  The value below which a structure is
             considered solved (if known). Used for some printed information.
             If None, then this is ignored. Defaults to None.
         use_progress_bar (bool, optional): Use a progress bar to provide visual
@@ -511,9 +511,9 @@ def minimise(
             additional penalty term in the loss function. Must be added to the
             Crystal object via Crystal.add_restraint() before use. Defaults
             to False.
-        restraint_weight_type (str, optional): One of chi2, min_chi2, constant.
+        restraint_weight_type (str, optional): One of chisqd, min_chisqd, constant.
             If constant, then then instead of weighting the restraints relative
-            to the chi2 value (or minimum of all chi2 values), the weights
+            to the chisqd value (or minimum of all chisqd values), the weights
             supplied are used as constant weighting factors. Defaults to min_chisqd.
         include_PO (bool, optional): Include a preferred orientation correction
             to the intensities during optimization. Defaults to False.
@@ -719,7 +719,7 @@ def minimise(
             with col2:
                 st.write(r"$\chi^{2}_{min}$")
             with col3:
-                chi2_result = st.empty()
+                chisqd_result = st.empty()
 
     # Now perform the optimisation iterations
     for i in iters:
@@ -737,7 +737,7 @@ def minimise(
         )
 
         # Forward pass - this gets a tensor of shape (n_samples, 1) with a
-        # chi_2 value for each set of external/internal DoFs.
+        # chisqd value for each set of external/internal DoFs.
         if use_restraints or include_PO or torsion_shadowing:
             if torsion_shadowing:
                 internal = tensors["zm"]["internal"]
@@ -765,20 +765,22 @@ def minimise(
                 **compile_kwargs,
                 **tensors["int_tensors"],
             )
-            chi2_intensities = calculated_intensities
+            chisqd_intensities = calculated_intensities
             if include_PO:
-                chi2_intensities = intensities.apply_MD_PO_correction(
+                chisqd_intensities = intensities.apply_MD_PO_correction(
                     calculated_intensities, cosP, sinP, factor
                 )
             if profile:
-                chi_2 = chisqd.calc_prof_chisqd(chi2_intensities, **profile_tensors)
+                chisqd = chisqd_core.calc_prof_chisqd(
+                    chisqd_intensities, **profile_tensors
+                )
             else:
-                chi_2 = chisqd.calc_int_chisqd(
-                    chi2_intensities, **tensors["chisqd_tensors"]
+                chisqd = chisqd_core.calc_int_chisqd(
+                    chisqd_intensities, **tensors["chisqd_tensors"]
                 )
         else:
             if profile:
-                chi_2 = chisqd.get_chisqd(
+                chisqd = chisqd_core.get_chisqd(
                     **tensors,
                     profile=profile_tensors,
                     backend=run_settings.backend,
@@ -789,7 +791,7 @@ def minimise(
                     triton_block_s=run_settings.triton_block_s,
                 )
             else:
-                chi_2 = chisqd.get_chisqd(
+                chisqd = chisqd_core.get_chisqd(
                     **tensors,
                     backend=run_settings.backend,
                     geometry_backend=geometry_backend,
@@ -806,26 +808,26 @@ def minimise(
         else:
             restraint_penalty = 0
 
-        L = get_loss(chi_2, restraint_penalty, loss, restraint_weight_type)
+        L = get_loss(chisqd, restraint_penalty, loss, restraint_weight_type)
 
         # Backward pass to calculate gradients
         L.backward()
         if save_loss:
             losses.append(L.detach().cpu().numpy())
         if i == 0:
-            best = torch.min(chi_2).item()
+            best = torch.min(chisqd).item()
             best_iteration = 1
         else:
             if i % check_min == 0:
-                if torch.min(chi_2).item() < best:
-                    best = torch.min(chi_2).item()
+                if torch.min(chisqd).item() < best:
+                    best = torch.min(chisqd).item()
                     best_iteration = i
         i += 1
         if verbose:
             if i % print_every == 0 or i == 1:
-                detached_chi2 = chi_2.detach().cpu().numpy()
-                if chi2_solved is not None:
-                    n_solved = detached_chi2[detached_chi2 < chi2_solved]
+                detached_chisqd = chisqd.detach().cpu().numpy()
+                if chisqd_solved is not None:
+                    n_solved = detached_chisqd[detached_chisqd < chisqd_solved]
                     printstring = (
                         "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||",
                         "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
@@ -838,14 +840,14 @@ def minimise(
                             run + 1,
                             i,
                             lr,
-                            chi_2.max().item(),
-                            chi_2.mean().item(),
-                            chi_2.min().item(),
+                            chisqd.max().item(),
+                            chisqd.mean().item(),
+                            chisqd.min().item(),
                             time.time() - t1,
                             (time.time() - t1) / 60,
                             best,
                             best_iteration,
-                            chi2_solved,
+                            chisqd_solved,
                             n_solved.shape[0],
                         ),
                     )
@@ -861,9 +863,9 @@ def minimise(
                             run + 1,
                             i,
                             lr,
-                            chi_2.max().item(),
-                            chi_2.mean().item(),
-                            chi_2.min().item(),
+                            chisqd.max().item(),
+                            chisqd.mean().item(),
+                            chisqd.min().item(),
                             time.time() - t1,
                             (time.time() - t1) / 60,
                             best,
@@ -873,8 +875,8 @@ def minimise(
         elif use_progress_bar and not streamlit:
             if i % print_every == 0 or i == 1:
                 iters.set_description(
-                    "GALLOP iter {:04d} LO iter {:04d} min chi2 {:.1f}".format(
-                        run + 1, i, chi_2.min().item()
+                    "GALLOP iter {:04d} LO iter {:04d} min chisqd {:.1f}".format(
+                        run + 1, i, chisqd.min().item()
                     )
                 )
         if save_trajectories:
@@ -882,7 +884,7 @@ def minimise(
                 [
                     tensors["zm"]["external"].detach().cpu().numpy(),
                     tensors["zm"]["internal"].detach().cpu().numpy(),
-                    chi_2.detach().cpu().numpy(),
+                    chisqd.detach().cpu().numpy(),
                     L.detach().cpu().numpy(),
                 ]
             )
@@ -901,12 +903,12 @@ def minimise(
             prog_bar.progress(i / n_iterations)
             # with col2:
             if i % print_every == 0 or i == 1:
-                with chi2_result:
-                    st.write(str(chi_2.min().item())[:6])
+                with chisqd_result:
+                    st.write(str(chisqd.min().item())[:6])
     result = RunResult(
         external=tensors["zm"]["external"].detach().cpu().numpy(),
         internal=tensors["zm"]["internal"].detach().cpu().numpy(),
-        chisqd=chi_2.detach().cpu().numpy(),
+        chisqd=chisqd.detach().cpu().numpy(),
         iteration=run,
     )
 
@@ -959,10 +961,10 @@ def minimise(
             )
 
     if ignore_H_setting:
-        chi_2_H = chisqd.calc_int_chisqd(
+        chisqd_h = chisqd_core.calc_int_chisqd(
             best_intensities, **best_tensors["chisqd_tensors"]
         )
-        result.best_chisqd_with_h = float(chi_2_H.detach().cpu().numpy()[0])
+        result.best_chisqd_with_h = float(chisqd_h.detach().cpu().numpy()[0])
     else:
         result.best_chisqd_with_h = float(result.chisqd.min())
 
@@ -978,11 +980,11 @@ def minimise(
         sum2 = Crystal.profile[:, 1][Crystal.n_contributing_peaks != 0].sum()
         rescale = sum2 / sum1
         subset = Crystal.n_contributing_peaks != 0
-        profchi2 = (
+        profile_chisqd = (
             (Crystal.profile[:, 2] ** (-2))
             * (rescale * calc_profile - Crystal.profile[:, 1]) ** 2
         )[subset].sum() / (subset.sum() - 2)
-        result.profile_chisqd = float(profchi2)
+        result.profile_chisqd = float(profile_chisqd)
         result.calculated_profile = rescale * calc_profile
 
     if save_trajectories:

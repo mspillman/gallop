@@ -25,22 +25,22 @@ from gallop.report import (
 )
 
 
-def plot_swarms(chi_2: np.ndarray, run_settings: RunSettings) -> Any:
+def plot_swarms(chisqd: np.ndarray, run_settings: RunSettings) -> Any:
     """Plot per-particle chi-squared values grouped by subswarm."""
     st.write("")
     st.write("")
-    labels = np.ones_like(chi_2)
+    labels = np.ones_like(chisqd)
     pso = run_settings.pso
     for j in range(pso.n_swarms):
         begin = j * pso.swarm_size
         end = (j + 1) * pso.swarm_size
         labels[begin:end] *= j
         labels[begin:end] += 1
-    chi2_info = pd.DataFrame({"chi^2": chi_2, "swarm": labels})
+    chisqd_info = pd.DataFrame({"chi^2": chisqd, "swarm": labels})
     alt.data_transformers.disable_max_rows()
 
     chart = alt.layer(
-        alt.Chart(chi2_info).mark_tick().encode(x="chi^2:Q", y="swarm:O")
+        alt.Chart(chisqd_info).mark_tick().encode(x="chi^2:Q", y="swarm:O")
     ).interactive()
 
     st.altair_chart(chart)

@@ -393,16 +393,16 @@ def run_cell(args: argparse.Namespace) -> int:
     first_solved_solve_threshold: list[int | None] = [None] * n_swarms
     per_iter = []
 
-    def _subswarm_chi2() -> list[float]:
+    def _subswarm_chisqd() -> list[float]:
         """Return the current best chi-squared value per subswarm."""
-        chi = swarm.best_chi_2
+        chi = swarm.best_chisqd
         return [
             float(chi[j * subswarm : (j + 1) * subswarm].min()) for j in range(n_swarms)
         ]
 
     def _payload(complete: bool) -> dict:
         """Build the result payload for the current cell state."""
-        subs = _subswarm_chi2()
+        subs = _subswarm_chisqd()
         return dict(
             protocol="pso_converge",
             dataset=dataset,
@@ -425,10 +425,10 @@ def run_cell(args: argparse.Namespace) -> int:
             first_global_iter_below=first_global,
             first_subswarm_iter_below=first_subswarm,
             first_solved_iter=first_solved_solve_threshold,
-            subswarm_chi2=subs,
+            subswarm_chisqd=subs,
             n_solved=int(sum(c < solve_threshold for c in subs)),
             global_best=float(min(subs)),
-            final_best_chi2=float(min(subs)),
+            final_best_chisqd=float(min(subs)),
             wall_s=time.time() - t_start,
             smoke=bool(args.smoke),
             provenance=_provenance(),
@@ -459,7 +459,7 @@ def run_cell(args: argparse.Namespace) -> int:
         )
         t_min = time.perf_counter() - t0
         external, internal = swarm.update_position(result=result, verbose=False)
-        subs = _subswarm_chi2()
+        subs = _subswarm_chisqd()
         global_best = min(subs)
         for t in thresholds:
             key = str(t)
@@ -476,7 +476,7 @@ def run_cell(args: argparse.Namespace) -> int:
         per_iter.append(
             dict(
                 iter=i,
-                best_chi2=global_best,
+                best_chisqd=global_best,
                 n_solved=solved,
                 counts_below=counts,
                 t_minimise_s=t_min,
@@ -493,7 +493,7 @@ def run_cell(args: argparse.Namespace) -> int:
     final = _payload(True)
     print(
         f"RESULT {dataset} {arm} seed={args.seed}: solved "
-        f"{final['n_solved']}/{n_swarms} | final best {final['final_best_chi2']:.2f} | "
+        f"{final['n_solved']}/{n_swarms} | final best {final['final_best_chisqd']:.2f} | "
         f"first_global_iter_below={final['first_global_iter_below']} | "
         f"wall {final['wall_s']:.1f} s",
         flush=True,

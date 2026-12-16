@@ -35,7 +35,7 @@
             "torsion_shadowing": false,
             "Z_prime": 1,
             "shadow_iters": 10,
-            "restraint_weight_type": "chi2",
+            "restraint_weight_type": "chisqd",
             "restraints": []
         },
         "pso": {

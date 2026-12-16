@@ -62,7 +62,7 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
             "n_cooldown": 20,
             "loss": "xlogx",
             "learning_rate_schedule": "sqrt",
-            "restraint_weight_type": "min_chi2",
+            "restraint_weight_type": "min_chisqd",
             "restraints": [
                 {
                     "type": "distance",
