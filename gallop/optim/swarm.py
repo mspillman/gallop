@@ -16,6 +16,12 @@ from scipy.stats import qmc
 from gallop import files
 
 
+# Default wrapped-velocity clamp fraction: each non-quaternion component is
+# limited to this fraction of its periodic range (scaled by `vmax`); quaternion
+# components use the same fraction of their [-1, 1] span.
+PSO_CLAMP_FRACTION = 0.10
+
+
 # ---------------------------------------------------------------------------
 # Optional particle-swarm behaviour for the torus/sphere geometry of the
 # degrees of freedom. Each feature defaults on and can be disabled independently
@@ -25,10 +31,10 @@ from gallop import files
 #                      translations and torsions. The default stores angles as
 #                      angles (one column per angular DoF), takes wrapped
 #                      (minimal-image) differences in the PSO pull terms, and
-#                      clamps vmax per DoF in native units at a quarter of the
-#                      wrap period scaled by vmax: 0.25 turns for translations
-#                      and pi/2 radians for torsions at vmax=1, plus 0.5*vmax
-#                      per quaternion component.
+#                      clamps vmax per DoF in native units at PSO_CLAMP_FRACTION
+#                      (0.10) of the periodic range scaled by vmax: 0.10 turns
+#                      for translations and 0.2*pi radians for torsions at
+#                      vmax=1, plus 0.20*vmax per quaternion component.
 #   GALLOP_PSO_QUAT=0  use plain component differences for quaternions. The
 #                      default canonicalises the sign of best-position
 #                      quaternions against the particle (-q is the same
@@ -247,8 +253,10 @@ class Swarm(object):
                 Defaults to [0.4,0.9].
             use_matrix (bool, optional): Take a different step size in every
                 degree of freedom. Defaults to True.
-            limit_velocity (bool, optional): Restrict the velocity to the range
-                (-vmax, vmax). Defaults to True.
+            limit_velocity (bool, optional): Restrict velocities. In wrapped
+                mode each component is limited to PSO_CLAMP_FRACTION (0.10) of
+                its periodic range scaled by vmax; in sin/cos mode the old flat
+                (-vmax, vmax) clamp is used. Defaults to True.
             global_update (bool, optional): If True, allow global updates (see
                 below). Defaults to False.
             global_update_freq (int, optional): If using subswarms, it may be
@@ -258,8 +266,8 @@ class Swarm(object):
                 activate the global update when:
                     run number % global_update_freq == 0 and run number > 0
                 Defaults to 10.
-            vmax (float, optional): The absolute maximum velocity a particle can
-                achieve if limit_velocity is True.
+            vmax (float, optional): Scale factor for the velocity limits when
+                limit_velocity is True. Defaults to 1.0.
         """
         self.Structure = Structure
         self.particle_best_position = particle_best_position
@@ -1135,13 +1143,13 @@ class Swarm(object):
 
         if self.limit_velocity:
             if self._wrap_mode():
-                # Implementation note: per-DoF limits in native units at a quarter of the
-                # wrap period scaled by vmax - 0.25 turns for translations and
-                # pi/2 radians for torsions at the default vmax=1 - and
-                # 0.5*vmax per component for the quaternion columns.
+                # Per-DoF limits in native units at PSO_CLAMP_FRACTION of the
+                # periodic range scaled by vmax: 0.10 turns for translations
+                # and 0.2*pi radians for torsions at vmax=1; quaternion columns
+                # use the same fraction of their [-1, 1] span (0.20*vmax).
                 limit = np.where(col_period > 0,
-                                 self.vmax * col_period * 0.25,
-                                 0.5 * self.vmax)
+                                 self.vmax * col_period * PSO_CLAMP_FRACTION,
+                                 2.0 * PSO_CLAMP_FRACTION * self.vmax)
                 np.clip(self.velocity, -limit, limit, out=self.velocity)
             else:
                 unlimited = self.velocity

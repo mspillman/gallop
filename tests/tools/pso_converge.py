@@ -67,42 +67,44 @@ DATASETS = {
 # Mirrors the canonical arms in tests/tools/pso_bench.py (keep in sync; these
 # are the configurations the convergence protocol compares, not the full
 # historical variant table). Every flag is set explicitly, including PERM=0 for
-# non-permutation arms, so an ambient environment cannot confound an arm.
+# non-permutation arms, so an ambient environment cannot confound an arm. `vmax`
+# is scaled for the current library clamp fraction (0.10) so qNN keeps its
+# effective fraction of the wrap period.
 _ORIG = {"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "0"}
 _NEW = {"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "1"}
 VARIANTS = {
     "orig": dict(env={**_ORIG, "GALLOP_PSO_HAAR": "0",
                       "GALLOP_PSO_ASU": "0", "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     "new_q25": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=1.0),
+                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=2.5),
     "new_q15": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=0.6),
+                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=1.5),
     "new_q10": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     "new_q05": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=0.2),
+                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=0.5),
     "new_q10_perm": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                               "GALLOP_PSO_ASU": "1",
-                              "GALLOP_PSO_PERM": "1"}, vmax=0.4),
+                              "GALLOP_PSO_PERM": "1"}, vmax=1.0),
     "new_q25_perm": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                               "GALLOP_PSO_ASU": "1",
-                              "GALLOP_PSO_PERM": "1"}, vmax=1.0),
+                              "GALLOP_PSO_PERM": "1"}, vmax=2.5),
     "new_q10_noasu": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                                "GALLOP_PSO_ASU": "0",
-                               "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                               "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     "new_q10_nohaar": dict(env={**_NEW, "GALLOP_PSO_HAAR": "0",
                                 "GALLOP_PSO_ASU": "1",
-                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     "new_q10_noquat": dict(env={"GALLOP_PSO_WRAP": "1",
                                 "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
                                 "GALLOP_PSO_ASU": "1",
-                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     "new_q10_min": dict(env={"GALLOP_PSO_WRAP": "1",
                              "GALLOP_PSO_QUAT": "0",
                              "GALLOP_PSO_HAAR": "1",
                              "GALLOP_PSO_ASU": "0",
-                             "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                             "GALLOP_PSO_PERM": "0"}, vmax=1.0),
 }
 
 _PERF_ENV_REAL = {

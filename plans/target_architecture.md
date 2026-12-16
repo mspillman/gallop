@@ -88,7 +88,7 @@ entry (intensity `_static_tensors` materialises `hkl_c`; the chain path relies
 on dispatcher normalisation). This bit twice during HANDOVER. Disposition: one
 normalisation function at the boundary, plus a permanent regression test.
 
-**0.9 A PSO rework is present but absent from HANDOVER.** `git diff` shows ~744 changed lines in `gallop/optim/swarm.py` plus a new `gallop/optim/permutation.py` (~410 lines): **four** default-on ambient flags `GALLOP_PSO_WRAP` / `GALLOP_PSO_QUAT` / `GALLOP_PSO_HAAR` / `GALLOP_PSO_ASU`, plus `GALLOP_PSO_PERM` (default off). HANDOVER §13 describes the work and its measurements; **the defaults are provisional** — the q25 bundle regresses vs `orig` on sorbitol and selexipag, the clamp is the cause (0.10-turn optimum on sorbitol so far), and T-D38 is open. `ASU` adds space-group minimal-image matching per fragment; `PERM` (off) adds the identical-fragment `S_k` assignment. In brief: swarm state moves from `(sin,cos)` pairs to angles-as-angles (halved width; wrapped minimal-image differences so antipodal pulls don't vanish); best-position quaternions are sign-canonicalised (double-cover short-way pull) with velocity projected to the tangent space; initial rotations are Haar-uniform on S³ (Marsaglia, LHC-stratified) with LHCs seeded from the global RNG (the old unseeded LHC was unreproducible); velocity clamping becomes per-DoF in native units. This is **not** a performance refactor — it deliberately changes optimisation dynamics — so the equivalence rule does not apply to it (§1 amendment, §10 contract). The old-width code paths are intact behind the flags and downstream consumers use the converters / `shape` dynamically, so the width change is contained; the missing HANDOVER-style write-up (measured quality effect, §11.5 correction) is a Phase 1 task (plan.md §5).
+**0.9 A PSO rework is present but absent from HANDOVER.** `git diff` shows ~744 changed lines in `gallop/optim/swarm.py` plus a new `gallop/optim/permutation.py` (~410 lines): **four** default-on ambient flags `GALLOP_PSO_WRAP` / `GALLOP_PSO_QUAT` / `GALLOP_PSO_HAAR` / `GALLOP_PSO_ASU`, plus `GALLOP_PSO_PERM` (default off). HANDOVER §13 describes the work and its measurements; the q25 bundle regressed vs `orig` on sorbitol and selexipag; the **q10 clamp is provisionally adopted** (10% of each periodic range, quaternion 20% of span) with WRAP/QUAT/HAAR/ASU on and PERM off, to be revisited after the refactor. `ASU` adds space-group minimal-image matching per fragment; `PERM` (off) adds the identical-fragment `S_k` assignment. In brief: swarm state moves from `(sin,cos)` pairs to angles-as-angles (halved width; wrapped minimal-image differences so antipodal pulls don't vanish); best-position quaternions are sign-canonicalised (double-cover short-way pull) with velocity projected to the tangent space; initial rotations are Haar-uniform on S³ (Marsaglia, LHC-stratified) with LHCs seeded from the global RNG (the old unseeded LHC was unreproducible); velocity clamping becomes per-DoF in native units. This is **not** a performance refactor — it deliberately changes optimisation dynamics — so the equivalence rule does not apply to it (§1 amendment, §10 contract). The old-width code paths are intact behind the flags and downstream consumers use the converters / `shape` dynamically, so the width change is contained; the missing HANDOVER-style write-up (measured quality effect, §11.5 correction) is a Phase 1 task (plan.md §5).
 
 ---
 
@@ -375,12 +375,12 @@ Rules (all are test-asserted, see the addendum):
 | `GALLOP_PSO_WRAP=0` | `pso_representation: Literal["angles","sincos"]` | `"angles"` | Behavioural (§0.9); revert window one release, acceptance per §10 PSO contract |
 | `GALLOP_PSO_QUAT=0` | `pso_quat_correct: bool` | `True` | Sign canonicalisation + tangent projection; same window |
 | `GALLOP_PSO_HAAR=0` | `pso_haar_init: bool` | `True` | Haar-uniform seeded init; same window |
-| `GALLOP_PSO_ASU=0` | `pso_asu: bool` | `True` | Space-group minimal-image matching; same window; **provisional (T-D38)** |
+| `GALLOP_PSO_ASU=0` | `pso_asu: bool` | `True` | Space-group minimal-image matching; same window; provisional default (revisit after refactor) |
 | `GALLOP_PSO_PERM=0` | `pso_perm: bool` | `False` | Identical-fragment S_k assignment; validated, not adopted |
 | `GALLOP_TRITON_FAST_TRIG=0` | (kernel detail; no field) | `True` | Fast trig + path-dependent block sizes; §12; revert is cost-neutral |
 | `GALLOP_TRITON_INT_BLOCKS` | (test override only; no field) | unset | `S_fwd,R_fwd,S_bwd,A_bwd`; harness sweeps only |
 | `GALLOP_PROFILE_IDENTITY=0` | `profile_chisqd_form: Literal["identity","original"]` (or drop, if canonical) | `"identity"` | Same canonical-vs-oracle question as `chisqd_form`; currently precomputes M/b/c/D even when off |
-| clamp fraction (hard-coded 0.25 in `swarm.py`) | `pso_clamp_frac: float` | TBD — 0.10 is the candidate | **Needs a field before the Phase 5 field list freezes**; T-D38 |
+| clamp fraction (`PSO_CLAMP_FRACTION = 0.10` in `swarm.py`) | `pso_clamp_frac: float` | `0.10` | Provisionally adopted q10 default (quaternion span fraction = 2× this); revisit after refactor; keep as field before Phase 5 |
 
 `pydantic-settings` binds the `GALLOP_` prefix so existing workflows keep
 working through a typed, validated, `extra="forbid"` front door. `api/`
@@ -539,7 +539,7 @@ The §0.9 rework is exempt from tolerance-equivalence and gated instead on:
 - **Wrapped differences.** Hand-computed antipodal cases: the pull takes the short way where the chord pull vanishes — a regression test for the fixed defect, in the same spirit as the weighted-gradient rule.
 - **Quaternion handling.** Sign-flip cases take the short-way pull; velocity is ⊥ q after projection.
 - **Haar init.** Rotation-angle distribution matches the analytic S³ density (binned χ²/KS), and a fixed global seed reproduces the initial swarm exactly — documenting the fix over the unseeded LHC (verify, don't assume, the base plan's SW-2 determinism claim).
-- **Convergence non-regression (release gate, not CI).** N seeds × packaged examples: iterations-to-χ²-threshold and final best-χ² equal-or-better with flags on vs off. This gate — run manually and recorded — is the acceptance for keeping the new defaults (D38).
+- **Convergence non-regression (release gate, not CI).** N seeds × packaged examples: iterations-to-χ²-threshold and final best-χ² equal-or-better with flags on vs off. This gate — run manually and recorded — is the acceptance for keeping the new defaults (provisional q10 clamp plus the wrap/quat/Haar/ASU bundle; revisit after refactor).
 
 Trajectory divergence over hundreds of iterations is expected chaos: convergence
 is asserted as distributions/improvement over seeds, never as trajectory
@@ -560,7 +560,7 @@ correctness and structure only.
 | D8 | SG 88/148 authority (branch setting vs fallback) | *No recommendation* — needs domain adjudication; the SG-verdict gate (plan Phase 1/8) is the mechanism | Phase 8 |
 | D9 | D11 single-crystal profile skip: intentional? | Assert-or-xfail per answer | Phase 2 |
 | D10 | Angle-restraint UI format 5- vs 6-field (D26) | Needs dashboard-source answer | Phase 5 |
-| D38 | PSO defaults: keep the new wrap/quat/Haar behaviour? | Validate per the §10 PSO contract, then keep; revert window one release either way | Phase 1 gate, removal Phase 9 |
+| D38 | PSO defaults: keep the new wrap/quat/Haar behaviour? | Provisionally adopted q10 clamp + WRAP/QUAT/HAAR/ASU, PERM off; revisit after refactor | Phase 1 gate, removal Phase 9 |
 | D39 | `uv.lock` CUDA 11→12 bump vs `pyproject.toml` win32 `cu118` index pin | Reconcile (pin or lock must agree); check Windows/CPU CI images | Phase 3 |
 
 ## Appendix A — Disposition of rev-3 §6 items

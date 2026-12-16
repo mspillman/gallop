@@ -27,7 +27,9 @@ parentheses for the historical tables.
 | `new_q10_perm` / `new_q25_perm` | — | as new_q10/new_q25 + `GALLOP_PSO_PERM=1` | — |
 
 `qNN` is the clamp per iteration as a fraction of the wrap period, not the
-`vmax` argument (`q25` ⇒ `vmax=1.0`). The old names still work as aliases in
+`vmax` argument (at the original hard-coded 0.25 clamp fraction, `q25` ⇒
+`vmax=1.0`; after q10 was adopted the harness vmax values were rescaled and
+`new_q10` now uses `vmax=1.0`). The old names still work as aliases in
 `pso_bench.py` and `pso_analyse.py`, and the alias used is recorded as
 `variant_legacy` in each result JSON.
 
@@ -70,7 +72,7 @@ Implemented so far: **space-group placement orbits**, handled as a
 
 | flag | effect |
 |---|---|
-| `GALLOP_PSO_WRAP` | angles-as-angles swarm state (translations in turns, torsions in rad); wrapped (minimal-image) differences; per-DoF clamp `vmax*period/4` (0.25 turns / pi/2 / 0.5 quats) |
+| `GALLOP_PSO_WRAP` | angles-as-angles swarm state (translations in turns, torsions in rad); wrapped (minimal-image) differences; per-DoF clamp `vmax*period*PSO_CLAMP_FRACTION` (current 0.10: 0.10 turns / 0.2π / 0.2 quats at `vmax=1`) |
 | `GALLOP_PSO_QUAT` | quaternion sign canonicalisation (q == -q) + tangent-space velocity projection |
 | `GALLOP_PSO_HAAR` | Haar-uniform (LHC-stratified Marsaglia) seeded initial rotations |
 | `GALLOP_PSO_ASU` | **minimal-image comparison against space-group images of the references** (on by default — so a plain run is an ASU-on run) |
@@ -368,6 +370,8 @@ This is a hypothesis, not a measurement: it predicts that `new_q25_noasu`
 **T-D38 consequence.** The new defaults as a bundle fail the improvement-or-parity
 gate on 2 of 2 datasets tested at the historical 100x1k protocol. They should not
 ship as defaults until the flag causing this is isolated and fixed or reverted.
+**Status update:** the clamp was isolated as the main cause and q10 is now
+provisionally adopted as the library default (revisit after the refactor).
 
 ### Open question: does `orig` match the historical baseline?
 

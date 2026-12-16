@@ -47,7 +47,7 @@ or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
    scripts plus `sg_oracle_probe.py` — valuable, but not a regression suite.
 4. **Known defects are catalogued** (testing plan §9 D1–D29; HANDOVER §6
    pre-existing bugs; structure findings F1–F33). None are fixed yet.
-5. **A PSO rework is present and measured** (~744 changed lines in `optim/swarm.py` plus new `optim/permutation.py`: angle-space state, wrapped differences, quaternion canonicalisation + tangent projection, Haar-uniform seeded init, space-group minimal-image matching (ASU) and identical-fragment permutation assignment (PERM)). **Four** default-on flags (`WRAP/QUAT/HAAR/ASU`) plus `GALLOP_PSO_PERM` (default off). Behavioural, not numerical — handled under an improvement gate, never equivalence. HANDOVER §13: the default q25 clamp regresses vs baseline on sorbitol and selexipag; the clamp is the cause; the optimum so far is 0.10 turn on sorbitol; **T-D38 is open and the defaults are provisional**. Pairing caveat: only `HAAR=1` arms share initial particles (`HAAR=0` uses an unseeded LHC).
+5. **A PSO rework is present and measured** (~744 changed lines in `optim/swarm.py` plus new `optim/permutation.py`: angle-space state, wrapped differences, quaternion canonicalisation + tangent projection, Haar-uniform seeded init, space-group minimal-image matching (ASU) and identical-fragment permutation assignment (PERM)). **Four** default-on flags (`WRAP/QUAT/HAAR/ASU`) plus `GALLOP_PSO_PERM` (default off). Behavioural, not numerical — handled under an improvement gate, never equivalence. HANDOVER §13: the earlier q25 clamp regressed vs baseline on sorbitol and selexipag; the clamp was the cause; the optimum so far is 0.10 turn on sorbitol. **The q10 clamp is now provisionally adopted as the library default (revisit after refactor).** Pairing caveat: only `HAAR=1` arms share initial particles (`HAAR=0` uses an unseeded LHC).
 6. **A follow-up kernel session landed** (HANDOVER §11): quat→R→L fusion, rigid-body kernels, atom-major unification, centric-B elimination — ~12.5× cumulative at N=10⁴. Its re-ranked opportunity list (§11.7: intensity ~70% of loop, syncs ~2%, ZM glue launch-bound) replaces §10's. Fast-trig (§12) lifts this to ~15× at N=10⁴; the profile-χ² algebraic identity (§14) adds a further ~3.6× end-to-end on the profile path.
 
 ## 2. How HANDOVER changes the other two documents
@@ -698,5 +698,5 @@ mid-rename.
    proposed: measure in Phase 7, decide in Phase 9.
 7. Coverage: measure-only until core green, then decide a gate?
 8. Triton floor version + supported architectures for CI pinning?
-9. PSO defaults: keep wrap/quat/Haar (T-D38)?
+9. PSO defaults: provisionally keep wrap/quat/Haar/ASU with the q10 clamp and PERM off; revisit after refactor.
 10. CUDA lock bump (cu11→cu12) vs win32 cu118 pin (T-D39)?

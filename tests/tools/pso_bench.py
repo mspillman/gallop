@@ -15,7 +15,10 @@ q50 = half period, q15, q10. The q-names apply to the angle-space
 representation only; the original sin/cos representation uses the old flat
 +/-vmax clamp and has no period-fraction name.
 
-Variants (every flag is set explicitly - nothing is inherited from the shell):
+Variants (every flag is set explicitly - nothing is inherited from the shell).
+`vmax` values are pinned relative to the library clamp fraction
+(`PSO_CLAMP_FRACTION=0.10`) so qNN keeps its effective fraction of the wrap
+period; the old flat-clamp arms keep `vmax=1.0`:
   orig           : WRAP=0 QUAT=0 HAAR=0 ASU=0   old clamp  (pre-change swarm)
   orig_asu       : WRAP=0 QUAT=0 HAAR=0 ASU=1   old clamp
   haar           : WRAP=0 QUAT=0 HAAR=1 ASU=0   old clamp
@@ -88,66 +91,67 @@ VARIANTS = {
     "haar_asu":      dict(env={**_ORIG, "GALLOP_PSO_HAAR": "1",
                                "GALLOP_PSO_ASU": "1"}, vmax=1.0),
     "new_q25":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=1.0),
+                               "GALLOP_PSO_ASU": "1"}, vmax=2.5),
     "new_q25_noasu": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "0"}, vmax=1.0),
+                               "GALLOP_PSO_ASU": "0"}, vmax=2.5),
     "new_q50":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=2.0),
+                               "GALLOP_PSO_ASU": "1"}, vmax=5.0),
     "new_q15":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=0.6),
+                               "GALLOP_PSO_ASU": "1"}, vmax=1.5),
     "new_q10":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=0.4),
-    # larger allowed steps. limit = vmax * period * 0.25, so vmax 2/3/4 give
-    # 0.5/0.75/1.0 turn for translations and pi, 1.5pi, 2pi for torsions.
+                               "GALLOP_PSO_ASU": "1"}, vmax=1.0),
+    # larger allowed steps. limit = vmax * period * PSO_CLAMP_FRACTION, so
+    # vmax 5/7.5/10 give 0.5/0.75/1.0 turn for translations and pi, 1.5pi,
+    # 2pi for torsions at the current 0.10 fraction.
     # new_q100 is effectively NO clamping: a full-cell translation step, a full
     # turn of torsion, and quaternion components bounded only by |q| <= 1.
     "new_q75":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=3.0),
+                               "GALLOP_PSO_ASU": "1"}, vmax=7.5),
     "new_q100":      dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=4.0),
+                               "GALLOP_PSO_ASU": "1"}, vmax=10.0),
     # tighter than the original effective clamp (below the 0.10-turn setting)
     "new_q05":       dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "1"}, vmax=0.2),
+                               "GALLOP_PSO_ASU": "1"}, vmax=0.5),
     # permutation (S_k) arms: identical-copy assignment on top of the bundle
     "new_q10_perm":  dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                                "GALLOP_PSO_ASU": "1",
-                               "GALLOP_PSO_PERM": "1"}, vmax=0.4),
+                               "GALLOP_PSO_PERM": "1"}, vmax=1.0),
     "new_q25_perm":  dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
                                "GALLOP_PSO_ASU": "1",
-                               "GALLOP_PSO_PERM": "1"}, vmax=1.0),
+                               "GALLOP_PSO_PERM": "1"}, vmax=2.5),
     # leave-one-out from the new-defaults bundle: attributes a regression to a
     # single flag instead of the bundle. `new_q25` minus one.
     "new_q25_nohaar": dict(env={**_NEW, "GALLOP_PSO_HAAR": "0",
-                                "GALLOP_PSO_ASU": "1"}, vmax=1.0),
+                                "GALLOP_PSO_ASU": "1"}, vmax=2.5),
     "new_q25_noquat": dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
                                 "GALLOP_PSO_ASU": "1",
-                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
+                                "GALLOP_PSO_PERM": "0"}, vmax=2.5),
     "new_q25_nowrap": dict(env={"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "1",
                                 "GALLOP_PSO_HAAR": "1",
                                 "GALLOP_PSO_ASU": "1",
                                 "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     # clamp axis at the bundle, for the "quarter turn is too loose" question
     "new_q10_noasu":  dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "0"}, vmax=0.4),
+                                "GALLOP_PSO_ASU": "0"}, vmax=1.0),
     "new_q10_nohaar": dict(env={**_NEW, "GALLOP_PSO_HAAR": "0",
-                                "GALLOP_PSO_ASU": "1"}, vmax=0.4),
+                                "GALLOP_PSO_ASU": "1"}, vmax=1.0),
     "new_q10_noquat": dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
                                 "GALLOP_PSO_ASU": "1",
-                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     # minimal angle-space candidate at the winning clamp: WRAP only, no Haar.
     # NB HAAR=0 means an unseeded LHC, so this arm is NOT paired with any
     # HAAR=1 arm - analyse it unpaired.
     "wrap_q10":       dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "0",
                                 "GALLOP_PSO_ASU": "0",
-                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
     # WRAP + seeded Haar, no QUAT/ASU: the paired minimal-candidate comparison
     "new_q10_min":    dict(env={"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "0",
                                 "GALLOP_PSO_HAAR": "1",
                                 "GALLOP_PSO_ASU": "0",
-                                "GALLOP_PSO_PERM": "0"}, vmax=0.4),
+                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
 }
 
 # Legacy names -> canonical. Kept so old commands and old result files resolve.

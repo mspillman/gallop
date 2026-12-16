@@ -329,7 +329,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
     wrapped.best_chi_2 = np.array([1.0])
     wrapped.velocity = np.zeros((1, 2))
     wrapped.get_new_velocities(global_update=True, verbose=False)
-    assert np.allclose(wrapped.velocity, [[0.0, -np.pi / 2.0]])
+    assert np.allclose(wrapped.velocity, [[0.0, -0.2 * np.pi]])
 
     ranked = Swarm(_synthetic_structure(), n_particles=4, n_swarms=1,
                    inertia="ranked_all", inertia_bounds=(0.0, 1.0),
@@ -462,3 +462,26 @@ def test_update_position_global_update_frequency_and_n_swarms(
     swarm.update_position(external=external, internal=internal, chi_2=chi_2,
                           run=2, global_update=False, verbose=False)
     assert calls == [False, True, False]
+
+
+def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Default wrapped clamping limits translations, torsions and quaternion components to 10% of range."""
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    structure = Structure()
+    structure.total_position_degrees_of_freedom = 1
+    structure.total_rotation_degrees_of_freedom = 4
+    structure.total_internal_degrees_of_freedom = 1
+    swarm = Swarm(structure, n_particles=1, n_swarms=1, inertia=0.0,
+                  c1=1.0, c2=0.0, limit_velocity=True)
+    swarm.position = np.array([[0.0, 1.0, 0.0, 0.0, 0.0, 0.0]])
+    swarm.particle_best_position = np.array([[0.75, 0.0, 1.0, 0.0, 0.0, 4.0]])
+    swarm.best_chi_2 = np.array([1.0])
+    swarm.velocity = np.zeros((1, 6))
+    swarm.get_new_velocities(global_update=True, verbose=False)
+    assert np.allclose(swarm.velocity,
+                       [[-0.1, -0.2, 0.2, 0.0, 0.0, -0.2 * np.pi]])

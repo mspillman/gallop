@@ -1017,9 +1017,12 @@ Recorded because all three were stated confidently and were wrong:
   threshold-100 decision across 500 subswarms, but the fast-trig-0 files have
   been archived to `pso_bench_results/archive_fast_trig0/` and a re-run at `=1`
   is queued. **`new_q10` vs `orig` is the one headline comparison this touches.**
-- **A T-D38 verdict.** The evidence now points *against* the current defaults
+- **A T-D38 verdict.** The evidence now points *against* the earlier defaults
   (`new_q25`) and *towards* a tighter clamp (`new_q10`), with permutation an
-  unproven addition. The release gate is not yet satisfied.
+  unproven addition. **Status update:** q10 is now provisionally adopted as the
+  library default (10% periodic-range fraction; quaternion span fraction 20%),
+  with WRAP/QUAT/HAAR/ASU on and PERM off; revisit after the refactor. The full
+  release gate is still noted as pending.
 
 ### 13.6 What to do next, in order
 
