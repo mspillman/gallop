@@ -50,10 +50,14 @@ on CPU-only runs. Prefer one small, focused test per behaviour; use
 * File: `test_<module>.py` (mirrors `gallop/<area>/<module>.py`).
 * Test: `test_<behaviour>[_<condition>]` — e.g.
   `test_chisqd_identity_matches_original`, `test_restraint_pull_zero_at_target`.
-* **Every function and method has a substantive docstring**, including tests,
-  fixtures, helpers, and nested functions. Docstrings describe the purpose,
-  contract, and domain behaviour so the code is understandable without
-  `plans/`.
+* **Every function and method has a substantive docstring and full type
+  annotations**, including tests, fixtures, helpers, and nested functions.
+  Annotate every parameter and return value (`-> None` when nothing is
+  returned; precise domain types where practical, `typing.Any` or
+  `collections.abc.Callable` only when genuinely dynamic). New code is
+  annotated as written; existing active code is backfilled. Docstrings
+  describe the purpose, contract, and domain behaviour so the code is
+  understandable without `plans/`.
 * **Use plain domain language only.** Do not put internal plan IDs, defect
   numbers, or phase/workstream labels in test names, docstrings, comments,
   or READMEs. Refer to the actual crystal/optimiser behaviour (e.g. "SG 5

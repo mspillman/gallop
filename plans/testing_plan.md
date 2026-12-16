@@ -279,11 +279,14 @@ Phase 2 scaffold creates this tree ahead of that move and retargets imports in
 Phase 4. Test functions are named `test_<behaviour>[_<condition>]` and have
 substantive self-contained docstrings describing the behaviour and domain
 context, parametrised over backend/dataset/flag modes. Do not put internal
-plan IDs or defect numbers (e.g. `SW-8`, `CH-6`, `INT-3a`, `DT-4`) in test
-names, docstrings, comments, or non-plan docs: describe the domain behaviour
-directly so the code is understandable without `plans/`. Every function,
-method, fixture, helper, and nested function — production and test code alike
-— must have a docstring.
+plan IDs or defect numbers in test names, docstrings, comments, or non-plan
+docs: describe the domain behaviour directly so the code is understandable
+without `plans/`. Every function, method, fixture, helper, and nested function
+— production and test code alike — must have a docstring and full type
+annotations on all parameters and return values (`-> None` for no return;
+precise domain types where practical, `typing.Any`/`collections.abc.Callable`
+only when genuinely dynamic). New code is typed as written; existing active
+code is backfilled; the historical `tests/tools/repro/` archive is exempt.
 
 Shipped example data is referenced through a `DATA_DIR` constant resolved from `os.path.dirname(gallop.__file__)` so tests run from any working directory (unaffected by the src-layout move).
 
