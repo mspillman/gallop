@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -57,6 +58,12 @@ def _initial_chi2(structure: Structure, external: np.ndarray, internal: np.ndarr
         verbose=False, requires_grad=False,
     )
     return chi2.get_chi_2(**tensors).detach().numpy()
+
+
+def _rel_max(new: np.ndarray, ref: np.ndarray) -> float:
+    """Return max absolute error relative to the maximum reference magnitude."""
+    scale = max(float(np.max(np.abs(ref))), 1e-30)
+    return float(np.max(np.abs(np.asarray(new) - np.asarray(ref))) / scale)
 
 
 def test_minimise_result_contract_and_profile_outputs(_famotidine: Structure) -> None:
@@ -248,3 +255,38 @@ def test_minimise_restores_ignore_h_after_post_processing_failure(
             learning_rate_schedule="constant", learning_rate=0.01,
         )
     assert _famotidine.ignore_H_atoms is True
+
+
+@pytest.mark.triton
+def test_minimise_fused_matches_reference_contract_and_values(
+    _famotidine: Structure, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A short CUDA minimisation run matches the reference contract and numeric result arrays."""
+    external, internal = _fixed_dofs(_famotidine)
+
+    def run(fused: bool) -> dict[str, Any]:
+        """Run one short CUDA minimisation on the fused or reference backend."""
+        monkeypatch.setenv("GALLOP_TRITON", "1" if fused else "0")
+        monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1" if fused else "0")
+        monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "1" if fused else "0")
+        return local.minimise(
+            _famotidine, external=external.copy(), internal=internal.copy(),
+            n_samples=N_SAMPLES, n_reflections=32, n_iterations=3,
+            n_cooldown=1, device=torch.device("cuda"), dtype=torch.float32,
+            save_CIF=False, use_progress_bar=False, verbose=False,
+            learning_rate_schedule="constant", learning_rate=0.02,
+        )
+
+    fused = run(True)
+    reference = run(False)
+    assert set(fused.keys()) >= {
+        "external", "internal", "chi_2", "GALLOP Iter",
+        "best_chi_2_with_H", "prof_chi_2",
+    }
+    for key in ("external", "internal", "chi_2"):
+        assert fused[key].shape == reference[key].shape
+        assert np.isfinite(fused[key]).all()
+        assert _rel_max(fused[key], reference[key]) <= 1e-4
+    assert fused["GALLOP Iter"] == reference["GALLOP Iter"]
+    for key in ("best_chi_2_with_H", "prof_chi_2"):
+        assert _rel_max(np.asarray([fused[key]]), np.asarray([reference[key]])) <= 1e-4

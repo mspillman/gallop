@@ -29,11 +29,22 @@ def _cpu_problem(data_dir: Path, n_samples: int = 6) -> tuple[Structure, dict[st
     return structure, tensors["zm"], tensors["int_tensors"]
 
 
-def _gpu_problem(data_dir: Path, n_samples: int = 32) -> tuple[Structure, dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Build a small CUDA Famotidine problem with all tensor dictionaries."""
-    structure = Structure(name="Famotidine_backends", ignore_H_atoms=True)
-    structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+_GPU_DATASETS = {
+    "fam": ("Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
+    "verap": ("Verapamil", "Verap.sdi",
+              ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
+}
+
+
+def _gpu_problem(
+    data_dir: Path, n_samples: int = 32, dataset: str = "fam",
+) -> tuple[Structure, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Build a small CUDA problem for a repository-owned example with all tensor dictionaries."""
+    name, sdi, zms = _GPU_DATASETS[dataset]
+    structure = Structure(name=f"{name}_backends", ignore_H_atoms=True)
+    structure.add_data(str(data_dir / sdi), source="DASH")
+    for zmat in zms:
+        structure.add_zmatrix(str(data_dir / zmat), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = tensor_prep.get_all_required_tensors(
         structure, n_samples=n_samples, device=torch.device("cuda"),
@@ -729,6 +740,109 @@ def test_fused_n1_and_cif_chisqd_match_reference(
         dtype=torch.float32, device=torch.device("cuda"))
     scale = max(float(np.max(np.abs(reference_cif))), 1e-30)
     assert float(np.max(np.abs(fused_cif - reference_cif))) / scale <= 1e-6
+
+
+@pytest.mark.triton
+@pytest.mark.parametrize("dataset", ["verap", "fam"])
+def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
+    data_dir: Path, dataset: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fused fallback kernel matches the generic reference for centric and acentric inputs."""
+    import gallop.intensities_triton as ti
+
+    _structure, zm, intt, _chit = _gpu_problem(
+        data_dir, n_samples=32, dataset=dataset)
+    monkeypatch.setenv("GALLOP_TRITON", "1")
+    coords = zm_to_cart.get_asymmetric_coords(
+        **_clone_zm(zm), backend="reference").detach()
+    hkl = intt["hkl"]
+    prefix = intt["intensity_calc_prefix_fs"]
+    affine = intt["affine_matrices"]
+    nsamples = intt["nsamples_ones"]
+    nsamples_broadcast = intt.get("nsamples_ones")
+    if nsamples_broadcast is None:
+        raise AssertionError("missing nsamples_ones tensor")
+    frac_all = intensities.get_symmetry_equivalent_points(
+        coords, nsamples_broadcast, affine)
+    weights = _nonuniform_weights((coords.shape[0], hkl.shape[1]), coords.device)
+    for centric in (True, False):
+        reference = intensities.intensities_from_full_cell_contents(
+            frac_all, hkl, prefix, centric)
+        with torch.no_grad():
+            fused = ti.calculate_fallback_intensities(
+                coords, hkl, prefix, affine, centric)
+        assert _rel_max(fused, reference) <= 2e-4
+        fused_leaf = coords.detach().clone().requires_grad_(True)
+        reference_leaf = coords.detach().clone().requires_grad_(True)
+        fused_out = ti.calculate_fallback_intensities(
+            fused_leaf, hkl, prefix, affine, centric)
+        reference_out = intensities.intensities_from_full_cell_contents(
+            intensities.get_symmetry_equivalent_points(
+                reference_leaf, nsamples_broadcast, affine),
+            hkl, prefix, centric)
+        fused_grad = torch.autograd.grad(
+            (fused_out * weights).sum(), fused_leaf)[0]
+        reference_grad = torch.autograd.grad(
+            (reference_out * weights).sum(), reference_leaf)[0]
+        assert _rel_max(fused_grad, reference_grad) <= 1e-5
+    ref_centric = intensities.intensities_from_full_cell_contents(
+        frac_all, hkl, prefix, True)
+    threshold = 1e-8 * max(float(ref_centric.max().item()), 1e-30)
+    allowed = (ref_centric > threshold).any(dim=0)
+    branch = intensities.calculate_intensities(coords, **intt, backend="reference")
+    fused_centric = ti.calculate_fallback_intensities(
+        coords, hkl, prefix, affine, True)
+    assert _rel_max(branch[:, allowed], fused_centric[:, allowed]) <= 2e-4
+    routed = ti.calculate_intensities(
+        coords, hkl, prefix, intt["intensity_calc_prefix_fs_asymmetric"],
+        nsamples, affine, True, int(intt["space_group_number"]))
+    assert _rel_max(routed, fused_centric) <= 2e-4
+
+
+@pytest.mark.triton
+@pytest.mark.parametrize("dataset", ["verap", "fam"])
+def test_fast_trig_kernel_matches_accurate_trig(
+    data_dir: Path, dataset: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fast trig agrees with accurate trig for forward, weighted grads, N=1 and end-to-end chi2."""
+    _structure, zm, intt, chit = _gpu_problem(
+        data_dir, n_samples=32, dataset=dataset)
+    coords = zm_to_cart.get_asymmetric_coords(
+        **_clone_zm(zm), backend="reference").detach()
+    monkeypatch.setenv("GALLOP_TRITON", "1")
+    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1")
+    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "1")
+    weights = _nonuniform_weights((coords.shape[0], intt["hkl"].shape[1]), coords.device)
+    weights_one = weights[:1]
+    outcomes: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+    for fast in (False, True):
+        monkeypatch.setenv("GALLOP_TRITON_FAST_TRIG", "1" if fast else "0")
+        with torch.no_grad():
+            forward = intensities.calculate_intensities(
+                coords, **intt, backend="fused")
+            forward_one = intensities.calculate_intensities(
+                coords[:1], **intt, backend="fused")
+        leaf = coords.detach().clone().requires_grad_(True)
+        grad_out = intensities.calculate_intensities(
+            leaf, **intt, backend="fused")
+        grad = torch.autograd.grad((grad_out * weights).sum(), leaf)[0]
+        leaf_one = coords[:1].detach().clone().requires_grad_(True)
+        grad_one_out = intensities.calculate_intensities(
+            leaf_one, **intt, backend="fused")
+        grad_one = torch.autograd.grad((grad_one_out * weights_one).sum(), leaf_one)[0]
+        with torch.no_grad():
+            chi2_fast = chi2.get_chi_2(
+                zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit)
+        outcomes["fast" if fast else "accurate"] = (
+            forward.detach(), grad.detach(), forward_one.detach(),
+            chi2_fast.detach())
+        assert grad_one.shape == coords[:1].shape
+    accurate_forward, accurate_grad, accurate_one, accurate_chi2 = outcomes["accurate"]
+    fast_forward, fast_grad, fast_one, fast_chi2 = outcomes["fast"]
+    assert _rel_max(fast_forward, accurate_forward) <= 2e-4
+    assert _rel_max(fast_grad, accurate_grad) <= 1e-5
+    assert _rel_max(fast_one, accurate_one) <= 2e-4
+    assert _rel_max(fast_chi2, accurate_chi2) <= 1e-6
 
 
 @pytest.mark.triton

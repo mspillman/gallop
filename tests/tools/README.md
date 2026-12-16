@@ -9,8 +9,8 @@ Each script inserts the repository root on `sys.path`, so run them from
 anywhere with the project interpreter:
 
 ```bash
-.venv/bin/python tests/tools/integration_check.py
-.venv/bin/python -m pytest tests/optim/test_permutation.py
+.venv/bin/python tests/tools/final_bench.py
+.venv/bin/python -m pytest tests/core/test_backends.py
 .venv/bin/python tests/tools/pso_analyse.py selexipag new_q25 orig
 ```
 
@@ -25,18 +25,17 @@ present in `gallop/example_data/` (see `tests/data/README.md`).
 
 ## Correctness and equivalence gates
 
-| Tool | What it checks |
-|---|---|
-| `integration_check.py` | Wired-in Triton ZM→Cart chain vs reference through the real χ² pipeline: coordinates, χ², weighted gradients, timing. |
-| `fallback_check.py` | Fused intensity kernels vs reference on the cases they cover. |
-| `fast_trig_check.py` | Fast-trig (`fast_cosf`/`fast_sinf`) paths against the accurate path, forward and **weighted** gradients, end-to-end χ², on available datasets (external ones skipped with a message when absent). |
-| `minimise_check.py` | End-to-end `local.minimise` run on both paths, results and wall time (GPU). |
+The promoted ad-hoc check scripts have been ported to pytest and removed:
 
-The CPU-only checks covering χ² identities, permutation invariance and ASU
-layout were ported to pytest (`tests/core/test_chisqd.py`,
-`tests/optim/test_permutation.py`, `tests/optim/test_swarm.py`) and removed;
-the remaining CUDA checks above will be retired when their GPU pytest
-coverage lands.
+- chain/intensity/compile backend gates, fast-trig, fallback, layouts, cache and N=1/CIF: `tests/core/test_backends.py`
+- end-to-end minimiser loop: `tests/optim/test_local.py`
+- χ² identities: `tests/core/test_chisqd.py`
+- permutation invariance: `tests/optim/test_permutation.py`
+- ASU placement and layout round-trips: `tests/optim/test_swarm.py`
+- intensity physics and space-group branches: `tests/core/test_intensities.py`
+
+Run the CPU suite with `.venv/bin/python -m pytest -m "not cuda and not slow"`;
+the fused/GPU checks are marked `triton` and run with `pytest -m triton`.
 
 ## Benchmarks
 
