@@ -1,9 +1,7 @@
 """Shared pytest configuration and fixtures for GALLOP.
 
-The package is currently at the repository root (`gallop/`); the loader works
-for either the root layout or a future `src/gallop/` layout so tests keep
-importing the checkout under test rather than an editable install from another
-checkout.
+The package uses a `src/gallop/` layout; the loader ensures tests import the
+checkout under test rather than an editable install from another checkout.
 """
 
 from __future__ import annotations

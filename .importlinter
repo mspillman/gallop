@@ -51,3 +51,19 @@ forbidden_modules =
     gallop.core.backends.intensities_triton
     gallop.core.backends.zmchain_triton
     triton
+
+[importlinter:contract:core-boundary]
+name = Core modules do not import configuration, UI, IO or report packages
+type = forbidden
+# Direct imports only: core.crystal keeps one documented edge to the parser
+# registry so data loading stays available on the public Crystal.add_data API.
+allow_indirect_imports = False
+source_modules =
+    gallop.core
+forbidden_modules =
+    gallop.config
+    gallop.io
+    gallop.app
+    gallop.report
+ignore_imports =
+    gallop.core.crystal -> gallop.io.registry

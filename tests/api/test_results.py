@@ -14,7 +14,8 @@ from gallop.api.results import (
     RunSummary,
     run_settings_to_settings,
 )
-from gallop.config import RunSettings
+from gallop.api import RunSummary as ApiRunSummary
+from gallop.config import DistanceRestraint, RunSettings
 from gallop.core import chisqd, chisqd_inputs
 from gallop.core.backends.selector import Backend, BackendUnavailableError
 from gallop.core.crystal import Crystal
@@ -73,6 +74,26 @@ def test_run_settings_conversion_maps_all_runtime_fields() -> None:
         settings.triton_block_s = 128  # type: ignore[misc]
 
 
+def test_restraints_cross_configuration_conversion_and_crystal_model_path(
+    data_dir: Path,
+) -> None:
+    """Restraint models convert into Settings and are accepted directly by Crystal.add_restraint."""
+    restraint = DistanceRestraint(atom1="S2", atom2="C3", value=2.0, weight=0.5)
+    run = RunSettings(restraints=[restraint])
+    settings = run_settings_to_settings(run)
+    assert settings.restraints == (
+        {"type": "distance", "atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5},
+    )
+    structure = Crystal(name="Restraint_config", ignore_H_atoms=True)
+    structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    structure.add_restraint(restraint)
+    assert len(structure.distance_restraints) == 1
+    assert structure.distance_restraints[0][2] == pytest.approx(2.0)
+    assert structure.distance_restraints[0][3] == pytest.approx(0.5)
+    assert ApiRunSummary is RunSummary
+
+
 def test_run_result_legacy_key_mapping_round_trip_and_summary() -> None:
     """RunResult maps every legacy key both ways and produces a scalar RunSummary."""
     legacy = {
@@ -119,6 +140,43 @@ def test_run_result_legacy_key_mapping_round_trip_and_summary() -> None:
     assert summary.elapsed_seconds == pytest.approx(12.0)
     assert summary.cif_path == "best.cif"
     assert summary.resolved_backend == "reference"
+
+
+def test_get_chisqd_honours_per_domain_backend_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Geometry and intensity backends are forwarded independently from get_chisqd."""
+    recorded: dict[str, str | None] = {}
+    ones = torch.ones((2, 3), dtype=torch.float32)
+
+    def fake_asym(**kwargs: object) -> torch.Tensor:
+        """Record the geometry backend request and return dummy coordinates."""
+        recorded["geometry"] = kwargs.get("backend")  # type: ignore[assignment]
+        return torch.zeros((2, 1, 3), dtype=torch.float32)
+
+    def fake_int(coords: torch.Tensor, **kwargs: object) -> torch.Tensor:
+        """Record the intensity backend request and return fixed intensities."""
+        del coords
+        recorded["intensities"] = kwargs.get("backend")  # type: ignore[assignment]
+        return ones
+
+    monkeypatch.setattr(chisqd.geometry, "asymmetric_coords", fake_asym)
+    monkeypatch.setattr(chisqd.intensities, "calculate_intensities", fake_int)
+    chisqd_tensors = {
+        "inverse_covariance_matrix": torch.eye(3, dtype=torch.float32),
+        "observed_intensities": torch.ones(3, dtype=torch.float32),
+        "chisqd_scale_sum_1_1": torch.ones(3, dtype=torch.float32),
+    }
+    result = chisqd.get_chisqd(
+        zm={},
+        int_tensors={},
+        chisqd_tensors=chisqd_tensors,
+        geometry_backend="reference",
+        intensities_backend="compile",
+        allow_compile=False,
+    )
+    assert recorded == {"geometry": "reference", "intensities": "compile"}
+    assert torch.isfinite(result).all()
 
 
 def test_backend_selection_from_config_without_environment(data_dir: Path) -> None:

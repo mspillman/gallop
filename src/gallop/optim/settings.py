@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from gallop.core.backends.selector import Backend
 
@@ -14,7 +14,8 @@ class Settings:
 
     Instances are built from ``gallop.config.RunSettings`` at the API boundary,
     keeping pydantic and environment access out of the optimisation and numerical
-    layers.
+    layers. Restraint specifications are carried as plain dictionaries for the
+    orchestration layer to apply to a Crystal before optimisation.
     """
 
     n_GALLOP_runs: int = 1
@@ -68,3 +69,4 @@ class Settings:
     pso_asu: bool = True
     pso_perm: bool = False
     pso_clamp_frac: float = 0.10
+    restraints: tuple[dict[str, Any], ...] = ()

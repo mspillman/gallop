@@ -663,6 +663,39 @@ def test_update_position_global_update_frequency_uses_real_velocity_path(
     assert len(swarm.best_subswarm_chi2) == 3
 
 
+def test_custom_wrapped_velocity_clamp_scales_with_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A custom pso_clamp_frac scales per-component velocity limits proportionally."""
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    structure = Crystal()
+    structure.total_position_degrees_of_freedom = 1
+    structure.total_rotation_degrees_of_freedom = 4
+    structure.total_internal_degrees_of_freedom = 1
+    swarm = Swarm(
+        structure,
+        n_particles=1,
+        n_swarms=1,
+        inertia=0.0,
+        c1=1.0,
+        c2=0.0,
+        limit_velocity=True,
+        settings=Settings(
+            pso_representation="angles",
+            pso_quat_correct=False,
+            pso_asu=False,
+            pso_perm=False,
+            pso_clamp_frac=0.2,
+        ),
+    )
+    swarm.position = np.array([[0.0, 1.0, 0.0, 0.0, 0.0, 0.0]])
+    swarm.particle_best_position = np.array([[0.75, 0.0, 1.0, 0.0, 0.0, 4.0]])
+    swarm.best_chi_2 = np.array([1.0])
+    swarm.velocity = np.zeros((1, 6))
+    swarm.get_new_velocities(global_update=True, verbose=False)
+    assert np.allclose(swarm.velocity, [[-0.2, -0.4, 0.4, 0.0, 0.0, -0.4 * np.pi]])
+
+
 def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -12,12 +12,12 @@ class UnknownSourceError(GallopError, ValueError):
 
 
 class SGNotSupportedError(GallopError, ValueError):
-    """Raised when a space-group operation is unsupported by the selected path."""
+    """Reserved domain error for unsupported space-group operations."""
 
 
 class FragmentGeometryError(GallopError, ValueError):
-    """Raised when a fragment geometry or topology is invalid for the requested operation."""
+    """Reserved domain error for invalid fragment geometry or topology."""
 
 
 class TopologyChangedError(GallopError, RuntimeError):
-    """Raised when cached topology tensors no longer match the current input shapes."""
+    """Reserved domain error for cached topology tensor mismatch."""

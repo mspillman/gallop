@@ -84,6 +84,64 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             source=DataSource.DASH,
             twotheta=data.twotheta,
         )
+    with pytest.raises(ValueError, match=r"shape \(n_refl, 3\)"):
+        CrystalData(
+            hkl=np.array([1, 0, 0], dtype=np.int64),
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
+    with pytest.raises(ValueError, match="source"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source="dash",  # type: ignore[arg-type]
+            twotheta=data.twotheta,
+        )
+    with pytest.raises(ValueError, match="sg_number"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=0,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
+    with pytest.raises(ValueError, match="baseline_peaks"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+            profile=np.zeros((3, 3), dtype=np.float64),
+            baseline_peaks=np.zeros((2, 4), dtype=np.float64),
+        )
+    with pytest.raises(ValueError, match="unit_cell"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+            unit_cell=np.zeros(5, dtype=np.float64),
+        )
 
 
 def test_dash_parser_registry_and_unknown_source_error(data_dir: Path) -> None:
@@ -179,6 +237,69 @@ def test_shelx_registry_contract(tmp_path: Path) -> None:
     assert parsed.hkl.shape == (2, 3)
     assert parsed.dspacing is not None and parsed.twotheta is None
     assert parsed.inverse_covariance_matrix.shape == (2, 2)
+
+
+def test_synthetic_sources_load_end_to_end_through_crystal_add_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Crystal.add_data consumes registry output for TOPAS and SHELX; GSAS uses the same path."""
+    topas_text = (
+        "la 1 lo 1.54056\na 5.0_\nb 6.0_\nc 7.0_\nal 90.0_\nbe 90.0_\nga 90.0_\n"
+        'space_group "P 1 21/c 1"\ngof 1.5\n'
+        "1 0 0 1 10.0 8.0 @ 100.0`_2.0\n0 1 0 2 12.0 7.0 @ 200.0`_3.0\n"
+        "C_matrix\ndummy\nn 2\niprm 1 0.25 0.0\niprm 2 0.0 0.16\n"
+    )
+    topas_file = tmp_path / "synthetic.out"
+    topas_file.write_text(topas_text, encoding="utf-8")
+    topas_crystal = Crystal(ignore_H_atoms=True)
+    topas_crystal.add_data(str(topas_file), source="TOPAS")
+    assert topas_crystal.source == "topas"
+    assert topas_crystal.sg_number == 14
+    assert topas_crystal.centrosymmetric is True
+    assert topas_crystal.affine_matrices.shape == (4, 4, 4)
+
+    ins = tmp_path / "synthetic.ins"
+    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n", encoding="utf-8")
+    hkl = tmp_path / "synthetic.hkl"
+    hkl.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n", encoding="utf-8")
+    shelx_crystal = Crystal(ignore_H_atoms=True)
+    shelx_crystal.add_data(str(ins), hklfile=str(hkl), source="SHELX")
+    assert shelx_crystal.source == "shelx"
+    assert shelx_crystal.hkl.shape == (2, 3)
+    assert shelx_crystal.data_resolution == pytest.approx(shelx_crystal.dspacing[-1])
+
+    raw = {
+        "Instrument": {"data": [{"Lam": ("Lam", 1.54056)}]},
+        "Phases": {
+            "Famotidine": {
+                "General": {
+                    "SGData": {"SpGrp": "P 1 21/c 1"},
+                    "Cell": ["Cell", 5.0, 6.0, 7.0, 90.0, 90.0, 90.0, 0],
+                },
+                "Pawley ref": [
+                    [1, 0, 0, 1, 4.0, 22.0, 0.0, 100.0, 2.0],
+                    [0, 1, 0, 1, 3.0, 30.0, 0.0, 80.0, 4.0],
+                ],
+            }
+        },
+        "Covariance": {
+            "data": {
+                "varyList": ["PWLref1", "PWLref2"],
+                "varyListStart": ["PWLref1", "PWLref2"],
+                "covMatrix": np.diag([4.0, 16.0]),
+            }
+        },
+    }
+    names = [
+        ["Covariance"],
+        ["Instrument", "a", "b", "c", "data"],
+        ["Phases", "Famotidine"],
+    ]
+    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (raw, names))
+    gsas_crystal = Crystal(ignore_H_atoms=True)
+    gsas_crystal.add_data("synthetic.gpx", source="GSAS-II")
+    assert gsas_crystal.source == "gsas"
+    assert gsas_crystal.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
 
 
 def test_legacy_parser_functions_remain_available(

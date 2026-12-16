@@ -218,10 +218,16 @@ def test_chain_capability_predicate_matrix(
     first_three_zm = dict(zm, torsion_refinable_indices=refs)
     assert "first 3 atoms" in str(backends.chain_unavailable_reason(**first_three_zm))
 
+    nonuniform_d2s = [d.clone() for d in zm["initial_D2"]]
+    nonuniform_d2s[first_fragment][-1] = nonuniform_d2s[first_fragment][-1] + 1.0
+    nonuniform_zm = dict(zm, initial_D2=nonuniform_d2s)
+    assert "sample-invariant" in str(backends.chain_unavailable_reason(**nonuniform_zm))
     d2s = [d.clone() for d in zm["initial_D2"]]
     d2s[first_fragment] = d2s[first_fragment][:, :3, :]
     small_zm = dict(zm, initial_D2=d2s)
     assert "too small" in str(backends.chain_unavailable_reason(**small_zm))
+    internal_double = dict(zm, internal=zm["internal"].double())
+    assert "internal dtype" in str(backends.chain_unavailable_reason(**internal_double))
 
 
 def test_intensity_capability_predicate_matrix(
@@ -281,6 +287,14 @@ def test_intensity_capability_predicate_matrix(
             intt["affine_matrices"],
         )
     )
+    assert "affine matrices must" in str(
+        backends.intensities_unavailable_reason(
+            coords,
+            intt["hkl"],
+            intt["intensity_calc_prefix_fs"],
+            intt["affine_matrices"][:, :3, :3],
+        )
+    )
     monkeypatch.setattr(backends, "_is_cuda", _never_cuda)
     assert "CUDA" in str(
         backends.intensities_unavailable_reason(
@@ -296,7 +310,7 @@ def test_chain_dispatch_routes_auto_and_explicit_backends(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Chain dispatch honours environment selection, explicit overrides and compile refusal."""
+    """Chain dispatch honours automatic selection, explicit overrides and compile refusal."""
 
     _structure, zm, _intt = _cpu_problem(data_dir)
     calls: list[str] = []
@@ -389,6 +403,100 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
         intensities.calculate_intensities(
             coords, **{**intt, "space_group_number": 999}, backend="compile"
         )
+
+
+def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Automatic selection logs once and disables fused after a runtime kernel failure."""
+    _structure, zm, intt = _cpu_problem(data_dir)
+    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    reference_sentinel = torch.full((1,), 4.0)
+    calls: list[str] = []
+
+    class _FakeUnsupported(Exception):
+        """Stand-in unsupported exception for the failing fused module."""
+
+    def failing_fused(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Raise a runtime failure to exercise automatic fallback."""
+        del args, kwargs
+        calls.append("fused")
+        raise RuntimeError("launch failure")
+
+    def fake_reference(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Return a known reference-tier sentinel."""
+        del args, kwargs
+        calls.append("reference")
+        return reference_sentinel
+
+    monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
+    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    monkeypatch.setattr(geometry, "_triton_unavailable_announced", False)
+    monkeypatch.setattr(intensities, "_fused_disabled", False)
+    monkeypatch.setattr(intensities, "_triton_unavailable_announced", False)
+    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
+    monkeypatch.setattr(intensities, "_jit_calculate_intensities", fake_reference)
+    monkeypatch.setattr(
+        "gallop.core.backends.zmchain_triton",
+        SimpleNamespace(
+            get_asymmetric_coords=failing_fused, Unsupported=_FakeUnsupported
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "gallop.core.backends.intensities_triton",
+        _fake_triton_intensities(calls, reference_sentinel),
+        raising=False,
+    )
+    monkeypatch.setattr(geometry, "_get_asymmetric_coords_reference", fake_reference)
+    caplog.set_level("WARNING", logger="gallop.core.geometry")
+    assert geometry.asymmetric_coords(**zm) is reference_sentinel
+    assert geometry._fused_disabled is True
+    assert calls.count("fused") == 1
+    assert any("failed" in record.getMessage() for record in caplog.records)
+    assert geometry.asymmetric_coords(**zm) is reference_sentinel
+    assert calls.count("fused") == 1
+    # Explicit fused still surfaces the runtime error.
+    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    with pytest.raises(RuntimeError, match="launch failure"):
+        geometry.asymmetric_coords(**zm, backend="fused")
+
+    class _RuntimeTritonModule:
+        """Fake fused intensity module whose entry point raises at runtime."""
+
+        class Unsupported(Exception):
+            """Stand-in unsupported exception."""
+
+        @staticmethod
+        def calculate_intensities(*args: Any, **kwargs: Any) -> torch.Tensor:
+            """Raise a runtime kernel failure."""
+            del args, kwargs
+            calls.append("intensity_fused")
+            raise RuntimeError("intensity launch failure")
+
+    monkeypatch.setattr(
+        "gallop.core.backends.intensities_triton",
+        _RuntimeTritonModule,
+        raising=False,
+    )
+    caplog.clear()
+    caplog.set_level("WARNING", logger="gallop.core.intensities")
+    out = intensities.calculate_intensities(coords, **intt, allow_compile=False)
+    assert out is reference_sentinel
+    assert intensities._fused_disabled is True
+    assert calls.count("intensity_fused") == 1
+    assert any("failed" in record.getMessage() for record in caplog.records)
+    assert (
+        intensities.calculate_intensities(coords, **intt, allow_compile=False)
+        is reference_sentinel
+    )
+    assert calls.count("intensity_fused") == 1
+    monkeypatch.setattr(intensities, "_fused_disabled", False)
+    with pytest.raises(RuntimeError, match="intensity launch failure"):
+        intensities.calculate_intensities(coords, **intt, backend="fused")
 
 
 def test_explicit_fused_errors_name_the_unmet_conditions(
@@ -979,7 +1087,6 @@ def test_fast_trig_kernel_matches_accurate_trig(
         assert grad_one.shape == coords[:1].shape
     accurate_forward, accurate_grad, accurate_one, accurate_chi2 = outcomes["accurate"]
     fast_forward, fast_grad, fast_one, fast_chi2 = outcomes["fast"]
-    ti.configure_kernel_options(fast_trig=True)
     assert _rel_max(fast_forward, accurate_forward) <= 2e-4
     assert _rel_max(fast_grad, accurate_grad) <= 1e-5
     assert _rel_max(fast_one, accurate_one) <= 2e-4

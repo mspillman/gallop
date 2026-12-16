@@ -1021,6 +1021,7 @@ _jit_calculate_intensities = None
 _compile_warmed = False
 _compile_disabled = False
 _triton_unavailable_announced = False
+_fused_disabled = False
 
 
 def calculate_intensities(
@@ -1054,7 +1055,7 @@ def calculate_intensities(
     """
     global _compiled_calculate_intensities, _jit_calculate_intensities
     global _compile_warmed, _compile_disabled
-    global _triton_unavailable_announced
+    global _triton_unavailable_announced, _fused_disabled
 
     if compile_mode not in _COMPILE_MODES:
         allowed = ", ".join(sorted(_COMPILE_MODES))
@@ -1072,6 +1073,8 @@ def calculate_intensities(
     compile_reason = backends.compile_unavailable_reason(
         space_group_number, _COMPILED_SGS, allow_compile=allow_compile
     )
+    if requested_backend is None and _fused_disabled:
+        fused_reason = fused_reason or "fused kernels disabled after an earlier failure"
     resolved = backends.resolve_intensity_backend(
         backend,
         fused_reason,
@@ -1093,6 +1096,7 @@ def calculate_intensities(
                 raise backends.BackendUnavailableError(
                     f"fused intensity backend unavailable: {_exc}"
                 ) from _exc
+            _fused_disabled = True
             if not _triton_unavailable_announced:
                 _triton_unavailable_announced = True
                 logger.warning(
@@ -1120,6 +1124,19 @@ def calculate_intensities(
                         f"fused intensity backend unavailable: {_exc}"
                     ) from _exc
                 want_triton = False
+            except Exception as _exc:
+                if requested_backend is backends.Backend.FUSED:
+                    raise
+                _fused_disabled = True
+                want_triton = False
+                if not _triton_unavailable_announced:
+                    _triton_unavailable_announced = True
+                    logger.warning(
+                        "fused intensity kernels failed (%s: %s); "
+                        "using the next tier for the rest of this process",
+                        type(_exc).__name__,
+                        _exc,
+                    )
 
     if (
         resolved is backends.Backend.FUSED

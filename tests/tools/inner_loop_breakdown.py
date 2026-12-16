@@ -27,7 +27,11 @@ sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, geometry, intensities, chisqd
-from gallop.core.backends.zmchain_triton import _FusedChain, _get_fragment
+from gallop.core.backends.zmchain_triton import (
+    _FusedChain,
+    _fragment_cache_key,
+    _get_fragment,
+)
 
 DATA = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -77,17 +81,19 @@ for i, z in enumerate(s.zmatrices):
         f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}"
     )
 
-# Pre-build fragment objects for the fused chain (same cache key as the
-# dispatcher uses, so this is exactly what get_asymmetric_coords does).
+# Pre-build fragment objects for the fused chain using the same hardened
+# cache key as the dispatcher.
 FRAGS = {}
 for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]):
     if dof > 7:
-        key = (
-            id(zm["initial_D2"][i]),
-            id(zm["torsion_refinable_indices"][i]),
-            id(zm["bond_connection"][i]),
-            id(zm["angle_connection"][i]),
-            id(zm["torsion_connection"][i]),
+        key = _fragment_cache_key(
+            (
+                zm["initial_D2"][i],
+                zm["torsion_refinable_indices"][i],
+                zm["bond_connection"][i],
+                zm["angle_connection"][i],
+                zm["torsion_connection"][i],
+            )
         )
         FRAGS[i] = _get_fragment(
             key,
@@ -181,7 +187,7 @@ def chain_fwd_bwd() -> None:
 results["zm chain fused (fwd+bwd)"] = timed(chain_fwd_bwd)
 
 # whole ZM->Cart + rotation/translation stage (atom-major output)
-results["get_asymmetric_coords am (fwd)"] = timed(
+results["asymmetric_coords am (fwd)"] = timed(
     lambda: geometry.asymmetric_coords(**zmg, atom_major=True)
 )
 
@@ -193,7 +199,7 @@ def zm_fwd_bwd() -> None:
     out.pow(2).sum().backward()
 
 
-results["get_asymmetric_coords am (fwd+bwd)"] = timed(zm_fwd_bwd)
+results["asymmetric_coords am (fwd+bwd)"] = timed(zm_fwd_bwd)
 
 # intensities
 asym = geometry.asymmetric_coords(**zmg).detach().requires_grad_(True)
@@ -258,14 +264,14 @@ for k, v in results.items():
 full = results["FULL get_chisqd (fwd+bwd)"]
 print("\n=== share of full fwd+bwd ===")
 for k in [
-    "get_asymmetric_coords am (fwd+bwd)",
+    "asymmetric_coords am (fwd+bwd)",
     "intensities (fwd+bwd)",
     "chi2 (fwd+bwd)",
 ]:
     print(f"  {k:38s} {results[k]:7.3f} ms  ({results[k] / full * 100:5.1f}%)")
 resid = (
     full
-    - results["get_asymmetric_coords am (fwd+bwd)"]
+    - results["asymmetric_coords am (fwd+bwd)"]
     - results["intensities (fwd+bwd)"]
     - results["chi2 (fwd+bwd)"]
 )

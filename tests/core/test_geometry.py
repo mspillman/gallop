@@ -215,7 +215,7 @@ def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
     )
 
 
-def test_get_asymmetric_coords_mixed_fragment_types() -> None:
+def test_asymmetric_coords_mixed_fragment_types() -> None:
     """Mixed single-atom, rigid-body and flexible fragments preserve atom order and sizes."""
     tensors = _mixed_fragment_tensors(2)
     out = geometry.asymmetric_coords(**tensors, backend="reference")
@@ -229,7 +229,7 @@ def test_get_asymmetric_coords_mixed_fragment_types() -> None:
     assert torch.isfinite(out[:, 3:, :]).all()
 
 
-def test_get_asymmetric_coords_fragment_dof_edges() -> None:
+def test_asymmetric_coords_fragment_dof_edges() -> None:
     """Degree-of-freedom tags route to translation, rigid-body and flexible paths; invalid tags translate."""
     base = _mixed_fragment_tensors(2)
     for dof in (3, 5):
@@ -254,7 +254,7 @@ def test_get_asymmetric_coords_fragment_dof_edges() -> None:
     assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
 
 
-def test_get_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
+def test_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
     """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
     s = Crystal(name="Fam", ignore_H_atoms=True)
     s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")

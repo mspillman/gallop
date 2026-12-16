@@ -84,6 +84,10 @@ def run_settings_to_settings(run_settings: RunSettings) -> Settings:
         pso_asu=run_settings.pso_asu,
         pso_perm=run_settings.pso_perm,
         pso_clamp_frac=run_settings.pso_clamp_frac,
+        restraints=tuple(
+            restraint.model_dump(exclude_none=True)
+            for restraint in run_settings.restraints
+        ),
     )
 
 

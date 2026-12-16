@@ -45,7 +45,7 @@ def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
     assert not hasattr(s, "CIF_dw_factors")
 
 
-def test_get_chi2_from_cif_matches_manual_pipeline(
+def test_get_chisqd_from_cif_matches_manual_pipeline(
     data_dir: Path,
     test_data_dir: Path,
 ) -> None:

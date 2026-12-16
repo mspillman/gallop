@@ -250,7 +250,7 @@ for i in range(gallop_iters):
         # Zero the gradients before each iteration otherwise they accumulate
         optimizer.zero_grad()
 
-        asymmetric_frac_coords = geometry.get_asymmetric_coords(**tensors["zm"])
+        asymmetric_frac_coords = geometry.asymmetric_coords(**tensors["zm"])
 
         calculated_intensities = intensities.calculate_intensities(
             asymmetric_frac_coords, **tensors["int_tensors"]

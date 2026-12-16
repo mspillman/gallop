@@ -132,7 +132,7 @@ def chain_unavailable_reason(
     atom_major: bool = False,
 ) -> str | None:
     """Return why the fused ZM->Cart path cannot handle this input, or None if capable."""
-    del position, rotation, torsion, bond_connection, angle_connection
+    del bond_connection, angle_connection
     del torsion_connection, lattice_inv_matrix, init_cart_coords, atom_major
     if not torch.is_tensor(external) or not _is_cuda(external):
         return "external tensor is not on CUDA"
@@ -140,8 +140,18 @@ def chain_unavailable_reason(
         return f"dtype {external.dtype} is not float32"
     if not torch.is_tensor(internal):
         return "internal DoF tensor is missing"
-    if internal.shape[0] != external.shape[0]:
+    if not _is_cuda(internal):
+        return "internal tensor is not on CUDA"
+    if internal.dtype != torch.float32:
+        return f"internal dtype {internal.dtype} is not float32"
+    if internal.ndim != 2 or internal.shape[0] != external.shape[0]:
         return "external/internal sample count mismatch"
+    if (
+        len(position) != len(zmatrices_degrees_of_freedom)
+        or len(rotation) != len(zmatrices_degrees_of_freedom)
+        or len(torsion) != len(zmatrices_degrees_of_freedom)
+    ):
+        return "fragment index block count mismatch"
     flexible = [i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7]
     total_tors = sum(int(torsion_refinable_indices[i].numel()) for i in flexible)
     if int(internal.shape[1]) != total_tors:
@@ -155,6 +165,10 @@ def chain_unavailable_reason(
             return "unexpected initial_D2 shape"
         if d2.shape[0] != external.shape[0]:
             return "initial_D2 sample count mismatch"
+        if d2.shape[0] > 1:
+            for row in {d2.shape[0] // 2, d2.shape[0] - 1}:
+                if not torch.equal(d2[row], d2[0]):
+                    return "initial_D2 is not sample-invariant"
         refs = torsion_refinable_indices[i].reshape(-1)
         if refs.numel() and bool((refs < 3).any().item()):
             return "refinable torsion defined on one of the first 3 atoms"
@@ -231,6 +245,8 @@ def intensities_unavailable_reason(
         n_atoms = asymmetric_frac_coords.shape[0]
     if not torch.is_tensor(hkl) or hkl.ndim != 2 or hkl.shape[0] != 3:
         return "hkl must be (3, n_refl)"
+    if hkl.dtype != torch.float32:
+        return f"hkl dtype {hkl.dtype} is not float32"
     if not _is_cuda(hkl):
         return "hkl is not on CUDA"
     if not torch.is_tensor(intensity_calc_prefix_fs) or not _is_cuda(
@@ -245,6 +261,8 @@ def intensities_unavailable_reason(
         return "affine matrices are not on CUDA"
     if affine_matrices.dtype != torch.float32:
         return f"affine matrix dtype {affine_matrices.dtype} is not float32"
+    if affine_matrices.ndim != 3 or affine_matrices.shape[1:] != (4, 4):
+        return "affine matrices must be (n_symops, 4, 4)"
     n_cell = affine_matrices.shape[0] * n_atoms
     if intensity_calc_prefix_fs.shape[1] != n_cell:
         return "full-cell prefix does not match n_symops * n_atoms"

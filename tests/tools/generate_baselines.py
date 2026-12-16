@@ -15,10 +15,10 @@ Fixtures are small numerical snapshots (tests/fixtures/*.npz) plus metadata
 Data policy: repo-owned Verapamil (SG 2) / Famotidine (SG 14) and the synthetic
 CIFs under tests/data/cif only. External datasets are never used.
 
-Backends: reference = original implementation on CPU (all Triton/compile/identity
-flags off); fused = Triton chain + fused intensities + fast trig + identities on
-CUDA. Each fixture is per-backend and compared with tolerance gates; CUDA is
-non-deterministic, so never compare bitwise across runs/devices.
+Backends: reference = reference backend on CPU (Triton/compile disabled); fused =
+Triton chain + fused intensities on CUDA. The canonical identity formulation is
+used by both tiers. Each fixture is per-backend and compared with tolerance
+gates; CUDA is non-deterministic, so never compare bitwise across runs/devices.
 
 Usage:
     .venv/bin/python tests/tools/generate_baselines.py [--backend reference|fused|all]
@@ -30,7 +30,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 import argparse
 import json
-import os
 import platform
 import subprocess
 import sys
@@ -584,11 +583,9 @@ def _run_all(backend: str, dataset: str, suite: str) -> None:
     if backend != "all":
         datasets = list(CASES) if dataset == "all" else [dataset]
         for ds in datasets:
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GALLOP_")}
             subprocess.run(
                 args + ["--backend", backend, "--dataset", ds, "--suite", suite],
                 cwd=str(REPO),
-                env=env,
                 check=True,
             )
         return
@@ -596,11 +593,9 @@ def _run_all(backend: str, dataset: str, suite: str) -> None:
     datasets = list(CASES) if dataset == "all" else [dataset]
     for b in backends:
         for ds in datasets:
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GALLOP_")}
             subprocess.run(
                 args + ["--backend", b, "--dataset", ds, "--suite", suite],
                 cwd=str(REPO),
-                env=env,
                 check=True,
             )
 

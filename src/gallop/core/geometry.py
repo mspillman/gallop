@@ -325,6 +325,7 @@ def get_asymmetric_coords_from_numpy(
 # triton_block_s; an explicit incapable backend raises BackendUnavailableError.
 # ---------------------------------------------------------------------------
 _triton_unavailable_announced = False
+_fused_disabled = False
 
 
 def asymmetric_coords(
@@ -361,7 +362,7 @@ def asymmetric_coords(
     treat as "fall back to the standard sample-major path". The default remains
     the reference-compatible (n_samples, n_atoms, 3) layout.
     """
-    global _triton_unavailable_announced
+    global _triton_unavailable_announced, _fused_disabled
     if triton_block_s <= 0:
         raise ValueError("triton_block_s must be positive")
     reason = backends.chain_unavailable_reason(
@@ -380,16 +381,20 @@ def asymmetric_coords(
         init_cart_coords,
         atom_major=atom_major,
     )
+    explicit_backend = backends.parse_backend(backend)
+    if explicit_backend is None and _fused_disabled:
+        reason = reason or "fused kernels disabled after an earlier failure"
     resolved = backends.resolve_chain_backend(backend, reason)
     use_triton = resolved is backends.Backend.FUSED
     if use_triton:
         try:
             from gallop.core.backends import zmchain_triton as _triton_impl
         except Exception as _exc:  # triton unavailable, or module broken
-            if backends.parse_backend(backend) is backends.Backend.FUSED:
+            if explicit_backend is backends.Backend.FUSED:
                 raise backends.BackendUnavailableError(
                     f"fused ZM->Cart backend unavailable: {_exc}"
                 ) from _exc
+            _fused_disabled = True
             if not _triton_unavailable_announced:
                 _triton_unavailable_announced = True
                 logger.warning(
@@ -417,11 +422,23 @@ def asymmetric_coords(
                     block_s=triton_block_s,
                 )
             except _triton_impl.Unsupported as _exc:
-                if backends.parse_backend(backend) is backends.Backend.FUSED:
+                if explicit_backend is backends.Backend.FUSED:
                     raise backends.BackendUnavailableError(
                         f"fused ZM->Cart backend unavailable: {_exc}"
                     ) from _exc
                 # Automatic selection falls through to the reference path.
+            except Exception as _exc:
+                if explicit_backend is backends.Backend.FUSED:
+                    raise
+                _fused_disabled = True
+                if not _triton_unavailable_announced:
+                    _triton_unavailable_announced = True
+                    logger.warning(
+                        "fused Triton ZM->Cart kernels failed (%s: %s); "
+                        "using the reference implementation for the rest of this process",
+                        type(_exc).__name__,
+                        _exc,
+                    )
 
     if atom_major:
         raise NotImplementedError(

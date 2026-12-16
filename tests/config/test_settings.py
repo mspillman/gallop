@@ -22,6 +22,13 @@ from gallop.config import (
 from gallop.core.backends.selector import Backend
 
 
+def test_run_settings_has_no_legacy_chisqd_form_switches() -> None:
+    """Identity is canonical; legacy chi-squared oracle switches are absent."""
+    fields = set(RunSettings.model_fields)
+    assert "chisqd_form" not in fields
+    assert "profile_chisqd_form" not in fields
+
+
 def test_run_settings_json_round_trip_identity() -> None:
     """A fully-populated RunSettings round-trips through JSON without losing fields."""
     settings = RunSettings(

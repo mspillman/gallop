@@ -51,20 +51,17 @@
     "prof_chi2": []
   },
   "backend": "fused",
+  "config": {
+    "allow_compile": false,
+    "backend": "fused",
+    "experimental_methods": []
+  },
   "cuda_arch": "sm_75",
   "dataset": "fam",
   "device": "cuda",
   "dtype": "float32",
-  "env": {
-    "GALLOP_CHI2_IDENTITY": "1",
-    "GALLOP_COMPILE_INTENSITIES": "0",
-    "GALLOP_PROFILE_IDENTITY": "1",
-    "GALLOP_TRITON": "1",
-    "GALLOP_TRITON_FAST_TRIG": "1",
-    "GALLOP_TRITON_INTENSITIES": "1"
-  },
   "fixture": "minimise_fam_fused",
-  "git_sha": "7b6a0322416f99cdf80bacbb269f1585f55ea279",
+  "git_sha": "b679c9a31c5ea41bc166befa35c723ad2a221c67",
   "learning_rate": 0.05,
   "learning_rate_schedule": "1cycle",
   "loss": "xlogx",

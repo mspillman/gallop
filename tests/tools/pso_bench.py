@@ -17,7 +17,7 @@ representation only; the original sin/cos representation uses the old flat
 
 Variants (every flag is set explicitly - nothing is inherited from the shell).
 `vmax` values are pinned relative to the library clamp fraction
-(`PSO_CLAMP_FRACTION=0.10`) so qNN keeps its effective fraction of the wrap
+(default `pso_clamp_frac=0.10`) so qNN keeps its effective fraction of the wrap
 period; the old flat-clamp arms keep `vmax=1.0`:
   orig           : WRAP=0 QUAT=0 HAAR=0 ASU=0   old clamp  (pre-change swarm)
   orig_asu       : WRAP=0 QUAT=0 HAAR=0 ASU=1   old clamp
@@ -96,7 +96,7 @@ VARIANTS = {
     "new_q50": dict(env={**_NEW, "PSO_HAAR": "1", "PSO_ASU": "1"}, vmax=5.0),
     "new_q15": dict(env={**_NEW, "PSO_HAAR": "1", "PSO_ASU": "1"}, vmax=1.5),
     "new_q10": dict(env={**_NEW, "PSO_HAAR": "1", "PSO_ASU": "1"}, vmax=1.0),
-    # larger allowed steps. limit = vmax * period * PSO_CLAMP_FRACTION, so
+    # larger allowed steps. limit = vmax * period * pso_clamp_frac, so
     # vmax 5/7.5/10 give 0.5/0.75/1.0 turn for translations and pi, 1.5pi,
     # 2pi for torsions at the current 0.10 fraction.
     # new_q100 is effectively NO clamping: a full-cell translation step, a full

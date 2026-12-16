@@ -13,7 +13,6 @@ Usage:
 """
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -213,11 +212,9 @@ def _run_all(backend: str, dataset: str, suite: str) -> bool:
     ok = True
     for b in backends:
         for ds in datasets:
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GALLOP_")}
             rc = subprocess.run(
                 args + ["--backend", b, "--dataset", ds, "--suite", suite],
                 cwd=str(REPO),
-                env=env,
             )
             ok = ok and (rc.returncode == 0)
     return ok

@@ -14,7 +14,7 @@ whose status is neither:
   * ``verified_equal`` — branch and fallback agree on allowed reflections;
   * ``known_discrepancy:sg5`` / ``sg88`` / ``sg148`` — discrepancy documented.
 
-A branch-vs-fallback probe with `GALLOP_COMPILE_INTENSITIES=0` confirmed 19
+A branch-vs-fallback probe with the reference intensity backend confirmed 19
 branches agree exactly on allowed reflections and are recorded
 `verified_equal`. SG 5, 88 and 148 are pinned in
 `tests/core/test_intensities.py` and remain pending a maintainer decision.
