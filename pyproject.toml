@@ -15,16 +15,30 @@ authors = [
 ]
 urls = {"Homepage" = "https://github.com/mspillman/gallop"}
 dependencies = [
-    "altair<5",
-    "mpld3>=0.5.10",
+    "monty>=2025.3.3",
     "numpy>=2.3.0",
-    "py3dmol>=2.5.0",
     "pymatgen>=2025.6.14",
     "scipy>=1.15.3",
-    "streamlit>=1.45.1",
-    "torch>=2.6.0",
+    # Validated GPU stack: torch 2.7.1 with triton 3.3.x (see the cuda extra).
+    # Upgrade the GPU stack together only after revalidating on the target
+    # architectures (the dev GPU is sm_75 / RTX 2060).
+    "torch==2.7.1",
     "torch-optimizer>=0.3.0",
     "tqdm>=4.67.1",
+]
+
+[project.optional-dependencies]
+cuda = [
+    "triton==3.3.*; sys_platform != 'win32'",
+    "triton-windows==3.3.*; sys_platform == 'win32'",
+]
+ui = [
+    "altair<5",
+    "matplotlib>=3.10.3",
+    "mpld3>=0.5.10",
+    "pandas>=2.3.0",
+    "py3dmol>=2.5.0",
+    "streamlit>=1.45.1",
 ]
 
 
@@ -55,6 +69,8 @@ gallop = [
 ]
 
 
+# Windows CUDA wheels use the cu118 index; the universal lock carries both the
+# cu118 Windows resolution and the default index resolution for other platforms.
 [[tool.uv.index]]
 name = "pytorch-cu118"
 url = "https://download.pytorch.org/whl/cu118"

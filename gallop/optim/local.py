@@ -10,7 +10,6 @@ from typing import Any
 import time
 import torch
 import numpy as np
-import matplotlib.pyplot as plt
 import torch_optimizer as t_optim
 
 from gallop import chi2
@@ -246,6 +245,7 @@ def find_learning_rate(Structure: Any, external: Any=None, internal: Any=None,
 
 
         if plot:
+            import matplotlib.pyplot as plt
             plt.figure(figsize=figsize)
             plt.plot(trial_values, losses)
             if logplot:

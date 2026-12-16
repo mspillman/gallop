@@ -500,8 +500,8 @@ Phase 10); `.gpx` trust boundary documented (F32). **Licensing cleanup
 (deferred to submission/release, maintainer decision):** at submission replace
 the GPL-3.0 `LICENSE` with MIT, update `pyproject.toml` license metadata, and
 remove the existing per-file `# Copyright (c) Mark Spillman.` / GPL notice
-headers from all source files; add no copyright headers to source. If the MIT
-`LICENSE` needs a copyright notice line, confirm its wording at submission.
+headers from all source files; add no copyright headers to source. Use `Copyright (c) 2026 Mark Spillman` as the single
+copyright notice line in the MIT `LICENSE`.
 *Exit:* CI green; a core-only install (no `ui`, no `cuda`) imports and runs the
 Python API on CPU; at submission `LICENSE` and package metadata report MIT and
 no active source file carries a GPL or `Copyright (c) Mark Spillman` notice.

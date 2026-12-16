@@ -18,7 +18,6 @@ import time
 import os
 import pickle
 import glob
-import py3Dmol
 
 from . import dash
 from . import gsas
@@ -423,7 +422,12 @@ def get_multiple_CIFs_from_trajectory(Structure: Any, result: dict[str, Any], de
 def save_animation_from_trajectory(result: dict[str, Any], Structure: Any, cifs: list[Any] | None=None,
     just_full_cell: bool=False, just_asymmetric_unit: bool=False, filename_root: str | None="animation",
     interval: int=30, return_view: bool=False, height: int=420, width: int=680) -> Any:
-    """Write py3Dmol HTML animations of the best-particle trajectory."""
+    """Write py3Dmol HTML animations of the best-particle trajectory.
+
+    Requires the optional ``ui`` extra (``py3Dmol``).
+    """
+    import py3Dmol
+
     if cifs is None:
         cifs = get_multiple_CIFs_from_trajectory(Structure, result)
     if just_full_cell:

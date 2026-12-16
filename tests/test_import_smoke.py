@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+import subprocess
+import sys
+import textwrap
 
 import pytest
 
@@ -58,3 +61,43 @@ def test_import_smoke_synthetic_cifs_present(test_data_dir: Path) -> None:
     """Synthetic CIF fixtures are available and repo-owned."""
     assert (test_data_dir / "cif" / "synthetic_verap.cif").is_file()
     assert (test_data_dir / "cif" / "synthetic_famotidine.cif").is_file()
+
+def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
+    """Importing gallop stays lazy and core imports need no UI or Triton packages."""
+    script = textwrap.dedent(
+        """
+        import sys
+        from importlib.abc import MetaPathFinder
+
+        BLOCKED = {
+            "altair", "matplotlib", "mpld3", "pandas", "py3Dmol",
+            "streamlit", "triton", "triton_windows",
+        }
+
+        class BlockOptionalDependencies(MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.split(".")[0] in BLOCKED:
+                    raise ModuleNotFoundError(f"blocked optional dependency: {fullname}")
+                return None
+
+        sys.meta_path.insert(0, BlockOptionalDependencies())
+        import gallop
+
+        assert gallop.__version__
+        assert "files" in dir(gallop)
+        assert not any(name.startswith("gallop.") for name in sys.modules)
+
+        from gallop import chi2, files, intensities, optim, structure, tensor_prep, zm_to_cart
+        from gallop.structure import Structure
+
+        assert Structure.__name__ == "Structure"
+        assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
