@@ -46,7 +46,7 @@ coverage lands.
 | `final_bench.py` | Shipped end-to-end stage timings (fresh process, all datasets available). |
 | `fast_trig_bench.py` | Intensity-stage timing for fast vs accurate trig. |
 | `fast_trig_blocks.py` | Block-size sweep for the fused intensity kernels. |
-| `fast_trig_matrix.py` | Controlled four-configuration fast-trig/block matrix; writes `fast_trig_matrix_results.json`. |
+| `fast_trig_matrix.py` | Controlled four-configuration fast-trig/block matrix; writes local-only `fast_trig_matrix_results.json` (gitignored). |
 | `profile_bench.py` | Profile χ² identity timing. |
 | `profile_selex_bench.py` | Selexipag profile identity timing (external data). |
 | `inner_loop_breakdown.py` | Per-stage breakdown of a full iteration. |
@@ -59,7 +59,7 @@ coverage lands.
 | `pso_matrix.py` | Resumable driver for a dataset's variant × seed matrix (calls `pso_bench.py`). |
 | `pso_analyse.py` | McNemar / paired Wilcoxon / first-crossing analysis of `pso_bench_results/`. |
 | `pso_converge.py` | Manual convergence protocol: seeds × repo-owned examples × arms, per-iteration best χ², iterations-to-threshold, final best χ²; resumable JSON; `--smoke` tiny CPU path (no timing claims). Real protocol run is deferred until the velocity-clamp behaviour is decided. |
-| `pso_bench_results/` | Curated tracked result JSONs, including `profile/` and `archive_fast_trig0/`. |
+| `pso_bench_results/` | Local-only result JSONs (gitignored), including `profile/` and `archive_fast_trig0/`; never tracked because some derive from external datasets. |
 
 ## Golden baseline fixtures
 

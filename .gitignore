@@ -136,3 +136,8 @@ gallop/example_data/CT-DMF2/
 
 # Smoke output of tests/tools/pso_converge.py --smoke (not evidence)
 tests/tools/pso_converge_smoke_results/
+
+# Benchmark results derived from local-only external datasets: keep locally,
+# never commit them.
+tests/tools/pso_bench_results/
+tests/tools/fast_trig_matrix_results.json
