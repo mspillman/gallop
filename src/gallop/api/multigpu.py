@@ -13,7 +13,7 @@ from gallop import optim
 from gallop.api.results import RunResult
 from gallop.core import crystal
 from gallop.optim.settings import Settings
-from gallop.report.cif import save_CIF_of_best_result
+from gallop.io.results import write_best_result_cif
 
 
 def multiGPU(
@@ -159,5 +159,5 @@ def minimise(
     for result in results:
         combined.update(result)
     merged = _merge_results(combined, devices, iteration)
-    save_CIF_of_best_result(struct, merged, start_time, n_reflections)
+    write_best_result_cif(struct, merged, start_time, n_reflections)
     return merged

@@ -14,7 +14,7 @@ from scipy.stats import gaussian_kde
 from scipy.stats import qmc
 
 from gallop.api.results import RunResult
-from gallop.report.cif import save_CIF_of_best_result
+from gallop.io.results import write_best_result_cif
 from gallop.optim.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -1485,7 +1485,7 @@ class Swarm(object):
             )
             if start_time is None:
                 start_time = time.time()
-            save_CIF_of_best_result(
+            write_best_result_cif(
                 self.Crystal,
                 result,
                 start_time,

@@ -104,7 +104,7 @@ def test_multi_gpu_minimise_wrapper_splits_work_and_combines_results(
     monkeypatch.setattr(multi_gpu.time, "time", lambda: 123.0)
     monkeypatch.setattr(
         multi_gpu,
-        "save_CIF_of_best_result",
+        "write_best_result_cif",
         lambda *args, **kwargs: saved.update({"called": True}),
     )
     settings = Settings(backend=Backend.REFERENCE)

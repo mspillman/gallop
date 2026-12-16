@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, geometry, intensities, chisqd
+from gallop.io.zmatrix import add_zmatrix
 
 DATA = os.path.join(ROOT, "src", "gallop", "example_data")
 
@@ -47,7 +48,7 @@ name, sdi, zms = DATASETS[dataset]
 s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
-    s.add_zmatrix(f"{DATA}/{z}")
+    add_zmatrix(s, f"{DATA}/{z}")
 s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32

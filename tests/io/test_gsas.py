@@ -58,10 +58,18 @@ def test_gsas_gpx_loader_reads_phase_reflections_and_covariance(
         ["Phases", "Famotidine"],
     ]
     monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (data, names))
-    parsed = gsas.get_data_from_GSAS_gpx("synthetic.gpx")
-    assert parsed["wavelength"] == 1.54056
-    assert parsed["hkl"].tolist() == [[1, 0, 0], [0, 1, 0]]
-    assert parsed["intensities"].shape == (2,)
-    assert parsed["inverse_covariance_matrix"].shape == (2, 2)
-    assert parsed["lattice"].a == 5.0
-    assert parsed["sg_number"] == 14
+    parsed = gsas.GsasParser().parse("synthetic.gpx")
+    assert parsed.wavelength == 1.54056
+    assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
+    assert parsed.intensities.shape == (2,)
+    assert parsed.inverse_covariance_matrix.shape == (2, 2)
+    assert parsed.lattice.a == 5.0
+    assert parsed.sg_number == 14
+    assert parsed.dspacing is not None and parsed.twotheta is None
+
+
+def test_gsas_parser_rejects_malformed_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Malformed GSAS project structures raise a clear ValueError with the filename."""
+    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: ({}, []))
+    with pytest.raises(ValueError, match="synthetic.gpx"):
+        gsas.GsasParser().parse("synthetic.gpx")

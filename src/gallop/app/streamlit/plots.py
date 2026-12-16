@@ -18,11 +18,8 @@ import os
 
 from gallop.api.results import RunResult
 from gallop.config import RunSettings, UIState
-from gallop.report import (
-    get_multiple_CIFs_from_trajectory,
-    save_animation_from_trajectory,
-    save_CIF_of_best_result,
-)
+from gallop.io.results import trajectory_cif_frames, write_best_result_cif
+from gallop.report import save_animation_from_trajectory
 
 
 def plot_swarms(chisqd: np.ndarray, run_settings: RunSettings) -> Any:
@@ -61,7 +58,7 @@ def plot_structure(
         st.write(f"Iteration {i + 1}")
     animation = ui_state.animate_structure
     if not animation:
-        save_CIF_of_best_result(Crystal, result, filename_root="plot")
+        write_best_result_cif(Crystal, result, filename_root="plot")
         fn = glob.glob("plot*.cif")[0]
         with open(fn, "r") as cif:
             lines = []
@@ -76,7 +73,7 @@ def plot_structure(
         os.remove(fn)
         cif = "\n".join(lines)
     else:
-        cifs = get_multiple_CIFs_from_trajectory(Crystal, result, decimals=3)
+        cifs = trajectory_cif_frames(Crystal, result, decimals=3)
         save_animation_from_trajectory(
             result, Crystal, cifs=cifs, filename_root="plot", interval=interval
         )

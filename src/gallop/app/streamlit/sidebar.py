@@ -3,6 +3,7 @@ Sidebar controls and structure/parameter display tables for the Streamlit app.
 """
 
 from typing import Any
+import logging
 import os
 import sys
 
@@ -18,6 +19,8 @@ from gallop.core import chisqd, chisqd_inputs
 
 from . import settings
 from .structure import minimiser_device, reflection_count
+
+logger = logging.getLogger(__name__)
 
 
 def improve_GPU_memory_use(
@@ -73,7 +76,7 @@ def sidebar() -> tuple[RunSettings, UIState, str]:
     # file, or if GALLOP is installed.
     if reset:
         filedir = os.path.dirname(sys.argv[0])
-        print(filedir)
+        logger.info("Reset script directory: %s", filedir)
         # Windows
         if os.name == "nt":
             lines = [

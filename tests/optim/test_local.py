@@ -12,6 +12,7 @@ from gallop.core import chisqd, chisqd_inputs
 from gallop.optim import local, seed_everything
 from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 N_SAMPLES = 256
 
@@ -32,7 +33,7 @@ def _famotidine(data_dir: Path) -> Crystal:
     """Build the packaged Famotidine structure from repository example data."""
     structure = Crystal(name="Famotidine_local_test", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     return structure
 

@@ -10,13 +10,14 @@ import torch
 
 from gallop.core import geometry
 from gallop.core.fragments import Fragment
+from gallop.io.zmatrix import read_fragment
 
 
 def test_dash_zmatrix_reads_elements_coordinates_and_connections(
     data_dir: Path,
 ) -> None:
     """Reading the packaged DASH Z-matrix parses atoms, internal coordinates and zero-indexed links."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     assert len(z.elements) == 35
     assert z.elements[:4] == ["S", "C", "C", "C"]
     assert z.coords.shape == (35, 3)
@@ -59,7 +60,7 @@ def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(
     data_dir: Path,
 ) -> None:
     """Removing hydrogens preserves heavy-atom order and remaps parent indices into the no-H array."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     assert "H" not in z.elements_no_H
     assert len(z.elements_no_H) == 20
     assert z.elements_no_H[:4] == ["S", "C", "C", "C"]
@@ -85,7 +86,7 @@ def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(
 @pytest.mark.xfail_bug
 def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(data_dir: Path) -> None:
     """Each heavy atom records the number of hydrogens bonded to it."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     counts: dict[int, int] = {}
     for element, parent in zip(z.elements, z.bond_connection + 1):
         if element == "H":
@@ -110,7 +111,7 @@ def test_zm_angles_to_radians_does_not_mutate_input() -> None:
 
 def test_zmatrix_dict_round_trip_preserves_arrays_and_scalars(data_dir: Path) -> None:
     """Dict-mode serialization round-trips arrays, integers, floats, strings and lists."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     dump = z.to_json(return_json=False)
     restored = Fragment()
     restored.from_json(dump, is_json=False)
@@ -133,7 +134,7 @@ def test_zmatrix_json_string_round_trip(data_dir: Path) -> None:
     """The JSON string mode returns parseable JSON that restores the Z-matrix."""
     import json
 
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     payload = z.to_json(return_json=True)
     assert isinstance(payload, str)
     restored = Fragment()
@@ -143,7 +144,7 @@ def test_zmatrix_json_string_round_trip(data_dir: Path) -> None:
 
 def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
     """Representation includes filename, heavy-atom count, refinable torsions and DoF."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     text = repr(z)
     assert "FOGVIG03_1.zmatrix" in text
     assert "Non-H atoms: 20" in text
@@ -153,7 +154,7 @@ def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
 
 def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None:
     """NumPy NeRF Cartesian coordinates reproduce bond lengths, angles and torsions."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     internal = z.coords_radians_no_H
     cart = z.zm_to_cart(
         internal,
@@ -193,7 +194,7 @@ def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None
 
 def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> None:
     """Stored Torch D2 rows divided by trig terms reconstruct the original D2 matrix."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     internal = z.coords_radians_no_H
     r, theta, phi = internal[:, 0], internal[:, 1], internal[:, 2]
     base_d2 = r[:, None] * np.stack(

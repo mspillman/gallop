@@ -11,6 +11,8 @@ from scipy.spatial.transform import Rotation
 from gallop.core import geometry
 from gallop.core.crystal import Crystal
 from gallop.core.fragments import Fragment
+from gallop.io.zmatrix import read_fragment
+from gallop.io.zmatrix import add_zmatrix
 
 
 def test_modify_d2_scales_refinable_torsion_columns() -> None:
@@ -33,7 +35,7 @@ def test_modify_d2_scales_refinable_torsion_columns() -> None:
 
 def test_torch_zm_to_cart_matches_numpy_reference(data_dir: Path) -> None:
     """The batched Torch NeRF conversion reproduces the NumPy Z-matrix Cartesian coordinates."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     refinable = torch.tensor(z.torsion_refinable_indices_no_H, dtype=torch.long)
     initial_d2 = torch.tensor(z.initial_D2_no_H, dtype=torch.float32)
     d2_batch = initial_d2.unsqueeze(0).repeat(2, 1, 1)
@@ -78,7 +80,7 @@ def _descendants(z: Fragment, root: int) -> set[int]:
 
 def test_changing_one_torsion_changes_only_dependent_atoms(data_dir: Path) -> None:
     """Changing one refinable torsion leaves atoms outside its dependency chain unchanged."""
-    z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     refinable = torch.tensor(z.torsion_refinable_indices_no_H, dtype=torch.long)
     d2 = (
         torch.tensor(z.initial_D2_no_H, dtype=torch.float32)
@@ -258,7 +260,7 @@ def test_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
     """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
     s = Crystal(name="Fam", ignore_H_atoms=True)
     s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    s.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(s, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     s.get_total_degrees_of_freedom(verbose=False)
     external = np.zeros((2, 7), dtype=float)
     external[:, 3:7] = [1.0, 0.0, 0.0, 0.0]

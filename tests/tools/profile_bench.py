@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, chisqd, geometry, intensities
+from gallop.io.zmatrix import add_zmatrix
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
@@ -73,7 +74,7 @@ for label, (sdi, zms) in CASES.items():
     s = Crystal(name=label, ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
     for z in zms:
-        s.add_zmatrix(z)
+        add_zmatrix(s, z)
     s.get_total_degrees_of_freedom(verbose=False)
     t = chisqd_inputs.get_all_required_tensors(
         s,

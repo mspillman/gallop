@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.join(_REPO, "src"))
 
 from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, chisqd, geometry, intensities
+from gallop.io.zmatrix import add_zmatrix
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -42,7 +43,7 @@ if not case_available(SDI, ZMS):
 s = Crystal(name="Selexipag", ignore_H_atoms=True)
 s.add_data(SDI, source="DASH")
 for z in ZMS:
-    s.add_zmatrix(z)
+    add_zmatrix(s, z)
 s.get_total_degrees_of_freedom(verbose=False)
 import time
 

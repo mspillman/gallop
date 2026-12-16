@@ -50,6 +50,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from gallop.io.zmatrix import add_zmatrix
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -343,7 +344,7 @@ def run_cell(args: argparse.Namespace) -> int:
     s = Crystal(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
     for z in zms:
-        s.add_zmatrix(str(data_dir / z))
+        add_zmatrix(s, str(data_dir / z))
     s.get_total_degrees_of_freedom(verbose=False)
 
     pso_settings = Settings(

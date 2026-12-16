@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from gallop.io import topas
 
@@ -44,14 +45,22 @@ def test_topas_output_loads_cell_reflections_and_inverse_covariance(
     """A synthetic TOPAS output yields lattice, hkl, multiplicity-corrected intensities and inverse covariance."""
     path = tmp_path / "synthetic.out"
     path.write_text(TOPAS_TEXT)
-    data = topas.get_data_from_TOPAS_output(str(path))
-    assert data["wavelength"] == "1.54056"
-    assert data["sg_number"] == 14
-    assert data["hkl"].tolist() == [[1, 0, 0], [0, 1, 0]]
-    assert np.allclose(data["intensities"], [100.0, 100.0])
-    assert data["lattice"].a == 5.0
-    assert data["lattice"].b == 6.0
-    assert data["lattice"].c == 7.0
-    assert data["inverse_covariance_matrix"].shape == (2, 2)
-    assert np.allclose(np.diag(data["inverse_covariance_matrix"]), [4.0, 25.0])
-    assert np.all(np.linalg.eigvals(data["inverse_covariance_matrix"]) > 0)
+    data = topas.TopasParser().parse(str(path))
+    assert data.wavelength == 1.54056
+    assert data.sg_number == 14
+    assert data.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
+    assert np.allclose(data.intensities, [100.0, 100.0])
+    assert data.lattice.a == 5.0
+    assert data.lattice.b == 6.0
+    assert data.lattice.c == 7.0
+    assert data.inverse_covariance_matrix.shape == (2, 2)
+    assert np.allclose(np.diag(data.inverse_covariance_matrix), [4.0, 25.0])
+    assert np.all(np.linalg.eigvals(data.inverse_covariance_matrix) > 0)
+
+
+def test_topas_parser_rejects_missing_sections(tmp_path: Path) -> None:
+    """Incomplete TOPAS output raises a ValueError naming the missing section."""
+    path = tmp_path / "broken.out"
+    path.write_text("la 1 lo 1.54056\n")
+    with pytest.raises(ValueError, match="broken.out"):
+        topas.TopasParser().parse(str(path))

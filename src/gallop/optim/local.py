@@ -15,7 +15,7 @@ import torch_optimizer as t_optim
 
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
-from gallop.report.cif import save_CIF_of_best_result
+from gallop.io.results import write_best_result_cif
 from gallop.api.results import RunResult
 from gallop.core import intensities
 from gallop.core import geometry
@@ -999,7 +999,7 @@ def minimise(
         del factor, cosP, sinP
 
     if save_CIF:
-        save_CIF_of_best_result(Crystal, result, start_time, n_reflections)
+        write_best_result_cif(Crystal, result, start_time, n_reflections)
 
     if torsion_shadowing:
         del t_permutations

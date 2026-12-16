@@ -1,24 +1,28 @@
-"""CrystalData contract validation and parser-registry tests."""
+"""PxrdData contract validation and parser-registry tests."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
+from pydantic import BaseModel, ValidationError
 from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
 from gallop.errors import UnknownSourceError
-from gallop.io import CrystalData, DataSource, get_parser, parse_crystal_data
-from gallop.io import dash, gsas, shelx
+from gallop.io import DataSource, PxrdData, get_parser, parse_pxrd_data
+from gallop.io import gsas, shelx
+from gallop.io.dash import DashParser
+from gallop.io.gsas import GsasParser
+from gallop.io.shelx import ShelxParser
+from gallop.io.topas import TopasParser
 from gallop.core.crystal import Crystal
 
 
-def _valid_data() -> CrystalData:
-    """Build a minimal valid CrystalData record for validation tests."""
-    return CrystalData(
+def _valid_data() -> PxrdData:
+    """Build a minimal valid PxrdData record for validation tests."""
+    return PxrdData(
         hkl=np.array([[1, 0, 0], [0, 1, 0]], dtype=np.int64),
         intensities=np.array([10.0, 20.0], dtype=np.float64),
         inverse_covariance_matrix=np.eye(2, dtype=np.float64),
@@ -30,12 +34,27 @@ def _valid_data() -> CrystalData:
     )
 
 
-def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
-    """CrystalData rejects inconsistent shapes, non-floating arrays and ambiguous profile bases."""
+def test_pxrd_data_is_a_pydantic_model_with_strict_extra_fields() -> None:
+    """PxrdData is a frozen pydantic model that rejects unknown fields and serialises arrays."""
+    data = _valid_data()
+    assert isinstance(data, BaseModel)
+    with pytest.raises(ValidationError):
+        data.sg_number = 2  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        PxrdData(
+            **data.model_dump(),
+            unexpected_field=1,  # type: ignore[call-arg]
+        )
+    payload = data.model_dump_json()
+    assert '"hkl":[[1,0,0],[0,1,0]]' in payload.replace(" ", "")
+
+
+def test_pxrd_data_validates_shapes_dtypes_and_profile_basis() -> None:
+    """PxrdData rejects inconsistent shapes, non-floating arrays and ambiguous profile bases."""
     data = _valid_data()
     assert data.hkl.dtype == np.int64
     with pytest.raises(ValueError, match="twotheta or dspacing"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -45,14 +64,18 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             source=DataSource.DASH,
         )
     with pytest.raises(ValueError, match="twotheta or dspacing"):
-        CrystalData(
+        PxrdData(
             **{
-                **{f: getattr(data, f) for f in data.__dataclass_fields__},
+                **data.model_dump(
+                    include=set(PxrdData.model_fields) - {"space_group", "lattice"}
+                ),
+                "lattice": data.lattice,
+                "space_group": data.space_group,
                 "dspacing": np.array([1.0, 2.0], dtype=np.float64),
             }
         )
     with pytest.raises(ValueError, match="symmetric"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=data.intensities,
             inverse_covariance_matrix=np.array([[1.0, 2.0], [0.0, 1.0]]),
@@ -63,7 +86,7 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             twotheta=data.twotheta,
         )
     with pytest.raises(ValueError, match="integer dtype"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl.astype(float),
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -74,7 +97,7 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             twotheta=data.twotheta,
         )
     with pytest.raises(ValueError, match="intensities length"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=np.array([10.0]),
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -85,7 +108,7 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             twotheta=data.twotheta,
         )
     with pytest.raises(ValueError, match=r"shape \(n_refl, 3\)"):
-        CrystalData(
+        PxrdData(
             hkl=np.array([1, 0, 0], dtype=np.int64),
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -96,7 +119,7 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             twotheta=data.twotheta,
         )
     with pytest.raises(ValueError, match="source"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -107,7 +130,7 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             twotheta=data.twotheta,
         )
     with pytest.raises(ValueError, match="sg_number"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -117,8 +140,30 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             source=DataSource.DASH,
             twotheta=data.twotheta,
         )
+    with pytest.raises(ValueError, match="sg_number"):
+        PxrdData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=2,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
+    with pytest.raises(ValueError, match="diagonal"):
+        PxrdData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=np.array([[1.0, 0.0], [0.0, 0.0]]),
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
     with pytest.raises(ValueError, match="baseline_peaks"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -131,7 +176,7 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             baseline_peaks=np.zeros((2, 4), dtype=np.float64),
         )
     with pytest.raises(ValueError, match="unit_cell"):
-        CrystalData(
+        PxrdData(
             hkl=data.hkl,
             intensities=data.intensities,
             inverse_covariance_matrix=data.inverse_covariance_matrix,
@@ -142,12 +187,25 @@ def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
             twotheta=data.twotheta,
             unit_cell=np.zeros(5, dtype=np.float64),
         )
+    with pytest.raises(ValueError, match="unit_cell"):
+        PxrdData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+            unit_cell=np.array([5.0, 5.0, 0.0, 90.0, 90.0, 90.0]),
+        )
 
 
 def test_dash_parser_registry_and_unknown_source_error(data_dir: Path) -> None:
-    """The DASH registry parser returns CrystalData and unknown labels raise UnknownSourceError."""
-    parsed = parse_crystal_data(str(data_dir / "Famotidine.sdi"), "DASH")
-    assert isinstance(parsed, CrystalData)
+    """The DASH registry parser returns PxrdData and unknown labels raise UnknownSourceError."""
+    parsed = parse_pxrd_data(str(data_dir / "Famotidine.sdi"), "DASH")
+    assert isinstance(parsed, PxrdData)
+    assert isinstance(get_parser("DASH"), DashParser)
     assert parsed.source is DataSource.DASH
     assert parsed.hkl.shape == (228, 3)
     assert parsed.twotheta is not None and parsed.dspacing is None
@@ -158,6 +216,9 @@ def test_dash_parser_registry_and_unknown_source_error(data_dir: Path) -> None:
     )
     assert parsed.sg_number == 14
     assert get_parser("GSAS-II").source is DataSource.GSAS
+    assert isinstance(get_parser("GSAS"), GsasParser)
+    assert isinstance(get_parser("TOPAS"), TopasParser)
+    assert isinstance(get_parser("SHELX"), ShelxParser)
     with pytest.raises(UnknownSourceError):
         get_parser("mystery-format")
 
@@ -172,7 +233,7 @@ def test_registry_rejects_source_without_parser(
 
 
 def test_gsas_registry_contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Synthetic GSAS data flows through the registry into a validated CrystalData record."""
+    """Synthetic GSAS data flows through the registry into a validated PxrdData record."""
     instrument = [{"Lam": ("Lam", 1.54056)}]
     phase = {
         "General": {
@@ -201,7 +262,7 @@ def test_gsas_registry_contract(monkeypatch: pytest.MonkeyPatch) -> None:
         ["Phases", "Famotidine"],
     ]
     monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (raw, names))
-    parsed = parse_crystal_data("synthetic.gpx", "GSAS-II")
+    parsed = parse_pxrd_data("synthetic.gpx", "GSAS-II")
     assert parsed.source is DataSource.GSAS
     assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
     assert parsed.dspacing is not None and parsed.twotheta is None
@@ -219,7 +280,7 @@ def test_topas_registry_contract(tmp_path: Path) -> None:
     )
     path = tmp_path / "synthetic.out"
     path.write_text(text, encoding="utf-8")
-    parsed = parse_crystal_data(str(path), "TOPAS")
+    parsed = parse_pxrd_data(str(path), "TOPAS")
     assert parsed.source is DataSource.TOPAS
     assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
     assert parsed.twotheta is not None and parsed.twotheta.dtype == np.float64
@@ -227,12 +288,12 @@ def test_topas_registry_contract(tmp_path: Path) -> None:
 
 
 def test_shelx_registry_contract(tmp_path: Path) -> None:
-    """Synthetic SHELX ins/hkl files parse through the registry into CrystalData."""
+    """Synthetic SHELX ins/hkl files parse through the registry into PxrdData."""
     ins = tmp_path / "data.ins"
     ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n", encoding="utf-8")
     hkl = tmp_path / "data.hkl"
     hkl.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n", encoding="utf-8")
-    parsed = parse_crystal_data(str(ins), "SHELX", hklfile=str(hkl))
+    parsed = parse_pxrd_data(str(ins), "SHELX", hklfile=str(hkl))
     assert parsed.source is DataSource.SHELX
     assert parsed.hkl.shape == (2, 3)
     assert parsed.dspacing is not None and parsed.twotheta is None
@@ -302,12 +363,12 @@ def test_synthetic_sources_load_end_to_end_through_crystal_add_data(
     assert gsas_crystal.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
 
 
-def test_legacy_parser_functions_remain_available(
+def test_parser_classes_return_typed_data_and_keep_typed_helpers(
     data_dir: Path, tmp_path: Path
 ) -> None:
-    """Module-level parser helper functions still return raw dictionaries for direct callers."""
-    raw: dict[str, Any] = dash.get_data_from_DASH_sdi(str(data_dir / "Famotidine.sdi"))
-    assert raw["sg_number"] == 14
+    """Parser classes return typed PXRD data while small helpers retain their typed contracts."""
+    parsed = DashParser().parse(str(data_dir / "Famotidine.sdi"))
+    assert isinstance(parsed, PxrdData)
     hkl_file = tmp_path / "legacy.hkl"
     hkl_file.write_text("1 0 0 100.0 2.0\n", encoding="utf-8")
     assert shelx.get_data_from_hkl(str(hkl_file))[0].shape[1] == 3

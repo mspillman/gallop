@@ -2,15 +2,12 @@
 # Copyright (c) Mark Spillman.
 # Distributed under the terms of the GPL v3 License.
 """
-Z-matrix class, used to read in DASH Z-matrices.
+Z-matrix fragment representation and internal-coordinate helpers.
 """
 
 from typing import Any
 import json
-import logging
 import numpy as np
-
-logger = logging.getLogger(__name__)
 
 #
 # Things to add - extract occupancies from the ZM
@@ -39,71 +36,51 @@ class Fragment(object):
     not give any errors with this class.
     """
 
-    def __init__(self, filename: str | None = None, zmformat: str = "DASH") -> None:
-        """Load a Z-matrix, strip hydrogen atoms and prepare Cartesian and D2 data."""
-        if filename is not None:
-            # Read in the Z-matrix
-            self.filename = filename
-            if zmformat.lower() == "dash":
-                self.read_DASH_zm(filename)
-            elif zmformat.lower() == "gaussian":
-                self.read_Gaussian_zm(filename)
-            self.coords_radians = self.zm_angles_to_radians(self.coords)
+    filename: str
+    elements: list[str]
+    elements_no_H: list[str]
+    coords: np.ndarray
+    coords_no_H: np.ndarray
+    coords_radians: np.ndarray
+    coords_radians_no_H: np.ndarray
+    bond_connection: np.ndarray
+    angle_connection: np.ndarray
+    torsion_connection: np.ndarray
+    bond_connection_no_H: np.ndarray
+    angle_connection_no_H: np.ndarray
+    torsion_connection_no_H: np.ndarray
+    bond_refinable: np.ndarray
+    angle_refinable: np.ndarray
+    torsion_refinable: np.ndarray
+    bond_refinable_no_H: np.ndarray
+    angle_refinable_no_H: np.ndarray
+    torsion_refinable_no_H: np.ndarray
+    bond_refinable_indices: np.ndarray
+    angle_refinable_indices: np.ndarray
+    torsion_refinable_indices: np.ndarray
+    bond_refinable_indices_no_H: np.ndarray
+    angle_refinable_indices_no_H: np.ndarray
+    torsion_refinable_indices_no_H: np.ndarray
+    dw_factors: dict[str, float]
+    occus: np.ndarray
+    occus_no_H: np.ndarray
+    atom_names: list[str]
+    atom_names_no_H: list[str]
+    n_H_connected: np.ndarray
+    initial_cartesian: np.ndarray
+    initial_cartesian_no_H: np.ndarray
+    initial_D2: np.ndarray
+    initial_D2_no_H: np.ndarray
+    H_atom_torsion_defs: bool
+    degrees_of_freedom: int | np.integer[Any]
+    external_degrees_of_freedom: int | np.integer[Any]
+    position_degrees_of_freedom: int
+    rotation_degrees_of_freedom: int
+    internal_degrees_of_freedom: int | np.integer[Any]
 
-            # Create a new Z-matrix with no hydrogen atoms
-            self.remove_H_from_zm()
-            self.coords_radians_no_H = self.zm_angles_to_radians(self.coords_no_H)
-            # Zero indexing needed in Python
-            self.bond_connection -= 1
-            self.angle_connection -= 1
-            self.torsion_connection -= 1
-            self.bond_connection_no_H -= 1
-            self.angle_connection_no_H -= 1
-            self.torsion_connection_no_H -= 1
-            # Generate some initial Cartesian coordinates for the Z-matrices
-            self.initial_cartesian = self.zm_to_cart(
-                self.coords_radians,
-                self.bond_connection,
-                self.angle_connection,
-                self.torsion_connection,
-            )
-            try:
-                self.initial_cartesian_no_H = self.zm_to_cart(
-                    self.coords_radians_no_H,
-                    self.bond_connection_no_H,
-                    self.angle_connection_no_H,
-                    self.torsion_connection_no_H,
-                )
-                self.H_atom_torsion_defs = False
-            except IndexError:
-                logger.error(
-                    "Error in Z-matrix %s: check to see if refinable torsions are "
-                    "defined in terms of hydrogen atoms in original Z-matrix",
-                    self.filename,
-                )
-                logger.error(
-                    "All atoms refinable torsions = %s",
-                    self.torsion_refinable.sum(),
-                )
-                logger.error(
-                    "Non-H atoms refinable torsions = %s",
-                    self.torsion_refinable_no_H.sum(),
-                )
-                self.H_atom_torsion_defs = True
-
-            if self.bond_refinable.sum() > 0:
-                logger.warning("refinable bonds not yet supported")
-            if self.angle_refinable.sum() > 0:
-                logger.warning("refinable angles not yet supported")
-
-            self.get_degrees_of_freedom()
-
-            self.initial_D2 = self.get_initial_D2_for_torch(
-                self.coords_radians, self.torsion_refinable_indices
-            )
-            self.initial_D2_no_H = self.get_initial_D2_for_torch(
-                self.coords_radians_no_H, self.torsion_refinable_indices_no_H
-            )
+    def __init__(self) -> None:
+        """Create an empty fragment representation ready to be populated from IO."""
+        self.filename = ""
 
     def __repr__(self) -> str:
         """Summarise filename, atom count, refinable torsions and degrees of freedom."""
@@ -180,135 +157,6 @@ class Fragment(object):
     #                                           self.torsion_refinable == 1)[0]
     #    self.remove_H_from_zm()
     #    self.coords_radians_no_H = self.zm_angles_to_radians(self.coords_no_H)
-
-    def read_DASH_zm(self, input_filename: str) -> None:
-        """
-        Read in a DASH Z-matrix
-
-        Args:
-            input_filename (string): filename of ZM to read in. Expected to be
-            in the current directory, or a properly formatted path.
-        """
-        element = []
-        dw_factors = {}
-        bond_length, bond_connection, bond_refinable = [], [], []
-        angle, angle_connection, angle_refinable = [], [], []
-        torsion, torsion_connection, torsion_refinable = [], [], []
-        occus = []
-        atom_names = []
-        with open(input_filename, "r") as in_zm:
-            i = 0
-            for line in in_zm:
-                line = list(filter(None, line.strip().split(" ")))
-                if i > 2:
-                    # if i == 2:
-                    #    natoms = int(line[0])
-                    # else:
-                    element.append(line[0])
-                    bond_length.append(line[1])
-                    bond_refinable.append(line[2])
-                    bond_connection.append(line[7])
-                    angle.append(line[3])
-                    angle_refinable.append(line[4])
-                    angle_connection.append(line[8])
-                    torsion.append(line[5])
-                    torsion_refinable.append(line[6])
-                    torsion_connection.append(line[9])
-                    occus.append(line[11])
-                    if element[-1] not in dw_factors:
-                        dw_factors[element[-1]] = float(line[10])
-                    atom_names.append(line[13])
-                i += 1
-        in_zm.close()
-        bond_length = np.array(bond_length)
-        self.bond_connection = np.array(bond_connection).astype(int)
-        self.bond_refinable = np.array(bond_refinable).astype(int)
-
-        angle = np.array(angle)
-        self.angle_connection = np.array(angle_connection).astype(int)
-        self.angle_refinable = np.array(angle_refinable).astype(int)
-
-        torsion = np.array(torsion)
-        self.torsion_connection = np.array(torsion_connection).astype(int)
-        self.torsion_refinable = np.array(torsion_refinable).astype(int)
-
-        self.coords = np.array([bond_length, angle, torsion]).astype(float).T
-        self.elements = element
-        self.dw_factors = dw_factors
-        self.occus = np.array(occus).astype(float)
-        self.bond_refinable_indices = np.where(self.bond_refinable == 1)[0]
-        self.angle_refinable_indices = np.where(self.angle_refinable == 1)[0]
-        self.torsion_refinable_indices = np.where(self.torsion_refinable == 1)[0]
-        self.atom_names = atom_names
-
-    def read_Gaussian_zm(self, filename: str) -> None:
-        """
-        This might work, it might not. It's been tested *very* briefly on how it
-        handles rigid bodies, which appears to work fine. However, the Gaussian
-        format has no flags to determine which torsion angles are refinable.
-        In addition, there may be further issues with the definition of torsions
-        where if one of the angles is set to refine, some of the attached atoms
-        will rotate and some won't.
-        A Z-matrix constructed with the MakeZmatrix.exe program that is bundled
-        with DASH is a *much* better option if it is available.
-        """
-        variables_dict = {}
-        zmat = []
-        variables = False
-        coords = False
-        with open(filename, "r") as infile:
-            i = 0
-            for line in infile:
-                line = list(filter(None, line.strip().split(" ")))
-                if len(line) > 0:
-                    if len(line) == 1:
-                        coords = True
-                    if variables:
-                        if len(line) > 0:
-                            variables_dict[line[0].split("=")[0]] = float(line[1])
-                    else:
-                        if line[0] == "Variables:":
-                            variables = True
-                        else:
-                            if coords:
-                                if len(line) == 7:
-                                    zmat.append(line)
-                                # Replace the zeros that aren't needed in
-                                # internal coordinates to bring in line with
-                                # DASH format
-                                else:
-                                    temp = []
-                                    for j in range(7 - len(line)):
-                                        if j % 2 == 0:
-                                            temp.append("0")
-                                        else:
-                                            temp.append("0.000")
-                                    zmat.append(line + temp)
-                i += 1
-        # Replace the labels in the zmatrix with the variables
-        for i, line in enumerate(zmat):
-            for j, item in enumerate(line):
-                if item in variables_dict.keys():
-                    zmat[i][j] = variables_dict[item]
-
-        self.elements = [row[0] for row in zmat]
-        self.bond_connection = np.array([int(row[1]) for row in zmat])
-        self.angle_connection = np.array([int(row[3]) for row in zmat])
-        self.torsion_connection = np.array([int(row[5]) for row in zmat])
-
-        bond = [float(row[2]) for row in zmat]
-        angle = [float(row[4]) for row in zmat]
-        torsion = [float(row[6]) for row in zmat]
-        self.coords = np.vstack([bond, angle, torsion]).T
-
-        self.bond_refinable = np.zeros_like(self.bond_connection)
-        self.angle_refinable = np.zeros_like(self.angle_connection)
-        self.torsion_refinable = np.zeros_like(self.torsion_connection)
-        self.dw_factors = {}
-
-        self.bond_refinable_indices = np.where(self.bond_refinable == 1)[0]
-        self.angle_refinable_indices = np.where(self.angle_refinable == 1)[0]
-        self.torsion_refinable_indices = np.where(self.torsion_refinable == 1)[0]
 
     def remove_H_from_zm(self) -> None:
         """

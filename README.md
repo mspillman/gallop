@@ -190,7 +190,8 @@ from gallop.optim.settings import Settings
 # Create a Crystal object, then add data and Z-matrices
 mystructure = Crystal(name="Famotidine", ignore_H_atoms=True)
 mystructure.add_data("./src/gallop/example_data/Famotidine.sdi", source="DASH")
-mystructure.add_zmatrix("./src/gallop/example_data/FOGVIG03_1.zmatrix")
+from gallop.io.zmatrix import add_zmatrix
+add_zmatrix(mystructure, "./src/gallop/example_data/FOGVIG03_1.zmatrix")
 
 # Create swarm object and get the initial particle positions.
 # This will initialise 10k particles, split into
@@ -241,7 +242,7 @@ For more sophisticated control of the optimisation, add the following imports:
 import torch
 from gallop.api.results import RunResult
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities
-from gallop.report import save_CIF_of_best_result
+from gallop.io.results import write_best_result_cif
 ```
 Then replace the main GALLOP loop with something like:
 
@@ -297,7 +298,7 @@ for i in range(gallop_iters):
         iteration=i,
     )
     # Output a CIF of the best result
-    save_CIF_of_best_result(mystructure, result, start_time)
+    write_best_result_cif(mystructure, result, start_time)
     # Swarm update step
     external, internal = swarm.update_position(result=result, verbose=False)
 ```

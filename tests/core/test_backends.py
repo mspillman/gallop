@@ -14,9 +14,10 @@ import torch
 
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities
 from gallop.core.backends import selector as backends
-from gallop.report import cif as report_cif
+from gallop.io import cif as io_cif
 from gallop.core import restraints
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 
 def _cpu_problem(
@@ -25,7 +26,7 @@ def _cpu_problem(
     """Build a small CPU Famotidine problem with Z-matrix and intensity tensor dictionaries."""
     structure = Crystal(name="Famotidine_backends", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = chisqd_inputs.get_all_required_tensors(
         structure,
@@ -58,7 +59,7 @@ def _gpu_problem(
     structure = Crystal(name=f"{name}_backends", ignore_H_atoms=True)
     structure.add_data(str(data_dir / sdi), source="DASH")
     for zmat in zms:
-        structure.add_zmatrix(str(data_dir / zmat), verbose=False)
+        add_zmatrix(structure, str(data_dir / zmat), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = chisqd_inputs.get_all_required_tensors(
         structure,
@@ -945,7 +946,7 @@ def test_fused_n1_and_cif_chisqd_match_reference(
 
     structure = Crystal(name="Famotidine_cif_backends", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    report_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_CIF_atomic_coords_and_species(
         structure, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
     )
     fused_cif = chisqd.get_chisqd_from_cif(

@@ -83,6 +83,7 @@ fast = os.environ.get("FAST_TRIG", "0") != "0"
 _blocks_text = os.environ.get("INT_BLOCKS", "").strip()
 blocks = tuple(int(v) for v in _blocks_text.split(",")) if _blocks_text else None
 from gallop.core.backends import intensities_triton as _ti
+from gallop.io.zmatrix import add_zmatrix
 
 _ti.configure_kernel_options(fast_trig=fast, blocks=blocks)
 
@@ -121,7 +122,7 @@ for key in keys:
     s = Crystal(name="X", ignore_H_atoms=True)
     s.add_data(sdi, source="DASH")
     for z in zms:
-        s.add_zmatrix(z)
+        add_zmatrix(s, z)
     s.get_total_degrees_of_freedom(verbose=False)
     t = chisqd_inputs.get_all_required_tensors(
         s,

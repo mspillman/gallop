@@ -1,77 +1,37 @@
-# coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
-"""
-Provides functions for working with DASH files.
-"""
+"""DASH PXRD data parser and small typed file readers."""
 
-from typing import Any
-import os
+from __future__ import annotations
+
+from pathlib import Path
+
 import numpy as np
-import pymatgen as pmg
-import pymatgen.core
-from pymatgen.symmetry import groups
+from pymatgen.core import Lattice
+from pymatgen.symmetry.groups import SpaceGroup
+
+from gallop.io.models import DataSource, PxrdData
 
 
-def get_data_from_DASH_sdi(
-    filename: str, percentage_cutoff_inv_cov: float = 20
-) -> dict[str, Any]:
-    """
-    Read in a DASH .sdi file to obtain numpy arrays of:
-        - hkls
-        - twotheta for hkls
-        - peak intensities
-        - inverse covariance matrix
-    As well as:
-        - pymatgen lattice
-        - pymatgen Space group
+def _parse_float(token: str, *, filename: str, line_no: int, field: str) -> float:
+    """Parse a finite floating-point token with file and line context on failure."""
+    try:
+        value = float(token)
+    except ValueError as exc:
+        raise ValueError(
+            f"{filename}:{line_no}: invalid {field} value {token!r}"
+        ) from exc
+    if not np.isfinite(value):
+        raise ValueError(f"{filename}:{line_no}: non-finite {field} value {token!r}")
+    return value
 
-    Args:
-        filename (str): The filename of the .sdi to read in. The associated
-            hcv, dsl and tic files should also be in the same directory and
-            accessible.
-        percentage_cutoff (int, optional):  the minimum percentage correlation
-                        to be included in the inverse covariance matrix.
-                        Defaults to 20 to be comparable with DASH, however, this
-                        doesn't affect the speed of GALLOP on GPU so can be
-                        freely set without impacting performance.
-    Returns:
-        dict: A dictionary with the required information
-    """
-    data = {}
-    (
-        data["hcv"],
-        data["pik"],
-        data["tic"],
-        data["dsl"],
-        data["unit_cell"],
-        data["sg_number"],
-        data["sg_setting"],
-        data["PawleyChiSq"],
-    ) = read_DASH_sdi(filename)
-    data["wavelength"] = read_DASH_dsl(data["dsl"])
-    data["original_sg_number"] = data["sg_number"]
-    (
-        data["hkl"],
-        data["intensities"],
-        data["sigma"],
-        data["inverse_covariance_matrix"],
-    ) = read_DASH_hcv(data["hcv"], percentage_cutoff_inv_cov=percentage_cutoff_inv_cov)
-    data["twotheta"] = read_DASH_tic(data["tic"])
-    data["lattice"] = pmg.core.Lattice.from_parameters(
-        data["unit_cell"][0],
-        data["unit_cell"][1],
-        data["unit_cell"][2],
-        data["unit_cell"][3],
-        data["unit_cell"][4],
-        data["unit_cell"][5],
-    )
-    data["space_group"] = groups.SpaceGroup.from_int_number(data["sg_number"])
-    profile, baseline_peaks, n_contributing_peaks = read_DASH_pik(data["pik"])
-    data["profile"] = profile
-    data["baseline_peaks"] = baseline_peaks
-    data["n_contributing_peaks"] = n_contributing_peaks
-    return data
+
+def _parse_int(token: str, *, filename: str, line_no: int, field: str) -> int:
+    """Parse an integer token with file and line context on failure."""
+    try:
+        return int(token)
+    except ValueError as exc:
+        raise ValueError(
+            f"{filename}:{line_no}: invalid {field} value {token!r}"
+        ) from exc
 
 
 def get_DASH_inverse_covariance_matrix(
@@ -79,246 +39,394 @@ def get_DASH_inverse_covariance_matrix(
     sigma: np.ndarray,
     percentage_cutoff_inv_cov: float = 20,
 ) -> np.ndarray:
-    """
-    Read in a DASH-produced list of correlated peaks and produce
-    a 2D numpy inverse covariance matrix.
-        -   Populate the diagonals with sigma^2
-        -   Populate the off-diagonals as raw decimals rather than
-            percentages to save having to do it later.
-
-    Args:
-        off_diag_elements (numpy array): Non-zero off-diagonal elements
-            of the inverse correlation matrix stored in the hcv, which
-            will be converted into the covariance matrix
-        sigma (numpy array): The square-root of the diagonal elements of
-            the inverse covariance matrix
-        percentage_cutoff_inv_cov (int, optional): the minimum percentage
-            correlation to be included in the inverse covariance matrix.
-            Defaults to 20 to be comparable with DASH, however, this doesn't
-            affect the speed of GALLOP so can be freely set without impacting
-            performance.
-
-    Returns:
-        numpy array: The inverse covariance matrix
-    """
-    matrix = np.zeros((len(off_diag_elements), len(off_diag_elements)))
-    for i in range(0, len(off_diag_elements)):
-        if i != len(off_diag_elements) - 1:
-            j = i + 1
-            # Populate diagonals
-            matrix[i][i] += sigma[i] ** 2
-            # Populate off diagonal elements
-            for corr in off_diag_elements[i]:
-                if float(corr) >= percentage_cutoff_inv_cov:
-                    matrix[i][j] = 0.01 * sigma[i] * sigma[j] * corr
-                    matrix[j][i] += matrix[i][j]
-                j += 1
-        else:
-            matrix[i][i] += sigma[i] ** 2
+    """Build a DASH-style inverse covariance matrix from sigma and off-diagonal correlations."""
+    sigma_array = np.asarray(sigma, dtype=np.float64)
+    n_refl = len(off_diag_elements)
+    if sigma_array.shape != (n_refl,):
+        raise ValueError("sigma length must match the number of reflections")
+    matrix = np.zeros((n_refl, n_refl), dtype=np.float64)
+    for i in range(n_refl):
+        matrix[i, i] += sigma_array[i] ** 2
+        if i == n_refl - 1:
+            continue
+        j = i + 1
+        for corr in off_diag_elements[i]:
+            if j >= n_refl:
+                raise ValueError(
+                    "too many correlation entries for the reflection count"
+                )
+            if float(corr) >= percentage_cutoff_inv_cov:
+                matrix[i, j] = 0.01 * sigma_array[i] * sigma_array[j] * float(corr)
+                matrix[j, i] += matrix[i, j]
+            j += 1
     return matrix
 
 
 def read_DASH_hcv(
     filename: str, percentage_cutoff_inv_cov: float = 20
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Read in a DASH-produced hcv, and return numpy arrays of hkl,
-    intensity, sigma values together with a 2D numpy inverse_covariance
-    matrix.
-    Format of DASH hcv files:
-    h, k, l, I, sigma, count, off-diag inv. of correlation matrix
-    See function get_DASH_inverse_covariance_matrix for how the
-    inverse_covariance_matrix is populated using the sigma and
-    inverse correlation matrix values.
-
-    Args:
-        filename (str): Name for the DASH .sdi file. File is assumed
-            to be in the working directory
-        percentage_cutoff_inv_cov (int, optional): the minimum percentage
-            correlation to be included in the inverse covariance
-            matrix. Defaults to 20 to be comparable with DASH,
-            however, this doesn't affect the speed of GALLOP so can
-            be set as desired without impacting performance.
-
-    Returns:
-        tuple:  Numpy arrays of hkl, intensity, sigma and the inverse
-                covariance matrix
-    """
-
-    hkl = []
-    I = []
-    sigma = []
-    inverse_covariance_off_diag = []
-    peaknumbers = []
-    with open(filename) as in_hcv:
-        for line in in_hcv:
-            line = list(filter(None, line.strip().split(" ")))
-            hkl.append([int(x) for x in line[0:3]])
-            I.append(float(line[3]))
-            sigma.append(float(line[4]))
-            peaknumbers.append(int(line[5]))
-            inverse_covariance_off_diag.append([float(x) for x in line[6:]])
-    in_hcv.close()
-    hkl = np.array(hkl)
-    I = np.array(I)
-    sigma = np.array(sigma)
-    peaknumbers = np.array(peaknumbers)
+    """Read a DASH .hcv file into hkl, intensity, sigma and inverse covariance arrays."""
+    hkl_rows: list[list[int]] = []
+    intensities: list[float] = []
+    sigma_values: list[float] = []
+    correlations: list[list[float]] = []
+    with open(filename, encoding="utf-8") as handle:
+        for line_no, raw_line in enumerate(handle, start=1):
+            fields = raw_line.split()
+            if not fields:
+                continue
+            if len(fields) < 6:
+                raise ValueError(
+                    f"{filename}:{line_no}: expected at least 6 hcv fields, "
+                    f"found {len(fields)}"
+                )
+            hkl_rows.append(
+                [
+                    _parse_int(
+                        fields[0], filename=filename, line_no=line_no, field="h"
+                    ),
+                    _parse_int(
+                        fields[1], filename=filename, line_no=line_no, field="k"
+                    ),
+                    _parse_int(
+                        fields[2], filename=filename, line_no=line_no, field="l"
+                    ),
+                ]
+            )
+            intensities.append(
+                _parse_float(
+                    fields[3], filename=filename, line_no=line_no, field="intensity"
+                )
+            )
+            sigma_values.append(
+                _parse_float(
+                    fields[4], filename=filename, line_no=line_no, field="sigma"
+                )
+            )
+            _parse_int(
+                fields[5], filename=filename, line_no=line_no, field="peak number"
+            )
+            row_correlations = [
+                _parse_float(
+                    token,
+                    filename=filename,
+                    line_no=line_no,
+                    field="correlation",
+                )
+                for token in fields[6:]
+            ]
+            correlations.append(row_correlations)
+    if not hkl_rows:
+        raise ValueError(f"{filename}: hcv file contains no reflections")
+    n_refl = len(hkl_rows)
+    for index, row_correlations in enumerate(correlations):
+        allowed = n_refl - 1 - index
+        extras = row_correlations[max(allowed, 0) :]
+        if len(row_correlations) > max(allowed, 0) and any(
+            value != 0.0 for value in extras
+        ):
+            raise ValueError(
+                f"{filename}: reflection {index + 1} has more non-zero correlations "
+                "than remaining reflections"
+            )
+    hkl = np.asarray(hkl_rows, dtype=np.int64)
+    intensity = np.asarray(intensities, dtype=np.float64)
+    sigma = np.asarray(sigma_values, dtype=np.float64)
     inverse_covariance = get_DASH_inverse_covariance_matrix(
-        inverse_covariance_off_diag,
-        sigma,
-        percentage_cutoff_inv_cov=percentage_cutoff_inv_cov,
+        correlations, sigma, percentage_cutoff_inv_cov=percentage_cutoff_inv_cov
     )
-    return hkl, I, sigma, inverse_covariance
+    return hkl, intensity, sigma, inverse_covariance
 
 
-def read_DASH_dsl(filename: str) -> float | None:
-    """
-    Read a DASH dsl file to obtain the wavelength used
-
-    Args:
-        filename (str): Filename of the dsl file
-
-    Returns:
-        float: the wavelength used
-    """
-    with open(filename) as in_dsl:
-        for line in in_dsl:
-            line = list(filter(None, line.strip().split(" ")))
-            if "rad" in line:
-                return float(line[1])
+def read_DASH_dsl(filename: str) -> float:
+    """Read the radiation wavelength from a DASH .dsl file."""
+    with open(filename, encoding="utf-8") as handle:
+        for line_no, raw_line in enumerate(handle, start=1):
+            fields = raw_line.split()
+            if "rad" in fields:
+                if len(fields) < 2:
+                    raise ValueError(
+                        f"{filename}:{line_no}: radiation line is missing a wavelength"
+                    )
+                return _parse_float(
+                    fields[1], filename=filename, line_no=line_no, field="wavelength"
+                )
+    raise ValueError(f"{filename}: no radiation wavelength ('rad') line found")
 
 
 def read_DASH_tic(filename: str) -> np.ndarray:
-    """
-    Read in a DASH-produced tic file, and return numpy array of
-    twotheta values
+    """Read the two-theta positions for each reflection from a DASH .tic file."""
+    twotheta: list[float] = []
+    with open(filename, encoding="utf-8") as handle:
+        for line_no, raw_line in enumerate(handle, start=1):
+            fields = raw_line.split()
+            if not fields:
+                continue
+            if len(fields) < 4:
+                raise ValueError(
+                    f"{filename}:{line_no}: expected at least 4 tic fields, "
+                    f"found {len(fields)}"
+                )
+            twotheta.append(
+                _parse_float(
+                    fields[3], filename=filename, line_no=line_no, field="two-theta"
+                )
+            )
+    if not twotheta:
+        raise ValueError(f"{filename}: tic file contains no reflections")
+    return np.asarray(twotheta, dtype=np.float64)
 
-    Args:
-        filename (str): Filename of the .tic file
 
-    Returns:
-        Numpy array: the two-theta values for each hkl
-    """
-    twotheta = []
-    with open(filename) as in_tic:
-        for line in in_tic:
-            line = list(filter(None, line.strip().split(" ")))
-            twotheta.append(line[3])
-    in_tic.close()
-    twotheta = np.array(twotheta).astype(float)
-    return twotheta
-
-
-def read_DASH_sdi(
+def read_DASH_pik(
     filename: str,
-) -> tuple[str, str, str, str, np.ndarray, int, str, float | str]:
-    """
-    Read a DASH .sdi file, and obtain the filenames for the the .hcv
-    and .tic, as well as the unit cell lattice parameters and the
-    space group.
-
-    Args:
-        filename (str): Filename of the DASH .sdi file
-
-    Returns:
-        tuple: contains the filenames of hcv, tic files as well as
-            the unit cell, spacegroup and its setting.
-    """
-    directory = os.path.split(filename)[0]
-    with open(filename) as in_sdi:
-        for line in in_sdi:
-            line = list(filter(None, line.strip().split(" ")))
-
-            if line[0] == "HCV":
-                hcv = os.path.join(
-                    os.getcwd(), directory, (" ").join(line[1:]).strip(".\\")
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read a DASH .pik file into profile, baseline-peak and contributing-count arrays."""
+    profile_rows: list[list[float]] = []
+    contributing_counts: list[int] = []
+    peak_entries: dict[int, list[tuple[float, float]]] = {}
+    pending_tokens: list[str] = []
+    pending_pairs = 0
+    current_twotheta = 0.0
+    with open(filename, encoding="utf-8") as handle:
+        for line_no, raw_line in enumerate(handle, start=1):
+            fields = raw_line.split()
+            if not fields:
+                continue
+            if pending_pairs:
+                pending_tokens.extend(fields)
+                expected = pending_pairs * 2
+                if len(pending_tokens) < expected:
+                    continue
+                if len(pending_tokens) > expected:
+                    raise ValueError(
+                        f"{filename}:{line_no}: too many peak-profile tokens "
+                        f"(expected {expected})"
+                    )
+                for pair_index in range(pending_pairs):
+                    key = _parse_int(
+                        pending_tokens[2 * pair_index],
+                        filename=filename,
+                        line_no=line_no,
+                        field="peak index",
+                    )
+                    value = _parse_float(
+                        pending_tokens[2 * pair_index + 1],
+                        filename=filename,
+                        line_no=line_no,
+                        field="peak coefficient",
+                    )
+                    if key <= 0:
+                        raise ValueError(
+                            f"{filename}:{line_no}: peak index must be positive"
+                        )
+                    peak_entries.setdefault(key, []).append((current_twotheta, value))
+                pending_pairs = 0
+                pending_tokens = []
+                continue
+            if len(fields) != 4:
+                raise ValueError(
+                    f"{filename}:{line_no}: expected 4 profile fields, "
+                    f"found {len(fields)}"
                 )
-            if line[0] == "PIK":
-                pik = os.path.join(
-                    os.getcwd(), directory, (" ").join(line[1:]).strip(".\\")
+            row = [
+                _parse_float(
+                    fields[0], filename=filename, line_no=line_no, field="two-theta"
+                ),
+                _parse_float(
+                    fields[1], filename=filename, line_no=line_no, field="intensity"
+                ),
+                _parse_float(
+                    fields[2], filename=filename, line_no=line_no, field="esd"
+                ),
+            ]
+            count = _parse_int(
+                fields[3], filename=filename, line_no=line_no, field="peak count"
+            )
+            if count < 0:
+                raise ValueError(
+                    f"{filename}:{line_no}: peak count must be non-negative"
                 )
-            if line[0] == "TIC":
-                tic = os.path.join(
-                    os.getcwd(), directory, (" ").join(line[1:]).strip(".\\")
+            profile_rows.append(row)
+            contributing_counts.append(count)
+            current_twotheta = row[0]
+            if count > 0:
+                pending_pairs = count
+                pending_tokens = []
+    if pending_pairs:
+        raise ValueError(f"{filename}: truncated peak-profile data at end of file")
+    if not profile_rows:
+        raise ValueError(f"{filename}: pik file contains no profile points")
+    profile = np.asarray(profile_rows, dtype=np.float64)
+    n_points = profile.shape[0]
+    sorted_peak_keys = sorted(peak_entries)
+    baseline_peaks = np.zeros((len(sorted_peak_keys), n_points), dtype=np.float64)
+    for row_index, peak_key in enumerate(sorted_peak_keys):
+        entries = peak_entries[peak_key]
+        first_twotheta = entries[0][0]
+        matches = np.where(profile[:, 0] == first_twotheta)[0]
+        if matches.size == 0:
+            raise ValueError(
+                f"{filename}: peak {peak_key} profile position not in profile"
+            )
+        start = int(matches[0])
+        end = start + len(entries)
+        if end > n_points:
+            raise ValueError(
+                f"{filename}: peak {peak_key} profile extends beyond profile points"
+            )
+        baseline_peaks[row_index, start:end] += np.asarray(
+            [entry[1] for entry in entries], dtype=np.float64
+        )
+    n_contributing = np.asarray(contributing_counts, dtype=np.int64)
+    return profile, baseline_peaks, n_contributing
+
+
+def _read_sdi_metadata(
+    filename: str,
+) -> tuple[str, str, str, str, np.ndarray, int, str, float | None, bool]:
+    """Read DASH .sdi file references, cell, space group and Pawley status."""
+    base_dir = Path(filename).resolve().parent
+    references: dict[str, str] = {}
+    unit_cell: np.ndarray | None = None
+    sg_number: int | None = None
+    sg_setting: str | None = None
+    pawley_chi_sq: float | None = None
+    single_crystal = False
+    with open(filename, encoding="utf-8") as handle:
+        for line_no, raw_line in enumerate(handle, start=1):
+            fields = raw_line.split()
+            if not fields:
+                continue
+            key = fields[0]
+            if key in {"HCV", "PIK", "TIC", "DSL"}:
+                if len(fields) < 2:
+                    raise ValueError(f"{filename}:{line_no}: missing {key} filename")
+                referenced = " ".join(fields[1:]).strip().strip('"')
+                referenced = referenced.replace("\\", "/")
+                while referenced.startswith("./"):
+                    referenced = referenced[2:]
+                references[key] = str(base_dir / referenced)
+            elif key == "Cell":
+                if len(fields) < 7:
+                    raise ValueError(
+                        f"{filename}:{line_no}: Cell line requires six parameters"
+                    )
+                unit_cell = np.asarray(
+                    [
+                        _parse_float(
+                            token,
+                            filename=filename,
+                            line_no=line_no,
+                            field="cell parameter",
+                        )
+                        for token in fields[1:7]
+                    ],
+                    dtype=np.float64,
                 )
-            if line[0] == "DSL":
-                dsl = os.path.join(
-                    os.getcwd(), directory, (" ").join(line[1:]).strip(".\\")
+            elif key == "SpaceGroup":
+                if len(fields) < 3:
+                    raise ValueError(f"{filename}:{line_no}: malformed SpaceGroup line")
+                sg_token = fields[2]
+                sg_number = _parse_int(
+                    sg_token.split(":")[0],
+                    filename=filename,
+                    line_no=line_no,
+                    field="space-group number",
                 )
-            if line[0] == "Cell":
-                unit_cell = np.array(line[1:]).astype(float)
-            if line[0] == "SpaceGroup":
-                sg = int(line[2].split(":")[0])
-                sg_setting = line[2].split(":")[-1]
-            if line[0] == "PawleyChiSq":
-                PawleyChiSq = float(line[1])
-            if line[0] == "Single":
-                PawleyChiSq = "Single Crystal"
-    in_sdi.close()
-    return hcv, pik, tic, dsl, unit_cell, sg, sg_setting, PawleyChiSq
+                sg_setting = sg_token.split(":")[-1]
+            elif key == "PawleyChiSq":
+                if len(fields) < 2:
+                    raise ValueError(f"{filename}:{line_no}: missing PawleyChiSq value")
+                pawley_chi_sq = _parse_float(
+                    fields[1],
+                    filename=filename,
+                    line_no=line_no,
+                    field="Pawley chi-squared",
+                )
+            elif key == "Single":
+                single_crystal = True
+    missing = [key for key in ("HCV", "PIK", "TIC", "DSL") if key not in references]
+    if missing:
+        raise ValueError(
+            f"{filename}: missing referenced file line(s) for {', '.join(missing)}"
+        )
+    if unit_cell is None:
+        raise ValueError(f"{filename}: missing Cell metadata")
+    if sg_number is None or sg_setting is None:
+        raise ValueError(f"{filename}: missing SpaceGroup metadata")
+    for key in ("HCV", "PIK", "TIC", "DSL"):
+        referenced_path = Path(references[key])
+        if not referenced_path.is_file():
+            raise FileNotFoundError(
+                f"{filename}: referenced {key} file not found: {referenced_path}"
+            )
+    return (
+        references["HCV"],
+        references["PIK"],
+        references["TIC"],
+        references["DSL"],
+        unit_cell,
+        sg_number,
+        sg_setting,
+        pawley_chi_sq,
+        single_crystal,
+    )
 
 
-def read_DASH_pik(filename: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Read a DASH .pik file, which is used for the calculation of profile chisqd
+class DashParser:
+    """Parser for DASH .sdi data sets with associated .hcv, .pik, .tic and .dsl files."""
 
-    Args:
-        filename (string): Filename of the .pik file
+    @property
+    def source(self) -> DataSource:
+        """Return the DASH data-source identifier."""
+        return DataSource.DASH
 
-    Returns:
-        tuple of numpy arrays: profile, baseline_peaks, n_contributing_peaks
-            profile = (n_points, 3) where n_points = number of points in PXRD
-                data histogram. Column 1 = twotheta, column 2 = background
-                subtracted, LP-corrected intensity, column 3 = ESD
-            baseline_peaks = (n_reflections, n_points). Each row of this array
-                corresponds to the Voigt profile at the correct position in the
-                PXRD data. This is multiplied by the calculated intensity of
-                a particular hkl, and the profile constructed by summing down
-                the columns
-            n_contributing_peaks = (n_points,). For each measurement in the PXRD
-                histogram, how many reflections contribute to the intensity
-                measured at this point.
-    """
-    data = []
-    peakdict = {}
-    with open(filename) as pik:
-        peakinfo = False
-        temp = []
-        npeaks = 0
-        twotheta = 0
-        for line in pik:
-            line = list(filter(None, line.strip().split()))
-            if peakinfo:
-                temp += line
-                if len(temp) == npeaks * 2:
-                    peakinfo = False
-                    temp = np.array(temp)
-                    temp = temp.reshape(int(temp.shape[0] / 2), 2)
-                    for t in temp:
-                        if t[0] in peakdict.keys():
-                            peakdict[t[0]].append([twotheta, float(t[1])])
-                        else:
-                            peakdict[t[0]] = [[twotheta, float(t[1])]]
-            else:
-                if line[-1] == "0":
-                    data.append(line)
-                else:
-                    data.append(line)
-                    twotheta = float(line[0])
-                    npeaks = int(line[-1])
-                    peakinfo = True
-                    temp = []
-
-    data = np.array(data)
-    profile = data[:, :3].astype(float)
-    n_contributing_peaks = data[:, 3].astype(int)
-
-    n_peaks = [int(x) for x in set(peakdict.keys())]
-    baseline_peaks = np.zeros((len(n_peaks), data.shape[0]))
-    for i, p in enumerate(sorted(n_peaks)):
-        p = np.array(peakdict[str(p)])
-        start = np.where(p[:, 0][0] == profile[:, 0])[0][0]
-        end = start + len(p)
-        baseline_peaks[i][start:end] += p[:, 1]
-
-    return profile, baseline_peaks, n_contributing_peaks
+    def parse(
+        self,
+        filename: str,
+        *,
+        hklfile: str | None = None,
+        percentage_cutoff: float = 20.0,
+    ) -> PxrdData:
+        """Parse one DASH data set into validated PXRD data."""
+        del hklfile
+        (
+            hcv_path,
+            pik_path,
+            tic_path,
+            dsl_path,
+            unit_cell,
+            sg_number,
+            sg_setting,
+            pawley_chi_sq,
+            single_crystal,
+        ) = _read_sdi_metadata(filename)
+        wavelength = read_DASH_dsl(dsl_path)
+        hkl, intensities, sigma, inverse_covariance = read_DASH_hcv(
+            hcv_path, percentage_cutoff_inv_cov=percentage_cutoff
+        )
+        twotheta = read_DASH_tic(tic_path)
+        profile, baseline_peaks, n_contributing = read_DASH_pik(pik_path)
+        lattice = Lattice.from_parameters(*unit_cell)
+        space_group = SpaceGroup.from_int_number(sg_number)
+        return PxrdData(
+            hkl=hkl,
+            intensities=intensities,
+            inverse_covariance_matrix=inverse_covariance,
+            lattice=lattice,
+            space_group=space_group,
+            sg_number=sg_number,
+            source=self.source,
+            wavelength=wavelength,
+            twotheta=twotheta,
+            dspacing=None,
+            sigma=sigma,
+            profile=profile,
+            baseline_peaks=baseline_peaks,
+            n_contributing_peaks=n_contributing.astype(np.float64),
+            pawley_chi_sq=pawley_chi_sq,
+            sg_setting=sg_setting,
+            original_sg_number=sg_number,
+            unit_cell=unit_cell,
+            single_crystal=single_crystal,
+        )

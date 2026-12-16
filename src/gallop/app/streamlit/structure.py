@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 
 from gallop.api.results import run_settings_to_settings
 from gallop.config import RunSettings, UIState
-from gallop.core import fragments
+from gallop.io.zmatrix import add_zmatrix, read_fragment
 from gallop import optim
 
 
@@ -85,9 +85,9 @@ def add_zmatrices(struct: Any, zms: list[Any], run_settings: RunSettings) -> Non
     """Add Z-matrices, enforcing the hydrogen-atom torsion rule."""
     ignore_h = run_settings.structure.ignore_H_atoms
     for z in sorted(zms):
-        check = fragments.Fragment(z)
+        check = read_fragment(z)
         if ignore_h and not check.H_atom_torsion_defs:
-            struct.add_zmatrix(z)
+            add_zmatrix(struct, z)
         elif ignore_h and check.H_atom_torsion_defs:
             st.markdown(
                 "**Problem with z-matrix " + z + " - H-atoms used to "
@@ -97,9 +97,9 @@ def add_zmatrices(struct: Any, zms: list[Any], run_settings: RunSettings) -> Non
             )
             st.write("Attempting to continue with H-atoms included")
             struct.ignore_H_atoms = False
-            struct.add_zmatrix(z)
+            add_zmatrix(struct, z)
         else:
-            struct.add_zmatrix(z)
+            add_zmatrix(struct, z)
 
 
 def _add_ui_restraint(struct: Any, fields: list[str], restraint_type: str) -> None:

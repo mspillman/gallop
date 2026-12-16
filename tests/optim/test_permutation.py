@@ -19,6 +19,7 @@ import pytest
 from gallop.optim import Swarm, permutation as P, seed_everything
 from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 CASES = [
     ("fam", "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
@@ -81,7 +82,7 @@ def _build_structure(
     s.add_data(str(data_dir / sdi), source="DASH")
     for _ in range(copies):
         for z in zms:
-            s.add_zmatrix(str(data_dir / z), verbose=False)
+            add_zmatrix(s, str(data_dir / z), verbose=False)
     s.get_total_degrees_of_freedom(verbose=False)
     return s
 

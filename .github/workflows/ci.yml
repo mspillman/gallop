@@ -29,3 +29,16 @@ jobs:
         run: uv run --frozen python -c "import gallop"
       - name: CPU test suite
         run: uv run --frozen pytest -m "not cuda and not slow"
+
+  windows-install-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install CPU dependencies on Windows
+        run: uv sync --frozen
+      - name: Import gemmi-backed IO and gallop
+        run: uv run --frozen python -c "import gemmi, gallop, gallop.io.cif, gallop.io.zmatrix; print(gemmi.__version__, gallop.__version__)"

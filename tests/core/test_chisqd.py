@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from gallop.core import chisqd, chisqd_inputs
+from gallop.io.zmatrix import add_zmatrix
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -276,7 +277,7 @@ def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
 
     structure = Crystal(name="Famotidine_chisqd_pipeline", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = chisqd_inputs.get_all_required_tensors(
         structure,

@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(_REPO, "src"))
 from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, geometry
 from gallop.core.backends import intensities_triton as ti
+from gallop.io.zmatrix import add_zmatrix
 from tool_data import case_available
 
 DEV = torch.device("cuda")
@@ -61,7 +62,7 @@ if not case_available(sdi, zms):
 s = Crystal(name="X", ignore_H_atoms=True)
 s.add_data(sdi, source="DASH")
 for z in zms:
-    s.add_zmatrix(z)
+    add_zmatrix(s, z)
 s.get_total_degrees_of_freedom(verbose=False)
 t = chisqd_inputs.get_all_required_tensors(
     s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False

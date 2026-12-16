@@ -15,7 +15,7 @@ import pymatgen as pmg
 import pymatgen.core
 from pymatgen.symmetry import groups
 import gallop.core.fragments as fragments
-from gallop.io.registry import parse_crystal_data
+from gallop.io.registry import parse_pxrd_data
 
 logger = logging.getLogger(__name__)
 
@@ -314,18 +314,6 @@ class Crystal(object):
                     setattr(self, k, v[0])
         setattr(self, "space_group", groups.SpaceGroup.from_int_number(self.sg_number))
 
-    def add_zmatrix(self, filename: str, verbose: bool = True) -> None:
-        """
-        Create and add a z-matrix object to the Crystal
-
-        Args:
-            filename (str): filename of the Z-matrix
-            verbose (bool, optional): Print out information. Defaults to True.
-        """
-        self.zmatrices.append(fragments.Fragment(filename))
-        if verbose:
-            logger.info("Added Z-matrix with %s", self.zmatrices[-1])
-
     def get_resolution(self, twotheta: Any, decimal_places: int = 3) -> Any:
         """
         Calculate the d-spacing of a given twotheta value using Bragg's law
@@ -363,7 +351,7 @@ class Crystal(object):
         Security note: GSAS-II ``.gpx`` files are Python pickle streams; loading
         a ``.gpx`` file can execute arbitrary code, so only use trusted files.
         """
-        data = parse_crystal_data(
+        data = parse_pxrd_data(
             filename,
             source,
             hklfile=hklfile,

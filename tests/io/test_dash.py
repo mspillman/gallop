@@ -12,26 +12,27 @@ from gallop.io import dash
 
 def test_dash_sdi_loads_expected_arrays_and_metadata(data_dir: Path) -> None:
     """The DASH loader returns reflection arrays, profile data, lattice and space group."""
-    data = dash.get_data_from_DASH_sdi(str(data_dir / "Famotidine.sdi"))
-    assert data["sg_number"] == 14
-    assert data["sg_setting"] == "b1"
-    assert data["PawleyChiSq"] == pytest.approx(5.24)
+    data = dash.DashParser().parse(str(data_dir / "Famotidine.sdi"))
+    assert data.sg_number == 14
+    assert data.sg_setting == "b1"
+    assert data.pawley_chi_sq == pytest.approx(5.24)
     assert np.allclose(
-        data["unit_cell"], [17.76619, 5.33365, 18.31337, 90.0, 123.6388, 90.0]
+        data.unit_cell, [17.76619, 5.33365, 18.31337, 90.0, 123.6388, 90.0]
     )
-    assert data["space_group"].int_number == 14
-    assert data["wavelength"] == pytest.approx(1.54056)
-    assert data["hkl"].shape == (228, 3)
-    assert data["intensities"].shape == (228,)
-    assert data["inverse_covariance_matrix"].shape == (228, 228)
-    assert data["twotheta"].shape == (228,)
-    assert data["profile"].shape == (6015, 3)
-    assert data["baseline_peaks"].shape == (228, 6015)
-    assert data["n_contributing_peaks"].shape == (6015,)
-    assert np.allclose(
-        data["inverse_covariance_matrix"], data["inverse_covariance_matrix"].T
+    assert data.space_group.int_number == 14
+    assert data.wavelength == pytest.approx(1.54056)
+    assert data.hkl.shape == (228, 3)
+    assert data.intensities.shape == (228,)
+    assert data.inverse_covariance_matrix.shape == (228, 228)
+    assert data.twotheta is not None and data.twotheta.shape == (228,)
+    assert data.profile is not None and data.profile.shape == (6015, 3)
+    assert data.baseline_peaks is not None and data.baseline_peaks.shape == (228, 6015)
+    assert (
+        data.n_contributing_peaks is not None
+        and data.n_contributing_peaks.shape == (6015,)
     )
-    assert np.all(np.diag(data["inverse_covariance_matrix"]) > 0)
+    assert np.allclose(data.inverse_covariance_matrix, data.inverse_covariance_matrix.T)
+    assert np.all(np.diag(data.inverse_covariance_matrix) > 0)
 
 
 def test_dash_auxiliary_readers(data_dir: Path) -> None:
@@ -120,3 +121,32 @@ def test_read_dash_pik_direct_profile_rows_and_offsets(
     assert baseline_peaks.shape == (2, 4)
     assert np.allclose(baseline_peaks, [[0.0, 0.25, 0.5, 0.0], [0.0, 0.0, 2.0, 0.0]])
     assert np.allclose(baseline_peaks.sum(axis=1), [0.75, 2.0])
+
+
+def test_dash_parser_rejects_missing_referenced_files(tmp_path: Path) -> None:
+    """A DASH .sdi referencing missing files raises FileNotFoundError with context."""
+    sdi = tmp_path / "broken.sdi"
+    sdi.write_text(
+        "HCV .\\missing.hcv\nPIK .\\missing.pik\nTIC .\\missing.tic\n"
+        "DSL .\\missing.dsl\nCell 5 6 7 90 90 90\n"
+        "SpaceGroup 1 1:P 1\nPawleyChiSq 1.0\n"
+    )
+    with pytest.raises((FileNotFoundError, ValueError), match="broken.sdi"):
+        dash.DashParser().parse(str(sdi))
+
+
+def test_dash_parser_rejects_malformed_hcv_tokens(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """Malformed DASH hcv rows raise a ValueError naming the file and line."""
+    sdi = tmp_path / "bad.sdi"
+    sdi.write_text(
+        "HCV .\\bad.hcv\nPIK .\\bad.pik\nTIC .\\bad.tic\nDSL .\\bad.dsl\n"
+        "Cell 5 6 7 90 90 90\nSpaceGroup 1 1:P 1\nPawleyChiSq 1.0\n"
+    )
+    (tmp_path / "bad.hcv").write_text("1 0 0 not-a-number 0.1 1\n")
+    (tmp_path / "bad.tic").write_text("10 1 1 5.0\n")
+    (tmp_path / "bad.dsl").write_text("rad 1.54056\n")
+    (tmp_path / "bad.pik").write_text("5.0 1.0 0.1 0\n")
+    with pytest.raises(ValueError, match="bad.hcv:1"):
+        dash.DashParser().parse(str(sdi))

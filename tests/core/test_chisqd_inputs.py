@@ -10,13 +10,14 @@ import torch
 
 from gallop.core import chisqd_inputs
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 
 def _famotidine(data_dir: Path) -> Crystal:
     """Create a structure carrying packaged Famotidine data and one flexible fragment."""
     structure = Crystal(name="Famotidine_inputs_test", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     return structure
 

@@ -15,6 +15,7 @@ from gallop.optim import Swarm, seed_everything
 from gallop.optim import swarm as swarm_module
 from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 TOL = 1e-9
 CASES = [
@@ -69,7 +70,7 @@ def _build_swarm(
     s = Crystal(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
     for z in zms:
-        s.add_zmatrix(str(data_dir / z))
+        add_zmatrix(s, str(data_dir / z))
     s.get_total_degrees_of_freedom(verbose=False)
     sw = Swarm(s, n_particles=8, n_swarms=1, settings=settings)
     ext, internal = sw.get_initial_positions()
@@ -185,7 +186,7 @@ def test_initial_positions_shapes_bounds_and_seeding(data_dir: Path) -> None:
     """Latin and uniform initial positions have model-consistent shapes, bounds and seeding."""
     structure = Crystal(name="Fam", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     for method in ("latin", "uniform"):
         seed_everything(123)

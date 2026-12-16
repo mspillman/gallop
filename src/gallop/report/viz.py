@@ -4,7 +4,7 @@ py3Dmol HTML animations for trajectory CIF frames.
 
 from typing import Any
 
-from .trajectory import get_multiple_CIFs_from_trajectory
+from gallop.io.results import trajectory_cif_frames
 
 
 def save_animation_from_trajectory(
@@ -26,7 +26,7 @@ def save_animation_from_trajectory(
     import py3Dmol
 
     if cifs is None:
-        cifs = get_multiple_CIFs_from_trajectory(Crystal, result)
+        cifs = trajectory_cif_frames(Crystal, result)
     if just_full_cell:
         view = py3Dmol.view(height=height, width=width)
         view.addModelsAsFrames(

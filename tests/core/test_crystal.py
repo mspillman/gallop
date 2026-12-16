@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import numpy as np
 import pytest
@@ -13,15 +12,17 @@ from pymatgen.core import Lattice, Structure as PmgStructure
 from pymatgen.symmetry import groups
 
 import gallop
-from gallop.io import dash
+from gallop.io.models import DataSource, PxrdData
+from gallop.core import crystal as crystal_module
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 
 def _famotidine(data_dir: Path) -> Crystal:
     """Create a Crystal with the packaged Famotidine data and flexible fragment."""
     structure = Crystal(name="Famotidine_crystal_test", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     return structure
 
@@ -336,25 +337,31 @@ def test_add_data_single_crystal_source_characterisation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """DASH single-crystal metadata sets the structure source to the single-crystal label."""
-    minimal = {
-        "twotheta": np.array([10.0]),
-        "space_group": groups.SpaceGroup.from_int_number(1),
-        "sg_number": 1,
-        "PawleyChiSq": "Single Crystal",
-        "wavelength": 1.5,
-        "hkl": np.zeros((1, 3), dtype=int),
-        "intensities": np.zeros(1),
-        "inverse_covariance_matrix": np.zeros((1, 1)),
-        "lattice": Lattice.cubic(10.0),
-    }
+    minimal = PxrdData(
+        hkl=np.zeros((1, 3), dtype=np.int64),
+        intensities=np.zeros(1, dtype=np.float64),
+        inverse_covariance_matrix=np.eye(1, dtype=np.float64),
+        lattice=Lattice.cubic(10.0),
+        space_group=groups.SpaceGroup.from_int_number(1),
+        sg_number=1,
+        source=DataSource.DASH,
+        twotheta=np.array([10.0], dtype=np.float64),
+        wavelength=1.5,
+        single_crystal=True,
+    )
 
-    def fake_dash_loader(
-        filename: str, percentage_cutoff_inv_cov: float = 20
-    ) -> dict[str, Any]:
-        """Return minimal DASH metadata including the single-crystal sentinel."""
+    def fake_parser(
+        filename: str,
+        source: str,
+        *,
+        hklfile: str | None = None,
+        percentage_cutoff: float = 20.0,
+    ) -> PxrdData:
+        """Return minimal single-crystal PXRD data regardless of filename."""
+        del filename, source, hklfile, percentage_cutoff
         return minimal
 
-    monkeypatch.setattr(dash, "get_data_from_DASH_sdi", fake_dash_loader)
+    monkeypatch.setattr(crystal_module, "parse_pxrd_data", fake_parser)
     s = Crystal(ignore_H_atoms=True)
     s.add_data("synthetic.sdi", source="DASH")
     assert s.source == "dash single crystal"

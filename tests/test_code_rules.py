@@ -210,9 +210,6 @@ def test_semantic_signatures_have_no_variadic_arguments() -> None:
     assert not problems, "Semantic signature violations:\n" + "\n".join(problems)
 
 
-PRINT_GATE_EXEMPT_PREFIXES = ("src/gallop/app/streamlit/",)
-
-
 def _print_call_lines(path: Path) -> list[int]:
     """Return line numbers of direct print() calls in one module."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -227,16 +224,14 @@ def _print_call_lines(path: Path) -> list[int]:
     return lines
 
 
-def test_core_modules_do_not_call_print() -> None:
-    """Core modules use logging rather than print; only the Streamlit UI is exempt."""
+def test_package_modules_do_not_call_print() -> None:
+    """Package modules use logging rather than print; only command-line tools may print."""
     problems: list[str] = []
     for path in sorted((ROOT / "src" / "gallop").rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         relative = path.relative_to(ROOT).as_posix()
-        if relative.startswith(PRINT_GATE_EXEMPT_PREFIXES):
-            continue
         lines = _print_call_lines(path)
         if lines:
             problems.append(f"{relative}:{lines}")
-    assert not problems, "print() calls in core modules:\n" + "\n".join(problems)
+    assert not problems, "print() calls in package modules:\n" + "\n".join(problems)

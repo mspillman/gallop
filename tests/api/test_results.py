@@ -15,6 +15,7 @@ from gallop.core import chisqd, chisqd_inputs
 from gallop.core.backends.selector import Backend, BackendUnavailableError
 from gallop.core.crystal import Crystal
 from gallop.optim.settings import Settings
+from gallop.io.zmatrix import add_zmatrix
 
 
 def test_run_settings_conversion_maps_all_runtime_fields() -> None:
@@ -91,7 +92,7 @@ def test_restraints_cross_configuration_conversion_and_crystal_model_path(
     )
     structure = Crystal(name="Restraint_config", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.add_restraint(restraint)
     assert len(structure.distance_restraints) == 1
     assert structure.distance_restraints[0][2] == pytest.approx(2.0)
@@ -174,7 +175,7 @@ def test_backend_selection_from_config_without_environment(data_dir: Path) -> No
     """A reference-backend Settings value selects the CPU reference path with no environment input."""
     structure = Crystal(name="Config_backend", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = chisqd_inputs.get_all_required_tensors(
         structure,

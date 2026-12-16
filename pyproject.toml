@@ -15,6 +15,7 @@ authors = [
 ]
 urls = {"Homepage" = "https://github.com/mspillman/gallop"}
 dependencies = [
+    "gemmi>=0.7.5",
     "monty>=2025.3.3",
     "numpy>=2.3.0",
     "pydantic>=2.7",
@@ -112,8 +113,6 @@ ignore = ["E702", "E741"]
 [tool.ruff.lint.per-file-ignores]
 # Package initialisers intentionally expose the imported submodules.
 "src/gallop/optim/__init__.py" = ["F401"]
-# The Streamlit UI is extracted later; its print calls are converted then.
-"src/gallop/app/streamlit/*.py" = ["T20"]
 # Validation and benchmark scripts are command-line tools: they print results
 # and adjust sys.path before importing the package.
 "tests/tools/*.py" = ["E402", "T20"]
@@ -145,15 +144,9 @@ module = [
     "gallop.core.fragments",
     "gallop.core.geometry",
     "gallop.core.intensities",
-    "gallop.io.dash",
-    "gallop.io.gsas",
-    "gallop.io.shelx",
-    "gallop.io.topas",
     "gallop.optim.local",
     "gallop.optim.permutation",
     "gallop.optim.swarm",
-    "gallop.report.cif",
-    "gallop.report.trajectory",
     "gallop.report.viz",
 ]
 ignore_errors = true

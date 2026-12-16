@@ -10,14 +10,16 @@ import torch
 
 from gallop.core import chisqd, chisqd_inputs, intensities
 from gallop.optim.settings import Settings
-from gallop.report import cif as report_cif
+from gallop.io import cif as io_cif
+from gallop.io.results import write_best_result_cif
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 
 def test_cif_coordinate_reader_populates_structure(test_data_dir: Path) -> None:
     """CIF coordinate parsing stores full and no-H coordinates, species and default DW factors."""
     s = Crystal(ignore_H_atoms=True)
-    result = report_cif.get_CIF_atomic_coords_and_species(
+    result = io_cif.get_CIF_atomic_coords_and_species(
         s, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
     )
     assert result is None
@@ -34,7 +36,7 @@ def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
 ) -> None:
     """Disabling CIF DW-factor extraction still fills coordinates and species."""
     s = Crystal(ignore_H_atoms=False)
-    report_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_CIF_atomic_coords_and_species(
         s,
         str(test_data_dir / "cif" / "synthetic_verap.cif"),
         add_CIF_dw_factors=False,
@@ -51,7 +53,7 @@ def test_get_chisqd_from_cif_matches_manual_pipeline(
     """get_chisqd_from_cif matches the explicit CIF-coordinate intensity and chi-squared pipeline."""
     s = Crystal(name="Famotidine_cif", ignore_H_atoms=True)
     s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    report_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_CIF_atomic_coords_and_species(
         s, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
     )
     out = chisqd.get_chisqd_from_cif(
@@ -92,12 +94,12 @@ def _famotidine_for_save(data_dir: Path) -> Crystal:
     """Build the packaged Famotidine structure for CIF-save tests."""
     structure = Crystal(name="Famotidine_save", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     return structure
 
 
-def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
+def test_write_best_result_cif_writes_named_cif_and_restores_state(
     data_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -129,7 +131,7 @@ def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
     )
     result.po_axis = (0, 0, 1)
     result.md_factor = np.ones((256, 1), dtype=np.float32)
-    report_cif.save_CIF_of_best_result(
+    write_best_result_cif(
         s, result, start_time=None, n_reflections=32, filename_root="unit_test"
     )
     written = list(tmp_path.glob("unit_test_*.cif"))
@@ -147,7 +149,7 @@ def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
     assert "Magnitude = 1.0" in text
     assert s.ignore_H_atoms is True
     available_reflections = len(s.hkl)
-    report_cif.save_CIF_of_best_result(
+    write_best_result_cif(
         s,
         result,
         start_time=None,
@@ -159,7 +161,7 @@ def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
     assert f"_chisqd_{available_reflections}_refs.cif" in clamped[0].name
 
 
-def test_save_cif_uses_start_time_in_filename(
+def test_write_best_result_cif_uses_start_time_in_filename(
     data_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -184,9 +186,101 @@ def test_save_cif_uses_start_time_in_filename(
         chisqd=np.arange(1, 257, dtype=np.float32),
         iteration=1,
     )
-    monkeypatch.setattr("gallop.report.cif.time.time", lambda: 1000.0)
-    report_cif.save_CIF_of_best_result(
+    monkeypatch.setattr("gallop.io.results.time.time", lambda: 1000.0)
+    write_best_result_cif(
         structure, result, start_time=940.0, n_reflections=16, filename_root="timed"
     )
     expected = tmp_path / "timed_0002_1.000_chisqd_16_refs_1.0_mins.cif"
     assert expected.exists()
+
+
+def test_read_cif_data_extracts_esds_occupancies_and_displacement_factors(
+    tmp_path: Path,
+) -> None:
+    """The gemmi CIF reader preserves ESDs, occupancy, displacement values and symmetry operations."""
+    path = tmp_path / "model.cif"
+    path.write_text(
+        "data_model\n"
+        "_cell_length_a 5.0(2)\n_cell_length_b 6.0\n_cell_length_c 7.0\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_symmetry_space_group_name_H-M 'P 1'\n"
+        "_symmetry_Int_Tables_number 1\n"
+        "_diffrn_radiation_wavelength 1.54056\n"
+        "loop_\n_symmetry_equiv_pos_as_xyz\n'x, y, z'\n"
+        "loop_\n"
+        "_atom_site_label\n_atom_site_type_symbol\n"
+        "_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n"
+        "_atom_site_occupancy\n_atom_site_B_iso_or_equiv\n"
+        "C1 C 0.1000(2) 0.2000 0.3000 0.5(1) 2.5\n"
+    )
+    data = io_cif.read_cif_data(str(path))
+    assert data.cell == pytest.approx((5.0, 6.0, 7.0, 90.0, 90.0, 90.0))
+    assert data.cell_esds[0] == pytest.approx(0.2)
+    assert data.space_group_name == "P 1"
+    assert data.space_group_number == 1
+    assert data.symmetry_operations == ("x, y, z",)
+    site = data.atom_sites[0]
+    assert site.label == "C1"
+    assert site.type_symbol == "C"
+    assert site.fract_x == pytest.approx(0.1)
+    assert site.fract_x_esd == pytest.approx(0.0002)
+    assert site.occupancy == pytest.approx(0.5)
+    assert site.occupancy_esd == pytest.approx(0.1)
+    assert site.b_iso == pytest.approx(2.5)
+    output = tmp_path / "roundtrip.cif"
+    io_cif.write_cif_data(data, str(output))
+    restored = io_cif.read_cif_data(str(output))
+    assert restored.block_name == data.block_name
+    assert restored.cell == pytest.approx(data.cell)
+    assert restored.cell_esds[0] == pytest.approx(data.cell_esds[0])
+    assert restored.space_group_name == data.space_group_name
+    assert restored.atom_sites[0].fract_x_esd == pytest.approx(0.0002)
+    assert restored.atom_sites[0].occupancy_esd == pytest.approx(0.1)
+    assert restored.atom_sites[0].b_iso == pytest.approx(2.5)
+
+
+def test_cif_reader_rejects_malformed_cif_and_missing_cell_values(
+    tmp_path: Path,
+) -> None:
+    """Malformed CIF syntax and missing required cell tags raise clear ValueErrors."""
+    broken = tmp_path / "broken.cif"
+    broken.write_text("this is not a CIF\n")
+    with pytest.raises(ValueError, match="broken.cif"):
+        io_cif.read_cif_data(str(broken))
+    incomplete = tmp_path / "incomplete.cif"
+    incomplete.write_text("data_incomplete\n_cell_length_a 5.0\n_cell_length_b 6.0\n")
+    with pytest.raises(ValueError, match="incomplete.cif"):
+        io_cif.read_cif_data(str(incomplete))
+
+
+def test_dash_cif_writer_round_trip_is_parseable_by_gemmi(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """The gemmi result CIF writer produces a parseable document with expected data fields."""
+    structure = _famotidine_for_save(data_dir)
+    from gallop.api.results import RunResult
+
+    external = np.zeros(
+        (1, structure.total_external_degrees_of_freedom), dtype=np.float32
+    )
+    external[:, structure.total_position_degrees_of_freedom :] = np.array(
+        [1.0, 0.0, 0.0, 0.0]
+    )
+    result = RunResult(
+        external=external,
+        internal=np.zeros(
+            (1, structure.total_internal_degrees_of_freedom), dtype=np.float32
+        ),
+        chisqd=np.array([1.0], dtype=np.float32),
+        iteration=0,
+        po_axis=(0, 0, 1),
+        md_factor=np.ones((1, 1), dtype=np.float32),
+    )
+    output = write_best_result_cif(structure, result, filename_root="gemmi_roundtrip")
+    parsed = io_cif.read_cif_data(str(output))
+    assert parsed.space_group_number == structure.sg_number
+    assert len(parsed.atom_sites) > 0
+    assert parsed.space_group_name is not None
+    text = output.read_text()
+    assert "March-Dollase:" in text
+    assert "_atom_site_fract_x" in text

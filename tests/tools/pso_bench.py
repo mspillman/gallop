@@ -196,6 +196,7 @@ from gallop.optim.settings import Settings
 
 import torch
 import gallop
+from gallop.io.zmatrix import add_zmatrix
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(REPO, "src", "gallop", "example_data")
@@ -312,7 +313,7 @@ t_start = time.time()
 s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
-    s.add_zmatrix(f"{DATA}/{z}")
+    add_zmatrix(s, f"{DATA}/{z}")
 s.get_total_degrees_of_freedom(verbose=False)
 
 

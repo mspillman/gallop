@@ -32,6 +32,7 @@ from gallop.core.backends.zmchain_triton import (
     _fragment_cache_key,
     _get_fragment,
 )
+from gallop.io.zmatrix import add_zmatrix
 
 DATA = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -59,7 +60,7 @@ name, sdi, zms = DATASETS[dataset]
 s = Crystal(name=name, ignore_H_atoms=True)
 s.add_data(f"{DATA}/{sdi}", source="DASH")
 for z in zms:
-    s.add_zmatrix(f"{DATA}/{z}")
+    add_zmatrix(s, f"{DATA}/{z}")
 s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32

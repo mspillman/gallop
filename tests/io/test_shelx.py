@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from gallop.io import shelx
 
@@ -31,6 +32,7 @@ def test_shelx_ins_and_cif_metadata_readers(tmp_path: Path) -> None:
     assert wavelength == 5.0
     cif = tmp_path / "data.cif"
     cif.write_text(
+        "data_test\n"
         "_cell_length_a 5.0\n_cell_length_b 6.0\n_cell_length_c 7.0\n"
         "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
         "_symmetry_Int_Tables_number 14\n_wavelength_wavelength 1.54056\n"
@@ -47,10 +49,35 @@ def test_shelx_data_combines_ins_and_hkl(tmp_path: Path) -> None:
     ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n")
     hkl_file = tmp_path / "data.hkl"
     hkl_file.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n")
-    data = shelx.get_shelx_data(str(ins), str(hkl_file))
-    assert data["sg_number"] == 1
-    assert data["hkl"].shape == (2, 3)
-    assert np.all(np.diff(data["dspacing"]) <= 0)
-    assert np.allclose(
-        data["inverse_covariance_matrix"], np.diag([1.0 / 4.0, 1.0 / 16.0])
+    data = shelx.ShelxParser().parse(str(ins), hklfile=str(hkl_file))
+    assert data.sg_number == 1
+    assert data.hkl.shape == (2, 3)
+    assert data.dspacing is not None
+    assert np.all(np.diff(data.dspacing) <= 0)
+    assert np.allclose(data.inverse_covariance_matrix, np.diag([1.0 / 4.0, 1.0 / 16.0]))
+
+
+def test_shelx_parser_rejects_unsupported_extension(tmp_path: Path) -> None:
+    """Unsupported metadata file extensions raise a clear ValueError."""
+    path = tmp_path / "data.txt"
+    path.write_text("TITL P1\n")
+    with pytest.raises(ValueError, match="unsupported SHELX"):
+        shelx.ShelxParser().parse(str(path))
+
+
+def test_shelx_parser_reads_cif_metadata_and_hkl(tmp_path: Path) -> None:
+    """SHELX CIF metadata is read through the gemmi CIF reader and combined with HKLF4 data."""
+    cif = tmp_path / "data.cif"
+    cif.write_text(
+        "data_test\n"
+        "_cell_length_a 5.0\n_cell_length_b 6.0\n_cell_length_c 7.0\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_symmetry_Int_Tables_number 14\n"
+        "_diffrn_radiation_wavelength 1.54056\n"
     )
+    hkl = tmp_path / "data.hkl"
+    hkl.write_text("1 0 0 100.0 2.0\n")
+    data = shelx.ShelxParser().parse(str(cif), hklfile=str(hkl))
+    assert data.sg_number == 14
+    assert data.wavelength == pytest.approx(1.54056)
+    assert data.hkl.tolist() == [[1, 0, 0]]

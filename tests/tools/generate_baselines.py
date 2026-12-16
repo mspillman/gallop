@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from gallop.io.zmatrix import add_zmatrix
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -100,20 +101,20 @@ def _load_structure(dataset: str) -> Crystal:
     s = Crystal(name=case["name"], ignore_H_atoms=True)
     s.add_data(str(DATA / case["sdi"]), source="DASH")
     for z in case["zms"]:
-        s.add_zmatrix(str(DATA / z))
+        add_zmatrix(s, str(DATA / z))
     s.get_total_degrees_of_freedom(verbose=False)
     return s
 
 
 def _load_cif_structure(dataset: str) -> Crystal:
     """Load a structure from the synthetic CIF inputs."""
-    from gallop.report import cif as report_cif
+    from gallop.io import cif as io_cif
     from gallop.core.crystal import Crystal
 
     case = CASES[dataset]
     s = Crystal(name=case["name"], ignore_H_atoms=True)
     s.add_data(str(DATA / case["sdi"]), source="DASH")
-    report_cif.get_CIF_atomic_coords_and_species(s, str(CIF_DIR / case["cif"]))
+    io_cif.get_CIF_atomic_coords_and_species(s, str(CIF_DIR / case["cif"]))
     return s
 
 

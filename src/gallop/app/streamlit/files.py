@@ -6,6 +6,7 @@ Provides functions for the web app focussed on files
 """
 
 from typing import Any
+import logging
 import streamlit as st
 
 from gallop.api.results import RunResult
@@ -17,6 +18,8 @@ import datetime
 from zipfile import ZipFile, ZIP_DEFLATED
 import base64
 import glob
+
+logger = logging.getLogger(__name__)
 
 settings_labels = [
     "structure_name",
@@ -326,7 +329,7 @@ def remove_uploaded_files(clear_files: Any, uploaded_files: Any) -> None:
                 try:
                     os.remove(name)
                 except FileNotFoundError:
-                    print("Failed to remove file", name)
+                    logger.warning("Failed to remove file %s", name)
 
 
 def get_zipname(struct: Any, run_settings: RunSettings, run: int) -> tuple[str, str]:
