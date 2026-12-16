@@ -1,0 +1,50 @@
+[importlinter]
+root_package = gallop
+include_external_packages = True
+
+[importlinter:contract:ui-boundary]
+name = Package modules do not import the user interface
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    gallop
+forbidden_modules =
+    gallop.streamlit_utils
+    gallop.gallop_streamlit
+
+[importlinter:contract:pydantic-boundary]
+name = Package modules do not import pydantic
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    gallop
+forbidden_modules =
+    pydantic
+    pydantic_settings
+
+[importlinter:contract:triton-boundary]
+name = Triton imports confined to the Triton backend modules
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    gallop
+forbidden_modules =
+    triton
+ignore_imports =
+    gallop.intensities_triton -> triton
+    gallop.zm_to_cart_triton -> triton
+
+[importlinter:contract:optim-boundary]
+name = Optimiser modules do not import pydantic, UI or Triton backend modules
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    gallop.optim
+forbidden_modules =
+    pydantic
+    pydantic_settings
+    gallop.streamlit_utils
+    gallop.gallop_streamlit
+    gallop.intensities_triton
+    gallop.zm_to_cart_triton
+    triton

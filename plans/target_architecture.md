@@ -136,7 +136,10 @@ normalisation function at the boundary, plus a permanent regression test.
    annotations on all parameters and return values (`-> None` where nothing is
    returned; precise domain types where practical, `typing.Any` or
    `collections.abc.Callable` only when genuinely dynamic). New code is
-   annotated; existing active code is backfilled. Names, docstrings, comments,
+   annotated; existing active code is backfilled. Following the layout refactor,
+   all active code (source, tests, and promoted tools) must be Ruff-compliant:
+   formatted with `ruff format` and passing `ruff check` and
+   `ruff format --check` in CI/pre-commit. Names, docstrings, comments,
    type annotations, and user-facing docs use plain domain language and must
    not require internal plan documents to understand: no plan IDs (`T-Dn`,
    `Dn`, `F**`, `SW-8`, `CH-6`, `INT-3a`, `PS-6`, `DT-x`, `A.11`) or

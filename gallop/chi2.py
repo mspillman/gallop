@@ -66,8 +66,6 @@ def _calc_int_chisqd_reference(calculated_intensities: Tensor,
     chi_2 = torch.einsum("ij,jk,ik->i",diff,inverse_covariance_matrix,diff)
     return chi_2 / (calculated_intensities.shape[1] - 2)
 
-import os as _os
-
 _PROFILE_IDENTITY_ANNOUNCED = False
 
 
@@ -135,7 +133,7 @@ def calc_prof_chisqd(calculated_intensities: Tensor, baseline_peaks: Tensor,
                         chi-square values
     """
     global _PROFILE_IDENTITY_ANNOUNCED
-    if (_os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
+    if (os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
             and M is not None and b is not None and c is not None
             and D is not None):
         if not _PROFILE_IDENTITY_ANNOUNCED:

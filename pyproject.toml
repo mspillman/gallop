@@ -54,6 +54,7 @@ version = { attr = "gallop.__version__" }
 
 [tool.setuptools.package-data]
 gallop = [
+    "py.typed",
     "example_data/__init__.py",
     "example_data/Reference for datasets.txt",
     "example_data/*.sdi",
@@ -86,11 +87,69 @@ torchvision = [
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.1",
     "ipykernel>=6.29.5",
+    "mypy>=1.14",
+    "pre-commit>=4",
     "pytest>=8",
     "pytest-cov>=6",
     "pytest-xdist>=3",
+    "ruff>=0.9",
 ]
+
+[tool.ruff]
+target-version = "py311"
+# Development and historical benchmark scripts are outside the package lint
+# scope; the post-refactor formatting pass covers active source and tests.
+extend-exclude = ["tests/tools"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E702", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# Package initialisers intentionally expose the imported submodules.
+"gallop/files/__init__.py" = ["F401"]
+"gallop/optim/__init__.py" = ["F401"]
+"gallop/streamlit_utils/__init__.py" = ["F401"]
+# Legacy runtime code-generation writers contain duplicated definitions and
+# placeholder-free f-strings; the post-refactor layout cleanup removes them.
+"gallop/zm_to_cart.py" = ["F541", "F811"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["gallop"]
+check_untyped_defs = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+
+# Temporary ratchet: modules with legacy typing debt are suppressed until their
+# refactors land; remove each entry as the corresponding module is cleaned up.
+[[tool.mypy.overrides]]
+module = [
+    "gallop.files",
+    "gallop.files.dash",
+    "gallop.files.gsas",
+    "gallop.files.shelx",
+    "gallop.files.topas",
+    "gallop.intensities",
+    "gallop.intensities_triton",
+    "gallop.multiGPU",
+    "gallop.optim.local",
+    "gallop.optim.permutation",
+    "gallop.optim.swarm",
+    "gallop.streamlit_utils",
+    "gallop.streamlit_utils.files",
+    "gallop.streamlit_utils.plots",
+    "gallop.streamlit_utils.settings",
+    "gallop.streamlit_utils.structure",
+    "gallop.structure",
+    "gallop.tensor_prep",
+    "gallop.z_matrix",
+    "gallop.zm_to_cart",
+    "gallop.zm_to_cart_triton",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

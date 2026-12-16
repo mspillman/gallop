@@ -39,7 +39,6 @@ from typing import Any
 import logging
 import os
 
-import numpy as np
 import torch
 import triton
 import triton.language as tl

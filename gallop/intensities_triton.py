@@ -476,7 +476,6 @@ class _FusedFallback(torch.autograd.Function):
         else:
             coords_t = coords
         n_atoms_asym, _, n_samples = coords_t.shape
-        n_symops = affine.shape[0]
         n_used = rep.numel()
         centric = bool(centric)
         ctx.fast_trig = bool(fast_trig)

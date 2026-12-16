@@ -8,7 +8,6 @@ layout without any external data.
 """
 from __future__ import annotations
 from pathlib import Path
-from typing import Any
 
 from copy import deepcopy
 from types import SimpleNamespace

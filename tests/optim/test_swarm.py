@@ -64,8 +64,6 @@ def test_asu_layout_decodes_and_roundtrips_placements(data_dir: Path, _asu_env: 
     sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
     s = sw.Structure
     n_pos = s.total_position_degrees_of_freedom
-    n_rot = s.total_rotation_degrees_of_freedom
-    off_q = n_pos if wrap else 2 * n_pos
     pos = sw.get_position_from_dof(ext, internal)
     st = sw._asu_setup()
     kq = 0

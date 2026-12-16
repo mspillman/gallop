@@ -7,7 +7,6 @@ Calculates PXRD intensities given fractional atomic coordinates.
 
 import logging
 import os
-from typing import Any
 
 import torch
 from torch import Tensor

@@ -7,6 +7,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE_ROOTS = (ROOT / "gallop", ROOT / "tests")
 
+ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {
+    "gallop/chi2.py": {"GALLOP_CHI2_IDENTITY", "GALLOP_PROFILE_IDENTITY"},
+    "gallop/intensities.py": {
+        "GALLOP_COMPILE_INTENSITIES",
+        "GALLOP_COMPILE_MODE",
+        "GALLOP_TRITON_INTENSITIES",
+    },
+    "gallop/intensities_triton.py": {
+        "GALLOP_TRITON_FAST_TRIG",
+        "GALLOP_TRITON_INT_BLOCKS",
+    },
+    "gallop/optim/__init__.py": {"PYTHONHASHSEED"},
+    "gallop/optim/swarm.py": {
+        "GALLOP_PSO_ASU",
+        "GALLOP_PSO_HAAR",
+        "GALLOP_PSO_PERM",
+        "GALLOP_PSO_QUAT",
+        "GALLOP_PSO_WRAP",
+    },
+    "gallop/tensor_prep.py": {"GALLOP_PROFILE_IDENTITY"},
+    "gallop/zm_to_cart.py": {"GALLOP_TRITON"},
+    "gallop/zm_to_cart_triton.py": {"GALLOP_TRITON_BLOCK"},
+}
+
 
 def _python_files() -> list[Path]:
     """Return active project Python files, excluding the historical repro archive."""
@@ -103,3 +127,50 @@ def test_triton_jit_functions_use_triton_scope_annotations() -> None:
     for path in _python_files():
         problems.extend(_triton_jit_annotation_problems(path))
     assert not problems, "Triton annotation violations:\n" + "\n".join(problems)
+
+def _is_environ_node(node: ast.AST) -> bool:
+    """Return whether a syntax node accesses os.environ."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id in {"os", "_os"}
+    )
+
+
+def _environment_accesses(path: Path) -> set[str]:
+    """Return literal environment variable names read or written in one module."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "get" and _is_environ_node(func.value):
+                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    names.add(node.args[0].value)
+            elif (
+                isinstance(func, ast.Attribute)
+                and func.attr == "getenv"
+                and isinstance(func.value, ast.Name)
+                and func.value.id in {"os", "_os"}
+            ):
+                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    names.add(node.args[0].value)
+        elif isinstance(node, ast.Subscript) and _is_environ_node(node.value):
+            if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+                names.add(node.slice.value)
+    return names
+
+
+def test_environment_access_is_limited_to_documented_switches() -> None:
+    """Environment reads/writes remain confined to the documented backend and PSO switches."""
+    problems: list[str] = []
+    for path in sorted((ROOT / "gallop").rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        allowed = ALLOWED_ENVIRONMENT_ACCESS.get(relative, set())
+        unexpected = _environment_accesses(path) - allowed
+        if unexpected:
+            problems.append(f"{relative}: {sorted(unexpected)}")
+    assert not problems, "Unapproved environment access:\n" + "\n".join(problems)

@@ -304,10 +304,7 @@ def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
         return out
 
     wrap = state._wrap_mode()
-    tcols = _torsion_cols(st, wrap)
-    tsl = torsion_slices(state.Structure.zmatrices)
     idx = np.arange(n)
-    ref_tors_all, pos_tors_all = ref_vec[:, tcols], pos_vec[:, tcols]
     tsl_abs = torsion_columns(state.Structure.zmatrices, st, wrap)
     swapped = np.zeros(n, dtype=bool)
 

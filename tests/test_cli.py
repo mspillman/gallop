@@ -1,9 +1,6 @@
 """CLI launcher tests using a fake subprocess runner."""
 from __future__ import annotations
 
-import subprocess
-from typing import Any
-
 import pytest
 
 from gallop import cli

@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install CPU dependencies and development tools
+        run: uv sync --frozen
+      - name: Check lockfile
+        run: uv lock --check
+      - name: Lint
+        run: uv run --frozen ruff check .
+      - name: Type check
+        run: uv run --frozen mypy
+      - name: Import contracts
+        run: uv run --frozen lint-imports
+      - name: Import smoke
+        run: uv run --frozen python -c "import gallop"
+      - name: CPU test suite
+        run: uv run --frozen pytest -m "not cuda and not slow"
