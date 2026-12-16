@@ -310,6 +310,19 @@ No semantics change.
 gallop` on CPU and CUDA; dispatcher announcements visible once per process
 (last time they use `print`).
 
+**Outcome (done in worktree `refactor`).** Example data curated to one
+canonical refit/measurement set per dataset (zips, PDF, DBF, `.dash`/`.grd`
+artefacts, duplicate refits/measurements, conformer-generator outputs, raw
+file and `.gpx` dropped; ~20 MB → 3.4 MB for the four datasets), reference
+CIFs committed (`!tests/data/**/*.cif`, `!gallop/example_data/**/*.cif`),
+`tests/data/README.md` provenance note. `package-data` recursive
+(`example_data/**/*`); `tests*`/`triton_kernels*` excluded from the wheel;
+`triton_kernels/pso_bench_results/` tracked (no longer ignored), Langevin
+result dirs kept as tracked archive; harness inventory = 20 keep→promote,
+22 repro/archive, 1 delete (`triton_zm.py`). Version single-sourced in
+`gallop.__version__ = 0.1.13` via setuptools `dynamic` (F26); `gallop/reset.py`
+deleted (runtime-generated `pkill` helper, not source).
+
 ### Phase 1 — Dual-path numerical baseline + oracle reconciliation (2–3 days + 0.5–1 day for the 1.6 probe)
 
 Promote the curated `triton_kernels/` harness + `sg_oracle_probe.py` to
@@ -589,11 +602,12 @@ mid-rename.
    by optional dependency, reference fallback, and `triton`-split markers.
 3. `extra="forbid"` breaking saved settings files — mitigated by the
    `RunSettings`/`UIState` split, with old files updated at release.
-4. Packaged examples insufficient (F33) — **materially improved now**: real
-   acentric data exists in-repo but is untracked (D-sorbitol SG 18, Ritonavir
-   SG 19, Selexipag/CT-DMF2 SG 14; ~20 MB). Phase 0.2 decides the commit/package
-   policy; Phase 1 then uses the real datasets where available and synthetic
-   per-SG fixtures for the rest; the SG verdict gate still controls Phase 8.
+4. Packaged examples insufficient (F33) — **partly resolved in Phase 0.2**:
+   curated real datasets are committed and packaged (D-sorbitol SG 18,
+   Ritonavir SG 19, Selexipag/CT-DMF2 SG 14, plus the original SG 2/14
+   examples; ~5.6 MB total, the four curated datasets ~3.4 MB). 4 of the 22
+   branches now have reference data; 18 still lack it, so the SG verdict gate
+   still controls Phase 8 and synthetic per-SG fixtures are still required.
 5. Baseline-as-bug (goldens enshrine D1/D2/D11 etc.) — mitigated by
    `regression_baseline` marking + D-number comments on every characterisation.
 

@@ -123,4 +123,9 @@ gallop/user_settings/multiGPU.json
 
 # Pi
 .pi/
-triton_kernels/pso_bench_results/
+
+# Track incidentals
+# CIF fixtures and packaged reference structures are tracked deliberately even
+# though the blanket *.cif rule above ignores CIFs elsewhere.
+!tests/data/**/*.cif
+!gallop/example_data/**/*.cif

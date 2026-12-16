@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gallop"
-version = "0.1.13" # Single source of truth for the version
+dynamic = ["version"] # single source: gallop.__version__
 description = "Fast crystal structure determination from powder diffraction data"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -31,12 +31,16 @@ dependencies = [
 [project.scripts]
 gallop-ui = "gallop.cli:main"
 
-[tool.setuptools]
-packages = { find = {} }
+[tool.setuptools.packages.find]
+# Development tools/tests are not part of the distribution.
+exclude = ["tests*", "triton_kernels*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "gallop.__version__" }
 
 [tool.setuptools.package-data]
 gallop = [
-    "example_data/*.*",
+    "example_data/**/*",
     "user_settings/Default.json",
     "atomic_scattering_params.json",
     "neutron_scattering_length.json",
