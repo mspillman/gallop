@@ -344,6 +344,11 @@ gate outcome. `_COMPILED_SGS` is deleted as a separate list — the compile
 tier's admissibility **is** "has a dedicated branch", derived from the same
 source, not a second handwritten set. The compile tier itself is retained for
 now (it is the only accelerated non-Triton CUDA path) under decision D5 below.
+Non-standard space-group settings (for example DASH `14:b1`/`14:3`) are
+handled by resolving setting-specific symmetry operations and affine matrices
+at the IO/core boundary (pymatgen/spglib setting metadata); the fused kernel
+remains all-SG and uses those affine matrices with full-cell expansion, so no
+per-setting or legacy ITA branch is added.
 
 **χ².** The algebraic identity **is** the implementation; there is no runtime
 `chisqd_form` switch or legacy identity env var. The original formulation's
@@ -526,6 +531,11 @@ directly with file/line validation errors and no raw-dictionary loader/adaptor
 layer; other external IO records use pydantic validation where needed.
 `report/` keeps only rendering/visualisation; internal runtime `Settings` /
 `RunResult` state stays pydantic-free and converts once at the IO boundary.
+Space-group setting information is preserved at this boundary rather than
+coerced to a default ITA setting: DASH `.sdi` keeps the IT/setting token
+(including non-standard `14:b1`/`14:3` forms), and CIF records keep the H-M
+name, Hall symbol, setting and explicit symmetry operations for core
+conversion; unknown settings fail clearly.
 CIF reading and writing use **gemmi>=0.7.5** (core dependency; PyPI 0.7.5
 verified: Python >=3.9, win_amd64 wheels cp39–cp314 including cp314t, no win32
 wheels, MPL-2.0/LGPLv3; project is Python >=3.11 64-bit Windows). The CIF

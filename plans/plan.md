@@ -760,6 +760,56 @@ the SG verdicts.
 *Exit:* per-branch equivalence or per-setting justification on record; T-D5
 disposition recorded; dead branches (and dead tiers) deleted, not shrouded.
 
+### Phase 8.2 — Non-standard space-group settings (after Phase 7.3; independent of the SG 5/88/148 verdicts)
+
+**Goal.** Support non-standard space-group settings end to end, starting with
+DASH `.sdi` inputs that encode an IT number plus setting (for example
+`SpaceGroup 64 14:b1 ...` or a token such as `14:3`), without silently
+canonicalising them to the default ITA setting. Keep CIF reading/writing
+setting-aware too: preserve the H-M name, Hall symbol where present, setting
+information and explicit symmetry operations from the CIF block instead of
+reducing them to an integer space-group number.
+
+**Reading and representation.** Extend the DASH `.sdi` parser to capture the
+DASH space-group token losslessly (IT number, setting token and raw DASH
+settings; do not assume the first number is the IT number) and extend the
+pydantic IO records (`PxrdData`/`CifData`) to carry the setting information and
+symmetry operations explicitly. Replace the lossy
+`SpaceGroup.from_int_number(sg_number)` conversion at the core boundary with a
+setting-aware resolution step: resolve `(IT number, setting)`/Hall symbol to
+the symmetry operations for that setting using pymatgen/spglib's setting
+metadata. Add an explicit `spglib` dependency only if pymatgen's interface is
+insufficient; verify its Python/Windows wheel coverage and keep it at the
+IO/core boundary. Reject unknown or inconsistent settings with a clear
+`ValueError` rather than falling back to the standard setting.
+
+**Symmetry and affine matrices.** Build the space-group operations and
+affine matrices in the supplied cell basis for the resolved setting (including
+axis permutations and origin shifts), and validate closure and cell
+compatibility. Use the setting-specific operations consistently for
+`Crystal.get_affine_matrices`, centrosymmetry, full-cell expansion,
+asymmetric-unit/minimal-image calculations, and CIF output (the CIF writer must
+emit the setting-appropriate H-M symbol/operations and must not standardise the
+cell). Preserve existing standard-setting SG 2/14 behaviour and golden data.
+
+**Intensity calculations.** The fused Triton intensity path is already
+space-group-agnostic: it expands the full-cell prefix with the supplied affine
+matrices and does not branch on space-group number. Verify that non-standard
+settings work directly through that path (fused versus reference/explicit
+symmetry expansion), and do not add per-space-group kernels or restore the old
+22 ITA branches for settings. This complements Phase 8.1: once the fallback is
+the only general implementation, setting correctness comes from the affine
+matrices rather than legacy SG-specific code.
+
+**Tests and validation.** Add repo-owned synthetic tests for DASH `.sdi`
+parsing of `14:b1`/`14:3`-style encodings, CIF setting/Hall/symmetry-op
+preservation and round-trip, symmetry operations and affine matrices checked
+against spglib/pymatgen for non-standard settings, ASU/minimal-image and CIF
+writer behaviour, malformed/unknown-setting errors, and fused-versus-reference
+intensity/chisqd equivalence on a non-standard-setting synthetic structure.
+Keep CPU/Triton/slow suites and the 12 existing baselines green; no new
+unadjudicated ITA branch is introduced.
+
 ### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days)
 
 Scattering-table cache + prefix vectorisation (F25) with summation-order
@@ -802,8 +852,8 @@ docs accordingly.
 *Exit:* CPU-only install runs the API; full install runs the app; dropping this
 phase invalidates nothing above.
 
-**Estimate.** The phase estimates above sum to **18–25.5 working days solo**
-(17–23.5 with Phase 10 dropped), not the 12–19 first written: that figure did
+**Estimate.** The phase estimates above sum to **19–27.5 working days solo**
+(18–25.5 with Phase 10 dropped), not the 12–19 first written: that figure did
 not add up against its own per-phase numbers (vs 9.5–13 in the testing plan,
 which under-counts fixture synthesis, baseline review, and the Triton
 maintenance surface). The 1.6 probe added 0.5–1 day to Phase 1, and its finding opened 1.7 (flag isolation + clamp sweep) and 1.8 (permutation, ~410 lines) — in practice ≥3–4 GPU-days and a further ~1 day of documentation/tests (1.9), none of it in the original estimate. Phases 0–3 are
