@@ -734,7 +734,7 @@ file-disjoint; `9.3` ratchets module-by-module before the final strict flip.
 `10.1`/`10.2` can run in parallel once Phase 6 contracts settle, and audits
 should use immutable commit snapshots while the next phase starts.
 
-### Phase 7 — Internal model, device policy, tensor bundle (3–4 days)
+### Phase 7 — Internal model, device policy, tensor bundle (DONE, `021b790`)
 
 `ChisqdInputs` + contiguous/dtype contract + `resolve_device()` (delete the 8
 ad-hoc constructions); geometry has one eager implementation (the codegen
