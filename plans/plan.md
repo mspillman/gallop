@@ -604,6 +604,41 @@ tests, tools, README/help or metadata (outside historical plan prose and the
 archived repro directory); one canonical typed interface per boundary;
 CPU/Triton/slow suites and all baselines pass.
 
+### Phase 5.7 — Compose RunSettings from atomic submodels (0.5 day, before Phase 6)
+
+`RunSettings` is currently a large flat configuration class. Replace it with a
+small composition root over focused, independently validated pydantic models
+(each owns its defaults, constraints and validators; no duplicated constraints
+and no compatibility flat keys):
+
+- `RunControlSettings`: number of runs/iterations, seed, device selection and
+  particle division.
+- `StructureSettings`: hydrogen handling, temperature and structure-level
+  options.
+- `CalculationSettings`: reflection inclusion/cutoff, Debye-Waller and preferred
+  orientation options.
+- `LocalOptimiserSettings`: optimiser, learning rate/schedule/search settings,
+  loss, torsion shadowing and restraint policy/specifications.
+- `ParticleSwarmSettings`: swarm size/count, communication/randomisation
+  cadence, inertia/velocity parameters and all PSO representation/ASU/permutation
+  fields.
+- `BackendSettings`: backend/domain overrides, block size, compile policy and
+  compile mode.
+
+`RunSettings` retains only the section composition and top-level validation
+(including cross-section checks), while `UIState` remains a separate app-state
+model. Define the canonical grouped JSON/environment schema and map it once in
+`run_settings_to_settings`; update default settings files, Streamlit settings,
+tests/tools and docs to the grouped schema in the same clean-break change
+(no legacy flat-key adapter). Every defaults/validation/round-trip/conversion
+behaviour remains equivalent.
+
+*Exit:* `RunSettings` has no flat scientific field list of its own; each atomic
+submodel validates independently and in composition; grouped settings round-trip
+and conversion tests pass; invalid nested fields and cross-section constraints
+error clearly; no compatibility/flat legacy schema remains; CPU/Triton/slow
+suites and baselines pass.
+
 ### Phase 6 — Orchestration seam (2 days)
 
 `api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)

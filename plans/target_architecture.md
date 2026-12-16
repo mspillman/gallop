@@ -170,7 +170,7 @@ CURRENT                              TARGET (v0.2.0; under src/)
 gallop/__init__.py                   gallop/__init__.py        (lazy, version)
                                      gallop/py.typed
                                      gallop/config/
-                                       settings.py   RunSettings (+ backend fields), UIState, enums
+                                       settings.py   RunSettings (composed from atomic section models), UIState, enums
                                        restraints.py Restraint union
                                        request.py    RunRequest
 gallop/structure.py            →     gallop/core/crystal.py    Crystal
@@ -408,7 +408,15 @@ Rules (all are test-asserted, see the addendum):
 | clamp fraction (`PSO_CLAMP_FRACTION = 0.10` in `swarm.py`) | `pso_clamp_frac: float` | `0.10` | Provisionally adopted q10 default (quaternion span fraction = 2× this); revisit after refactor; keep as field before Phase 5 |
 
 `pydantic-settings` binds the `GALLOP_` prefix so existing workflows keep
-working through a typed, validated, `extra="forbid"` front door. `api/`
+working through a typed, validated, `extra="forbid"` front door.
+
+**Composition (Phase 5.7):** `RunSettings` is not a flat field bag. It composes
+focused pydantic settings models — `RunControlSettings`, `StructureSettings`,
+`CalculationSettings`, `LocalOptimiserSettings`, `ParticleSwarmSettings` and
+`BackendSettings` — each owning its defaults, constraints and validators, with
+at most cross-section validation on the root. The grouped JSON/environment
+schema and the single conversion to frozen `optim.settings.Settings` are
+canonical; old flat keys are deleted rather than aliased. `api/`
 converts once to frozen `optim.settings.Settings` (now including backend
 fields); `optim`/`core` never see pydantic or the environment. The
 `RunSettings`/`UIState` split from rev 3 is unchanged: block sizes and backend
