@@ -519,9 +519,9 @@ Phase 5 and re-exported from `core/backends/__init__.py`), **the repo-root
 `tests/` tree already mirrors the target module directories), **plus the
 `chi2`→`chisqd` naming pass** (`gallop/core/chisqd.py`,
 `get_chisqd`, `get_chisqd_from_cif`, `chi_2`/`chi2` locals → `chisqd`,
-`ChisqdInputs`/`normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`,
-`chisqd_form`/`profile_chisqd_form`; `calc_int_chisqd`/`calc_prof_chisqd`
-already correct — target §2 note), extraction of `files/__init__.py`
+`ChisqdInputs`/`normalise_chisqd_inputs`;
+`calc_int_chisqd`/`calc_prof_chisqd` already correct — target §2 note; legacy
+identity env/fields deleted in Phase 5), extraction of `files/__init__.py`
 implementations into `report/` modules and `optim/__init__.py::seed_everything`
 into `optim/seeding.py` (leaving package initialisers as public
 re-exports/interfaces only), dead-code deletion (the whole duplicated
@@ -557,172 +557,143 @@ Phase 1 fixtures hold the original numbers, §2.5.9).
 reference/fused/compile paths selectable from config, not environment;
 predicate unit tests (DT-1) green without a GPU.
 
-### Phase 5.6 — Clean-break compatibility removal (0.5 day, before Phase 6)
+### Phase 5.6 — RunSettings composition and settings/result clean-break removal (1–1.5 days, before Phase 6)
 
-Remove the temporary compatibility bridges introduced while the typed boundary
-was landing; there is no requirement to retain any old interface.
+Merge the former 5.6 settings/result compatibility work with 5.7 so the settings
+schema is touched once. `RunSettings` becomes a small composition root over
+focused, independently validated pydantic models, each owning defaults,
+constraints and validators:
 
-- Delete `api/results.py`'s legacy result-dictionary layer (`LEGACY_KEY_MAP`,
-  `RunResult.from_legacy_dict`, `RunResult.to_legacy_dict` and any compatibility
-  properties); construct and consume `RunResult` directly from canonical typed
-  fields. Update minimise/multigpu callers, tests and tools to the canonical
-  result shape.
-- Make each parser return `CrystalData` directly. Delete the raw-dictionary
-  adapters (`_crystal_data_from_raw`, `_SourceParser`/wrapper indirection) and
-  any legacy loader functions kept only for dict-shaped callers; update all
-  callers, synthetic contract tests and tools to the canonical parser API.
-- Delete `split_settings_mapping` / `load_settings_file` and the combined
-  legacy settings-file path; migrate `Default.json` and the Streamlit settings
-  load/save path to the separate typed `RunSettings` / `UIState` models so only
-  the canonical schema remains.
-- Delete `optim.local.get_minimiser_settings` and the mutable settings-dict
-  plumbing across `local.minimise`, `api/multigpu.py`, the Streamlit app, tests
-  and tools; consume frozen `Settings` and typed parameters directly.
-- Remove obsolete alias tables and compatibility names in promoted tools
-  (for example old PSO variant aliases and legacy baseline keys), and rename
-  backend entry points to the canonical semantic names where an old name is
-  retained solely for callers.
-- **Spelling sweep — delete every `chi2`/`chi_2` variant in active code.**
-  Canonical domain spelling is `chisqd` everywhere: local variables, parameters,
-  result-dictionary and JSON keys, settings/enum values (`chi2`/`min_chi2`),
-  serialised baseline/tool metadata keys, UI/log strings, comments, docstrings,
-  test names/data, README/help examples and promoted tools. Examples:
-  `prof_chi2s` → canonical `profile_chisqd` naming, `chi_2` → `chisqd`,
-  `best_chi_2_with_H` → canonical `best_chisqd_with_h`,
-  `subswarm_chi2` → `subswarm_chisqd`, `chi2_solved` → `chisqd_solved`,
-  `prof_chi2` → `profile_chisqd`, `iteration_chi2` → `iteration_chisqd`.
-  Keep only genuinely external format names (for example DASH's own metadata
-  field names) and historical plan prose; `tests/tools/repro/` remains exempt.
-- Update README/help/docstrings and baseline/tool metadata so no compatibility
-  names or dictionary protocols remain.
-
-*Exit:* no active source/test/tool references to `LEGACY_KEY_MAP`,
-`from_legacy_dict`, `to_legacy_dict`, `_crystal_data_from_raw`,
-`split_settings_mapping`, `load_settings_file`, `get_minimiser_settings`, or
-legacy variant/key aliases; no `chi2`/`chi_2` spelling in active source,
-tests, tools, README/help or metadata (outside historical plan prose and the
-archived repro directory); one canonical typed interface per boundary;
-CPU/Triton/slow suites and all baselines pass.
-
-### Phase 5.7 — Compose RunSettings from atomic submodels (0.5 day, before Phase 6)
-
-`RunSettings` is currently a large flat configuration class. Replace it with a
-small composition root over focused, independently validated pydantic models
-(each owns its defaults, constraints and validators; no duplicated constraints
-and no compatibility flat keys):
-
-- `RunControlSettings`: number of runs/iterations, seed, device selection and
-  particle division.
-- `StructureSettings`: hydrogen handling, temperature and structure-level
+- `run: RunControlSettings` — runs/iterations, seed, device, particle division.
+- `structure: StructureSettings` — hydrogen handling, temperature, structure
   options.
-- `CalculationSettings`: reflection inclusion/cutoff, Debye-Waller and preferred
-  orientation options.
-- `LocalOptimiserSettings`: optimiser, learning rate/schedule/search settings,
-  loss, torsion shadowing and restraint policy/specifications.
-- `ParticleSwarmSettings`: swarm size/count, communication/randomisation
-  cadence, inertia/velocity parameters and all PSO representation/ASU/permutation
-  fields.
-- `BackendSettings`: backend/domain overrides, block size, compile policy and
-  compile mode.
+- `calculation: CalculationSettings` — reflection inclusion/cutoff,
+  Debye-Waller, preferred orientation.
+- `optimiser: LocalOptimiserSettings` — optimiser, LR/cooldown/search, loss,
+  torsion shadowing, restraint weight policy and restraint specs.
+- `pso: ParticleSwarmSettings` — swarms/size, communication/randomisation,
+  inertia/velocity, representation/ASU/permutation and clamp fields.
+- `backend: BackendSettings` — backend/domain overrides, block size, compile
+  policy/mode.
 
-`RunSettings` retains only the section composition and top-level validation
-(including cross-section checks), while `UIState` remains a separate app-state
-model. Define the canonical grouped JSON/environment schema and map it once in
-`run_settings_to_settings`; update default settings files, Streamlit settings,
-tests/tools and docs to the grouped schema in the same clean-break change
-(no legacy flat-key adapter). Every defaults/validation/round-trip/conversion
-behaviour remains equivalent.
+**Canonical schema decision.** Settings JSON groups fields under the six section
+keys above (no flat-key alias adapter); `UIState` remains a separate model. The
+shipped default is a JSON document with top-level `run_settings` (the grouped
+sections) and `ui_state` objects, each validated by its own model; the combined
+flat loader is deleted, and Streamlit loads/saves the two typed objects
+directly. Environment variables keep the documented flat `GALLOP_<FIELD>`
+names (unique field names across sections, e.g. `GALLOP_BACKEND`,
+`GALLOP_TRITON_BLOCK_S`) as the canonical env contract; legacy env names remain
+deleted (no aliases). No compatibility/flat JSON adapter is retained.
 
-*Exit:* `RunSettings` has no flat scientific field list of its own; each atomic
-submodel validates independently and in composition; grouped settings round-trip
-and conversion tests pass; invalid nested fields and cross-section constraints
-error clearly; no compatibility/flat legacy schema remains; CPU/Triton/slow
-suites and baselines pass.
+**Clean-break deletions.** Delete `split_settings_mapping`,
+`load_settings_file`, `LEGACY_KEY_MAP`, `RunResult.from_legacy_dict`,
+`RunResult.to_legacy_dict`, `optim.local.get_minimiser_settings` and the
+mutable settings-dict plumbing across `local.minimise`, `Swarm.update_position`,
+`api/multigpu.py`, Streamlit, tests and tools. `local.minimise` and
+`multigpu.minimise` return/consume typed `RunResult` fields directly; frozen
+`Settings` plus explicit typed parameters replace dict plumbing. Update
+`Default.json`, Streamlit load/save, tests/tools and README to the grouped typed
+schema. Preserve defaults, validation semantics and numerical/backend
+behaviour; make `run_settings_to_settings` the single conversion.
 
-### Phase 5.8 — Expanded IO boundary: PXRD data, Z-matrices, CIFs, result writers and logging (1–2 days, before Phase 6)
+*Exit:* `RunSettings` has no flat scientific field list of its own; each
+submodel validates independently and in composition; grouped defaults/round-trip
+and conversion-equivalence tests pass (defaults plus a representative complete
+config including restraints/backend/PSO); invalid nested/cross-section fields
+error clearly; active tree grep-clean for `LEGACY_KEY_MAP`, `from_legacy_dict`,
+`to_legacy_dict`, `split_settings_mapping`, `load_settings_file`,
+`get_minimiser_settings`; Streamlit loads/saves typed settings; CPU/Triton/slow
+suites and 12/12 baselines green.
+
+### Phase 5.7 — Canonical `chi2` → `chisqd` spelling sweep (0.5–1 day, separate commit after 5.6)
+
+Sweep every active `chi2`/`chi_2` variant to `chisqd` across source, tests,
+tools, README/help and serialised metadata. Scope includes the whole active tree
+(not only a subset): `optim/swarm.py`, `core/chisqd_inputs.py`, `optim/settings.py`,
+`config/settings.py`, report writers, settings values (`chi2`/`min_chi2` →
+`chisqd`/`min_chisqd` and `RestraintWeightType` members), result/tool JSON keys,
+baseline metadata/array keys (`chi2_*`), UI/log strings, comments, docstrings
+and test names/data. Handle `.npz`/JSON fixture key renames deterministically
+with values unchanged (or a reviewed re-base if a key rename is not separable;
+never widen golden tolerances). Keep only genuinely external format metadata
+field names and historical plan prose; `tests/tools/repro/` remains exempt.
+
+*Exit:* active source/tests/tools/README/metadata grep clean for `chi_?2`
+(case-insensitive, excluding historical plans and archived repro); all 12
+baseline fixtures pass with unchanged numerics; CPU/Triton/slow suites,
+format/lint/type/import gates green.
+
+### Phase 5.8 — Expanded IO boundary: pydantic PXRD data, readers/writers, gemmi CIFs and logging (1.5–2.5 days, after 5.6 and 5.7)
 
 **Boundary definition.** `gallop.io` owns all external-format reading and
-writing: PXRD input parsers and the validated PXRD data model, Z-matrix
-readers (DASH and Gaussian formats), CIF reading/writing, and result outputs
+writing: PXRD input parsers and the validated PXRD data model, Z-matrix readers
+(DASH and Gaussian formats), CIF reading/writing, and result outputs
 (CIF/trajectory/JSON or other serialised results). Serialization code currently
-elsewhere (`core.fragments` Z-matrix parsing, CIF read/write and result writers
-in `report/`) moves to or becomes part of the IO boundary; `report/` keeps only
-rendering/visualisation. `gallop.io` may import and use pydantic; numerical
-`core`, `optim` and kernels remain pydantic-free. Update import-linter contracts
-accordingly (pydantic allowed in `config` and `io`; `pydantic_settings` only in
-`config`; core/optim still cannot import pydantic, config, IO or app except any
-documented narrow adapter edge).
+elsewhere (`core.fragments`/`Crystal` Z-matrix and CIF parsing glue, CIF
+read/write and result writers in `report/`) moves/refactors into `gallop.io`
+(owning also `optim/local.py`, `optim/swarm.py`, `api/multigpu.py`, `app` call
+sites as needed); `report/` keeps only rendering/visualisation. Define the
+typed conversion between IO records and core objects explicitly (IO parses into
+pydantic records; a boundary function converts to core `Crystal`/`Fragment` and
+returns typed result payloads); core/optim remain pydantic-free. Update
+import-linter contracts: pydantic allowed in `config` and `io`,
+`pydantic_settings` only in `config`; core/optim cannot import pydantic or
+config, and any narrow `core.crystal -> io` edge is reduced/documented.
+Set the `io/results.py` writer API here before Phase 6.5 consumes it.
 
-**Pydantic at the IO boundary.** Rename `CrystalData` to **`PxrdData`** and
-replace the hand-written dataclass `__post_init__` validation farm with a proper
-pydantic v2 model (`extra="forbid"`, appropriate frozen/arbitrary-type config)
-and concise `field_validator`/`model_validator` checks. Validate shapes, dtypes,
-finite/positive values, covariance symmetry/positive diagonal, space-group
-consistency, profile-basis exclusivity, optional profile fields and unit-cell
-domains declaratively, with clear validation errors. Use pydantic models for
-other external IO records where validation is needed rather than duplicating
-manual dataclass validation; keep internal runtime objects (`Settings`,
-`RunResult` tensors/state, kernels) pydantic-free and convert once at the IO
-boundary. Update all callers, tests, tools, README and plans in the same
-clean-break change.
+**Pydantic at the IO boundary.** Rename `CrystalData` → **`PxrdData`** and
+replace the manual dataclass `__post_init__` validation farm with a pydantic v2
+model (`extra="forbid"`, arbitrary-type handling for numpy/pymatgen values,
+explicit validators/serializers where needed) and concise
+`field_validator`/`model_validator` checks for shapes/dtypes, finite/positive
+values, covariance symmetry/positive diagonal, SG consistency, profile-basis
+exclusivity, optional profile fields and unit-cell domains. Use pydantic models
+for other external IO records where validation is needed; keep internal runtime
+objects (`Settings`, `RunResult` tensors/state, kernels) pydantic-free and
+convert once at the IO boundary. Update callers, tests, tools, README and plans
+in the same clean-break change.
 
 **Reader/writer rewrite.** Rewrite the four PXRD readers (`io/dash.py`,
 `io/gsas.py`, `io/topas.py`, `io/shelx.py`) as focused parser classes
 implementing the registry protocol, returning validated `PxrdData` directly
 with small typed helpers and clear file/line validation errors (missing
-referenced files or required metadata, malformed rows/widths, bad numeric
-tokens, invalid lengths/space groups/covariances, unsupported cutoffs or
-extensions); preserve GSAS pickle trust-boundary warnings and delete
-raw-dictionary loader/adaptor layers. Likewise refactor Z-matrix, CIF and
+referenced files/metadata, malformed rows/widths, bad numeric tokens, invalid
+lengths/SGs/covariances, unsupported cutoffs/extensions); preserve GSAS pickle
+warnings and delete raw-dictionary adaptor layers. Refactor Z-matrix, CIF and
 result readers/writers into clean typed IO modules with pydantic validation
-where data crosses the boundary, deleting mutable field bags and compatibility
-adapters; keep CIF/result round-trips and all existing format behaviours
-covered by tests. Update valid, boundary and malformed-input regression tests
-and keep the end-to-end loading/writing paths green.
+where data crosses the boundary; delete mutable field bags and compatibility
+adapters; keep all existing format behaviours and round-trips tested.
 
-**CIF via GEMMI dependency (verified Windows-compatible).** Add `gemmi>=0.7.5`
-as a core dependency (refresh `uv.lock`; non-GPU dependencies float under the
-lock/CI policy). Checked PyPI release 0.7.5: `requires_python >=3.9`,
-`win_amd64` wheels for CPython 3.9–3.14 (including free-threaded 3.14t), source
-distribution available, license MPL-2.0 or LGPLv3; no `win32` wheels, which is
-out of scope for this 64-bit project. Our `requires-python >=3.11` is covered
-on 64-bit Windows by the cp311–cp314 wheels; add a Windows CI/install smoke
-check. Rewrite CIF reading and writing in `io/cif.py` with gemmi's CIF
-parser/document/block/loop API rather than hand-built string templates or
-manual CIF tokenising. **Reading** should use gemmi to parse CIF blocks/loops
-and extract cell parameters, space-group metadata, atom labels/species,
-fractional coordinates, occupancies, displacement factors and ESDs into the
-typed pydantic IO model, replacing the current scattered/manual CIF parsing
-(`core/chisqd.py`/`report/cif.py` paths); keep pymatgen only where needed to
-construct core `Lattice`/`SpaceGroup` objects after gemmi parsing, and do not
-retain a parallel CIF tokeniser. **Writing:** `DASHCifWriter` and the
-result/trajectory CIF output become a small typed writer that builds a gemmi
-`Document`/`Block` and serialises it, preserving required data names,
-uncertainties/ESD formatting, symmetry, atom sites, occupancies, displacement
-factors, PO/start-time fields and filename/output contracts. Validate both
-directions by gemmi round-trip and schema checks, including existing synthetic
-CIF fixtures and malformed-CIF errors; compare meaningful CIF content in tests
-rather than brittle whitespace. Keep gemmi behind the IO boundary (core/optim
-remain independent of CIF libraries).
+**CIF via gemmi (Windows-verified).** Add `gemmi>=0.7.5` core dependency
+(refresh `uv.lock`; non-GPU deps float under lock/CI). Verified PyPI 0.7.5:
+`requires_python >=3.9`, win_amd64 wheels cp39–cp314 including cp314t, sdist
+available, MPL-2.0/LGPLv3; no win32 wheels (64-bit Windows covered for our
+Python >=3.11); add Windows install/CI smoke. Rewrite CIF reading and writing in
+`io/cif.py` using gemmi blocks/loops: reading extracts cell/SG/atom
+sites/occupancies/DW/ESDs into the pydantic IO model (replacing manual parsing
+in `core/chisqd.py`/`report/cif.py`; pymatgen only builds core
+`Lattice`/`SpaceGroup` if needed); writing makes `DASHCifWriter` and
+result/trajectory CIF output a small gemmi `Document`/`Block` writer preserving
+data names, ESDs, symmetry, atoms, occupancies, DW, PO/start-time fields and
+filename contracts. Validate read/write via gemmi round-trips, synthetic CIF
+fixtures and malformed-CIF errors; compare CIF content rather than whitespace.
+Keep gemmi behind the IO boundary.
 
-**Logging completion:** finish the print-to-logging conversion across active
-package code, including the remaining Streamlit `print` calls (`sidebar.py`,
-`files.py`), using module loggers and reporter/UI feedback; remove the
-Streamlit `T20` exemption and extend the AST print gate to all `src/gallop`
-modules. Promoted CLI tools may print their command output; no library code
-may.
+**Logging completion:** convert remaining Streamlit `print` calls
+(`sidebar.py`, `files.py`) to module loggers/reporter feedback; remove the
+`src/gallop/app/streamlit/*.py` `T20` exemption and extend the AST print gate
+to all `src/gallop` modules. Promoted CLI tools may print command output; no
+library code may.
 
 *Exit:* active source/tests/docs use `PxrdData` (no `CrystalData` spelling);
-`PxrdData` and other external IO models use pydantic validation; the IO boundary
-owns PXRD, Z-matrix, CIF and result readers/writers, with CIF read/write using
-the Windows-verified `gemmi>=0.7.5` dependency and gemmi-based writer round-trip
-tests; all parsers return
-validated typed data with malformed-input error tests; import-linter permits
-pydantic in `io` while core/optim stay pydantic-free; all existing
-loading/writing paths are green; no `print()` calls in `src/gallop` and no
-package `T20` exemptions; CPU/Triton/slow suites and 12/12 baselines green.
+`PxrdData`/IO models use pydantic; IO owns PXRD/Z-matrix/CIF/result
+reading/writing including gemmi round-trips and malformed-input tests; parsers
+return typed data directly; `io/results.py` API lands for 6.5; import-linter
+allows pydantic in IO/config only; no `print()` under `src/gallop` and no
+package `T20` ignore; CPU/Triton/slow suites and 12/12 baselines green.
 
-### Phase 6 — Orchestration seam (2 days)
+### Phase 6 — Orchestration seam### Phase 6 — Orchestration seam (2 days)
 
 `api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)
 and the **per-run cache ownership** (T-D1 / §3.4.3): it creates and drops the

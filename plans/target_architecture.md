@@ -208,7 +208,7 @@ gallop/optim/swarm.py          →     gallop/optim/swarm.py             small S
                                        gallop/optim/swarm_initialisation.py  seeded LHC/Haar/KDE/MDB sampling
                                        gallop/optim/swarm_updates.py     velocity/position/best/reset updates
                                        gallop/optim/swarm_asu.py         ASU minimal-image/fragment placement
-gallop/optim/permutation.py    →     gallop/optim/permutation.py   S_k assignment, behind GALLOP_PSO_PERM, default off
+gallop/optim/permutation.py    →     gallop/optim/permutation.py   S_k assignment, behind pso_perm setting, default off
                                      gallop/optim/schedules.py  ← extracted (F13)
                                      gallop/optim/settings.py   Settings (frozen dataclass, + backend fields)
                                      gallop/api/runner.py       ← NEW (F3; owns backend + caches)
@@ -266,7 +266,7 @@ above are relative to `src/` (read `gallop/core/...` as `src/gallop/...`); the
 Notes:
 
 - **Naming: `chi2` → `chisqd`.** The module and every public identifier adopt
-  the project's existing `chisqd` spelling; Phase 5.6 extends this to **every**
+  the project's existing `chisqd` spelling; Phase 5.7 extends this to **every**
   active `chi2`/`chi_2` variant (including local variables such as `prof_chi2s`,
   dictionary/JSON keys, enum values, settings values, baseline/tool metadata,
   UI/log strings, comments, docstrings, tests, tools and README/help). Only
@@ -275,10 +275,12 @@ Notes:
   public identifiers are: `gallop/core/chisqd.py` (was
   `gallop/chi2.py`), `get_chisqd` (was `get_chi_2`), `get_chisqd_from_cif`
   (was `get_chi2_from_CIF`), locals `chi_2`/`chi2` → `chisqd`, plus
-  `ChisqdInputs` / `normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`
-  (env var; dies in Phase 5), `chisqd_form` / `profile_chisqd_form`. The
-  already-correct `calc_int_chisqd` / `calc_prof_chisqd` are unchanged.
-  Applied in the Phase 4 rename commit; no signature/semantic change.
+  `ChisqdInputs` / `normalise_chisqd_inputs`. The already-correct
+  `calc_int_chisqd` / `calc_prof_chisqd` are unchanged. Legacy
+  `GALLOP_CHISQD_IDENTITY` and `chisqd_form`/`profile_chisqd_form` were deleted
+  in Phase 5 (identity is canonical; fixtures hold the original oracle values).
+  The module/public rename landed in Phase 4; the full active spelling sweep is
+  Phase 5.7. No signature/semantic change.
 
 - `core/backends/` is a **package with exactly two private modules plus the
   selector**, not a plugin system: no entry points, no third-party backends,
@@ -343,11 +345,10 @@ tier's admissibility **is** "has a dedicated branch", derived from the same
 source, not a second handwritten set. The compile tier itself is retained for
 now (it is the only accelerated non-Triton CUDA path) under decision D5 below.
 
-**χ².** The algebraic identity **is** the implementation; the original
-formulation is retained for one release as a test oracle (`_reference`), then
-deleted. No gating, no dtype/device conditions — it is pure PyTorch either way.
-`GALLOP_CHISQD_IDENTITY` becomes `Settings.chisqd_form: {identity, original}`,
-default identity.
+**χ².** The algebraic identity **is** the implementation; there is no runtime
+`chisqd_form` switch or legacy identity env var. The original formulation's
+numbers are frozen in Phase 1 fixtures as the oracle. No gating, no
+dtype/device conditions — it is pure PyTorch either way.
 
 ### 3.3 Layouts: one canonical, one declared fast path
 
@@ -405,9 +406,9 @@ Rules (all are test-asserted, see the addendum):
 | Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.8: deleted; parser classes return validated pydantic `PxrdData` directly |
 | `CrystalData` name and manual `__post_init__` validation farm | Phase 5.8: renamed `PxrdData` and validated with pydantic at the IO boundary |
 | Z-matrix/CIF/result serialization inside `core`/`report` | Phase 5.8: moved/refactored into `gallop.io` as typed validated readers/writers; `report/` renders only |
-| Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; canonical `RunSettings`/`UIState`/`Settings` only |
-| Legacy variant/key aliases in tools and metadata | Phase 5.6: deleted; one canonical name per concept |
-| Any active `chi2`/`chi_2` spelling variant (including `prof_chi2s`) | Phase 5.6: renamed to canonical `chisqd` spelling across code, keys, values, docs and tools |
+| Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; grouped `RunSettings`/`UIState`/frozen `Settings` only |
+| Legacy variant/key aliases in tools and metadata | Phase 5.6/5.7: deleted; one canonical name per concept |
+| Any active `chi2`/`chi_2` spelling variant (including `prof_chi2s`) | Phase 5.7: renamed to canonical `chisqd` spelling across code, keys, values, docs and tools |
 | Stale "(2 and 14)" comment | Phase 0: corrected to the §0.2 capability statement |
 | 22 ITA branches | Phase 8 gate: oracle-then-delete, or preserved named variants per SG verdicts |
 
@@ -420,32 +421,33 @@ Rules (all are test-asserted, see the addendum):
 | `GALLOP_TRITON_INTENSITIES=0` | (covered by `backend`) | — | No separate flag; one selector |
 | `GALLOP_COMPILE_INTENSITIES=0` | `allow_compile: bool` | `True` | Intensities only |
 | `GALLOP_COMPILE_MODE` | `compile_mode: str` | `"default"` | Documented: `max-autotune` breaks on χ² (HANDOVER §5) — validated against an allow-list with a clear error |
-| `GALLOP_CHISQD_IDENTITY=0` | `chisqd_form: Literal["identity","original"]` | `"identity"` | Oracle for one release, then the field is removed |
 | `GALLOP_PSO_WRAP=0` | `pso_representation: Literal["angles","sincos"]` | `"angles"` | Behavioural (§0.9); revert window one release, acceptance per §10 PSO contract |
 | `GALLOP_PSO_QUAT=0` | `pso_quat_correct: bool` | `True` | Sign canonicalisation + tangent projection; same window |
 | `GALLOP_PSO_HAAR=0` | `pso_haar_init: bool` | `True` | Haar-uniform seeded init; same window |
 | `GALLOP_PSO_ASU=0` | `pso_asu: bool` | `True` | Space-group minimal-image matching; same window; provisional default (revisit after refactor) |
-| `GALLOP_PSO_PERM=0` | `pso_perm: bool` | `False` | Identical-fragment S_k assignment; validated, not adopted |
+| `pso_perm` setting (env `GALLOP_PSO_PERM`) | `pso_perm: bool` | `False` | Identical-fragment S_k assignment; validated, not adopted |
 | `GALLOP_TRITON_FAST_TRIG=0` | (kernel detail; no field) | `True` | Fast trig + path-dependent block sizes; §12; revert is cost-neutral |
 | `GALLOP_TRITON_INT_BLOCKS` | (test override only; no field) | unset | `S_fwd,R_fwd,S_bwd,A_bwd`; harness sweeps only |
-| `GALLOP_PROFILE_IDENTITY=0` | `profile_chisqd_form: Literal["identity","original"]` (or drop, if canonical) | `"identity"` | Same canonical-vs-oracle question as `chisqd_form`; currently precomputes M/b/c/D even when off |
 | clamp fraction (`PSO_CLAMP_FRACTION = 0.10` in `swarm.py`) | `pso_clamp_frac: float` | `0.10` | Provisionally adopted q10 default (quaternion span fraction = 2× this); revisit after refactor; keep as field before Phase 5 |
 
-`pydantic-settings` binds the `GALLOP_` prefix so existing workflows keep
-working through a typed, validated, `extra="forbid"` front door.
+`pydantic-settings` binds the `GALLOP_` prefix to the canonical flat field
+names (`GALLOP_BACKEND`, `GALLOP_TRITON_BLOCK_S`, ...); legacy env names are
+deleted, not aliased. `extra="forbid"` rejects unknown options.
 
-**Composition (Phase 5.7):** `RunSettings` is not a flat field bag. It composes
-focused pydantic settings models — `RunControlSettings`, `StructureSettings`,
-`CalculationSettings`, `LocalOptimiserSettings`, `ParticleSwarmSettings` and
-`BackendSettings` — each owning its defaults, constraints and validators, with
-at most cross-section validation on the root. The grouped JSON/environment
-schema and the single conversion to frozen `optim.settings.Settings` are
-canonical; old flat keys are deleted rather than aliased. `api/`
-converts once to frozen `optim.settings.Settings` (now including backend
-fields); `optim`/`core` never see pydantic or the environment. The
-`RunSettings`/`UIState` split from rev 3 is unchanged: block sizes and backend
-names are scientific-run configuration and belong in `RunSettings`; anything
-widget-shaped stays in `UIState`.
+**Composition (Phase 5.6):** `RunSettings` is not a flat field bag. It composes
+focused pydantic settings models — `run: RunControlSettings`,
+`structure: StructureSettings`, `calculation: CalculationSettings`,
+`optimiser: LocalOptimiserSettings`, `pso: ParticleSwarmSettings` and
+`backend: BackendSettings` — each owning its defaults, constraints and
+validators, with at most cross-section validation on the root. JSON settings
+group under these six section keys; the shipped default document has top-level
+`run_settings` and `ui_state` objects validated separately; flat JSON keys are
+deleted rather than aliased. Environment variables remain the flat canonical
+`GALLOP_<FIELD>` names (unique across sections). `api/` converts once to frozen
+`optim.settings.Settings` (including backend fields); `optim`/`core` never see
+pydantic or the environment. `RunSettings`/`UIState` remain separate: block
+sizes and backend names are scientific-run configuration; widget-shaped state
+stays in `UIState`.
 
 ## 5. Data contracts: `ChisqdInputs` + normalisation
 
