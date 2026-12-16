@@ -753,26 +753,29 @@ on a packaged example, committed with the Phase 1 metadata.
 no `torch.jit` under `gallop/`; no `*args/**kwargs` on core/optim public
 signatures; CPU eager-vs-scripted measurement recorded.
 
-### Phase 8 — Retire the 22 ITA branches (1–2 days, gated)
+### Phase 8 — Retire the 22 ITA branches (1–2 days; decision recorded 2026-12-16, deletion after 8.2)
 
-**Gate:** Phase 1 SG verdicts. If fallback is authoritative: branches are
-pinned by the Phase 1 fixtures, then deleted in this phase (no one-release
-oracle window). If any branch is authoritative
-for a real instrument setting (DASH/GSAS-II emit it): that branch is preserved
-as a named backend variant with its setting documented and a real-data test —
-not silently kept. Either way the fused kernel is the only default.
+**Maintainer decision (2026-12-16):** the full symmetry-expansion route using
+setting-aware affine matrices is authoritative for **all 22** hard-coded ITA
+branches, including SG 5, 88 and 148. Delete all 22 branches; preserve no named
+branch variants. Non-standard space-group settings (8.2) must load the correct
+setting through the affine matrices first, so **8.2 precedes the 8.1 deletion**.
+SG 5 systematic absences are handled by the fallback expansion; SG 88/148
+discrepancies are setting-resolution cases handled by 8.2. Phase 1 fixtures
+remain the oracle (no one-release window); the SG 5 forbidden-reflection xfail
+flips green and is removed with the deletion; `reconcile_sg.py` remains the
+gate until the branch deletion lands.
 **T-D5 must be resolved in the same change:** the `compile` tier's body *is*
 the 22 branches, and Dynamo cannot trace the scripted fallback helpers, so a
 branch-free body disables the compile tier process-wide. Measure the compile
 tier against `reference` on non-Triton CUDA for one packaged example, then
-either (a) delete the compile tier and its `_COMPILED_SGS` here, (b) keep the
-branches the tier needs as a documented compile-only body, or (c) make the
-fallback helpers traceable and compile the fallback. Record the outcome with
-the SG verdicts.
-*Exit:* per-branch equivalence or per-setting justification on record; T-D5
-disposition recorded; dead branches (and dead tiers) deleted, not shrouded.
+either (a) delete the compile tier and its `_COMPILED_SGS` here, or (b) make
+the fallback helpers traceable and compile the fallback. Record the outcome
+with the SG verdicts.
+*Exit:* all 22 branches (and dead tiers) deleted with the deletion record;
+T-D5 disposition recorded; CPU/Triton/slow/baselines green.
 
-### Phase 8.2 — Non-standard space-group settings (after Phase 7.3; independent of the SG 5/88/148 verdicts)
+### Phase 8.2 — Non-standard space-group settings (after Phase 7.3; prerequisite to Phase 8.1 branch deletion)
 
 **Goal.** Support non-standard space-group settings end to end, starting with
 DASH `.sdi` inputs that encode an IT number plus setting (for example
