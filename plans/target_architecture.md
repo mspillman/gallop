@@ -94,8 +94,12 @@ normalisation function at the boundary, plus a permanent regression test.
 
 ## 1. Principles (rev 3 retained, with amendments)
 
-1. **Hard break at v0.2.0, no shims** — unchanged. Old paths, signatures,
-   dict-shapes, and env-var controls are deleted, not wrapped.
+1. **Hard break at v0.2.0, no shims, no compatibility layers** — unchanged
+   and strengthened. Old paths, signatures, dict-shapes, legacy key maps,
+   dictionary loaders/adapters, raw-dict parser wrappers and env-var controls
+   are deleted, not wrapped, aliased or bridged. When a canonical typed object
+   replaces a dictionary or legacy helper, update all callers, tests and tools
+   in the same change; there is no `gallop.legacy` and no dual interface.
 - **Behavioural changes are improvement-gated, never equivalence-gated.** The kernel work (§3) preserves numerics and is verified by tolerance-equivalence. The PSO rework (§0.9) deliberately changes optimisation dynamics and *cannot* be equivalence-verified; it ships only on measured improvement-or-parity (iterations-to-threshold, final best-χ² across seeds) with the old behaviour one flag away for one release. This is the single exception to the no-algorithmic-change rule and stays quarantined behind its flags until validated.
 2. **Typed, but measured.** Full annotations + mypy strict on
    `core/io/config/api/optim`, lenient on `app`, ratcheted per module —
@@ -369,6 +373,10 @@ Rules (all are test-asserted, see the addendum):
 | `print(...)` dispatch announcements | Phase 3: `logging.getLogger(__name__)` + a `Runner`-level `reporter` callback for UI progress |
 | `atom_major` / `coords_sample_major` stealth kwargs | Phase 6: explicit layout threading (§3.3) |
 | `_COMPILED_SGS` duplicate list | Phase 5: derived from the branch table, single source |
+| `RunResult` legacy key map + `from_legacy_dict`/`to_legacy_dict` | Phase 5.6: deleted; callers consume canonical `RunResult` fields directly |
+| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.6: deleted; parsers return `CrystalData` directly |
+| Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; canonical `RunSettings`/`UIState`/`Settings` only |
+| Legacy variant/key aliases in tools and metadata | Phase 5.6: deleted; one canonical name per concept |
 | Stale "(2 and 14)" comment | Phase 0: corrected to the §0.2 capability statement |
 | 22 ITA branches | Phase 8 gate: oracle-then-delete, or preserved named variants per SG verdicts |
 

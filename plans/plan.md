@@ -557,6 +557,40 @@ Phase 1 fixtures hold the original numbers, §2.5.9).
 reference/fused/compile paths selectable from config, not environment;
 predicate unit tests (DT-1) green without a GPU.
 
+### Phase 5.6 — Clean-break compatibility removal (0.5 day, before Phase 6)
+
+Remove the temporary compatibility bridges introduced while the typed boundary
+was landing; there is no requirement to retain any old interface.
+
+- Delete `api/results.py`'s legacy result-dictionary layer (`LEGACY_KEY_MAP`,
+  `RunResult.from_legacy_dict`, `RunResult.to_legacy_dict` and any compatibility
+  properties); construct and consume `RunResult` directly from canonical typed
+  fields. Update minimise/multigpu callers, tests and tools to the canonical
+  result shape.
+- Make each parser return `CrystalData` directly. Delete the raw-dictionary
+  adapters (`_crystal_data_from_raw`, `_SourceParser`/wrapper indirection) and
+  any legacy loader functions kept only for dict-shaped callers; update all
+  callers, synthetic contract tests and tools to the canonical parser API.
+- Delete `split_settings_mapping` / `load_settings_file` and the combined
+  legacy settings-file path; migrate `Default.json` and the Streamlit settings
+  load/save path to the separate typed `RunSettings` / `UIState` models so only
+  the canonical schema remains.
+- Delete `optim.local.get_minimiser_settings` and the mutable settings-dict
+  plumbing across `local.minimise`, `api/multigpu.py`, the Streamlit app, tests
+  and tools; consume frozen `Settings` and typed parameters directly.
+- Remove obsolete alias tables and compatibility names in promoted tools
+  (for example old PSO variant aliases and legacy baseline keys), and rename
+  backend entry points to the canonical semantic names where an old name is
+  retained solely for callers.
+- Update README/help/docstrings and baseline/tool metadata so no compatibility
+  names or dictionary protocols remain.
+
+*Exit:* no active source/test/tool references to `LEGACY_KEY_MAP`,
+`from_legacy_dict`, `to_legacy_dict`, `_crystal_data_from_raw`,
+`split_settings_mapping`, `load_settings_file`, `get_minimiser_settings`, or
+legacy variant/key aliases; one canonical typed interface per boundary;
+CPU/Triton/slow suites and all baselines pass.
+
 ### Phase 6 — Orchestration seam (2 days)
 
 `api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)
@@ -695,7 +729,8 @@ mid-rename.
    `torch.jit` under `gallop/`; no `*args/**kwargs` on core/optim public
    signatures; the CPU eager-vs-scripted measurement recorded.
 5. Hard break shipped as v0.2.0 with migration table; old paths deleted, no
-   shims, no `gallop.legacy`.
+   shims, no `gallop.legacy`, and no compatibility bridges (legacy key maps,
+   dictionary loaders/adapters or raw-dict parser wrappers).
 6. (Optional) Phase 10: app runs from its new home; UI pins additive only.
 
 ## 8. Open questions (for the maintainer)
