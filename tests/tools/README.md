@@ -57,6 +57,7 @@ present in `gallop/example_data/` (see `tests/data/README.md`).
 | `pso_bench.py` | One PSO arm cell; resumable JSON written after every iteration. |
 | `pso_matrix.py` | Resumable driver for a dataset's variant × seed matrix (calls `pso_bench.py`). |
 | `pso_analyse.py` | McNemar / paired Wilcoxon / first-crossing analysis of `pso_bench_results/`. |
+| `pso_converge.py` | PS-5 manual convergence protocol: seeds × repo-owned examples × arms, per-iteration best χ², iterations-to-threshold, final best χ²; resumable JSON; `--smoke` tiny CPU path (no timing claims). Real protocol run is deferred until the T-D38 clamp verdict. |
 | `pso_bench_results/` | Curated tracked result JSONs, including `profile/` and `archive_fast_trig0/`. |
 
 ## Golden baseline fixtures (Phase 1.2 / 1.3)
