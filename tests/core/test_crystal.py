@@ -1,13 +1,18 @@
 """Structure container, data loading, prefix generation and restraint-indexing tests."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
+from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
+import gallop
+from gallop import files
 from gallop.structure import Structure
 
 
@@ -132,3 +137,136 @@ def test_add_restraint_rejects_missing_type_or_value(data_dir: Path) -> None:
         s.add_restraint({"atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5})
     with pytest.raises(AssertionError, match="restraint value"):
         s.add_restraint({"type": "distance", "atom1": "S2", "atom2": "C3", "weight": 0.5})
+
+
+def _single_atom_prefix_structure(
+    radiation: str, occu: float = 0.5, n_h: int = 0,
+    hkl: np.ndarray | None = None,
+) -> Structure:
+    """Create a one-carbon P1 structure for independent scattering-prefix checks."""
+    s = Structure(ignore_H_atoms=True, radiation=radiation)
+    s.lattice = Lattice.cubic(10.0)
+    s.space_group = groups.SpaceGroup.from_int_number(1)
+    s.sg_number = 1
+    s.hkl = np.array([[1, 0, 0], [2, 1, 0]], dtype=float) if hkl is None else hkl
+    s.zmatrices = [SimpleNamespace(
+        initial_cartesian_no_H=np.zeros((1, 3)),
+        elements_no_H=np.array(["C"]),
+        n_H_connected=np.array([n_h]),
+        occus_no_H=np.array([occu]),
+    )]
+    return s
+
+
+def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas() -> None:
+    """Scattering prefixes reproduce X-ray, electron and neutron formulas from the shipped tables."""
+    with open(Path(gallop.__file__).parent / "atomic_scattering_params.json") as handle:
+        xray_params = np.array(json.load(handle)["C"])
+    with open(Path(gallop.__file__).parent / "neutron_scattering_length.json") as handle:
+        neutron_length = json.load(handle)["C"]
+
+    hkl = np.array([[0, 0, 0], [1, 0, 0], [2, 1, 0]], dtype=float)
+    structure = _single_atom_prefix_structure("X-ray", occu=0.5, hkl=hkl)
+    dw = {"C": 2.0}
+    prefix = structure.generate_intensity_calculation_prefix(
+        debye_waller_factors=dw, just_asymmetric=True)
+    g = np.sqrt(np.sum(np.dot(structure.hkl,
+        structure.lattice.reciprocal_lattice_crystallographic.matrix) ** 2, axis=1))
+    s2 = (g / 2.0) ** 2
+    fs_xray = 6 - 41.78214 * s2 * np.sum(
+        xray_params[None, :, 0] * np.exp(-xray_params[None, :, 1] * s2[:, None]),
+        axis=1,
+    )
+    expected_xray = (fs_xray * 0.5 * np.exp(-2.0 * s2)).reshape(-1, 1)
+    assert prefix is not None
+    assert np.allclose(prefix, expected_xray, atol=1e-10)
+    assert prefix[0, 0] == pytest.approx(3.0)
+    assert structure.fs is not None and structure.prefix is not None
+
+    electron_structure = _single_atom_prefix_structure("electron", occu=0.5)
+    electron_prefix = electron_structure.generate_intensity_calculation_prefix(
+        debye_waller_factors=dw, just_asymmetric=True)
+    non_zero = electron_structure.hkl.shape[0]
+    g_e = np.sqrt(np.sum(np.dot(electron_structure.hkl,
+        electron_structure.lattice.reciprocal_lattice_crystallographic.matrix) ** 2, axis=1))
+    s2_e = (g_e / 2.0) ** 2
+    fs_e_base = 6 - 41.78214 * s2_e * np.sum(
+        xray_params[None, :, 0] * np.exp(-xray_params[None, :, 1] * s2_e[:, None]),
+        axis=1,
+    )
+    fs_e = 0.023934 * (6 - fs_e_base) / s2_e
+    expected_electron = (fs_e * 0.5 * np.exp(-2.0 * s2_e)).reshape(-1, 1)
+    assert electron_prefix is not None
+    assert electron_prefix.shape == (non_zero, 1)
+    assert np.allclose(electron_prefix, expected_electron, atol=1e-10)
+
+    neutron_structure = _single_atom_prefix_structure("neutron", occu=0.5)
+    neutron_prefix = neutron_structure.generate_intensity_calculation_prefix(
+        debye_waller_factors=dw, just_asymmetric=True)
+    g_n = np.sqrt(np.sum(np.dot(neutron_structure.hkl,
+        neutron_structure.lattice.reciprocal_lattice_crystallographic.matrix) ** 2, axis=1))
+    s2_n = (g_n / 2.0) ** 2
+    expected_neutron = (neutron_length * 0.5 * np.exp(-2.0 * s2_n)).reshape(-1, 1)
+    assert neutron_prefix is not None
+    assert np.allclose(neutron_prefix, expected_neutron, atol=1e-10)
+
+
+def test_intensity_prefix_absorbs_h_occupancy_and_uses_dw_factors() -> None:
+    """Absorbing hydrogen increases non-H occupancy by (1+n_H)/Z in the prefix."""
+    structure = _single_atom_prefix_structure("X-ray", occu=0.5, n_h=2)
+    structure.absorb_H_occu_increase = True
+    prefix = structure.generate_intensity_calculation_prefix(
+        debye_waller_factors={"C": 2.0}, just_asymmetric=True)
+    base = _single_atom_prefix_structure("X-ray", occu=0.5)
+    base_prefix = base.generate_intensity_calculation_prefix(
+        debye_waller_factors={"C": 2.0}, just_asymmetric=True)
+    assert prefix is not None and base_prefix is not None
+    assert np.allclose(prefix, base_prefix * (3.0 / 6.0), atol=1e-12)
+
+
+def test_prefix_empty_zmatrix_guard_prints_and_returns_none(capsys: pytest.CaptureFixture[str]) -> None:
+    """Calling prefix generation without Z-matrices prints a guard message and returns None."""
+    structure = Structure(ignore_H_atoms=True)
+    assert structure.generate_intensity_calculation_prefix(just_asymmetric=False) is None
+    assert "No Z-matrices have been added" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(
+    reason="ZM-indexed add_restraint path indexes the Z-matrix object instead of the atom table",
+    strict=True,
+)
+@pytest.mark.xfail_bug
+def test_add_restraint_zm_index_path_documented_behaviour(data_dir: Path) -> None:
+    """Supplying ZM indices should append a distance restraint using 1-based atom indices."""
+    s = _famotidine(data_dir)
+    s.add_restraint({
+        "type": "distance", "zm1": 1, "atom1": 1, "zm2": 1, "atom2": 2,
+        "value": 2.0, "weight": 0.5,
+    })
+    assert len(s.distance_restraints) == 1
+
+
+def test_add_data_single_crystal_source_characterisation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DASH single-crystal metadata sets the structure source to the single-crystal label."""
+    minimal = {
+        "twotheta": np.array([10.0, 20.0]),
+        "space_group": groups.SpaceGroup.from_int_number(1),
+        "sg_number": 1,
+        "PawleyChiSq": "Single Crystal",
+        "wavelength": 1.5,
+        "hkl": np.zeros((1, 3)),
+        "intensities": np.zeros(1),
+    }
+
+    def fake_dash_loader(filename: str, percentage_cutoff_inv_cov: float = 20) -> dict[str, Any]:
+        """Return minimal DASH metadata including the single-crystal sentinel."""
+        return minimal
+
+    monkeypatch.setattr(files.dash, "get_data_from_DASH_sdi", fake_dash_loader)
+    s = Structure(ignore_H_atoms=True)
+    s.add_data("synthetic.sdi", source="DASH")
+    assert s.source == "dash single crystal"
+    assert s.centrosymmetric is False
+    assert s.affine_matrices.shape == (1, 4, 4)

@@ -100,7 +100,7 @@ def get_DASH_inverse_covariance_matrix(
     return matrix
 
 
-def read_DASH_hcv(filename: str, percentage_cutoff_inv_cov: float=20) -> np.ndarray:
+def read_DASH_hcv(filename: str, percentage_cutoff_inv_cov: float = 20) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Read in a DASH-produced hcv, and return numpy arrays of hkl,
     intensity, sigma values together with a 2D numpy inverse_covariance

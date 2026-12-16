@@ -196,17 +196,26 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Structure) -> None
         )
 
 
-def test_minimise_h_inclusive_chi2_matches_minimum_when_h_kept(_famotidine: Structure) -> None:
-    """When hydrogens are retained the H-inclusive chi-squared equals the run minimum."""
+def test_minimise_h_inclusive_chi2_contract(_famotidine: Structure) -> None:
+    """H-inclusive chi-squared matches the minimum with H kept and differs when H is ignored."""
     external, internal = _fixed_dofs(_famotidine)
     _famotidine.ignore_H_atoms = False
-    result = local.minimise(
+    kept = local.minimise(
         _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
         n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
         dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
         learning_rate_schedule="constant", learning_rate=0.01,
     )
-    assert result["best_chi_2_with_H"] == pytest.approx(float(result["chi_2"].min()))
+    assert kept["best_chi_2_with_H"] == pytest.approx(float(kept["chi_2"].min()))
+    _famotidine.ignore_H_atoms = True
+    ignored = local.minimise(
+        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
+        n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
+        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+        learning_rate_schedule="constant", learning_rate=0.01,
+    )
+    assert np.isfinite(ignored["best_chi_2_with_H"])
+    assert ignored["best_chi_2_with_H"] != pytest.approx(float(ignored["chi_2"].min()), rel=1e-6)
 
 
 @pytest.mark.xfail(

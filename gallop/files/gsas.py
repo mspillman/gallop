@@ -117,7 +117,7 @@ def IndexGPX(GPXfile: str) -> Any:
     return Project, gpxNamelist
 
 def get_GSAS_inv_cov_matrix(cov_subset: np.ndarray, names_all: list[str], names_subset: list[str], I: np.ndarray,
-                                                percentage_cutoff_inv_cov: float=20) -> np.ndarray:
+                                                percentage_cutoff_inv_cov: float = 20) -> tuple[np.ndarray, np.ndarray]:
     """
     Inverts the covariance matrix from GSAS, and use this to rebuild a full
     inverse covariance matrix that includes the hkls that were excluded in

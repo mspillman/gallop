@@ -50,16 +50,18 @@ print(f"{name}: {len(s.zmatrices)} fragments, "
       f"n_refl={len(s.hkl)}, N={N}")
 
 
-def build() -> Any:
+def build() -> dict[str, Any]:
     """Build the input tensors and coordinate gradients for one backend mode."""
     ext = base["external"].detach().clone().requires_grad_(True)
     intn = base["internal"].detach().clone().requires_grad_(True)
     return dict(base, external=ext, internal=intn), ext, intn
 
 
-def run(use_triton: Any) -> Any:
+def run(use_triton: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Run the chi-squared pipeline in one backend mode."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
+    os.environ["GALLOP_TRITON_INTENSITIES"] = "1" if use_triton else "0"
+    os.environ["GALLOP_TRITON_FAST_TRIG"] = "1" if use_triton else "0"
     zm, ext, intn = build()
     coords = zm_to_cart.get_asymmetric_coords(**zm)
     out = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
@@ -67,9 +69,11 @@ def run(use_triton: Any) -> Any:
     return coords.detach(), out.detach(), ext.grad, intn.grad
 
 
-def timed(use_triton: Any, reps: Any=20, warmup: Any=5) -> Any:
+def timed(use_triton: bool, reps: int = 20, warmup: int = 5) -> float:
     """Time one forward and backward iteration."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
+    os.environ["GALLOP_TRITON_INTENSITIES"] = "1" if use_triton else "0"
+    os.environ["GALLOP_TRITON_FAST_TRIG"] = "1" if use_triton else "0"
     zm, ext, intn = build()
 
     def step() -> None:

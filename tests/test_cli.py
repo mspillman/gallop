@@ -21,8 +21,8 @@ def test_cli_launches_streamlit_on_resolved_script(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     cli.main()
     assert len(calls) == 1
-    assert calls[0][:3] == [cli.sys.executable, "-m", "streamlit"]
-    assert calls[0][3:5] == ["run", calls[0][4]]
+    assert len(calls[0]) == 5
+    assert calls[0][:4] == [cli.sys.executable, "-m", "streamlit", "run"]
     assert calls[0][4].endswith("gallop_streamlit.py")
 
 

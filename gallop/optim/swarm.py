@@ -454,7 +454,9 @@ class Swarm(object):
 
         Accumulates swap statistics in ``self._perm_stats`` when the flag is on,
         so callers can confirm that swapping actually occurred rather than only
-        that the flag was enabled.
+        that the flag was enabled. The permutation flag is independent of the
+        ASU flag: permutation is still applied when ASU canonicalisation is
+        switched off, and the underlying minimal-image pass is used as its base.
         """
         if not self._perm_mode():
             return self._minimal_image(ref_vec, pos_vec)
@@ -964,7 +966,7 @@ class Swarm(object):
         # Nothing is moved, so a particle already sitting on an equivalent
         # image of the reference feels (almost) no pull, while genuinely
         # different crystals still pull normally.
-        if self._asu_mode() and position is not None:
+        if (self._asu_mode() or self._perm_mode()) and position is not None:
             particle_best_pos = self._minimal_image_dispatch(particle_best_pos,
                                                              position)
             global_best_pos = self._minimal_image_dispatch(global_best_pos,
@@ -1147,7 +1149,7 @@ class Swarm(object):
                 self.velocity[unlimited < -1*self.vmax] = -1*self.vmax
 
     def update_position(self, result: Any=None, external: np.ndarray | None=None, internal: np.ndarray | None=None,
-        chi_2: np.ndarray | None=None, run: int | None=None, global_update: bool=False, verbose: bool=False, n_swarms: int=None) -> tuple[np.ndarray, np.ndarray]:
+        chi_2: np.ndarray | None=None, run: int | None = None, global_update: bool = False, verbose: bool = False, n_swarms: int | None = None) -> tuple[np.ndarray, np.ndarray]:
         """
         Take a set of results from the minimisation algorithm and use
         them to generate a new set of starting points to be minimised. This

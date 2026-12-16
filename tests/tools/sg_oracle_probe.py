@@ -69,12 +69,13 @@ N_ATOMS = 3
 N_SAMPLES = 2
 
 
-def _t(array: Any) -> Any:
+def _t(array: np.ndarray) -> torch.Tensor:
     """Convert an array to a float torch tensor."""
     return torch.from_numpy(np.asarray(array, dtype=float))
 
 
-def _allowed_reflections(sg_number: Any, hkl: Any, space_group: Any) -> Any:
+def _allowed_reflections(sg_number: int, hkl: np.ndarray,
+        space_group: groups.SpaceGroup) -> np.ndarray:
     """Reflections that are not systematically absent, according to the
     symmetry-expansion fallback evaluated over three random coordinate sets."""
     n_ops = len(space_group.symmetry_ops)
@@ -95,7 +96,8 @@ def _allowed_reflections(sg_number: Any, hkl: Any, space_group: Any) -> Any:
     return strengths > 1e-8 * (strengths.max() or 1.0)
 
 
-def compare_branch(sg_number: Any, hkl_pool: Any, rng: Any) -> Any:
+def compare_branch(sg_number: int, hkl_pool: np.ndarray,
+        rng: np.random.Generator) -> tuple[float | None, int]:
     """Compare one hard-coded branch against the fallback on allowed reflections."""
     space_group = groups.SpaceGroup.from_int_number(sg_number)
     n_ops = len(space_group.symmetry_ops)
@@ -127,7 +129,8 @@ def compare_branch(sg_number: Any, hkl_pool: Any, rng: Any) -> Any:
     return deviation / scale, len(hkl)
 
 
-def probe_hexagonal_form_for_R3(hkl_pool: Any, rng: Any) -> Any:
+def probe_hexagonal_form_for_R3(hkl_pool: np.ndarray,
+        rng: np.random.Generator) -> tuple[float, int]:
     """SG 148: implement the commented-out hexagonal expression verbatim and
     compare it with the fallback on allowed reflections."""
     sg_number = 148
@@ -159,7 +162,7 @@ def probe_hexagonal_form_for_R3(hkl_pool: Any, rng: Any) -> Any:
     return deviation, len(hkl)
 
 
-def main(argv: Any=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Compare hard-coded branches with the fallback and optionally write JSON."""
     parser = argparse.ArgumentParser(description="Compare the 22 hard-coded SG branches against the generic fallback.")
     parser.add_argument("--json", dest="json_path", default=None, help="write structured results JSON to this path")

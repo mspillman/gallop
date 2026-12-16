@@ -2,6 +2,7 @@
 
     .venv/bin/python tests/tools/final_bench.py [N]
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -30,12 +31,12 @@ CASES = {
 }
 
 
-def is_oom(e: Any) -> Any:
+def is_oom(e: BaseException) -> bool:
     """Return whether an exception indicates out-of-memory failure."""
     return isinstance(e, torch.OutOfMemoryError) or "out of memory" in str(e).lower()
 
 
-def bench(fn: Any, warmup: Any=3, reps: Any=10) -> Any:
+def bench(fn: Callable[[], Any], warmup: int = 3, reps: int = 10) -> float:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(warmup):
         fn()
@@ -108,7 +109,7 @@ for label, (sdi, zms) in CASES.items():
     # weighted-gradient agreement (what the pipeline actually feeds in)
     w = torch.randn(N, device=DEV)
 
-    def wg(f: Any) -> Any:
+    def wg(f: Callable[[torch.Tensor], torch.Tensor]) -> torch.Tensor:
         """Return the weighted coordinate gradient for timing."""
         c = coords0.clone().requires_grad_(True)
         return torch.autograd.grad((f(c) * w[:, None]).sum(), c)[0].detach()

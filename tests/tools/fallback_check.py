@@ -1,16 +1,22 @@
-"""Validate the general P1/P-1 fallback kernel.
+"""Validate the general P1/P-1 fallback kernel against references and branches.
 
-Three independent checks per dataset:
+Three independent checks per repo-owned dataset:
   1. centric   vs the reference fallback (get_symmetry_equivalent_points +
                intensities_from_full_cell_contents with centrosymmetric=True)
   2. acentric  vs the same reference with centrosymmetric=False - exercises the
                sin/B branch, which the packaged examples never do (they are all
                centrosymmetric)
-  3. the general kernel vs the *dedicated* space-group equations, which are
-     derived independently - a real cross-check of the maths
+  3. the general fallback kernel vs the dedicated space-group branch for the
+     same input, on reflections allowed by the fallback - an independent check
+     of the branch maths
+
+Every check is gated with the documented max-|reference| denominator and exits
+non-zero if any gate fails. Both max- and mean-|reference| gradient errors are
+reported so the denominator convention is explicit.
 
     .venv/bin/python tests/tools/fallback_check.py [N]
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -25,6 +31,15 @@ from gallop import (tensor_prep, intensities, intensities_triton, zm_to_cart)
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
+FWD_GATE = 2e-4
+GRAD_GATE = 1e-5
+BRANCH_GATE = 2e-4
+
+# Pin the TorchScript branch body when comparing the fallback kernel with the
+# dedicated space-group equations.
+os.environ["GALLOP_COMPILE_INTENSITIES"] = "0"
+os.environ["GALLOP_TRITON_INTENSITIES"] = "0"
+os.environ["GALLOP_TRITON"] = "0"
 
 CASES = {
     "Verapamil  (SG 2,  n_symops=2)": dict(
@@ -34,16 +49,34 @@ CASES = {
     "Famotidine (SG 14, n_symops=4)": dict(
         name="Famotidine", sdi="gallop/example_data/Famotidine.sdi",
         zms=["gallop/example_data/FOGVIG03_1.zmatrix"]),
-    "Selexipag  (SG 14, n_symops=4)": dict(
-        name="Selexipag", sdi="Selexipag.sdi",
-        zms=["selexipag_1.zmatrix", "selexipag_2.zmatrix"]),
 }
 
 
-def rel(a: Any, b: Any) -> Any:
-    """Return max error relative to mean reference magnitude."""
-    return (a - b).abs().max().item() / max(b.abs().mean().item(), 1e-30)
+def rel_max(a: torch.Tensor, b: torch.Tensor) -> float:
+    """Return max error relative to the max reference magnitude."""
+    return float((a - b).abs().max().item() / max(b.abs().max().item(), 1e-30))
 
+
+def rel_mean(a: torch.Tensor, b: torch.Tensor) -> float:
+    """Return max error relative to the mean reference magnitude."""
+    return float((a - b).abs().max().item() / max(b.abs().mean().item(), 1e-30))
+
+
+def gradient(fn: Callable[[torch.Tensor], torch.Tensor],
+        coords: torch.Tensor) -> torch.Tensor:
+    """Return the gradient of fn's output sum with respect to a fresh copy of coords."""
+    c2 = coords.clone().requires_grad_(True)
+    return torch.autograd.grad(fn(c2).sum(), c2)[0]
+
+
+def mine(coords: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.Tensor,
+         affine: torch.Tensor, centric: bool) -> torch.Tensor:
+    """Call the public fused fallback entry point."""
+    return intensities_triton.calculate_fallback_intensities(
+        coords, hkl, full_prefix, affine, centric)
+
+
+failures: list[str] = []
 
 for label, cfg in CASES.items():
     s = Structure(name=cfg["name"], ignore_H_atoms=True)
@@ -68,42 +101,67 @@ for label, cfg in CASES.items():
           f"n_asym={asym_prefix.shape[1]} n_cell={full_prefix.shape[1]} N={N}")
     print(f"{'=' * 74}")
 
-    # ---- reference fallback (this is the memory-hungry one)
     frac_all = intensities.get_symmetry_equivalent_points(coords0, ns, affine)
 
     for centric in (True, False):
         ref = intensities.intensities_from_full_cell_contents(
             frac_all, hkl, full_prefix, centric)
-
-        def mine(c: Any) -> Any:
-            """Call the public fallback entry point."""
-            # go through the public entry point: it normalises hkl (which
-            # arrives as a transposed view) and the other inputs
-            return intensities_triton.calculate_fallback_intensities(
-                c, hkl, full_prefix, affine, centric)
-
         with torch.no_grad():
-            out = mine(coords0)
+            out = mine(coords0, hkl, full_prefix, affine, centric)
 
-        def fb(fn: Any, c: Any) -> Any:
-            """Return a gradient with respect to coordinates."""
-            c2 = c.clone().requires_grad_(True)
-            return torch.autograd.grad(fn(c2).sum(), c2)[0]
-
-        g_mine = fb(mine, coords0)
-        g_ref = fb(lambda c: intensities.intensities_from_full_cell_contents(
-            intensities.get_symmetry_equivalent_points(c, ns, affine),
-            hkl, full_prefix, centric), coords0)
+        g_mine = gradient(
+            lambda c: mine(c, hkl, full_prefix, affine, centric), coords0)
+        g_ref = gradient(
+            lambda c: intensities.intensities_from_full_cell_contents(
+                intensities.get_symmetry_equivalent_points(c, ns, affine),
+                hkl, full_prefix, centric), coords0)
+        fwd_err = rel_max(out, ref)
+        grad_err_max = rel_max(g_mine, g_ref)
+        grad_err_mean = rel_mean(g_mine, g_ref)
         tag = "centric  " if centric else "acentric "
-        print(f"  [{tag}] forward max rel {rel(out, ref):.3e}   "
-              f"gradient max rel {rel(g_mine, g_ref):.3e}")
+        ok = fwd_err <= FWD_GATE and grad_err_max <= GRAD_GATE
+        status = "PASS" if ok else "FAIL"
+        print(f"  [{tag}] {status}: forward max rel {fwd_err:.3e} "
+              f"(gate {FWD_GATE:.1e}); gradient max rel {grad_err_max:.3e}, "
+              f"mean rel {grad_err_mean:.3e} (gate {GRAD_GATE:.1e})")
+        if not ok:
+            failures.append(f"{label} {tag.strip()}: forward={fwd_err:.3e}, "
+                            f"grad_max={grad_err_max:.3e}")
+
+    # ---- check 3: general fallback kernel vs dedicated space-group branch
+    ref_centric = intensities.intensities_from_full_cell_contents(
+        frac_all, hkl, full_prefix, True)
+    allowed = ref_centric > 1e-8 * max(float(ref_centric.max().item()), 1e-30)
+    branch = intensities.calculate_intensities(
+        coords0, hkl, full_prefix, asym_prefix, ns, affine, True, sg)
+    fallback = mine(coords0, hkl, full_prefix, affine, True)
+    mask = torch.from_numpy(allowed)
+    branch_err = rel_max(branch[:, mask], fallback[:, mask])
+    branch_ok = branch_err <= BRANCH_GATE
+    print(f"  [branch vs fallback] {'PASS' if branch_ok else 'FAIL'}: "
+          f"max rel {branch_err:.3e} on {int(mask.sum())} allowed reflections "
+          f"(gate {BRANCH_GATE:.1e})")
+    if not branch_ok:
+        failures.append(f"{label} branch-vs-fallback: max_rel={branch_err:.3e}")
 
     # ---- the dispatched entry point must agree with the direct kernel call
     via_dispatch = intensities_triton.calculate_intensities(
         coords0, hkl, full_prefix, asym_prefix, ns, affine, True, sg)
     direct = intensities_triton.calculate_fallback_intensities(
         coords0, hkl, full_prefix, affine, True)
-    print(f"  [dispatched routing] max rel {rel(via_dispatch, direct):.3e}")
+    route_err = rel_max(via_dispatch, direct)
+    route_ok = route_err <= FWD_GATE
+    print(f"  [dispatched routing] {'PASS' if route_ok else 'FAIL'}: "
+          f"max rel {route_err:.3e}")
+    if not route_ok:
+        failures.append(f"{label} dispatched routing: max_rel={route_err:.3e}")
 
     del t, intt, base, coords0, frac_all
     torch.cuda.empty_cache()
+
+if failures:
+    print("\nFAILURES:")
+    for failure in failures:
+        print(f"  - {failure}")
+    sys.exit(1)
+print("\nAll fallback checks passed.")

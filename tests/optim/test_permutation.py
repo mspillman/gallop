@@ -159,3 +159,27 @@ def test_permutation_swap_invariance_identical_copies(data_dir: Path, _perm_env:
     d_perm = float(np.abs(out - vec).max())
     assert d_sg > 1e-3, "swap test is vacuous if SG-only already repairs it"
     assert d_perm <= 1e-6
+
+
+def test_permutation_dispatch_runs_when_asu_is_disabled(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enabling permutation triggers the minimal-image dispatcher even with ASU off."""
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "1")
+    s = _build_structure(data_dir, "Famotidine", "Famotidine.sdi",
+                         ["FOGVIG03_1.zmatrix"], copies=2)
+    sw, vec = _make_swarm(s)
+    out = sw._minimal_image_dispatch(vec[:1], vec)
+    assert out.shape == vec.shape
+    assert sw._perm_stats["calls"] == 1
+    assert np.isfinite(out).all()
+    before = sw._perm_stats["calls"]
+    update = sw.PSO_velocity_update(
+        np.zeros_like(vec), vec, vec, np.ones(vec.shape[0]),
+        inertia=0.5, c1=1.5, c2=1.5,
+    )
+    assert update.shape == vec.shape
+    assert sw._perm_stats["calls"] > before

@@ -17,7 +17,7 @@ ga 90.0_
 space_group "P 1 21/c 1"
 gof 1.5
 1 0 0 1 10.0 8.0 @ 100.0`_2.0
-0 1 0 1 12.0 7.0 @ 200.0`_3.0
+0 1 0 2 12.0 7.0 @ 200.0`_3.0
 C_matrix
 dummy
 n 2
@@ -45,9 +45,10 @@ def test_topas_output_loads_cell_reflections_and_inverse_covariance(tmp_path: Pa
     assert data["wavelength"] == "1.54056"
     assert data["sg_number"] == 14
     assert data["hkl"].tolist() == [[1, 0, 0], [0, 1, 0]]
-    assert np.allclose(data["intensities"], [100.0, 200.0])
+    assert np.allclose(data["intensities"], [100.0, 100.0])
     assert data["lattice"].a == 5.0
     assert data["lattice"].b == 6.0
     assert data["lattice"].c == 7.0
     assert data["inverse_covariance_matrix"].shape == (2, 2)
+    assert np.allclose(np.diag(data["inverse_covariance_matrix"]), [4.0, 25.0])
     assert np.all(np.linalg.eigvals(data["inverse_covariance_matrix"]) > 0)

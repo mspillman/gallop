@@ -55,6 +55,7 @@
     ]
   },
   "backend": "reference",
+  "cuda_arch": null,
   "dataset": "verap",
   "device": "cpu",
   "dtype": "float32",
@@ -73,6 +74,7 @@
   "notes": "Per-backend tolerance fixture. CUDA is non-deterministic: never compare bitwise across devices/runs. Generated from this repository using repo-owned data only.",
   "platform": "Linux-7.0.0-31-generic-x86_64-with-glibc2.39",
   "python": "3.12.14",
+  "resolved_dispatcher": "reference",
   "seed": 1234,
   "suite": "intensity",
   "torch": "2.7.1+cu126",

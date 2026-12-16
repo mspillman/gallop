@@ -9,6 +9,7 @@ import torch
 from scipy.spatial.transform import Rotation
 
 from gallop import zm_to_cart
+from gallop.structure import Structure
 from gallop.z_matrix import Z_matrix
 
 
@@ -139,3 +140,98 @@ def test_rotate_and_translate_applies_rotation_then_lattice_and_translation() ->
         cart,
         atol=1e-6,
     )
+
+
+def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
+    """Build single-atom, rigid-body and flexible-fragment inputs for mixed-coordinate tests."""
+    external = torch.zeros((n_samples, 17), dtype=torch.float32)
+    external[:, 0:3] = torch.tensor([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]])[:n_samples]
+    external[:, 3:6] = torch.tensor([[0.0, 0.1, 0.0], [0.2, 0.0, 0.1]])[:n_samples]
+    external[:, 6:10] = torch.tensor([[1.0, 0.0, 0.0, 0.0]] * n_samples)
+    external[:, 10:13] = torch.tensor([[0.05, 0.0, 0.0], [0.1, 0.05, 0.0]])[:n_samples]
+    external[:, 13:17] = torch.tensor([[1.0, 0.0, 0.0, 0.0]] * n_samples)
+    internal = torch.tensor([[0.2], [0.4]][:n_samples], dtype=torch.float32)
+    d2 = torch.tensor([[1.0, 0.5, 0.5], [1.0, 0.5, 0.5], [1.0, 0.5, 0.5]],
+                      dtype=torch.float32).unsqueeze(0).repeat(n_samples, 1, 1)
+    return dict(
+        external=external,
+        internal=internal,
+        position=[[0, 1, 2], [3, 4, 5], [10, 11, 12]],
+        rotation=[[], [6, 7, 8, 9], [13, 14, 15, 16]],
+        torsion=[[], [], [0]],
+        initial_D2=[torch.zeros((n_samples, 0, 3)), torch.zeros((n_samples, 0, 3)), d2],
+        zmatrices_degrees_of_freedom=[3, 7, 8],
+        bond_connection=[torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long),
+                         torch.tensor([-1, 0, 0], dtype=torch.long)],
+        angle_connection=[torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long),
+                          torch.tensor([-1, -1, 1], dtype=torch.long)],
+        torsion_connection=[torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long),
+                            torch.tensor([-1, -1, -1], dtype=torch.long)],
+        torsion_refinable_indices=[torch.empty(0, dtype=torch.long),
+                                   torch.empty(0, dtype=torch.long),
+                                   torch.tensor([2], dtype=torch.long)],
+        lattice_inv_matrix=torch.eye(3, dtype=torch.float32),
+        init_cart_coords=[
+            torch.zeros((n_samples, 0, 3)),
+            torch.tensor([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                          [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]], dtype=torch.float32)[:n_samples],
+            torch.zeros((n_samples, 0, 3)),
+        ],
+    )
+
+
+def test_get_asymmetric_coords_mixed_fragment_types(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mixed single-atom, rigid-body and flexible fragments preserve atom order and sizes."""
+    monkeypatch.setenv("GALLOP_TRITON", "0")
+    tensors = _mixed_fragment_tensors(2)
+    out = zm_to_cart.get_asymmetric_coords(**tensors)
+    assert out.shape == (2, 6, 3)
+    assert torch.allclose(out[:, 0, :], tensors["external"][:, 0:3], atol=1e-6)
+    assert torch.allclose(out[:, 1:3, :], tensors["init_cart_coords"][1] + tensors["external"][:, 3:6].unsqueeze(1), atol=1e-6)
+    assert torch.isfinite(out[:, 3:, :]).all()
+
+
+def test_get_asymmetric_coords_fragment_dof_edges(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Degree-of-freedom tags route to translation, rigid-body and flexible paths; invalid tags translate."""
+    monkeypatch.setenv("GALLOP_TRITON", "0")
+    base = _mixed_fragment_tensors(2)
+    for dof in (3, 5):
+        tensors = dict(base)
+        tensors["zmatrices_degrees_of_freedom"] = [dof, 3, 3]
+        tensors["position"] = [[0, 1, 2], [3, 4, 5], [6, 7, 8]]
+        tensors["rotation"] = [[], [], []]
+        tensors["torsion"] = [[], [], []]
+        tensors["init_cart_coords"] = [torch.zeros((2, 0, 3))] * 3
+        out = zm_to_cart.get_asymmetric_coords(**tensors)
+        assert out.shape == (2, 3, 3)
+        assert torch.allclose(out[:, 0], base["external"][:, 0:3], atol=1e-6)
+    rigid = _mixed_fragment_tensors(2)
+    out = zm_to_cart.get_asymmetric_coords(**rigid)
+    translated_rigid = rigid["init_cart_coords"][1] + rigid["external"][:, 3:6].unsqueeze(1)
+    assert torch.allclose(out[:, 1:3], translated_rigid, atol=1e-6)
+    flexible_changed = dict(rigid)
+    flexible_changed["internal"] = rigid["internal"] + 0.5
+    changed_out = zm_to_cart.get_asymmetric_coords(**flexible_changed)
+    assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
+
+
+def test_get_asymmetric_coords_from_numpy_round_trip(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
+    monkeypatch.setenv("GALLOP_TRITON", "0")
+    s = Structure(name="Fam", ignore_H_atoms=True)
+    s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    s.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    s.get_total_degrees_of_freedom(verbose=False)
+    external = np.zeros((2, 7), dtype=float)
+    external[:, 3:7] = [1.0, 0.0, 0.0, 0.0]
+    internal = np.zeros((2, 7), dtype=float)
+    out = zm_to_cart.get_asymmetric_coords_from_numpy(
+        s, external, internal, device=torch.device("cpu"), verbose=False)
+    assert isinstance(out, np.ndarray)
+    assert out.shape == (2, 20, 3)
+    assert np.isfinite(out).all()
+    external_one = external[:1]
+    internal_one = internal[:1]
+    single = zm_to_cart.get_asymmetric_coords_from_numpy(
+        s, external_one, internal_one, n_samples=1, device=torch.device("cpu"), verbose=False)
+    assert single.shape == (1, 20, 3)

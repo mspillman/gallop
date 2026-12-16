@@ -10,6 +10,7 @@ The two arms are paired by seed: ASU does not change the initial positions, so
 seed s gives the same 100 starting particles in both arms. Existing complete
 cells are skipped, so the driver can simply be re-run after an interruption.
 """
+from collections.abc import Iterator
 from typing import Any
 import json
 import os
@@ -55,7 +56,7 @@ PROTOCOLS = {
 }
 
 
-def out_path(p: Any, arm: Any, seed: Any) -> Any:
+def out_path(p: dict[str, Any], arm: str, seed: int) -> str:
     """Return the result JSON path for one matrix cell."""
     return os.path.join(
         OUTDIR,
@@ -63,7 +64,7 @@ def out_path(p: Any, arm: Any, seed: Any) -> Any:
         f"_i{p['n_iters']}_seed{seed}.json")
 
 
-def is_complete(path: Any) -> Any:
+def is_complete(path: str) -> bool:
     """Return whether a result JSON exists and is complete."""
     try:
         with open(path) as f:
@@ -72,7 +73,7 @@ def is_complete(path: Any) -> Any:
         return False
 
 
-def find_existing(p: Any, arm: Any, seed: Any) -> Any:
+def find_existing(p: dict[str, Any], arm: str, seed: int) -> str | None:
     """Canonical result path if complete, else any legacy-named equivalent."""
     path = out_path(p, arm, seed)
     if is_complete(path):
@@ -85,7 +86,7 @@ def find_existing(p: Any, arm: Any, seed: Any) -> Any:
     return None
 
 
-def cells(stage: Any) -> None:
+def cells(stage: str) -> Iterator[tuple[str, dict[str, Any], str, int]]:
     """Yield dataset, protocol, arm and seed combinations for a stage."""
     stages = ["sorb", "selex"] if stage == "all" else [stage]
     for key in stages:

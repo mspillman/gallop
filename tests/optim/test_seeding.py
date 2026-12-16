@@ -5,13 +5,17 @@ import os
 import random
 
 import numpy as np
+import pytest
 import torch
 
 from gallop.optim import seed_everything
 
 
-def test_seed_everything_reproduces_python_numpy_and_torch_draws() -> None:
+def test_seed_everything_reproduces_python_numpy_and_torch_draws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Repeated calls with the same seed reproduce draws from all three generators."""
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
     seed_everything(4321)
     first = (
         random.random(),
@@ -28,8 +32,11 @@ def test_seed_everything_reproduces_python_numpy_and_torch_draws() -> None:
     assert os.environ["PYTHONHASHSEED"] == "4321"
 
 
-def test_seed_everything_change_backend_sets_deterministic_cudnn_flags() -> None:
+def test_seed_everything_change_backend_sets_deterministic_cudnn_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """change_backend enables deterministic cuDNN and disables the benchmark heuristic."""
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
     original_deterministic = torch.backends.cudnn.deterministic
     original_benchmark = torch.backends.cudnn.benchmark
     try:

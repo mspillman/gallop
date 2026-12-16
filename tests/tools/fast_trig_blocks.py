@@ -8,6 +8,7 @@ tile (S x R) and the backward tile (S x atoms) separately. Indicative timings
 (one process, kernels already JIT-cached per config); confirm the winner in a
 fresh process.
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -51,7 +52,7 @@ with torch.no_grad():
 asymg = asym.clone().requires_grad_(True)
 
 
-def timed(fn: Any) -> Any:
+def timed(fn: Callable[[], Any]) -> float:
     """Return the median CUDA-event wall time for repeated calls."""
     for _ in range(WARMUP):
         fn()
@@ -64,7 +65,7 @@ def timed(fn: Any) -> Any:
     return float(np.median(ts))
 
 
-def fwd(bs: Any, br: Any) -> Any:
+def fwd(bs: int, br: int) -> torch.Tensor:
     """Time the intensity forward pass for this block configuration."""
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
     return ti.calculate_fallback_intensities(
@@ -72,7 +73,7 @@ def fwd(bs: Any, br: Any) -> Any:
         intt["affine_matrices"], bool(intt["centrosymmetric"]))
 
 
-def fwd_bwd(bs: Any, br: Any, sbb: Any, ba: Any) -> None:
+def fwd_bwd(bs: int, br: int, sbb: int, ba: int) -> None:
     """Time the intensity forward and backward pass for this block configuration."""
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
     ti.BLOCK_S_FBB, ti.BLOCK_A_FB = sbb, ba

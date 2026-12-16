@@ -11,7 +11,6 @@ Usage:
                                                       [--dataset verap|fam|all]
                                                       [--suite chain|intensity|minimise|all]
 """
-from typing import Any
 import argparse
 import os
 import subprocess
@@ -69,7 +68,7 @@ EXACT_KEYS = {
 }
 
 
-def rel_err(new: Any, ref: Any) -> Any:
+def rel_err(new: np.ndarray, ref: np.ndarray) -> float:
     """Return max error relative to the reference magnitude."""
     new = np.asarray(new, dtype=np.float64)
     ref = np.asarray(ref, dtype=np.float64)
@@ -79,7 +78,8 @@ def rel_err(new: Any, ref: Any) -> Any:
     return float(np.max(np.abs(new - ref)) / max(denom, 1e-30))
 
 
-def _rank_check(old_id: Any, new_id: Any, old_rank: Any, gate: Any=1e-6) -> Any:
+def _rank_check(old_id: np.ndarray, new_id: np.ndarray, old_rank: np.ndarray,
+        gate: float = 1e-6) -> tuple[bool, str]:
     """Best-50 ranking gate with the rank-boundary tie rule."""
     order_old = np.argsort(old_id, kind="stable")
     order_new = np.argsort(new_id, kind="stable")
@@ -88,17 +88,29 @@ def _rank_check(old_id: Any, new_id: Any, old_rank: Any, gate: Any=1e-6) -> Any:
     # gap across the rank-50 boundary (index 49 vs 50, ascending chi2)
     gap_old = float(old_id[order_old[50]] - old_id[order_old[49]])
     gap_new = float(new_id[order_new[50]] - new_id[order_new[49]])
-    if min(gap_old, gap_new) <= tol:
-        return True, f"near-tie at rank 50 (gaps {gap_old:.3e}/{gap_new:.3e} <= {tol:.3e}); ranking skipped"
     same = np.array_equal(order_old[:50], order_new[:50])
     same_fix = np.array_equal(np.asarray(old_rank), order_new[:50])
+    if min(gap_old, gap_new) <= tol:
+        old_cut = float(old_id[order_old[49]])
+        new_cut = float(new_id[order_new[49]])
+        old_tied = {int(i) for i in range(len(old_id)) if abs(float(old_id[i]) - old_cut) <= tol}
+        new_tied = {int(i) for i in range(len(new_id)) if abs(float(new_id[i]) - new_cut) <= tol}
+        old_top = set(int(i) for i in order_old[:50])
+        new_top = set(int(i) for i in order_new[:50])
+        ties_match = old_tied == new_tied and (old_top - old_tied) == (new_top - new_tied)
+        if ties_match and same_fix:
+            return True, (f"near-tie at rank 50 (gaps {gap_old:.3e}/{gap_new:.3e} "
+                          f"<= {tol:.3e}); tied index set matched")
+        return False, (f"ranking mismatch on near-tie at rank 50: tied sets match="
+                       f"{old_tied == new_tied}, fixture rank equal={same_fix}")
     if same and same_fix:
         return True, f"top-50 identical (boundary gap {min(gap_old, gap_new):.3e})"
     return False, (f"ranking mismatch: old/new top50 equal={same}, "
                    f"fixture rank equal={same_fix}")
 
 
-def compare_suite(stem: Any, new_arrays: Any, backend: Any) -> Any:
+def compare_suite(stem: str, new_arrays: dict[str, np.ndarray],
+        backend: str) -> bool:
     """Compare one recomputed suite against stored fixtures."""
     path = G.FIXTURES / f"{stem}.npz"
     if not path.exists():
@@ -156,7 +168,7 @@ def compare_suite(stem: Any, new_arrays: Any, backend: Any) -> Any:
     return not failures
 
 
-def _run_leaf(backend: Any, dataset: Any, suite: Any) -> Any:
+def _run_leaf(backend: str, dataset: str, suite: str) -> bool:
     """Run one backend/dataset/suite comparison."""
     G.configure_backend(backend)
     suites = list(G.SUITES) if suite == "all" else [suite]
@@ -167,7 +179,7 @@ def _run_leaf(backend: Any, dataset: Any, suite: Any) -> Any:
     return ok
 
 
-def _run_all(backend: Any, dataset: Any, suite: Any) -> Any:
+def _run_all(backend: str, dataset: str, suite: str) -> bool:
     """Re-run comparisons in clean subprocesses."""
     args = [sys.executable, str(Path(__file__).resolve())]
     backends = ["reference", "fused"] if backend == "all" else [backend]
@@ -182,7 +194,7 @@ def _run_all(backend: Any, dataset: Any, suite: Any) -> Any:
     return ok
 
 
-def main(argv: Any=None) -> Any:
+def main(argv: list[str] | None = None) -> int:
     """Parse CLI options and run the requested comparison."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")

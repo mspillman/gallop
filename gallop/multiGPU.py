@@ -55,8 +55,10 @@ def multiGPU(GPU: int, start: int, end: int, external: np.ndarray, internal: np.
     return result
 
 
-def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray, internal: np.ndarray, GPU_split: int,
-            minimiser_settings: dict[str, Any], pool: Any=None, start_time: float=None) -> dict[str, Any]:
+def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
+            internal: np.ndarray, GPU_split: list[list[float]],
+            minimiser_settings: dict[str, Any], pool: Any = None,
+            start_time: float | None = None) -> dict[str, Any]:
     """Run one local-minimisation batch on a worker process and return its result.
 
     Args:

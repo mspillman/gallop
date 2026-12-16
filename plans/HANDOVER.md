@@ -240,7 +240,7 @@ Worth knowing because it will happen again:
 | χ² vs original formulation | 2.2e-7 relative, best-50 ranking identical |
 | End-to-end χ² through `get_chi_2` | 3.3e-7 … 8.8e-7 relative |
 | End-to-end gradients | 7.4e-5 … 1.9e-4 relative |
-| The general kernel vs **all 22** ITA branches | 22/22, forward ≤1.1e-4, gradients ≤3.2e-6 |
+| The general kernel vs all 22 ITA branches | Historical claim at handover: 22/22, forward ≤1.1e-4, gradients ≤3.2e-6; later branch-vs-fallback reconciliation did not reproduce this (SG 88/148 disagree on allowed reflections; SG 5 leaks absences; see `tests/tools/reconcile_sg.py` and `tests/core/test_intensities.py`) |
 | N=1 path (CIF writing) | 2.4e-7 |
 | CIF output incl. symmetry expansion and H atoms | 3.6e-7 |
 
@@ -250,8 +250,10 @@ acentric).
 
 ### What is not verified
 
-* **No tests exist in the repo.** Everything above rests on the harness scripts in
-  `tests/tools/`; there is no regression suite.
+* **At handover no tests existed in the repo.** Everything above rested on the
+  harness scripts then in `triton_kernels/`; those are now promoted to
+  `tests/tools/` and a pytest regression suite lives under `tests/` (the
+  historical handover statement is retained here as context only).
 * **Trajectories diverge.** Per-call results agree to float32 rounding, but over
   hundreds of optimiser iterations the trajectories separate — best χ² differs by a
   few percent between paths. That is expected chaos, not a defect, and it means

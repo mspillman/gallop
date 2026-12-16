@@ -40,7 +40,15 @@ version = { attr = "gallop.__version__" }
 
 [tool.setuptools.package-data]
 gallop = [
-    "example_data/**/*",
+    "example_data/__init__.py",
+    "example_data/Reference for datasets.txt",
+    "example_data/*.sdi",
+    "example_data/*.zmatrix",
+    "example_data/*.hcv",
+    "example_data/*.pik",
+    "example_data/*.tic",
+    "example_data/*.dsl",
+    "example_data/*.xye",
     "user_settings/Default.json",
     "atomic_scattering_params.json",
     "neutron_scattering_length.json",

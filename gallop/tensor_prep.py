@@ -295,7 +295,7 @@ def get_data_related_tensors(Structure: Any, n_reflections: int | None, dtype: t
     return intensity_tensors, chi2_tensors
 
 def get_all_required_tensors(Structure: Any, external: Any=None, internal: Any=None,
-    n_samples: int=10000, device: Any=None, dtype: torch.dtype=None, n_reflections: int | None=None, verbose: bool=False,
+    n_samples: int = 10000, device: Any = None, dtype: torch.dtype | None = None, n_reflections: int | None = None, verbose: bool = False,
     include_dw_factors: bool=True, requires_grad: bool=True, from_CIF: bool=False) -> dict[str, Any]:
     """
     Gather all of the information needed to run calculations on the GPU. This
@@ -589,15 +589,16 @@ def get_profile_tensors(Structure: Any, step: int, dtype: torch.dtype, device: A
     identity = os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
     profile_np = Structure.profile
     baseline_np = Structure.baseline_peaks
-    _key = (id(profile_np), id(baseline_np), int(step), str(dtype),
-            str(device), bool(identity))
+    contributing_np = Structure.n_contributing_peaks
+    _key = (id(profile_np), id(baseline_np), id(contributing_np), int(step),
+            str(dtype), str(device), bool(identity))
     _cache = getattr(Structure, "_profile_tensor_cache", None)
     if _cache is None:
         _cache = {}
         Structure._profile_tensor_cache = _cache
     if _key in _cache:
-        _out, _p, _b = _cache.pop(_key)
-        _cache[_key] = (_out, _p, _b)          # move to newest
+        _out, _p, _b, _c = _cache.pop(_key)
+        _cache[_key] = (_out, _p, _b, _c)      # move to newest
         return _out
     subset = Structure.n_contributing_peaks > 0
     baseline_peaks = torch.from_numpy(
@@ -630,5 +631,5 @@ def get_profile_tensors(Structure: Any, step: int, dtype: torch.dtype, device: A
 
     while len(_cache) >= _PROFILE_TENSOR_CACHE_MAX:
         _cache.pop(next(iter(_cache)))
-    _cache[_key] = (out, profile_np, baseline_np)
+    _cache[_key] = (out, profile_np, baseline_np, contributing_np)
     return out

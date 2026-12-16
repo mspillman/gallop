@@ -204,7 +204,7 @@ DATASETS = {
 name, sdi, zms = DATASETS[dataset]
 
 
-def _git_sha() -> Any:
+def _git_sha() -> str | None:
     """Return the current git commit SHA."""
     try:
         return subprocess.check_output(
@@ -214,7 +214,7 @@ def _git_sha() -> Any:
         return None
 
 
-def _code_digest() -> Any:
+def _code_digest() -> str:
     """sha256 over the files whose state the result depends on.
 
     The working tree can change without a new commit, so git_sha alone cannot
@@ -233,7 +233,7 @@ def _code_digest() -> Any:
     return h.hexdigest()[:16]
 
 
-def _provenance() -> Any:
+def _provenance() -> dict[str, Any]:
     """Return a dictionary of run environment and code provenance."""
     try:
         triton_version = __import__("triton").__version__
@@ -293,14 +293,14 @@ first_solved = [None] * N_SWARMS
 per_iter = []
 
 
-def _subswarm_chi2() -> Any:
+def _subswarm_chi2() -> list[float]:
     """Return the current best chi-squared value per subswarm."""
     chi = swarm.best_chi_2
     return [float(chi[j*subswarm:(j+1)*subswarm].min())
             for j in range(N_SWARMS)]
 
 
-def write_out(complete: Any) -> None:
+def write_out(complete: bool) -> None:
     """Atomically write the current result JSON."""
     subs = _subswarm_chi2()
     out = dict(

@@ -11,6 +11,7 @@ Reports three numbers per stage:
   gpu     - median GPU time per call measured with CUDA events
   cpu     - time for the CPU to issue the calls without waiting (launch cost)
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -57,7 +58,7 @@ for i, z in enumerate(s.zmatrices):
 print(f"  asymmetric atoms (no H) = {zm['nsamples_ones'].shape[1] if 'nsamples_ones' in zm else 'n/a'}")
 
 
-def build(stage: Any) -> Any:
+def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
     """Return (fn, grad_targets)."""
     ext = zm["external"].detach().clone().requires_grad_(True)
     intn = zm["internal"].detach().clone().requires_grad_(True)

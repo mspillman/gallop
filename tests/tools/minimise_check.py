@@ -33,7 +33,7 @@ else:
 N_PARTICLES = 10000
 
 
-def setup() -> Any:
+def setup() -> Structure:
     """Build a small repository example Structure for a minimise check."""
     s = Structure(name=name, ignore_H_atoms=True)
     s.add_data(f"{DATA}/{sdi}", source="DASH")
@@ -42,9 +42,11 @@ def setup() -> Any:
     return s
 
 
-def run(use_triton: Any) -> Any:
+def run(use_triton: bool) -> tuple[dict[str, Any], float]:
     """Run minimise in one backend mode and return its output."""
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
+    os.environ["GALLOP_TRITON_INTENSITIES"] = "1" if use_triton else "0"
+    os.environ["GALLOP_TRITON_FAST_TRIG"] = "1" if use_triton else "0"
     os.environ["GALLOP_COMPILE_INTENSITIES"] = "1" if use_triton else "0"
     seed_everything(1234)
     s = setup()

@@ -35,7 +35,7 @@ CONFIGS = [
 ]
 
 
-def run(case_set: Any, n: Any, fast: Any, blocks: Any) -> Any:
+def run(case_set: str, n: int, fast: str, blocks: str) -> dict[str, dict[str, Any]]:
     """Run one timing cell in a fresh subprocess and load its result."""
     env = dict(os.environ)
     env["GALLOP_TRITON_FAST_TRIG"] = fast
@@ -68,13 +68,13 @@ with open(os.path.join(HERE, "fast_trig_matrix_results.json"), "w") as f:
     json.dump(out, f, indent=1)
 
 
-def cell(name: Any, n: Any, case: Any, field: Any) -> Any:
+def cell(name: str, n: int, case: str, field: str) -> float | None:
     """Read one named field from a matrix result cell."""
     r = results.get((name, n), {}).get(case)
     return None if r is None else r[field]
 
 
-def ratio(a: Any, b: Any) -> Any:
+def ratio(a: float | None, b: float | None) -> str:
     """Format a timing ratio between two cells."""
     if not a or not b:
         return "  n/a"

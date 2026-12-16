@@ -368,7 +368,7 @@ class Structure(object):
 
         return fractional_expanded, n_H_connected_expanded, species_occus_expanded
 
-    def get_coords_occus_elements(self, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, list[Any], Any, np.ndarray]:
+    def get_coords_occus_elements(self, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, Any, Any, np.ndarray, np.ndarray, bool]:
         """
         Get the atoms from each of the Z-matrices or CIF for use in the intensity
         prefix function.
@@ -414,7 +414,7 @@ class Structure(object):
         return all_atoms_coords, all_atoms_elements, all_atoms_n_H_connected, \
             all_occus, fractional_coords, just_asymmetric
 
-    def get_coeffs_dwfactors_occus(self, dummy_structure: Any, debye_waller_factors: dict[str, float], n_H_connected_expanded: Any, from_cif: bool, just_asymmetric: bool) -> tuple[Any, list[Any], np.ndarray, np.ndarray]:
+    def get_coeffs_dwfactors_occus(self, dummy_structure: Any, debye_waller_factors: dict[str, float], n_H_connected_expanded: Any, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Look up atomic scattering coefficients, occupancies and Debye-Waller factors for the expanded structure.
 
         Args:

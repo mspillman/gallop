@@ -42,6 +42,15 @@ def _missing_rules(path: Path) -> list[str]:
                 f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: "
                 f"missing annotations ({', '.join(missing_args) or 'return'})"
             )
+        defaults = [None] * (len(node.args.args) - len(node.args.defaults)) + list(node.args.defaults)
+        for arg, default in zip(node.args.args, defaults):
+            if isinstance(default, ast.Constant) and default.value is None and arg.annotation is not None:
+                annotation = ast.unparse(arg.annotation)
+                if not any(token in annotation for token in ("None", "Any", "Optional")):
+                    problems.append(
+                        f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: "
+                        f"parameter {arg.arg} defaults to None but annotation is {annotation}"
+                    )
     return problems
 
 

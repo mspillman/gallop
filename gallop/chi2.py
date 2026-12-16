@@ -305,9 +305,10 @@ def get_chi2_from_CIF(Structure: Any, n_reflections: int | None = None,
 #
 # Both (obs^T A X) and (X^T A X) are already available as sum_1_2 and sum_2_2,
 # and obs^T A obs = obs . (A obs) = obs . chisqd_scale_sum_1_1 is a scalar. So
-# the second (N,n)@(n,n) GEMM disappears along with the (N,n) diff tensor. This
-# is exact for any A, symmetric or not: sum_1_2 is X^T A^T obs, which equals
-# obs^T A X.
+# the second (N,n)@(n,n) GEMM disappears along with the (N,n) diff tensor. For
+# the symmetric covariance matrix A (A = A^T), sum_1_2 = X^T A obs equals
+# obs^T A X; the identity assumes that symmetry, as the covariance matrix in
+# GALLOP is symmetric.
 #
 # The rearrangement subtracts larger terms than the residual itself, so some
 # float32 precision is lost compared with the direct form; the expected

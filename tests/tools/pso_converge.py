@@ -10,7 +10,8 @@ repository-owned examples:
   * final best chi² and solved-subswarm count.
 
 It is recorded evidence, never a CI-gated test. Runs are seeds × examples ×
-arms; each cell is written resumable to JSON after every iteration. The real
+arms; each cell is updated after every iteration and the driver resumes at cell
+level (complete cells are skipped; partial cells are overwritten from the start). The real
 protocol is 100 subswarms × 1000 particles (the historical GALLOP protocol):
 launch it with enough time / GPU budget, and once the velocity-clamp behaviour
 has been decided. A tiny CPU smoke path is provided for validating the tool itself
@@ -147,7 +148,7 @@ def _code_digest() -> str:
     return h.hexdigest()[:16]
 
 
-def _provenance() -> dict:
+def _provenance() -> dict[str, Any]:
     """Return a dictionary of run environment and code provenance."""
     import torch
     try:
@@ -211,7 +212,7 @@ def run_cell(args: argparse.Namespace) -> int:
         solve_threshold = 100.0
     else:
         for k, v in _PERF_ENV_REAL.items():
-            os.environ.setdefault(k, v)
+            os.environ[k] = v
         n_particles = args.particles
         n_swarms = args.swarms
         n_iters = args.iterations
@@ -368,7 +369,7 @@ def _parse_csv(text: str, valid: list[str] | None = None) -> list[str]:
     return items
 
 
-def main(argv: Any=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Parse CLI options and run the convergence protocol driver or one cell."""
     parser = argparse.ArgumentParser(description="PSO convergence protocol driver/cell.")
     parser.add_argument("--datasets", default="verap,fam",
@@ -388,7 +389,7 @@ def main(argv: Any=None) -> int:
     parser.add_argument("--local-iters", type=int, default=None,
                         help="override minimiser n_iterations (default: settings default 500)")
     parser.add_argument("--smoke", action="store_true",
-                        help="tiny CPU smoke run (verap, orig+new_q10, 2 particles, 1 swarm, 1 iter)")
+                        help="tiny CPU smoke run (verap, orig+new_q10, 256 particles, 1 swarm, 1 iter)")
     parser.add_argument("--cell", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--dataset", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--arm", default=None, help=argparse.SUPPRESS)

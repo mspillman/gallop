@@ -5,6 +5,7 @@
 Provides functions for local optimisation
 """
 
+from collections.abc import Callable
 from typing import Any
 import time
 import torch
@@ -137,7 +138,9 @@ def adjust_lr_1_cycle(optimizer: Any, iteration: int, low: float, high: float, f
     return lr
 
 
-def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor, loss: str, restraint_weight_type: str) -> torch.Tensor:
+def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
+        loss: str | Callable[..., torch.Tensor] | None,
+        restraint_weight_type: str) -> torch.Tensor:
     """Calculate the loss function - what is actually optimised by pytorch
 
     Args:
@@ -270,7 +273,8 @@ def find_learning_rate(Structure: Any, external: Any=None, internal: Any=None,
         print("ERROR! Minimiser Settings are needed!")
         return None
 
-def update_learning_rate(i: int,optimizer: Any,learning_rate: float,learning_rate_schedule: str,
+def update_learning_rate(i: int, optimizer: Any,
+                learning_rate: float | np.ndarray, learning_rate_schedule: str,
                 n_iterations: int,n_cooldown: int,b_bounds_1_cycle: Any) -> float:
     """Apply the selected learning-rate schedule for iteration i and return the current rate."""
     if learning_rate_schedule.lower() == "1cycle":
@@ -308,7 +312,7 @@ def minimise(Structure: Any, external: Any=None, internal: Any=None, n_samples: 
     n_iterations: int=500, n_cooldown: int=100, device: Any=None, dtype: Any=torch.float32,
     n_reflections: int | None=None, learning_rate_schedule: str="1cycle",
     b_bounds_1_cycle: Any=None, check_min: int=1, optimizer: str="Adam", verbose: bool=False,
-    print_every: int=10, learning_rate: float=3e-2, betas: tuple[float, float] | None=None, eps: float=1e-8, loss: str | Any="sum",
+    print_every: int = 10, learning_rate: float | np.ndarray = 3e-2, betas: tuple[float, float] | None = None, eps: float = 1e-8, loss: str | Callable[..., torch.Tensor] | None = "sum",
     start_time: float | None=None, run: int=1, torsion_shadowing: bool=False, Z_prime: int=1, mapping: bool=False,
     save_trajectories: bool=False, save_grad: bool=False, save_loss: bool=False,
     include_dw_factors: bool=True, chi2_solved: float | None=None, use_progress_bar: bool=True,

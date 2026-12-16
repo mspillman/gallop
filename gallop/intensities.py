@@ -571,7 +571,8 @@ def calculate_intensities(*args: Any, **kwargs: Any) -> Tensor:
     coords_sample_major = bool(kwargs.pop("coords_sample_major", True))
     sg_number = _space_group_number_from_call(args, kwargs)
 
-    # Fused Triton kernels for the space groups they cover (2 and 14). These
+    # Fused Triton intensity kernels cover every space group via the generic
+    # symmetry-expansion fallback with cosine/sine coset halving. These
     # avoid materialising the (n_samples, n_refl, n_atoms) tensor at all, which
     # is what limits the compiled backward in particular.
     if os.environ.get("GALLOP_TRITON_INTENSITIES", "1") != "0":

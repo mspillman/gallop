@@ -10,17 +10,19 @@ from gallop.files import gsas
 def test_gsas_inverse_covariance_rebuilds_missing_peak_entries() -> None:
     """The GSAS covariance helper inverts the peak block and fills peaks absent from refinement."""
     cov = np.diag([4.0, 9.0])
-    names_all = ["PWLref1", "PWLref2", "PWLref3"]
+    names_all = ["PWLref1", "PWLref3", "PWLref2"]
     names_subset = ["PWLref1", "PWLref2"]
-    intensities = np.array([100.0, 200.0, 300.0])
+    intensities = np.array([100.0, 300.0, 200.0])
     rebuilt_intensities, inverse = gsas.get_GSAS_inv_cov_matrix(
         cov, names_all, names_subset, intensities, percentage_cutoff_inv_cov=20
     )
     assert inverse.shape == (3, 3)
-    assert np.all(np.diag(inverse) > 0)
     assert rebuilt_intensities.shape == (3,)
-    assert rebuilt_intensities[0] == pytest.approx(100.0)
-    assert rebuilt_intensities[1] == pytest.approx(200.0)
+    assert np.allclose(rebuilt_intensities, [50.0, 150.0, 200.0])
+    assert np.allclose(np.diag(inverse), [1.0, 1.0, 1.0 / 9.0])
+    assert inverse[0, 1] == pytest.approx(1.0)
+    assert inverse[1, 0] == pytest.approx(1.0)
+    assert inverse[0, 2] == pytest.approx(0.0)
 
 
 def test_gsas_gpx_loader_reads_phase_reflections_and_covariance(monkeypatch: pytest.MonkeyPatch) -> None:

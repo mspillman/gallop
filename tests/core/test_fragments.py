@@ -138,3 +138,51 @@ def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
     assert "Non-H atoms: 20" in text
     assert "refinable torsions: 7" in text
     assert "Degrees of freedom: 14" in text
+
+
+def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None:
+    """NumPy NeRF Cartesian coordinates reproduce bond lengths, angles and torsions."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    cart = z.initial_cartesian_no_H
+    internal = z.coords_radians_no_H
+    for atom in range(3, len(cart)):
+        parent = int(z.bond_connection_no_H[atom])
+        angle_parent = int(z.angle_connection_no_H[atom])
+        torsion_parent = int(z.torsion_connection_no_H[atom])
+        point = cart[atom]
+        c = cart[parent]
+        b = cart[angle_parent]
+        a = cart[torsion_parent]
+        assert np.linalg.norm(point - c) == pytest.approx(internal[atom, 0], abs=1e-10)
+        v1 = (b - c) / np.linalg.norm(b - c)
+        v2 = (point - c) / np.linalg.norm(point - c)
+        angle = np.arccos(np.clip(np.dot(v1, v2), -1.0, 1.0))
+        assert angle == pytest.approx(internal[atom, 1], abs=1e-10)
+        b1, b2, b3 = b - a, c - b, point - c
+        n1, n2 = np.cross(b1, b2), np.cross(b2, b3)
+        phi = np.arctan2(
+            np.dot(np.cross(n1, n2), b2 / np.linalg.norm(b2)),
+            np.dot(n1, n2),
+        )
+        delta = (phi - internal[atom, 2] + np.pi) % (2.0 * np.pi) - np.pi
+        assert abs(delta) == pytest.approx(0.0, abs=1e-10)
+
+
+def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> None:
+    """Stored Torch D2 rows divided by trig terms reconstruct the original D2 matrix."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    internal = z.coords_radians_no_H
+    r, theta, phi = internal[:, 0], internal[:, 1], internal[:, 2]
+    base_d2 = r[:, None] * np.stack(
+        [-np.cos(theta), np.cos(phi) * np.sin(theta), np.sin(phi) * np.sin(theta)],
+        axis=1,
+    )
+    stored = z.initial_D2_no_H
+    assert stored.shape == (len(internal), 3)
+    reconstructed = stored.copy()
+    refinable = z.torsion_refinable_indices_no_H
+    reconstructed[refinable, 1] *= np.cos(phi[refinable])
+    reconstructed[refinable, 2] *= np.sin(phi[refinable])
+    assert np.allclose(reconstructed, base_d2, atol=1e-9)
+    non_refinable = np.setdiff1d(np.arange(len(internal)), refinable)
+    assert np.allclose(stored[non_refinable], base_d2[non_refinable], atol=1e-12)

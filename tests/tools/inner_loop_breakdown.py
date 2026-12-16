@@ -12,6 +12,7 @@ loss = chi2.sum(), backward, best-tracking .item() sync, Adam step) and reports
 wall time per iteration, both with the real sync behaviour (check_min=1) and
 without any per-iteration sync.
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -81,7 +82,7 @@ intn = zm["internal"].detach().clone().requires_grad_(True)
 zmg = dict(zm, external=ext, internal=intn)
 
 
-def rot_prep() -> Any:
+def rot_prep() -> list[tuple[torch.Tensor, torch.Tensor, int]]:
     """What remains on the PyTorch side: quaternion/translation slices."""
     outs = []
     for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]):
@@ -92,7 +93,7 @@ def rot_prep() -> Any:
     return outs
 
 
-def timed(fn: Any) -> Any:
+def timed(fn: Callable[[], Any]) -> float:
     """Median serial CUDA-event time per call."""
     for _ in range(WARMUP):
         fn()
@@ -120,7 +121,7 @@ _prep_cache = [(q.detach(), t_c.detach(), i) for q, t_c, i in rot_prep()]
 torch.cuda.synchronize()
 
 
-def chain_fwd() -> Any:
+def chain_fwd() -> torch.Tensor:
     """Time the ZM-to-Cart chain forward pass."""
     outs = []
     for q, t_c, i in _prep_cache:
@@ -232,7 +233,7 @@ print(f"  {'residual (loss, backward glue)':38s} {resid:7.3f} ms")
 # --------------------------------------------------------------------------
 # section 2: real inner-loop replica
 # --------------------------------------------------------------------------
-def run_loop(sync_every: Any, iters: Any) -> None:
+def run_loop(sync_every: int, iters: int) -> None:
     """Run a replica of the minimise inner loop for timing."""
     e = zm["external"].detach().clone().requires_grad_(True)
     n = zm["internal"].detach().clone().requires_grad_(True)

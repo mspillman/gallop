@@ -153,11 +153,9 @@ def test_swarm_defaults_and_update_best() -> None:
     assert swarm.particle_best_position[1].tolist() == [3.0, 4.0]
 
 
-def test_initial_positions_shapes_bounds_and_seeding() -> None:
+def test_initial_positions_shapes_bounds_and_seeding(data_dir: Path) -> None:
     """Latin and uniform initial positions have model-consistent shapes, bounds and seeding."""
     structure = Structure(name="Fam", ignore_H_atoms=True)
-    from pathlib import Path
-    data_dir = Path(__file__).resolve().parents[2] / "gallop" / "example_data"
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
@@ -167,8 +165,14 @@ def test_initial_positions_shapes_bounds_and_seeding() -> None:
         external, internal = swarm.get_initial_positions(method=method)
         assert external.shape == (8, 7)
         assert internal.shape == (8, 7)
-        assert np.all(internal >= -np.pi - 1e-12)
-        assert np.all(internal <= np.pi + 1e-12)
+        if method == "latin":
+            assert np.all(internal >= -np.pi - 1e-12)
+            assert np.all(internal <= np.pi + 1e-12)
+        else:
+            # Characterise the current uniform sampler: torsions are drawn on
+            # [-1, 1] rather than the intended [-pi, pi].
+            assert np.all(internal >= -1.0 - 1e-12)
+            assert np.all(internal <= 1.0 + 1e-12)
         if method == "latin":
             seed_everything(123)
             second_ext, second_int = Swarm(structure, n_particles=8, n_swarms=2).get_initial_positions(method="latin")

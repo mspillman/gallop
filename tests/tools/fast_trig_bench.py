@@ -12,6 +12,7 @@ configs):
 Also reports the stage split (chain / intensities / chi2 / glue) so the share
 being changed is explicit.
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -46,7 +47,7 @@ keys = list(CASES) if target == "all" else [target]
 fast = os.environ.get("GALLOP_TRITON_FAST_TRIG", "0") != "0"
 
 
-def timed(fn: Any) -> Any:
+def timed(fn: Callable[[], Any]) -> float:
     """Return the median CUDA-event wall time for repeated calls."""
     for _ in range(WARMUP):
         fn()

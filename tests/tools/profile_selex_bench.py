@@ -13,6 +13,7 @@ The point is the ratio between the profile and intensity chi2 stages, not the
 absolute times: at N=1 kernel-launch overhead dominates, so N=100/1000 are the
 more meaningful comparison.
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -41,7 +42,7 @@ R, P = B.shape
 print(f"Selexipag: n_refl={R} n_points={P}  R*P={R*P/1e6:.2f}M  R^2={R*R/1e6:.2f}M")
 
 
-def timed(fn: Any, reps: Any=20, warm: Any=5) -> Any:
+def timed(fn: Callable[[], Any], reps: int = 20, warm: int = 5) -> float:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(warm):
         fn()

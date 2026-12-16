@@ -13,6 +13,10 @@ def test_dash_sdi_loads_expected_arrays_and_metadata(data_dir: Path) -> None:
     """The DASH loader returns reflection arrays, profile data, lattice and space group."""
     data = dash.get_data_from_DASH_sdi(str(data_dir / "Famotidine.sdi"))
     assert data["sg_number"] == 14
+    assert data["sg_setting"] == "b1"
+    assert data["PawleyChiSq"] == pytest.approx(5.24)
+    assert np.allclose(data["unit_cell"], [17.76619, 5.33365, 18.31337, 90.0, 123.6388, 90.0])
+    assert data["space_group"].int_number == 14
     assert data["wavelength"] == pytest.approx(1.54056)
     assert data["hkl"].shape == (228, 3)
     assert data["intensities"].shape == (228,)

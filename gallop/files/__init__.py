@@ -28,7 +28,7 @@ from . import shelx
 import gallop.zm_to_cart as zm_to_cart
 
 def get_CIF_atomic_coords_and_species(Structure: Any, filename: str,
-                                        add_CIF_dw_factors: bool=True) -> tuple[np.ndarray, list[str], np.ndarray | None]:
+                                        add_CIF_dw_factors: bool = True) -> None:
     """
     Read a CIF and extract the fractional atomic-coordinates.
     It is assumed that a GALLOP Structure object has been created
@@ -86,9 +86,13 @@ class DASHCifWriter:
     "standardised". This means that the output CIF is in the same setting as
     the input data which allows for easier comparison etc.
     """
-    def __init__(self, struct: Any, symprec: float | None=None, significant_figures: int=8, sg_number: int=1,
-                comment: str | None=None, site_labels: list[str] | None=None, PO: bool=None, wavelength: float | None=None,
-                Z_prime: int=None,temperature: float | None=None) -> None:
+    def __init__(self, struct: Any, symprec: float | None = None,
+                significant_figures: int = 8, sg_number: int = 1,
+                comment: str | None = None,
+                site_labels: list[str] | None = None,
+                PO: dict[str, Any] | None = None,
+                wavelength: float | None = None, Z_prime: int | None = None,
+                temperature: float | None = None) -> None:
         """Initialise a CIF writer for a pymatgen Structure without standardising its setting.
 
         Args:

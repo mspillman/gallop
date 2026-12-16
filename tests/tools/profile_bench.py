@@ -14,6 +14,7 @@ Measures, for verapamil and famotidine:
 No optimisations are applied here; this is the measurement that should decide
 which ones are worth doing.
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -40,7 +41,7 @@ CASES = {
 }
 
 
-def timed(fn: Any) -> Any:
+def timed(fn: Callable[[], Any]) -> float:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(WARM):
         fn()
@@ -53,7 +54,7 @@ def timed(fn: Any) -> Any:
     return float(np.median(ts))
 
 
-def rel(a: Any, b: Any) -> Any:
+def rel(a: torch.Tensor, b: torch.Tensor) -> float:
     """Return max relative error against a reference array."""
     return ((a - b).abs().max() / max(b.abs().mean().item(), 1e-30)).item()
 
@@ -96,7 +97,7 @@ for label, (sdi, zms) in CASES.items():
     t_gemm = timed(lambda: torch.matmul(I, B))
     # --- elementwise stage on a precomputed profile matrix
     Pmat = torch.matmul(I, B)
-    def elementwise() -> Any:
+    def elementwise() -> torch.Tensor:
         """Evaluate the profile chi-squared elementwise formulation."""
         scale = k / Pmat.sum(dim=1).unsqueeze(1)
         return ((w * ((scale * Pmat - obs) ** 2)).sum(dim=1).reshape(-1, 1)
@@ -137,7 +138,7 @@ for label, (sdi, zms) in CASES.items():
     print(f"  FULL get_chi_2(profile) f+b    {t_full:8.3f} ms")
 
     # --- algebraic identity: M = B W B^T, b = B 1, c = B (w*obs), D = obs^T W obs
-    def identity(Ix: Any=None, ww: Any=None) -> Any:
+    def identity(Ix: torch.Tensor | None = None, ww: torch.Tensor | None = None) -> torch.Tensor:
         """Evaluate the profile chi-squared algebraic identity."""
         Iw = Ix if Ix is not None else I
         w_ = ww if ww is not None else w

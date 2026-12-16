@@ -55,7 +55,7 @@ arm_a = ALIASES.get(arm_a, arm_a)
 arm_b = ALIASES.get(arm_b, arm_b)
 
 
-def load() -> Any:
+def load() -> dict[tuple[str, str, int], dict[str, Any]]:
     """Load complete benchmark result cells."""
     runs = {}
     # include the fast-trig-0 archive so the published tables are reproducible
@@ -76,19 +76,19 @@ def load() -> Any:
     return runs
 
 
-def _is_haar(d: Any) -> Any:
+def _is_haar(d: dict[str, Any]) -> bool:
     """HAAR=1 arms share a seeded initial draw (paired); HAAR=0 arms use an
     unseeded LHC (OS entropy) and are NOT paired with anything."""
     return d.get("provenance", {}).get("env", {}).get(
         "GALLOP_PSO_HAAR", "1") != "0"
 
 
-def _digest(d: Any) -> Any:
+def _digest(d: dict[str, Any]) -> str | None:
     """Return the recorded initial-state digest."""
     return d.get("initial_state_digest")
 
 
-def paired_test(a: Any, b: Any, name: Any) -> Any:
+def paired_test(a: np.ndarray, b: np.ndarray, name: str) -> float:
     """McNemar exact test on two equal-length boolean arrays."""
     a = np.asarray(a, dtype=bool)
     b = np.asarray(b, dtype=bool)
@@ -101,7 +101,7 @@ def paired_test(a: Any, b: Any, name: Any) -> Any:
     return p
 
 
-def unpaired_fisher(a: Any, b: Any, name: Any) -> Any:
+def unpaired_fisher(a: np.ndarray, b: np.ndarray, name: str) -> float:
     """Fisher exact on a 2x2 table of solved/unsolved for unpaired arms."""
     a = np.asarray(a, dtype=bool)
     b = np.asarray(b, dtype=bool)
@@ -113,7 +113,7 @@ def unpaired_fisher(a: Any, b: Any, name: Any) -> Any:
     return r.pvalue
 
 
-def mannwhitney(a: Any, b: Any, name: Any) -> Any:
+def mannwhitney(a: np.ndarray, b: np.ndarray, name: str) -> float | None:
     """Mann-Whitney U for unpaired continuous samples."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     if len(a) < 2 or len(b) < 2 or np.allclose(a, b):
@@ -125,7 +125,7 @@ def mannwhitney(a: Any, b: Any, name: Any) -> Any:
     return r.pvalue
 
 
-def wilcox(a: Any, b: Any, name: Any) -> Any:
+def wilcox(a: np.ndarray, b: np.ndarray, name: str) -> float | None:
     """Run a paired Wilcoxon signed-rank test for two arms."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     if len(a) < 2 or np.allclose(a, b):

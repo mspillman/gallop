@@ -66,7 +66,7 @@ def get_shelx_data(filename: str, hklfile: str | None) -> dict[str, Any]:
     return data
 
 
-def get_data_from_ins(filename: str) -> dict[str, Any]:
+def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float]:
     """Read cell, space group and wavelength from a SHELX .ins file."""
     wavelength = None
     with open(filename) as insfile:
@@ -81,7 +81,7 @@ def get_data_from_ins(filename: str) -> dict[str, Any]:
 
     return space_group, cell, wavelength
 
-def get_data_from_cif(filename: str) -> dict[str, Any]:
+def get_data_from_cif(filename: str) -> tuple[int, np.ndarray, float | None]:
     """Read cell, space-group number and wavelength from a minimal CIF."""
     wavelength = None
     with open(filename) as cif:

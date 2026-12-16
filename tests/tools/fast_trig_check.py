@@ -14,6 +14,7 @@ Gates: intensity forward rel <= 2e-4, weighted gradients <= 1e-5.
 End-to-end chi2 is reported; the existing 1e-6 gate is the likely breaker and
 any relaxation needs maintainer sign-off.
 """
+from collections.abc import Callable
 from typing import Any
 import os
 import sys
@@ -43,7 +44,7 @@ CASES = {
 }
 
 
-def bench(fn: Any, warmup: Any=3, reps: Any=10) -> Any:
+def bench(fn: Callable[[], Any], warmup: int = 3, reps: int = 10) -> float:
     """Return the median CUDA-event time for repeated calls."""
     for _ in range(warmup):
         fn()
@@ -56,19 +57,20 @@ def bench(fn: Any, warmup: Any=3, reps: Any=10) -> Any:
     return float(np.median(ts))
 
 
-def rel(a: Any, b: Any) -> Any:
+def rel(a: torch.Tensor, b: torch.Tensor) -> float:
     """Relative error with the mean-|reference| denominator (final_bench's
     convention for forward quantities)."""
     return ((a - b).abs().max() / max(b.abs().mean().item(), 1e-30)).item()
 
 
-def rel_max(a: Any, b: Any) -> Any:
+def rel_max(a: torch.Tensor, b: torch.Tensor) -> float:
     """Relative error with the max-|reference| denominator (final_bench's
     convention for gradients)."""
     return ((a - b).abs().max() / max(b.abs().max().item(), 1e-30)).item()
 
 
-def run(fast: Any, coords: Any, intt: Any) -> Any:
+def run(fast: bool, coords: torch.Tensor,
+        intt: dict[str, Any]) -> torch.Tensor:
     """Run the fused intensity path in one trig/block mode."""
     os.environ[FLAG] = "1" if fast else "0"
     return intensities_triton.calculate_fallback_intensities(
@@ -102,7 +104,7 @@ for label, (sdi, zms) in CASES.items():
 
     w = torch.randn(N, device=DEV)
 
-    def wgrad(is_fast: Any) -> Any:
+    def wgrad(is_fast: bool) -> torch.Tensor:
         """Return the weighted coordinate gradient for one call."""
         c = coords0.clone().requires_grad_(True)
         out = run(is_fast, c, intt)
@@ -120,7 +122,7 @@ for label, (sdi, zms) in CASES.items():
     e_n1 = rel(f1, s1)
 
     # End-to-end chi2 through the real pipeline, both modes.
-    def e2e(is_fast: Any) -> Any:
+    def e2e(is_fast: bool) -> torch.Tensor:
         """Run the end-to-end chi-squared calculation for one mode."""
         os.environ[FLAG] = "1" if is_fast else "0"
         return chi2.get_chi_2(zm=t["zm"], int_tensors=intt,
