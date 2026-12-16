@@ -403,9 +403,9 @@ Rules (all are test-asserted, see the addendum):
 | `atom_major` / `coords_sample_major` stealth kwargs | Phase 6: explicit layout threading (§3.3) |
 | `_COMPILED_SGS` duplicate list | Phase 5: derived from the branch table, single source |
 | `RunResult` legacy key map + `from_legacy_dict`/`to_legacy_dict` | Phase 5.6: deleted; callers consume canonical `RunResult` fields directly |
-| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.8: deleted; parser classes return validated pydantic `PxrdData` directly |
-| `CrystalData` name and manual `__post_init__` validation farm | Phase 5.8: renamed `PxrdData` and validated with pydantic at the IO boundary |
-| Z-matrix/CIF/result serialization inside `core`/`report` | Phase 5.8: moved/refactored into `gallop.io` as typed validated readers/writers; `report/` renders only |
+| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | DONE (Phase 5.8): deleted; parser classes return validated pydantic `PxrdData` directly |
+| `CrystalData` name and manual `__post_init__` validation farm | DONE (Phase 5.8): renamed `PxrdData` and validated with pydantic at the IO boundary |
+| Z-matrix/CIF/result serialization inside `core`/`report` | DONE (Phase 5.8): moved/refactored into `gallop.io` as typed validated readers/writers; `report/` renders only |
 | Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; grouped `RunSettings`/`UIState`/frozen `Settings` only |
 | Legacy variant/key aliases in tools and metadata | Phase 5.6/5.7: deleted; one canonical name per concept |
 | Any active `chi2`/`chi_2` spelling variant (including `prof_chi2s`) | Phase 5.7: renamed to canonical `chisqd` spelling across code, keys, values, docs and tools |

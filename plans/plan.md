@@ -624,7 +624,7 @@ field names and historical plan prose; `tests/tools/repro/` remains exempt.
 baseline fixtures pass with unchanged numerics; CPU/Triton/slow suites,
 format/lint/type/import gates green.
 
-### Phase 5.8 — Expanded IO boundary: pydantic PXRD data, readers/writers, gemmi CIFs and logging (1.5–2.5 days, after 5.6 and 5.7)
+### Phase 5.8 — Expanded IO boundary: pydantic PXRD data, readers/writers, gemmi CIFs and logging (DONE, `9c35160`)
 
 **Boundary definition.** `gallop.io` owns all external-format reading and
 writing: PXRD input parsers and the validated PXRD data model, Z-matrix readers
