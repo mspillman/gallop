@@ -293,15 +293,15 @@ PSO release gate is under-powered relative to the evidence already present in
 
 ### Phase 0 — Commit and stabilise (0.5 day + 0.2 hygiene)
 
-**0.2 Repo/data hygiene (first, or with the commit).** Decide and record the
-example-data policy for the four untracked datasets (~20 MB: D-sorbitol SG 18,
-Ritonavir SG 19, Selexipag SG 14, CT-DMF2 SG 14) — recommended: commit curated
-subsets (drop zips/PDFs/DBF/duplicate refits) with recursive package-data globs
-for test-relevant files and a `tests/data/README.md` provenance note; the
-alternative is to keep them repo-only and say so. Fix `.gitignore` (the blanket
-`*.cif` blocks CIF fixtures → add `!tests/data/**/*.cif`; add `.pi/`). Agree the
-`triton_kernels/` inventory (keep→`tests/tools/`, archive/repro, delete —
-including `pso_bench.py` and `pso_bench_results/`, and the README rewrite).
+**0.2 Repo/data hygiene (first, or with the commit).** **Decided:** example
+data policy is **repo-owned data only** — the four external datasets
+(~20 MB: D-sorbitol SG 18, Ritonavir SG 19, Selexipag SG 14, CT-DMF2 SG 14)
+are not committed or packaged; they are `.gitignore`d and were removed from
+branch history. `tests/data/README.md` records the policy. Fix `.gitignore`
+(the blanket `*.cif` blocks CIF fixtures → add `!tests/data/**/*.cif`; add
+`.pi/`). Agree the `triton_kernels/` inventory (keep→`tests/tools/`,
+archive/repro, delete — including `pso_bench.py` and `pso_bench_results/`,
+and the README rewrite).
 **Then** commit everything: new Triton files, modified dispatchers,
 `triton_kernels/`, the example data per policy, `HANDOVER.md`, probe scripts.
 Tag `pre-refactor-perf`. Fix version drift (F26) and single-source the version.
@@ -310,18 +310,19 @@ No semantics change.
 gallop` on CPU and CUDA; dispatcher announcements visible once per process
 (last time they use `print`).
 
-**Outcome (done in worktree `refactor`).** Example data curated to one
-canonical refit/measurement set per dataset (zips, PDF, DBF, `.dash`/`.grd`
-artefacts, duplicate refits/measurements, conformer-generator outputs, raw
-file and `.gpx` dropped; ~20 MB → 3.4 MB for the four datasets), reference
-CIFs committed (`!tests/data/**/*.cif`, `!gallop/example_data/**/*.cif`),
-`tests/data/README.md` provenance note. `package-data` recursive
-(`example_data/**/*`); `tests*`/`triton_kernels*` excluded from the wheel;
-`triton_kernels/pso_bench_results/` tracked (no longer ignored), Langevin
-result dirs kept as tracked archive; harness inventory = 20 keep→promote,
-22 repro/archive, 1 delete (`triton_zm.py`). Version single-sourced in
-`gallop.__version__ = 0.1.13` via setuptools `dynamic` (F26); `gallop/reset.py`
-deleted (runtime-generated `pkill` helper, not source).
+**Outcome (done in worktree `refactor`).** **Data policy: repo-owned data
+only.** The four external datasets (D-sorbitol, Ritonavir, Selexipag,
+CT-DMF2) and the reference CIFs were removed from the branch history and
+`.gitignore`d — nothing derived from non-repo data is committed or packaged;
+F33 stays open (only SG 2/14 packaged). `tests/data/README.md` records the
+policy; `.gitignore` has `!tests/data/**/*.cif` and trailing newline.
+`package-data` recursive (`example_data/**/*`); `tests*`/`triton_kernels*`
+excluded from the wheel; `triton_kernels/pso_bench_results/` tracked (no
+longer ignored), Langevin result dirs kept as tracked archive; harness
+inventory = 20 keep→promote, 22 repro/archive, 1 delete (`triton_zm.py`).
+Version single-sourced in `gallop.__version__ = 0.1.13` via setuptools
+`dynamic` (F26); `gallop/reset.py` deleted (runtime-generated `pkill` helper,
+not source).
 
 ### Phase 1 — Dual-path numerical baseline + oracle reconciliation (2–3 days + 0.5–1 day for the 1.6 probe)
 
@@ -602,12 +603,14 @@ mid-rename.
    by optional dependency, reference fallback, and `triton`-split markers.
 3. `extra="forbid"` breaking saved settings files — mitigated by the
    `RunSettings`/`UIState` split, with old files updated at release.
-4. Packaged examples insufficient (F33) — **partly resolved in Phase 0.2**:
-   curated real datasets are committed and packaged (D-sorbitol SG 18,
-   Ritonavir SG 19, Selexipag/CT-DMF2 SG 14, plus the original SG 2/14
-   examples; ~5.6 MB total, the four curated datasets ~3.4 MB). 4 of the 22
-   branches now have reference data; 18 still lack it, so the SG verdict gate
-   still controls Phase 8 and synthetic per-SG fixtures are still required.
+4. Packaged examples insufficient (F33) — **not resolved; external data is
+   not part of the repository**: still only SG 2 (Verapamil) and SG 14
+   (Famotidine) are packaged. Real datasets for SG 18/19/14 exist only on the
+   maintainer's machine (D-sorbitol, Ritonavir, Selexipag, CT-DMF2) and are
+   intentionally not committed or packaged. Phase 8 still requires synthetic
+   per-SG fixtures for the remaining branches, and 18 have no reference data
+   (the external datasets may be used for local-only checks but must not seed
+   committed fixtures/baselines).
 5. Baseline-as-bug (goldens enshrine D1/D2/D11 etc.) — mitigated by
    `regression_baseline` marking + D-number comments on every characterisation.
 
