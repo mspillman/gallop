@@ -1,0 +1,97 @@
+"""Z-matrix fragment parsing, hydrogen removal and degree-of-freedom tests."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from gallop.z_matrix import Z_matrix
+
+
+def test_dash_zmatrix_reads_elements_coordinates_and_connections(data_dir: Path) -> None:
+    """Reading the packaged DASH Z-matrix parses atoms, internal coordinates and zero-indexed links."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    assert len(z.elements) == 35
+    assert z.elements[:4] == ["S", "C", "C", "C"]
+    assert z.coords.shape == (35, 3)
+    assert z.coords[1, 0] == pytest.approx(1.8177016)
+    assert z.coords_radians[0, 1] == pytest.approx(0.0)
+    assert z.coords_radians[3, 1] == pytest.approx(np.deg2rad(109.911257))
+    assert z.coords_radians[3, 2] == pytest.approx(np.deg2rad(-170.68429))
+    assert z.bond_connection[:4].tolist() == [-1, 0, 0, 1]
+    assert z.angle_connection[:4].tolist() == [-1, -1, 1, 0]
+    assert z.torsion_refinable_indices.tolist() == [3, 6, 9, 12, 14, 23, 26]
+    assert len(z.atom_names) == 35
+    assert set(z.dw_factors).issuperset({"S", "C", "N"})
+    assert len(z.occus) == 35
+
+
+def test_degrees_of_freedom_for_single_atom_and_flexible_fragment() -> None:
+    """Single atoms translate only; multi-atom fragments use seven external DoF plus refinable torsions."""
+    single = Z_matrix()
+    single.elements = ["C"]
+    single.get_degrees_of_freedom()
+    assert (
+        single.degrees_of_freedom,
+        single.external_degrees_of_freedom,
+        single.position_degrees_of_freedom,
+        single.rotation_degrees_of_freedom,
+        single.internal_degrees_of_freedom,
+    ) == (3, 3, 3, 0, 0)
+    flexible = Z_matrix()
+    flexible.elements = ["C", "C", "C"]
+    flexible.torsion_refinable = np.array([0, 0, 1, 1])
+    flexible.get_degrees_of_freedom()
+    assert flexible.degrees_of_freedom == 9
+    assert flexible.external_degrees_of_freedom == 7
+    assert flexible.internal_degrees_of_freedom == 2
+    assert flexible.position_degrees_of_freedom == 3
+    assert flexible.rotation_degrees_of_freedom == 4
+
+
+def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(data_dir: Path) -> None:
+    """Removing hydrogens preserves heavy-atom order and remaps parent indices into the no-H array."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    assert "H" not in z.elements_no_H
+    assert len(z.elements_no_H) == 20
+    assert z.elements_no_H[:4] == ["S", "C", "C", "C"]
+    assert z.coords_no_H.shape == (20, 3)
+    assert z.bond_connection_no_H[:6].tolist() == [-1, 0, 0, 1, 2, 3]
+    assert z.angle_connection_no_H[:4].tolist() == [-1, -1, 1, 0]
+    assert z.torsion_refinable_indices_no_H.tolist() == [3, 4, 5, 6, 8, 14, 17]
+    for connection in (z.bond_connection_no_H, z.angle_connection_no_H, z.torsion_connection_no_H):
+        assert connection.min() >= -1
+        assert connection.max() < len(z.elements_no_H)
+    assert len(z.occus_no_H) == 20
+    assert z.torsion_refinable_no_H.tolist().count(1) == 7
+
+
+@pytest.mark.xfail(
+    reason="hydrogen counts are shifted by one atom when hydrogen atoms are removed",
+    strict=True,
+)
+@pytest.mark.xfail_bug
+def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(data_dir: Path) -> None:
+    """Each heavy atom records the number of hydrogens bonded to it."""
+    z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
+    counts: dict[int, int] = {}
+    for element, parent in zip(z.elements, z.bond_connection + 1):
+        if element == "H":
+            counts[int(parent)] = counts.get(int(parent), 0) + 1
+    old_heavy_indices = [i + 1 for i, el in enumerate(z.elements) if el != "H"]
+    expected = [counts.get(i, 0) for i in old_heavy_indices]
+    assert z.n_H_connected.tolist() == expected
+
+
+def test_zm_angles_to_radians_does_not_mutate_input() -> None:
+    """Only the angle and torsion columns are converted, leaving the original array unchanged."""
+    z = Z_matrix()
+    original = np.array([[1.5, 90.0, 180.0], [2.0, 60.0, -90.0]])
+    converted = z.zm_angles_to_radians(original)
+    assert converted[0, 0] == pytest.approx(1.5)
+    assert converted[0, 1] == pytest.approx(np.pi / 2.0)
+    assert converted[0, 2] == pytest.approx(np.pi)
+    assert converted[1, 2] == pytest.approx(-np.pi / 2.0)
+    assert original[0, 1] == pytest.approx(90.0)
+    assert original[0, 2] == pytest.approx(180.0)
