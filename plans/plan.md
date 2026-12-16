@@ -639,17 +639,54 @@ and conversion tests pass; invalid nested fields and cross-section constraints
 error clearly; no compatibility/flat legacy schema remains; CPU/Triton/slow
 suites and baselines pass.
 
+### Phase 5.8 — PXRD data model rename, IO reader rewrite and logging completion (1 day, before Phase 6)
+
+`CrystalData` is misnamed: it represents powder/single-crystal diffraction data,
+not a crystal. Rename it to **`PxrdData`** and update the parser registry,
+callers, tests, tools, README and plans in the same clean-break change. Keep the
+model a frozen, pydantic-free dataclass at the IO boundary (configuration
+remains the only pydantic boundary) with explicit `__post_init__` validation of
+shapes, dtypes, finite/positive values, symmetry, space-group consistency,
+profile-basis exclusivity and optional profile fields.
+
+Rewrite the four readers (`io/dash.py`, `io/gsas.py`, `io/topas.py`,
+`io/shelx.py`) as focused parser classes implementing the registry protocol:
+return `PxrdData` directly, delete raw-dictionary loader/adaptor layers and
+mutable field bags, and make file parsing read clearly with small typed helpers.
+Add sensible per-format validation with file/line context (missing referenced
+files or required metadata, malformed rows/widths, bad numeric tokens, invalid
+lengths/space groups, singular covariance blocks, unsupported cutoffs or
+extensions); preserve GSAS pickle trust-boundary warnings. Update regression
+tests for valid, boundary and malformed inputs and keep the end-to-end
+`Crystal.add_data` path green.
+
+**Logging completion:** finish the print-to-logging conversion across active
+package code, including the remaining Streamlit `print` calls (`sidebar.py`,
+`files.py`), using module loggers and reporter/UI feedback; remove the
+Streamlit `T20` exemption and extend the AST print gate to all `src/gallop`
+modules. Promoted CLI tools may print their command output; no library code
+may.
+
+*Exit:* active source/tests/docs use `PxrdData` (no `CrystalData` spelling);
+all parsers return validated `PxrdData` with malformed-input error tests;
+`Crystal.add_data` works end-to-end for all four formats; no `print()` calls in
+`src/gallop` and no Ruff `T20` exemptions for package code; CPU/Triton/slow
+suites and baselines green.
+
 ### Phase 6 — Orchestration seam (2 days)
 
 `api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)
 and the **per-run cache ownership** (T-D1 / §3.4.3): it creates and drops the
 run's static/fragment caches, leaving the module-level bounded LRUs as a
 cross-run convenience only. `multigpu` becomes a backend with merging inside
-`RunResult`; `minimise`
-decomposed (schedules extracted, forward vs post-processing split, four
-intensity→χ² pairs de-duplicated); callbacks picklable (C5) with a spawn
-round-trip test for the new backend objects; device-sync follow-ups from
-HANDOVER §10.1 done here only if measurable.
+`RunResult`; the monolithic `minimise` function in `optim/local.py` is
+refactored into focused orchestration units (schedules extracted, forward vs
+post-processing split, intensity→χ² pairs de-duplicated, explicit typed inputs
+and outputs, dead branches/loose keyword plumbing removed, logging instead of
+prints, state changes explicit rather than hidden in mutable locals);
+callbacks picklable (C5) with a spawn round-trip test for the new backend
+objects; device-sync follow-ups from HANDOVER §10.1 done here only if
+measurable.
 *Exit:* CPU vs multi-GPU agree within tolerance (never bitwise); UI behaviour
 unchanged; short-run compile cost characterised in docs, not asserted in tests.
 

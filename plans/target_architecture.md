@@ -190,7 +190,7 @@ gallop/files/dash.py           →     gallop/io/dash.py
 gallop/files/gsas.py           →     gallop/io/gsas.py
 gallop/files/topas.py          →     gallop/io/topas.py
 gallop/files/shelx.py          →     gallop/io/shelx.py
-                                     gallop/io/models.py        CrystalData
+                                     gallop/io/models.py        PxrdData
                                      gallop/io/registry.py      parser registry (F19)
 gallop/files/__init__.py       →     gallop/report/cif.py
                                      gallop/report/viz.py       py3Dmol (F1/F30)
@@ -392,7 +392,7 @@ Rules (all are test-asserted, see the addendum):
 | `atom_major` / `coords_sample_major` stealth kwargs | Phase 6: explicit layout threading (§3.3) |
 | `_COMPILED_SGS` duplicate list | Phase 5: derived from the branch table, single source |
 | `RunResult` legacy key map + `from_legacy_dict`/`to_legacy_dict` | Phase 5.6: deleted; callers consume canonical `RunResult` fields directly |
-| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.6: deleted; parsers return `CrystalData` directly |
+| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.6: deleted; parsers return `PxrdData` directly |
 | Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; canonical `RunSettings`/`UIState`/`Settings` only |
 | Legacy variant/key aliases in tools and metadata | Phase 5.6: deleted; one canonical name per concept |
 | Any active `chi2`/`chi_2` spelling variant (including `prof_chi2s`) | Phase 5.6: renamed to canonical `chisqd` spelling across code, keys, values, docs and tools |
@@ -494,9 +494,11 @@ class Runner:
 
 ## 7. `io`, `report`, `app` (rev 3 retained)
 
-Parser registry + `CrystalData` frozen dataclass with `__post_init__`
+Parser registry + `PxrdData` frozen, pydantic-free dataclass with strong `__post_init__`
 validation (rev 3 §6.4 stands verbatim, including the reversible-dataclass
-note); `add_data` raises `UnknownSourceError`; `.gpx` pickle trust boundary
+note); parser classes in each format module return `PxrdData` directly with
+file/line validation errors and no raw-dictionary loader/adaptor layer;
+`add_data` raises `UnknownSourceError`; `.gpx` pickle trust boundary
 documented in UI text and docstrings (F32). `report/` = moved code only.
 Streamlit moves to `app/streamlit/` with the `RunSettings`/`UIState` split as
 the entire semantic change; the 15-tuple `get_files` contract is pinned by one
@@ -538,8 +540,11 @@ contracts, enforced in CI:
   `BackendUnavailableError` (explicit backend + incapable input),
   `TopologyChangedError` (cache/shape mismatch across iterations — fail loud,
   never silently recompute).
-- `logging.getLogger(__name__)` everywhere; one log line per process for
-  backend selection at `INFO`, per-call fallbacks at `WARNING`. The `reporter`
+- `logging.getLogger(__name__)` everywhere in `src/gallop` (including
+  Streamlit modules — never `print`); one log line per process for backend
+  selection at `INFO`, per-call fallbacks at `WARNING`. Promoted CLI tools may
+  print command output; package code may not, enforced by an AST gate and the
+  Ruff `T20` rule with no package exemptions. The `reporter`
   callback carries progress to UIs.
 - Determinism: tolerance-based verification only (C6 stands, strengthened by
   HANDOVER's trajectory-divergence finding — see §10). `PYTHONHASHSEED` fixed
@@ -614,7 +619,7 @@ correctness and structure only.
 
 Unchanged: hard break, pydantic-at-edges (+backend fields), `RunSettings`/
 `UIState` split, `Restraint` union, `RunRequest`/`RunSummary`, `RunResult`,
-parser registry + `CrystalData`, `Runner` + multigpu-as-backend, device
+parser registry + `PxrdData`, `Runner` + multigpu-as-backend, device
 policy, report split, app extraction, import-linter-as-test, version
 single-sourcing, `ui` extra ordering. Amended: §6.6 JIT edge → §3 (backend
 edge); C3 dispatch rule → §3.1 predicates (compile tier only); Phase 7 →
