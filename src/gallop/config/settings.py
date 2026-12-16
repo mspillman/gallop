@@ -99,7 +99,7 @@ def _normalise_po_axis(value: Any) -> tuple[int, int, int]:
 class _TypedSection(BaseModel):
     """Base for configuration sections with strict extra-field rejection."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
 class RunControlSettings(_TypedSection):
@@ -278,6 +278,7 @@ class RunSettings(BaseSettings):
         extra="forbid",
         case_sensitive=False,
         validate_default=True,
+        validate_assignment=True,
     )
 
     run: RunControlSettings = Field(default_factory=RunControlSettings)
@@ -292,6 +293,16 @@ class RunSettings(BaseSettings):
         """Validate constraints that span the run and optimiser sections."""
         if self.optimiser.n_cooldown > self.optimiser.n_LO_iters:
             raise ValueError("optimiser.n_cooldown cannot exceed optimiser.n_LO_iters")
+        if self.optimiser.learning_rate_schedule is LearningRateSchedule.ONE_CYCLE and (
+            self.optimiser.n_cooldown < 2
+            or self.optimiser.n_cooldown >= self.optimiser.n_LO_iters
+        ):
+            raise ValueError(
+                "optimiser.n_cooldown must be at least 2 and less than "
+                "n_LO_iters for the 1cycle learning-rate schedule"
+            )
+        if self.run.device == "multi" and not self.run.particle_division:
+            raise ValueError("run.device 'multi' requires run.particle_division")
         return self
 
     @classmethod
@@ -356,8 +367,10 @@ def save_settings_document(
     path: str | Path, run_settings: RunSettings, ui_state: UIState
 ) -> None:
     """Write a canonical settings document with grouped run settings and UI state."""
+    validated_run = RunSettings.model_validate(run_settings.model_dump(mode="json"))
+    validated_ui = UIState.model_validate(ui_state.model_dump(mode="json"))
     document = {
-        "run_settings": run_settings.model_dump(mode="json"),
-        "ui_state": ui_state.model_dump(mode="json"),
+        "run_settings": validated_run.model_dump(mode="json"),
+        "ui_state": validated_ui.model_dump(mode="json"),
     }
     Path(path).write_text(json.dumps(document, indent=4) + "\n", encoding="utf-8")

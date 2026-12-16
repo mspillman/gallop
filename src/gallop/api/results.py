@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
-
-import numpy as np
-
 from gallop.config.request import RunSummary
 from gallop.config.settings import RunSettings
 from gallop.optim.settings import Settings
+from gallop.result import RunResult
 
 
 def run_settings_to_settings(run_settings: RunSettings) -> Settings:
@@ -84,40 +80,4 @@ def run_settings_to_settings(run_settings: RunSettings) -> Settings:
     )
 
 
-@dataclass
-class RunResult:
-    """Heavy numerical result of one local optimisation or run iteration."""
-
-    external: np.ndarray
-    internal: np.ndarray
-    chisqd: np.ndarray
-    iteration: int
-    best_chisqd_with_h: float | None = None
-    profile_chisqd: float | None = None
-    calculated_profile: np.ndarray | None = None
-    trajectories: list[Any] | None = None
-    losses: np.ndarray | None = None
-    gradients: list[Any] | None = None
-    md_factor: np.ndarray | None = None
-    po_axis: tuple[int, int, int] | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    def to_summary(
-        self,
-        *,
-        elapsed_seconds: float = 0.0,
-        cif_path: str | None = None,
-    ) -> RunSummary:
-        """Build a small scalar RunSummary from this run result."""
-        md_factor = None if self.md_factor is None else float(np.mean(self.md_factor))
-        return RunSummary(
-            iteration=self.iteration,
-            best_chisqd=float(np.min(self.chisqd)),
-            mean_chisqd=float(np.mean(self.chisqd)),
-            elapsed_seconds=float(elapsed_seconds),
-            cif_path=cif_path,
-            md_factor=md_factor,
-            best_chisqd_with_h=self.best_chisqd_with_h,
-            profile_chisqd=self.profile_chisqd,
-            resolved_backend=self.metadata.get("resolved_backend"),
-        )
+__all__ = ["RunResult", "RunSummary", "run_settings_to_settings"]

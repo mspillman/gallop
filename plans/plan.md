@@ -693,7 +693,7 @@ return typed data directly; `io/results.py` API lands for 6.5; import-linter
 allows pydantic in IO/config only; no `print()` under `src/gallop` and no
 package `T20` ignore; CPU/Triton/slow suites and 12/12 baselines green.
 
-### Phase 6 — Orchestration seam (in progress: 6.1–6.2 DONE, `a772afc`/`e80f332`; 6.3–6.5 next)
+### Phase 6 — Orchestration seam (DONE, `c76e4eb`; audit remediation pending)
 
 `api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)
 and the **per-run cache ownership** (T-D1 / §3.4.3): it creates and drops the
@@ -809,9 +809,13 @@ space-group-agnostic: it expands the full-cell prefix with the supplied affine
 matrices and does not branch on space-group number. Verify that non-standard
 settings work directly through that path (fused versus reference/explicit
 symmetry expansion), and do not add per-space-group kernels or restore the old
-22 ITA branches for settings. This complements Phase 8.1: once the fallback is
-the only general implementation, setting correctness comes from the affine
-matrices rather than legacy SG-specific code.
+22 ITA branches for settings. **Non-standard settings must never enter a
+standard-setting ITA branch:** regardless of the Phase 8.1 disposition, any
+resolved setting other than the default ITA setting for `sg_number` routes to
+the generic symmetry-expansion reference/fused implementation, with a test that
+a non-standard setting does not select the branch table. This complements Phase
+8.1: once the fallback is the only general implementation, setting correctness
+comes from the affine matrices rather than legacy SG-specific code.
 
 **Tests and validation.** Add repo-owned synthetic tests for DASH `.sdi`
 parsing of `14:b1`/`14:3`-style encodings, CIF setting/Hall/symmetry-op

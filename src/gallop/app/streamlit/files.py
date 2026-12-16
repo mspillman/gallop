@@ -9,7 +9,7 @@ from typing import Any
 import logging
 import streamlit as st
 
-from gallop.api.results import RunResult
+from gallop.result import RunResult
 from gallop.config import RunSettings, UIState, load_settings_document
 from io import StringIO
 import os
@@ -20,46 +20,6 @@ import base64
 import glob
 
 logger = logging.getLogger(__name__)
-
-settings_labels = [
-    "structure_name",
-    "n_GALLOP_iters",
-    "seed",
-    "optim",
-    "n_LO_iters",
-    "ignore_H_atoms",
-    "device",
-    "particle_division",
-    "include_PO",
-    "PO_axis",
-    "find_lr",
-    "find_lr_auto_mult",
-    "mult",
-    "learning_rate_schedule",
-    "n_cooldown",
-    "loss",
-    "reflection_percentage",
-    "include_dw_factors",
-    "memory_opt",
-    "percentage_cutoff",
-    "torsion_shadowing",
-    "Z_prime",
-    "shadow_iters",
-    "n_swarms",
-    "swarm_size",
-    "global_update",
-    "global_update_freq",
-    "randomise_worst",
-    "randomise_percentage",
-    "randomise_freq",
-    "c1",
-    "c2",
-    "inertia",
-    "inertia_bounds",
-    "limit_velocity",
-    "vmax",
-    "lr",
-]
 
 
 _FIELD_SECTIONS: dict[str, tuple[str, str]] = {
@@ -117,6 +77,7 @@ _FIELD_SECTIONS: dict[str, tuple[str, str]] = {
     "compile_mode": ("backend", "compile_mode"),
 }
 _UI_FIELDS = set(UIState.model_fields)
+settings_labels = list(_FIELD_SECTIONS) + sorted(_UI_FIELDS)
 
 
 def apply_selected_settings(

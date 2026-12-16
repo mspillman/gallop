@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
+import logging
 
 import numpy as np
 
@@ -156,7 +156,7 @@ def read_dash_zmatrix(filename: str) -> ZMatrixData:
 def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     """Read a Gaussian-format Z-matrix file into a validated ZMatrixData record."""
     variables_dict: dict[str, float] = {}
-    zmatrix_rows: list[list[str]] = []
+    zmatrix_rows: list[tuple[list[str], int]] = []
     variables = False
     with open(filename, encoding="utf-8") as handle:
         for line_no, raw_line in enumerate(handle, start=1):
@@ -164,37 +164,29 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
             if not fields:
                 continue
             if variables:
-                if "=" in fields[0]:
-                    name_part, _, value_part = fields[0].partition("=")
-                    if value_part:
-                        value_token = value_part
-                        if value_token.endswith("="):
-                            value_token = value_token[:-1]
-                        if not value_token and len(fields) > 1:
-                            value_token = fields[1]
-                    elif len(fields) > 1:
-                        value_token = fields[1]
-                    else:
+                joined = " ".join(fields)
+                if "=" in joined:
+                    name_part, _, value_part = joined.partition("=")
+                    name_part = name_part.strip()
+                    tokens = value_part.strip().split()
+                    if not name_part or not tokens:
                         raise ValueError(
                             f"{filename}:{line_no}: malformed variable definition"
                         )
-                    variables_dict[name_part] = _parse_float(
-                        value_token,
-                        filename=filename,
-                        line_no=line_no,
-                        field="variable",
-                    )
+                    value_token = tokens[0]
                 else:
                     if len(fields) < 2:
                         raise ValueError(
                             f"{filename}:{line_no}: malformed variable definition"
                         )
-                    variables_dict[fields[0]] = _parse_float(
-                        fields[1],
-                        filename=filename,
-                        line_no=line_no,
-                        field="variable",
-                    )
+                    name_part = fields[0]
+                    value_token = fields[1]
+                variables_dict[name_part] = _parse_float(
+                    value_token,
+                    filename=filename,
+                    line_no=line_no,
+                    field="variable",
+                )
                 continue
             if fields[0] == "Variables:":
                 variables = True
@@ -207,64 +199,79 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
                 for missing_index in range(7 - len(row)):
                     padding.append("0" if missing_index % 2 == 0 else "0.000")
                 row.extend(padding)
-            zmatrix_rows.append(row)
+            zmatrix_rows.append((row, line_no))
     if not zmatrix_rows:
         raise ValueError(f"{filename}: Gaussian Z-matrix contains no atoms")
-    resolved_rows: list[list[str]] = []
-    for row in zmatrix_rows:
+    resolved_rows: list[tuple[list[str], int]] = []
+    for row, source_line in zmatrix_rows:
         resolved = [
             str(variables_dict[token]) if token in variables_dict else token
             for token in row
         ]
-        resolved_rows.append(resolved)
-    elements = [row[0] for row in resolved_rows]
+        resolved_rows.append((resolved, source_line))
+    elements = [row[0] for row, _line_no in resolved_rows]
     bond_connection = np.asarray(
         [
             _parse_int(
-                row[1], filename=filename, line_no=index + 1, field="bond connection"
+                row[1],
+                filename=filename,
+                line_no=line_no,
+                field="bond connection",
             )
-            for index, row in enumerate(resolved_rows)
+            for row, line_no in resolved_rows
         ],
         dtype=np.int64,
     )
     angle_connection = np.asarray(
         [
             _parse_int(
-                row[3], filename=filename, line_no=index + 1, field="angle connection"
+                row[3],
+                filename=filename,
+                line_no=line_no,
+                field="angle connection",
             )
-            for index, row in enumerate(resolved_rows)
+            for row, line_no in resolved_rows
         ],
         dtype=np.int64,
     )
     torsion_connection = np.asarray(
         [
             _parse_int(
-                row[5], filename=filename, line_no=index + 1, field="torsion connection"
+                row[5],
+                filename=filename,
+                line_no=line_no,
+                field="torsion connection",
             )
-            for index, row in enumerate(resolved_rows)
+            for row, line_no in resolved_rows
         ],
         dtype=np.int64,
     )
     bond = np.asarray(
         [
             _parse_float(
-                row[2], filename=filename, line_no=index + 1, field="bond length"
+                row[2],
+                filename=filename,
+                line_no=line_no,
+                field="bond length",
             )
-            for index, row in enumerate(resolved_rows)
+            for row, line_no in resolved_rows
         ]
     )
     angle = np.asarray(
         [
             _parse_float(
-                row[4], filename=filename, line_no=index + 1, field="bond angle"
+                row[4],
+                filename=filename,
+                line_no=line_no,
+                field="bond angle",
             )
-            for index, row in enumerate(resolved_rows)
+            for row, line_no in resolved_rows
         ]
     )
     torsion = np.asarray(
         [
-            _parse_float(row[6], filename=filename, line_no=index + 1, field="torsion")
-            for index, row in enumerate(resolved_rows)
+            _parse_float(row[6], filename=filename, line_no=line_no, field="torsion")
+            for row, line_no in resolved_rows
         ]
     )
     coords = np.vstack([bond, angle, torsion]).T

@@ -283,3 +283,37 @@ def test_run_request_and_summary_contract_validation() -> None:
         RunSummary(
             iteration=1, best_chisqd=1.0, mean_chisqd=1.0, elapsed_seconds=1.0, extra=1
         )
+
+
+def test_run_settings_rejects_crashing_schedule_and_multi_device_states() -> None:
+    """Invalid schedule cooldown and multi-device combinations fail at validation or assignment."""
+    with pytest.raises(ValidationError, match="n_cooldown"):
+        RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 1})
+    with pytest.raises(ValidationError, match="n_cooldown"):
+        RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 5})
+    with pytest.raises(ValidationError, match="particle_division"):
+        RunSettings(run={"device": "multi"})
+    settings = RunSettings()
+    with pytest.raises(ValidationError):
+        settings.backend.triton_block_s = 0
+    with pytest.raises(ValidationError):
+        settings.run.n_GALLOP_iters = 0
+
+
+def test_save_settings_document_revalidates_mutated_models(tmp_path: Path) -> None:
+    """Saving a settings document rejects invalid cross-section state."""
+    settings = RunSettings(optimiser={"n_LO_iters": 10, "n_cooldown": 4})
+    settings.optimiser.n_cooldown = 10
+    with pytest.raises(ValidationError):
+        save_settings_document(tmp_path / "invalid.json", settings, UIState())
+
+
+def test_legacy_pydantic_settings_env_names_are_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Removed legacy GALLOP_* names do not bind any settings field."""
+    monkeypatch.setenv("GALLOP_TRITON", "0")
+    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
+    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
+    monkeypatch.setenv("GALLOP_CHISQD_IDENTITY", "0")
+    assert RunSettings() == RunSettings()

@@ -16,7 +16,7 @@ import altair as alt
 import glob
 import os
 
-from gallop.api.results import RunResult
+from gallop.result import RunResult
 from gallop.config import RunSettings, UIState
 from gallop.io.results import trajectory_cif_frames, write_best_result_cif
 from gallop.report import save_animation_from_trajectory

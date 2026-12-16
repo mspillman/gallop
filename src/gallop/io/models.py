@@ -386,6 +386,9 @@ class CifData(BaseModel):
             raise ValueError("cell angles must lie between 0 and 180 degrees")
         if len(self.cell_esds) != 6:
             raise ValueError("cell_esds must contain six entries")
+        for esd in self.cell_esds:
+            if esd is not None and (not np.isfinite(esd) or esd < 0.0):
+                raise ValueError("cell_esds must be finite and non-negative")
         if self.space_group_number is not None and not (
             1 <= self.space_group_number <= 230
         ):
@@ -405,4 +408,14 @@ class CifData(BaseModel):
             for displacement in (site.b_iso, site.u_iso):
                 if displacement is not None and not np.isfinite(displacement):
                     raise ValueError("atom-site displacement parameters must be finite")
+            for esd in (
+                site.fract_x_esd,
+                site.fract_y_esd,
+                site.fract_z_esd,
+                site.occupancy_esd,
+                site.b_iso_esd,
+                site.u_iso_esd,
+            ):
+                if esd is not None and (not np.isfinite(esd) or esd < 0.0):
+                    raise ValueError("atom-site ESDs must be finite and non-negative")
         return self

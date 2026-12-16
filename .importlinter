@@ -14,9 +14,11 @@ forbidden_modules =
 [importlinter:contract:pydantic-boundary]
 name = Numerical, optimiser and report modules do not import pydantic or configuration
 type = forbidden
-allow_indirect_imports = True
+# Indirect imports are checked too. The single public Crystal.add_data edge to
+# the parser registry is documented and ignored; gallop.result.to_summary is the
+# only bottom-layer edge to the config summary model (lazy, user-invoked).
+allow_indirect_imports = False
 source_modules =
-    gallop.api
     gallop.core
     gallop.errors
     gallop.optim
@@ -26,9 +28,18 @@ forbidden_modules =
     pydantic_settings
     gallop.config
 ignore_imports =
-    gallop.api.results -> gallop.config.request
-    gallop.api.results -> gallop.config.settings
-    gallop.api.runner -> gallop.config.request
+    gallop.core.crystal -> gallop.io.registry
+    gallop.result -> gallop.config.request
+
+[importlinter:contract:api-pydantic-boundary]
+name = API modules do not import pydantic directly
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    gallop.api
+forbidden_modules =
+    pydantic
+    pydantic_settings
 
 [importlinter:contract:app-pydantic-boundary]
 name = Application modules do not import pydantic directly
@@ -43,17 +54,19 @@ forbidden_modules =
 [importlinter:contract:io-boundary]
 name = IO modules may use pydantic but not settings or configuration
 type = forbidden
-allow_indirect_imports = True
+allow_indirect_imports = False
 source_modules =
     gallop.io
 forbidden_modules =
     pydantic_settings
     gallop.config
+ignore_imports =
+    gallop.result -> gallop.config.request
 
 [importlinter:contract:pydantic-settings-boundary]
 name = pydantic-settings is confined to configuration modules
 type = forbidden
-allow_indirect_imports = True
+allow_indirect_imports = False
 source_modules =
     gallop
 forbidden_modules =
@@ -74,16 +87,15 @@ ignore_imports =
     gallop.core.backends.zmchain_triton -> triton
 
 [importlinter:contract:optim-boundary]
-name = Optimiser modules do not import pydantic, UI or Triton backend modules
+name = Optimiser modules do not import UI or Triton backend modules directly
 type = forbidden
+# Indirect pydantic/config freedom is enforced by pydantic-boundary; this
+# direct-only check catches optim importing backend modules or Triton itself.
 allow_indirect_imports = True
 source_modules =
     gallop.optim
 forbidden_modules =
-    pydantic
-    pydantic_settings
     gallop.app
-    gallop.config
     gallop.core.backends.intensities_triton
     gallop.core.backends.zmchain_triton
     triton
@@ -91,8 +103,8 @@ forbidden_modules =
 [importlinter:contract:core-boundary]
 name = Core modules do not import configuration, UI, IO or report packages
 type = forbidden
-# Direct imports only: core.crystal keeps one documented edge to the PXRD parser
-# registry so data loading stays available on the public Crystal.add_data API.
+# Indirect imports are checked; core.crystal keeps one documented edge to the
+# PXRD parser registry so data loading stays on the public Crystal.add_data API.
 allow_indirect_imports = False
 source_modules =
     gallop.core

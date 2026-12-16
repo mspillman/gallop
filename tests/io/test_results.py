@@ -9,6 +9,7 @@ import pytest
 from gallop.api.results import RunResult
 from gallop.core.crystal import Crystal
 from gallop.io.cif import read_cif_data
+from gallop.io.models import CifData
 from gallop.io.results import (
     trajectory_cif_frames,
     write_best_result_cif,
@@ -16,6 +17,16 @@ from gallop.io.results import (
 )
 from gallop.io.zmatrix import add_zmatrix
 from gallop.optim import Swarm
+
+
+def read_cif_data_from_text(text: str) -> CifData:
+    """Parse CIF text through gemmi into the validated IO model."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "frame.cif"
+        path.write_text(text, encoding="utf-8")
+        return read_cif_data(str(path))
 
 
 def _structure(data_dir: Path) -> Crystal:
@@ -162,3 +173,44 @@ def test_trajectory_cif_frames_requires_saved_trajectories(data_dir: Path) -> No
     )
     with pytest.raises(ValueError, match="trajectories"):
         trajectory_cif_frames(structure, result)
+
+
+def test_trajectory_frames_respect_ignore_h_atoms(data_dir: Path) -> None:
+    """Trajectory frames filter hydrogen atoms when the crystal ignores them."""
+    structure = _structure(data_dir)
+    n_particles = 1
+    external = np.zeros(
+        (2, n_particles, structure.total_external_degrees_of_freedom), dtype=np.float32
+    )
+    external[:, :, structure.total_position_degrees_of_freedom :] = np.array(
+        [1.0, 0.0, 0.0, 0.0]
+    )
+    internal = np.zeros(
+        (2, n_particles, structure.total_internal_degrees_of_freedom), dtype=np.float32
+    )
+    chisqd = np.array([[4.0], [2.0]], dtype=np.float32)
+    result = RunResult(
+        external=external[-1, 0].reshape(1, -1),
+        internal=internal[-1, 0].reshape(1, -1),
+        chisqd=chisqd[-1].reshape(1),
+        iteration=1,
+        trajectories=[
+            (external[0], internal[0], chisqd[0]),
+            (external[1], internal[1], chisqd[1]),
+        ],
+    )
+    ignore_h_frames = trajectory_cif_frames(structure, result, filename_root="ignore")
+    h_ignored_site_types = [
+        site.type_symbol
+        for frame in ignore_h_frames
+        for site in read_cif_data_from_text(frame).atom_sites
+    ]
+    assert "H" not in h_ignored_site_types
+    structure.ignore_H_atoms = False
+    keep_h_frames = trajectory_cif_frames(structure, result, filename_root="keep")
+    h_kept_site_types = [
+        site.type_symbol
+        for frame in keep_h_frames
+        for site in read_cif_data_from_text(frame).atom_sites
+    ]
+    assert len(h_kept_site_types) > len(h_ignored_site_types)

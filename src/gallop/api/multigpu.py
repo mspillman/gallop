@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 from gallop import optim
-from gallop.api.results import RunResult
+from gallop.result import RunResult
 from gallop.core import crystal
 from gallop.core.crystal import Crystal
 from gallop.io.results import write_best_result_cif
@@ -144,6 +144,72 @@ def _merge_results(slices: Sequence[GpuResult], iteration: int) -> RunResult:
         ]
         if md_factors:
             merged.md_factor = np.vstack(md_factors)
+    if all(result.losses is not None for result in results):
+        merged.losses = np.sum(
+            [np.asarray(result.losses) for result in results], axis=0
+        )
+    if all(result.gradients is not None for result in results):
+        first_gradients = results[0].gradients
+        if first_gradients is not None and all(
+            len(result.gradients or []) == len(first_gradients) for result in results
+        ):
+            merged_gradients: list[list[np.ndarray]] = []
+            for frame_index in range(len(first_gradients)):
+                external = np.vstack(
+                    [
+                        np.asarray(result.gradients[frame_index][0])
+                        for result in results
+                        if result.gradients is not None
+                    ]
+                )
+                internal = np.vstack(
+                    [
+                        np.asarray(result.gradients[frame_index][1])
+                        for result in results
+                        if result.gradients is not None
+                    ]
+                )
+                merged_gradients.append([external, internal])
+            merged.gradients = merged_gradients
+    if all(result.trajectories is not None for result in results):
+        first_trajectories = results[0].trajectories
+        if first_trajectories is not None and all(
+            len(result.trajectories or []) == len(first_trajectories)
+            for result in results
+        ):
+            merged_trajectories: list[list[Any]] = []
+            for frame_index in range(len(first_trajectories)):
+                external = np.vstack(
+                    [
+                        np.asarray(result.trajectories[frame_index][0])
+                        for result in results
+                        if result.trajectories is not None
+                    ]
+                )
+                internal = np.vstack(
+                    [
+                        np.asarray(result.trajectories[frame_index][1])
+                        for result in results
+                        if result.trajectories is not None
+                    ]
+                )
+                chisqd = np.hstack(
+                    [
+                        np.asarray(result.trajectories[frame_index][2])
+                        for result in results
+                        if result.trajectories is not None
+                    ]
+                )
+                loss = sum(
+                    np.asarray(result.trajectories[frame_index][3])
+                    for result in results
+                    if result.trajectories is not None
+                )
+                merged_trajectories.append([external, internal, chisqd, loss])
+            merged.trajectories = merged_trajectories
+    for result in results:
+        if result.metadata:
+            merged.metadata.update(result.metadata)
     return merged
 
 

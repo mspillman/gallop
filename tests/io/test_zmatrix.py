@@ -64,3 +64,24 @@ def test_add_zmatrix_appends_converted_fragment_without_crystal_method(
     add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     assert len(structure.zmatrices) == 1
     assert not hasattr(structure, "add_zmatrix")
+
+
+def test_gaussian_reader_handles_spaced_variables_and_reports_source_lines(
+    tmp_path: Path,
+) -> None:
+    """Spaced variable assignments parse and malformed rows report their source line."""
+    valid = tmp_path / "spaced.zmatrix"
+    valid.write_text(
+        "Z-Matrix:\nC 0 0.0 0 0.0 0 0.0\nC 1 R1 1 0.0 0 0.0\nVariables:\nR1 = 1.5\n",
+        encoding="utf-8",
+    )
+    data = read_gaussian_zmatrix(str(valid))
+    assert data.coords[1, 0] == pytest.approx(1.5)
+
+    broken = tmp_path / "line.zmatrix"
+    broken.write_text(
+        "Z-Matrix:\n\nC 0 0.0 0 0.0 0 0.0\nC 1 not-a-number 1 0.0 0 0.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="line.zmatrix:4"):
+        read_gaussian_zmatrix(str(broken))

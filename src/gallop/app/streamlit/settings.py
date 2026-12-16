@@ -33,7 +33,7 @@ def get_options(value: Any, options: list[Any]) -> list[Any]:
     if value in options:
         options.remove(value)
     else:
-        st.warning("Unknown option loaded from settings file:", value)
+        st.warning(f"Unknown option loaded from settings file: {value}")
     return [value] + options
 
 
@@ -197,7 +197,8 @@ def local_settings(
         standard, advanced = st.tabs(["Standard", "Advanced"])
         with standard:
             options = get_options(
-                loaded_run.optimiser.optim.value, ["Adam", "diffGrad"]
+                loaded_run.optimiser.optim.value,
+                [member.value for member in Optimizer],
             )
             run_settings.optimiser.optim = Optimizer(st.selectbox("Algorithm", options))
             run_settings.optimiser.n_LO_iters = int(

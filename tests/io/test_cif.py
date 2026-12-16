@@ -284,3 +284,49 @@ def test_dash_cif_writer_round_trip_is_parseable_by_gemmi(
     text = output.read_text()
     assert "March-Dollase:" in text
     assert "_atom_site_fract_x" in text
+
+
+def test_cif_occupancy_esd_round_trip_when_value_is_one(tmp_path: Path) -> None:
+    """An occupancy of 1.0 with an ESD remains present after CIF rendering."""
+    data = io_cif.CifData(
+        block_name="occupancy",
+        cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
+        space_group_name="P 1",
+        space_group_number=1,
+        atom_sites=(
+            io_cif.CifAtomSite(
+                label="C1",
+                type_symbol="C",
+                fract_x=0.1,
+                fract_y=0.2,
+                fract_z=0.3,
+                occupancy=1.0,
+                occupancy_esd=0.02,
+            ),
+        ),
+    )
+    path = tmp_path / "occupancy.cif"
+    io_cif.write_cif_data(data, str(path))
+    restored = io_cif.read_cif_data(str(path))
+    assert restored.atom_sites[0].occupancy == pytest.approx(1.0)
+    assert restored.atom_sites[0].occupancy_esd == pytest.approx(0.02)
+
+
+def test_cif_numeric_parser_handles_uncertainty_before_exponent(tmp_path: Path) -> None:
+    """Standard CIF uncertain numbers with exponents parse value and ESD scale correctly."""
+    path = tmp_path / "exponent.cif"
+    path.write_text(
+        "data_exponent\n"
+        "_cell_length_a 1.234(5)e-2\n_cell_length_b 5.0\n_cell_length_c 7.0\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_symmetry_Int_Tables_number 1\n"
+    )
+    data = io_cif.read_cif_data(str(path))
+    assert data.cell[0] == pytest.approx(0.01234)
+    assert data.cell_esds[0] == pytest.approx(5e-5)
+    with pytest.raises(ValueError, match="cell_esds"):
+        io_cif.CifData(
+            block_name="bad",
+            cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
+            cell_esds=(1.0, None, None, None, None, -1.0),
+        )

@@ -140,7 +140,7 @@ A commonly encountered error in _GALLOP_ is when a Z-matrix has torsion angles t
 2. Reorder the atoms in the CIF such that all hydrogen atoms are listed *after* all non-hydrogen atoms.
 3. Regenerate the Z-matrices with _DASH_ / MakeZmatrix.exe
 
-Other programs can in principle be used to produce Z-matrices suitable for _GALLOP_. For more information, see the ```gallop.core.fragments``` module documentation.
+Other programs can in principle be used to produce Z-matrices suitable for _GALLOP_. For more information, see the ```gallop.io.zmatrix``` module documentation.
 
 ### **Run _GALLOP_ via the browser interface**
 

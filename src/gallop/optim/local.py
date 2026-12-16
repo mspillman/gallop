@@ -20,7 +20,7 @@ from gallop.core import backends
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
 from gallop.io.results import write_best_result_cif
-from gallop.api.results import RunResult
+from gallop.result import RunResult
 from gallop.core import intensities
 from gallop.core import geometry
 from gallop.core import restraints
@@ -392,11 +392,18 @@ def _resolve_config(
         if run_settings.intensities_backend is not None
         else run_settings.backend
     )
-    resolved_device: torch.device | str = (
-        torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        if device is None
-        else device
-    )
+    if device is not None:
+        resolved_device: torch.device | str = device
+    elif run_settings.device == "auto":
+        resolved_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    elif run_settings.device == "multi":
+        if not run_settings.particle_division:
+            raise ValueError("multi-device requires particle_division")
+        resolved_device = torch.device(
+            f"cuda:{int(run_settings.particle_division[0][0])}"
+        )
+    else:
+        resolved_device = torch.device(run_settings.device)
     resolved_dtype: torch.dtype = torch.float32 if dtype is None else dtype
     resolved_bounds = (
         {

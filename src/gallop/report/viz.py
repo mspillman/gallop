@@ -2,14 +2,18 @@
 py3Dmol HTML animations for trajectory CIF frames.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gallop.io.results import trajectory_cif_frames
+from gallop.result import RunResult
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 
 def save_animation_from_trajectory(
-    result: Any,
-    Crystal: Any,
+    result: RunResult,
+    Crystal: "Crystal",
     cifs: list[Any] | None = None,
     just_full_cell: bool = False,
     just_asymmetric_unit: bool = False,

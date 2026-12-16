@@ -10,18 +10,20 @@ import numpy as np
 import pymatgen.core
 
 from gallop.core import geometry
-from gallop.io.cif import DASHCifWriter
+from gallop.io.cif_writer import DASHCifWriter
+from gallop.result import RunResult
 
 
 def _best_result_cif_document(
     crystal: Any,
-    result: Any,
+    result: RunResult,
     *,
     n_reflections: int | None,
     filename_root: str | None,
     start_time: float | None,
     data_name: str | None = None,
     frac_coords_override: np.ndarray | None = None,
+    filter_hydrogens: bool = False,
 ) -> tuple[DASHCifWriter, str, float]:
     """Build the result CIF writer, output stem and best chi-squared value."""
     external = result.external
@@ -54,13 +56,18 @@ def _best_result_cif_document(
     for zmatrix in crystal.zmatrices:
         species += zmatrix.elements
         occus += zmatrix.occus.tolist()
+    all_atom_names: list[str] = []
+    for zmatrix in crystal.zmatrices:
+        all_atom_names += zmatrix.atom_names
+    if filter_hydrogens:
+        keep = [index for index, symbol in enumerate(species) if symbol != "H"]
+        species = [species[index] for index in keep]
+        occus = [occus[index] for index in keep]
+        all_atom_names = [all_atom_names[index] for index in keep]
     species_and_occus = [{species: occu} for species, occu in zip(species, occus)]
     element_counts = np.unique(np.asarray(species), return_counts=True)[1]
     reduced_formula = np.gcd.reduce(element_counts)
     z_prime = min(reduced_formula, len(crystal.zmatrices))
-    all_atom_names: list[str] = []
-    for zmatrix in crystal.zmatrices:
-        all_atom_names += zmatrix.atom_names
     site_labels = (
         all_atom_names if len(set(all_atom_names)) == len(all_atom_names) else None
     )
@@ -118,7 +125,7 @@ def _best_result_cif_document(
 
 def write_best_result_cif(
     crystal: Any,
-    result: Any,
+    result: RunResult,
     start_time: float | None = None,
     n_reflections: int | None = None,
     filename_root: str | None = None,
@@ -198,8 +205,6 @@ def write_swarm_best_cifs(
         external, internal = swarm.get_new_external_internal(positions_arr)
     if filename_root is None:
         filename_root = swarm.Crystal.name
-    from gallop.api.results import RunResult
-
     paths: list[Path] = []
     for i in range(external.shape[0]):
         result = RunResult(
@@ -224,7 +229,7 @@ def write_swarm_best_cifs(
 
 def trajectory_cif_frames(
     crystal: Any,
-    result: Any,
+    result: RunResult,
     decimals: int = 3,
     filename_root: str | None = "plot",
 ) -> list[str]:
@@ -236,15 +241,8 @@ def trajectory_cif_frames(
     external = np.vstack([np.asarray(frame[0])[best_particle] for frame in trajectory])
     internal = np.vstack([np.asarray(frame[1])[best_particle] for frame in trajectory])
     chisqd = np.asarray([np.asarray(frame[2])[best_particle] for frame in trajectory])
-    ignore_h_setting = crystal.ignore_H_atoms
-    crystal.ignore_H_atoms = False
-    try:
-        frac = geometry.get_asymmetric_coords_from_numpy(crystal, external, internal)
-    finally:
-        crystal.ignore_H_atoms = ignore_h_setting
+    frac = geometry.get_asymmetric_coords_from_numpy(crystal, external, internal)
     frac = np.around(frac, decimals)
-    from gallop.api.results import RunResult
-
     frames: list[str] = []
     for frame_index in range(frac.shape[0]):
         frame_result = RunResult(
@@ -260,6 +258,7 @@ def trajectory_cif_frames(
             filename_root=filename_root,
             start_time=None,
             frac_coords_override=frac[frame_index : frame_index + 1],
+            filter_hydrogens=crystal.ignore_H_atoms,
         )
         frames.append(str(writer))
     return frames
