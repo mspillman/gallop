@@ -582,13 +582,26 @@ was landing; there is no requirement to retain any old interface.
   (for example old PSO variant aliases and legacy baseline keys), and rename
   backend entry points to the canonical semantic names where an old name is
   retained solely for callers.
+- **Spelling sweep — delete every `chi2`/`chi_2` variant in active code.**
+  Canonical domain spelling is `chisqd` everywhere: local variables, parameters,
+  result-dictionary and JSON keys, settings/enum values (`chi2`/`min_chi2`),
+  serialised baseline/tool metadata keys, UI/log strings, comments, docstrings,
+  test names/data, README/help examples and promoted tools. Examples:
+  `prof_chi2s` → canonical `profile_chisqd` naming, `chi_2` → `chisqd`,
+  `best_chi_2_with_H` → canonical `best_chisqd_with_h`,
+  `subswarm_chi2` → `subswarm_chisqd`, `chi2_solved` → `chisqd_solved`,
+  `prof_chi2` → `profile_chisqd`, `iteration_chi2` → `iteration_chisqd`.
+  Keep only genuinely external format names (for example DASH's own metadata
+  field names) and historical plan prose; `tests/tools/repro/` remains exempt.
 - Update README/help/docstrings and baseline/tool metadata so no compatibility
   names or dictionary protocols remain.
 
 *Exit:* no active source/test/tool references to `LEGACY_KEY_MAP`,
 `from_legacy_dict`, `to_legacy_dict`, `_crystal_data_from_raw`,
 `split_settings_mapping`, `load_settings_file`, `get_minimiser_settings`, or
-legacy variant/key aliases; one canonical typed interface per boundary;
+legacy variant/key aliases; no `chi2`/`chi_2` spelling in active source,
+tests, tools, README/help or metadata (outside historical plan prose and the
+archived repro directory); one canonical typed interface per boundary;
 CPU/Triton/slow suites and all baselines pass.
 
 ### Phase 6 — Orchestration seam (2 days)

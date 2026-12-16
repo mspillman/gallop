@@ -256,7 +256,13 @@ above are relative to `src/` (read `gallop/core/...` as `src/gallop/...`); the
 Notes:
 
 - **Naming: `chi2` → `chisqd`.** The module and every public identifier adopt
-  the project's existing `chisqd` spelling: `gallop/core/chisqd.py` (was
+  the project's existing `chisqd` spelling; Phase 5.6 extends this to **every**
+  active `chi2`/`chi_2` variant (including local variables such as `prof_chi2s`,
+  dictionary/JSON keys, enum values, settings values, baseline/tool metadata,
+  UI/log strings, comments, docstrings, tests, tools and README/help). Only
+  genuinely external format field names and historical plan prose retain their
+  source spelling; `tests/tools/repro/` is exempt. The renamed module and key
+  public identifiers are: `gallop/core/chisqd.py` (was
   `gallop/chi2.py`), `get_chisqd` (was `get_chi_2`), `get_chisqd_from_cif`
   (was `get_chi2_from_CIF`), locals `chi_2`/`chi2` → `chisqd`, plus
   `ChisqdInputs` / `normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`
@@ -377,6 +383,7 @@ Rules (all are test-asserted, see the addendum):
 | Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.6: deleted; parsers return `CrystalData` directly |
 | Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; canonical `RunSettings`/`UIState`/`Settings` only |
 | Legacy variant/key aliases in tools and metadata | Phase 5.6: deleted; one canonical name per concept |
+| Any active `chi2`/`chi_2` spelling variant (including `prof_chi2s`) | Phase 5.6: renamed to canonical `chisqd` spelling across code, keys, values, docs and tools |
 | Stale "(2 and 14)" comment | Phase 0: corrected to the §0.2 capability statement |
 | 22 ITA branches | Phase 8 gate: oracle-then-delete, or preserved named variants per SG verdicts |
 
