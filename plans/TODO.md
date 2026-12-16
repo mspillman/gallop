@@ -18,6 +18,8 @@
 
 ### Current position at compaction
 
+**Compaction checkpoint (HEAD `cd3acdd`):** Phase 4.1 src-layout/rename refactor complete; no uncommitted work; canonical CPU **222 passed, 13 deselected, 6 xfailed**, `-m triton` **12 passed**, slow **1 passed**, baselines 12/12, wheel src-layout check pass. Next action is **Phase 4.2 Ruff formatting sweep and format gate**; after that comes Phase 5 (pydantic boundary, parser registry, backend selector), then Phases 6–10 and the deferred submission-time licensing cleanup.
+
 **Standing rules in force:** substantive self-contained docstrings on every function/method (tests, fixtures, helpers, nested functions included); full parameter and return type annotations on every function/method; no internal plan IDs/jargon in code, tests, or non-plan docs; package `__init__.py` files expose interfaces/re-exports only, with implementations in named modules; Ruff-compliant lint and formatting after the layout refactor (format sweep tracked in 4.2); historical `tests/tools/repro/` archive exempt.
 
 **Completed in worktree (`refactor`):**
