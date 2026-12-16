@@ -5,14 +5,18 @@
 Provides functions for local optimisation
 """
 
+from __future__ import annotations
+
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, cast
 import logging
 import time
 import torch
 import numpy as np
 import torch_optimizer as t_optim
 
+from gallop.core import backends
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
 from gallop.io.results import write_best_result_cif
@@ -26,9 +30,125 @@ from gallop.optim.settings import Settings
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class _MinimiseConfig:
+    """Resolved settings and policy values for one local-minimisation run."""
+
+    n_iterations: int
+    n_cooldown: int
+    learning_rate_schedule: str
+    learning_rate: float | np.ndarray | list[float]
+    optimizer: Any
+    loss: str | Callable[..., torch.Tensor]
+    b_bounds_1_cycle: dict[str, float]
+    betas: tuple[float, float] | list[float]
+    eps: float
+    device: torch.device | str
+    dtype: torch.dtype
+    n_reflections: int | None
+    check_min: int
+    verbose: bool
+    print_every: int
+    start_time: float | None
+    run: int
+    torsion_shadowing: bool
+    Z_prime: int
+    include_dw_factors: bool
+    restraint_weight_type: str
+    include_PO: bool
+    PO_axis: tuple[int, int, int]
+    use_restraints: bool
+    save_trajectories: bool
+    save_grad: bool
+    save_loss: bool
+    chisqd_solved: float | None
+    use_progress_bar: bool
+    save_CIF: bool
+    streamlit: bool
+    notebook: bool
+    profile: bool
+    step: int
+    geometry_backend: backends.Backend | str
+    intensity_backend: backends.Backend | str
+    allow_compile: bool
+    compile_mode: str
+    triton_block_s: int
+
+
+@dataclass(frozen=True, slots=True)
+class _POTensors:
+    """Precomputed March-Dollase preferred-orientation tensors."""
+
+    cos_p: torch.Tensor
+    sin_p: torch.Tensor
+    factor: torch.Tensor
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedRun:
+    """Forward-run state produced by one-time tensor and optimiser setup."""
+
+    tensors: dict[str, Any]
+    torsion_permutations: torch.Tensor | None
+    profile_tensors: dict[str, Any] | None
+    restraint_tensors: dict[str, Any] | None
+    po_tensors: _POTensors | None
+    optimizer: Any
+
+
+@dataclass(frozen=True, slots=True)
+class _GeometryInputs:
+    """Per-iteration ZM tensors prepared for the geometry calculation."""
+
+    zm_tensors: dict[str, Any]
+    expanded_internal: torch.Tensor | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ForwardOutput:
+    """Raw result and optional records produced by the forward loop."""
+
+    result: RunResult
+    trajectories: list[Any]
+    gradients: list[Any]
+    losses: list[Any]
+
+
+@dataclass(slots=True)
+class _ProgressHandles:
+    """Iteration handles and widget references for one progress display mode."""
+
+    iterable: Any
+    streamlit_module: Any | None = None
+    streamlit_bar: Any | None = None
+    streamlit_slot: Any | None = None
+
+
+def _weighted_restraint_penalty(
+    chisqd: torch.Tensor,
+    restraint_penalty: torch.Tensor | int,
+    restraint_weight_type: str,
+) -> torch.Tensor | int:
+    """Scale restraint weights relative to the detached chi-squared when requested."""
+    if restraint_weight_type == "constant":
+        return restraint_penalty
+    weight_key = restraint_weight_type.lower()
+    if "chisqd" not in weight_key:
+        raise ValueError(
+            f"unknown restraint weight type {restraint_weight_type!r}; "
+            "choose one of: chisqd, min_chisqd, constant"
+        )
+    with torch.no_grad():
+        if "min" in weight_key:
+            scale = chisqd.min()
+        else:
+            scale = chisqd.clone().detach()
+    return scale * restraint_penalty
+
+
 def get_loss(
     chisqd: torch.Tensor,
-    restraint_penalty: torch.Tensor,
+    restraint_penalty: torch.Tensor | int,
     loss: str | Callable[..., torch.Tensor] | None,
     restraint_weight_type: str,
 ) -> torch.Tensor:
@@ -36,7 +156,8 @@ def get_loss(
 
     Args:
         chisqd (Tensor): The chisqd for the current crystal structures
-        restraint_penalty (Tensor): The penalty for restraints (if used) or 0
+        restraint_penalty (Tensor or int): The penalty for restraints (if used)
+            or 0
         loss (str, callable or None): How to combine the chisqd_values and restraints
             into a single scalar; None defaults to the sum loss.
         restraint_weight_type (str): How to weight the restraint penalties
@@ -46,48 +167,29 @@ def get_loss(
     """
     # PyTorch expects a single value for backwards pass.
     # Need a function to convert all of the chisqd values into a scalar
-    if "chisqd" in restraint_weight_type.lower():
-        if "min" in restraint_weight_type.lower():
-            with torch.no_grad():
-                chisqd_no_grad = chisqd.min()
-        else:
-            with torch.no_grad():
-                chisqd_no_grad = chisqd.clone().detach()
+    weighted_penalty = _weighted_restraint_penalty(
+        chisqd, restraint_penalty, restraint_weight_type
+    )
     if isinstance(loss, str):
-        if loss.lower() == "sse":
-            if restraint_weight_type == "constant":
-                L = ((chisqd + restraint_penalty) ** 2).sum()
-            else:
-                L = ((chisqd + chisqd_no_grad * restraint_penalty) ** 2).sum()
-        elif loss.lower() == "sum":
-            if restraint_weight_type == "constant":
-                L = (chisqd + restraint_penalty).sum()
-            else:
-                L = (chisqd + chisqd_no_grad * restraint_penalty).sum()
-        elif loss.lower() == "xlogx":
-            if restraint_weight_type == "constant":
-                L = ((torch.log(chisqd) * chisqd) + restraint_penalty).sum()
-            else:
-                L = (
-                    (torch.log(chisqd) * chisqd) + chisqd_no_grad * restraint_penalty
-                ).sum()
-
-    else:
-        if loss is None:
-            # Default to the sum operation if loss is None
-            if restraint_weight_type == "constant":
-                L = (chisqd + restraint_penalty).sum()
-            else:
-                L = (chisqd + chisqd_no_grad * restraint_penalty).sum()
-        else:
-            try:
-                L = loss(chisqd, restraint_penalty)
-            except TypeError:
-                try:
-                    L = loss(chisqd)
-                except RuntimeError:
-                    logger.error("Unknown / incompatible loss function %s", loss)
-    return L
+        loss_key = loss.lower()
+        if loss_key == "sse":
+            return ((chisqd + weighted_penalty) ** 2).sum()
+        if loss_key == "sum":
+            return (chisqd + weighted_penalty).sum()
+        if loss_key == "xlogx":
+            return ((torch.log(chisqd) * chisqd) + weighted_penalty).sum()
+        raise ValueError(f"unknown loss {loss!r}; choose one of: sum, sse, xlogx")
+    if loss is None:
+        # Default to the sum operation if loss is None
+        return (chisqd + weighted_penalty).sum()
+    try:
+        return loss(chisqd, restraint_penalty)
+    except TypeError:
+        try:
+            return loss(chisqd)
+        except RuntimeError:
+            logger.error("Unknown / incompatible loss function %s", loss)
+            raise
 
 
 def find_learning_rate(
@@ -198,6 +300,787 @@ def find_learning_rate(
             factor = 0.75
         best_lr *= factor
     return trial_values, np.asarray(losses), factor, best_lr
+
+
+def _resolve_config(
+    Crystal: Any,
+    *,
+    n_iterations: int | None,
+    n_cooldown: int | None,
+    device: Any,
+    dtype: Any,
+    n_reflections: int | None,
+    learning_rate_schedule: str | None,
+    b_bounds_1_cycle: dict[str, float] | None,
+    check_min: int,
+    optimizer: Any,
+    verbose: bool,
+    print_every: int,
+    learning_rate: float | np.ndarray | None,
+    betas: tuple[float, float] | None,
+    eps: float,
+    loss: str | Callable[..., torch.Tensor] | None,
+    start_time: float | None,
+    run: int,
+    torsion_shadowing: bool | None,
+    Z_prime: int | None,
+    save_trajectories: bool,
+    save_grad: bool,
+    save_loss: bool,
+    include_dw_factors: bool | None,
+    chisqd_solved: float | None,
+    use_progress_bar: bool,
+    save_CIF: bool,
+    streamlit: bool,
+    use_restraints: bool | None,
+    restraint_weight_type: str | None,
+    include_PO: bool | None,
+    PO_axis: tuple[int, int, int] | None,
+    notebook: bool,
+    profile: bool,
+    step: int,
+    settings: Settings | None,
+) -> _MinimiseConfig:
+    """Resolve settings defaults and explicit keyword overrides into one config."""
+    run_settings = settings if settings is not None else Settings()
+    resolved_iterations = (
+        run_settings.n_LO_iters if n_iterations is None else n_iterations
+    )
+    resolved_cooldown = run_settings.n_cooldown if n_cooldown is None else n_cooldown
+    resolved_schedule = (
+        run_settings.learning_rate_schedule
+        if learning_rate_schedule is None
+        else learning_rate_schedule
+    )
+    resolved_optimizer = run_settings.optim if optimizer is None else optimizer
+    resolved_loss = run_settings.loss if loss is None else loss
+    resolved_learning_rate = run_settings.lr if learning_rate is None else learning_rate
+    resolved_shadowing = (
+        run_settings.torsion_shadowing
+        if torsion_shadowing is None
+        else torsion_shadowing
+    )
+    resolved_z_prime = run_settings.Z_prime if Z_prime is None else Z_prime
+    resolved_dw = (
+        run_settings.include_dw_factors
+        if include_dw_factors is None
+        else include_dw_factors
+    )
+    resolved_weight_type = (
+        run_settings.restraint_weight_type
+        if restraint_weight_type is None
+        else restraint_weight_type
+    )
+    resolved_include_po = run_settings.include_PO if include_PO is None else include_PO
+    resolved_po_axis = run_settings.PO_axis if PO_axis is None else PO_axis
+    resolved_restraints = (
+        bool(
+            Crystal.distance_restraints
+            or Crystal.angle_restraints
+            or Crystal.torsion_restraints
+        )
+        if use_restraints is None
+        else use_restraints
+    )
+    resolved_geometry_backend = (
+        run_settings.geometry_backend
+        if run_settings.geometry_backend is not None
+        else run_settings.backend
+    )
+    resolved_intensity_backend = (
+        run_settings.intensities_backend
+        if run_settings.intensities_backend is not None
+        else run_settings.backend
+    )
+    resolved_device: torch.device | str = (
+        torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if device is None
+        else device
+    )
+    resolved_dtype: torch.dtype = torch.float32 if dtype is None else dtype
+    resolved_bounds = (
+        {
+            "upperb1": 0.95,
+            "lowb1": 0.85,
+            "upperb2": 0.9,
+            "lowb2": 0.9,
+        }
+        if b_bounds_1_cycle is None
+        else b_bounds_1_cycle
+    )
+    resolved_betas: tuple[float, float] | list[float] = (
+        [0.9, 0.9] if betas is None else betas
+    )
+    return _MinimiseConfig(
+        n_iterations=resolved_iterations,
+        n_cooldown=resolved_cooldown,
+        learning_rate_schedule=resolved_schedule,
+        learning_rate=resolved_learning_rate,
+        optimizer=resolved_optimizer,
+        loss=resolved_loss,
+        b_bounds_1_cycle=resolved_bounds,
+        betas=resolved_betas,
+        eps=eps,
+        device=resolved_device,
+        dtype=resolved_dtype,
+        n_reflections=n_reflections,
+        check_min=check_min,
+        verbose=verbose,
+        print_every=print_every,
+        start_time=start_time,
+        run=run,
+        torsion_shadowing=resolved_shadowing,
+        Z_prime=resolved_z_prime,
+        include_dw_factors=resolved_dw,
+        restraint_weight_type=resolved_weight_type,
+        include_PO=resolved_include_po,
+        PO_axis=resolved_po_axis,
+        use_restraints=resolved_restraints,
+        save_trajectories=save_trajectories,
+        save_grad=save_grad,
+        save_loss=save_loss,
+        chisqd_solved=chisqd_solved,
+        use_progress_bar=use_progress_bar,
+        save_CIF=save_CIF,
+        streamlit=streamlit,
+        notebook=notebook,
+        profile=profile,
+        step=step,
+        geometry_backend=resolved_geometry_backend,
+        intensity_backend=resolved_intensity_backend,
+        allow_compile=run_settings.allow_compile,
+        compile_mode=run_settings.compile_mode,
+        triton_block_s=run_settings.triton_block_s,
+    )
+
+
+def _build_torsion_permutations(
+    Crystal: Any,
+    internal: Any,
+    z_prime: int,
+    mapping: bool,
+    dtype: torch.dtype,
+    device: torch.device | str,
+) -> torch.Tensor:
+    """Build the torsion sign permutations used to shadow Z'>1 fragments."""
+    permutations = np.ones((internal.shape[0], z_prime))
+    if not Crystal.centrosymmetric or mapping:
+        for block in range(z_prime - 1):
+            for offset in range(2**block):
+                permutations[offset + (2**block) :: 2 ** (block + 1), -block - 1] *= -1
+    return torch.from_numpy(permutations).type(dtype).to(device)
+
+
+def _initial_learning_rate(
+    learning_rate: float | np.ndarray | list[float], learning_rate_schedule: str
+) -> float:
+    """Return the initial learning rate for a scalar or array schedule."""
+    if learning_rate_schedule.lower() == "array":
+        if isinstance(learning_rate, (np.ndarray, list)):
+            return float(learning_rate[0])
+        return float(learning_rate)
+    return float(cast(float, learning_rate))
+
+
+def _build_optimizer(
+    config: _MinimiseConfig,
+    tensors: dict[str, Any],
+    po_factor: torch.Tensor | None,
+) -> Any:
+    """Construct or configure the torch-compatible optimizer for this run."""
+    trainable = [tensors["zm"]["external"], tensors["zm"]["internal"]]
+    requested = config.optimizer
+    optimizer: Any
+    if isinstance(requested, str):
+        initial_lr = _initial_learning_rate(
+            config.learning_rate, config.learning_rate_schedule
+        )
+        betas = (float(config.betas[0]), float(config.betas[1]))
+        name = requested.lower()
+        if name == "adam":
+            optimizer = torch.optim.Adam(
+                trainable,
+                lr=initial_lr,
+                betas=betas,
+                eps=config.eps,
+            )
+        elif name == "yogi":
+            optimizer = t_optim.Yogi(
+                trainable,
+                lr=initial_lr,
+                betas=betas,
+                eps=config.eps,
+            )
+        elif name == "diffgrad":
+            optimizer = t_optim.DiffGrad(
+                trainable,
+                lr=initial_lr,
+                betas=betas,
+                eps=config.eps,
+            )
+        else:
+            raise ValueError(
+                'Only supported optimizers are "Adam", "DiffGrad" or "Yogi".'
+            )
+    else:
+        # Ensure that the optimizer is a torch compatible optimizer that
+        # accepts learning rate changes
+        optimizer = requested
+        if not hasattr(optimizer, "param_groups"):
+            raise ValueError("Optimizer not compatible")
+        optimizer.param_groups[0]["params"] = trainable
+        for param_group in optimizer.param_groups:
+            param_group["lr"] = _initial_learning_rate(
+                config.learning_rate, config.learning_rate_schedule
+            )
+    if po_factor is not None:
+        optimizer.add_param_group({"params": [po_factor]})
+    return optimizer
+
+
+def _make_po_tensors(
+    Crystal: Any, config: _MinimiseConfig, n_samples: int
+) -> _POTensors:
+    """Build the preferred-orientation tensors for this run."""
+    cos_p, sin_p, factor = chisqd_inputs.get_PO_tensors(
+        Crystal,
+        config.PO_axis,
+        config.n_reflections,
+        n_samples,
+        config.device,
+        config.dtype,
+    )
+    return _POTensors(cos_p=cos_p, sin_p=sin_p, factor=factor)
+
+
+def _prepare_run(
+    Crystal: Any,
+    config: _MinimiseConfig,
+    external: Any,
+    internal: Any,
+    n_samples: int,
+    mapping: bool,
+) -> _PreparedRun:
+    """Prepare torsion permutations, calculation tensors, PO parameters and optimiser."""
+    torsion_permutations: torch.Tensor | None = None
+    effective_internal = internal
+    if config.torsion_shadowing:
+        # Only pay attention to the first block of torsions accounting for Z'>1.
+        # This assumes that all of the fragments have similar torsion angles.
+        # This can significantly speed up solving Z'>1 structures where this
+        # assumption is valid.
+        # To use this, the ZMs supplied must be in blocks that correspond to the
+        # unique fragments in Z', for example, a structure with two flexible
+        # fragments and two ions would need to be entered into the structure as
+        # ion1 fragment1 ion2 fragment2
+        # This is different to the way DASH converts ZMs by default, where ions
+        # tend to come as zm1 and zm2, then the flex fragments as zm3 and zm4.
+        if internal is None:
+            raise RuntimeError(
+                "You must supply the internal coordinates if using torsion shadowing"
+            )
+        torsion_permutations = _build_torsion_permutations(
+            Crystal, internal, config.Z_prime, mapping, config.dtype, config.device
+        )
+        effective_internal = internal[:, : int(internal.shape[1] / config.Z_prime)]
+
+    restraint_tensors = (
+        chisqd_inputs.get_restraint_tensors(Crystal, config.dtype, config.device)
+        if config.use_restraints
+        else None
+    )
+    profile_tensors = (
+        chisqd_inputs.get_profile_tensors(
+            Crystal, config.step, config.dtype, config.device
+        )
+        if config.profile
+        else None
+    )
+    tensors = chisqd_inputs.get_all_required_tensors(
+        Crystal,
+        external=external,
+        internal=effective_internal,
+        n_samples=n_samples,
+        device=config.device,
+        dtype=config.dtype,
+        n_reflections=config.n_reflections,
+        verbose=config.verbose,
+        include_dw_factors=config.include_dw_factors,
+    )
+    po_tensors = (
+        _make_po_tensors(Crystal, config, tensors["zm"]["external"].shape[0])
+        if config.include_PO
+        else None
+    )
+    optimizer = _build_optimizer(
+        config, tensors, po_tensors.factor if po_tensors is not None else None
+    )
+    return _PreparedRun(
+        tensors=tensors,
+        torsion_permutations=torsion_permutations,
+        profile_tensors=profile_tensors,
+        restraint_tensors=restraint_tensors,
+        po_tensors=po_tensors,
+        optimizer=optimizer,
+    )
+
+
+def _iteration_geometry_inputs(
+    zm_tensors: dict[str, Any],
+    torsion_permutations: torch.Tensor | None,
+    z_prime: int,
+) -> _GeometryInputs:
+    """Expand shadowed torsions into per-sample ZM tensors for one iteration."""
+    if torsion_permutations is None:
+        return _GeometryInputs(zm_tensors=zm_tensors, expanded_internal=None)
+    internal = zm_tensors["internal"]
+    expanded_internal = torch.einsum(
+        "ij,ik->ikj", internal, torsion_permutations
+    ).reshape(internal.shape[0], internal.shape[1] * z_prime)
+    return _GeometryInputs(
+        zm_tensors={**zm_tensors, "internal": expanded_internal},
+        expanded_internal=expanded_internal,
+    )
+
+
+def _prefer_atom_major_layout(
+    zm_tensors: dict[str, Any],
+    config: _MinimiseConfig,
+    profile_tensors: dict[str, Any] | None,
+) -> bool:
+    """Return whether this forward pass can request the fused atom-major layout."""
+    if (
+        profile_tensors is not None
+        or config.use_restraints
+        or config.include_PO
+        or config.torsion_shadowing
+    ):
+        return False
+    unavailable_reason = backends.chain_unavailable_reason(**zm_tensors)
+    resolved = backends.resolve_chain_backend(
+        config.geometry_backend, unavailable_reason
+    )
+    return resolved is backends.Backend.FUSED
+
+
+def _asymmetric_and_intensities(
+    zm_tensors: dict[str, Any],
+    int_tensors: dict[str, Any],
+    config: _MinimiseConfig,
+    prefer_atom_major: bool,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Run the ZM-to-Cart and intensity stages with an explicit coordinate layout."""
+    if prefer_atom_major:
+        try:
+            asymmetric_frac_coords = geometry.asymmetric_coords(
+                **zm_tensors,
+                atom_major=True,
+                backend=config.geometry_backend,
+                triton_block_s=config.triton_block_s,
+            )
+            calculated_intensities = intensities.calculate_intensities(
+                asymmetric_frac_coords,
+                coords_sample_major=False,
+                backend=config.intensity_backend,
+                allow_compile=config.allow_compile,
+                compile_mode=config.compile_mode,
+                **int_tensors,
+            )
+            return asymmetric_frac_coords, calculated_intensities
+        except NotImplementedError:
+            logger.debug(
+                "fused atom-major layout unavailable; using sample-major layout"
+            )
+    asymmetric_frac_coords = geometry.asymmetric_coords(
+        **zm_tensors,
+        backend=config.geometry_backend,
+        triton_block_s=config.triton_block_s,
+    )
+    calculated_intensities = intensities.calculate_intensities(
+        asymmetric_frac_coords,
+        backend=config.intensity_backend,
+        allow_compile=config.allow_compile,
+        compile_mode=config.compile_mode,
+        **int_tensors,
+    )
+    return asymmetric_frac_coords, calculated_intensities
+
+
+def _intensities_to_chisqd(
+    calculated_intensities: torch.Tensor,
+    chisqd_tensors: dict[str, Any],
+    profile_tensors: dict[str, Any] | None,
+) -> torch.Tensor:
+    """Convert calculated intensities into intensity or profile chi-squared."""
+    if profile_tensors is not None:
+        return chisqd_core.calc_prof_chisqd(calculated_intensities, **profile_tensors)
+    return chisqd_core.calc_int_chisqd(calculated_intensities, **chisqd_tensors)
+
+
+def _evaluate_chisqd(
+    zm_tensors: dict[str, Any],
+    tensors: dict[str, Any],
+    profile_tensors: dict[str, Any] | None,
+    po_tensors: _POTensors | None,
+    config: _MinimiseConfig,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Evaluate chi-squared and asymmetric coordinates for one forward pass."""
+    prefer_atom_major = _prefer_atom_major_layout(zm_tensors, config, profile_tensors)
+    asymmetric_frac_coords, calculated_intensities = _asymmetric_and_intensities(
+        zm_tensors, tensors["int_tensors"], config, prefer_atom_major
+    )
+    if po_tensors is not None:
+        calculated_intensities = intensities.apply_MD_PO_correction(
+            calculated_intensities,
+            po_tensors.cos_p,
+            po_tensors.sin_p,
+            po_tensors.factor,
+        )
+    chisqd = _intensities_to_chisqd(
+        calculated_intensities, tensors["chisqd_tensors"], profile_tensors
+    )
+    return chisqd, asymmetric_frac_coords
+
+
+def _build_progress(config: _MinimiseConfig) -> _ProgressHandles:
+    """Create tqdm, Streamlit or plain iteration handles for the forward loop."""
+    if config.use_progress_bar and not config.streamlit:
+        if config.notebook:
+            from tqdm.notebook import trange
+        else:
+            from tqdm import trange
+        return _ProgressHandles(iterable=trange(config.n_iterations))
+    if config.streamlit:
+        import streamlit as st
+
+        col1, col2, col3 = st.columns([10, 1, 1])
+        with col1:
+            progress_bar = st.progress(0.0)
+        with col2:
+            st.write(r"$\chi^{2}_{min}$")
+        with col3:
+            result_slot = st.empty()
+        return _ProgressHandles(
+            iterable=range(config.n_iterations),
+            streamlit_module=st,
+            streamlit_bar=progress_bar,
+            streamlit_slot=result_slot,
+        )
+    return _ProgressHandles(iterable=range(config.n_iterations))
+
+
+def _should_report(iteration: int, print_every: int) -> bool:
+    """Return whether this 1-based iteration is due for progress reporting."""
+    return iteration == 1 or iteration % print_every == 0
+
+
+def _log_iteration(
+    config: _MinimiseConfig,
+    iteration: int,
+    learning_rate: float,
+    chisqd: torch.Tensor,
+    best: float,
+    best_iteration: int,
+    start_time: float,
+) -> None:
+    """Log one formatted local-optimiser progress line when due."""
+    if not _should_report(iteration, config.print_every):
+        return
+    elapsed = time.time() - start_time
+    if config.chisqd_solved is not None:
+        detached = chisqd.detach().cpu().numpy()
+        n_solved = detached[detached < config.chisqd_solved]
+        message = (
+            "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||"
+            "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||"
+            "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}"
+            "in iter {:04d} || n<{:.1f}: {:05d}"
+        ).format(
+            config.run + 1,
+            iteration,
+            learning_rate,
+            chisqd.max().item(),
+            chisqd.mean().item(),
+            chisqd.min().item(),
+            elapsed,
+            elapsed / 60,
+            best,
+            best_iteration,
+            config.chisqd_solved,
+            n_solved.shape[0],
+        )
+    else:
+        message = (
+            "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||"
+            "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||"
+            "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}in iter {:04d}"
+        ).format(
+            config.run + 1,
+            iteration,
+            learning_rate,
+            chisqd.max().item(),
+            chisqd.mean().item(),
+            chisqd.min().item(),
+            elapsed,
+            elapsed / 60,
+            best,
+            best_iteration,
+        )
+    logger.info("%s", message)
+
+
+def _update_streamlit_progress(
+    progress: _ProgressHandles,
+    iteration: int,
+    min_chisqd: float,
+    config: _MinimiseConfig,
+) -> None:
+    """Advance the Streamlit progress bar and refresh the minimum chi-squared slot."""
+    if (
+        progress.streamlit_bar is None
+        or progress.streamlit_slot is None
+        or progress.streamlit_module is None
+    ):
+        raise RuntimeError("Streamlit progress handles were not initialised")
+    progress.streamlit_bar.progress(iteration / config.n_iterations)
+    if _should_report(iteration, config.print_every):
+        with progress.streamlit_slot:
+            progress.streamlit_module.write(str(min_chisqd)[:6])
+
+
+def _run_forward_optimisation(
+    config: _MinimiseConfig,
+    prepared: _PreparedRun,
+) -> _ForwardOutput:
+    """Run the forward optimisation loop and collect trajectories, losses and gradients."""
+    optimizer = prepared.optimizer
+    tensors = prepared.tensors
+    progress = _build_progress(config)
+    trajectories: list[Any] = []
+    gradients: list[Any] = []
+    losses: list[Any] = []
+    start_time = time.time() if config.start_time is None else config.start_time
+    best_value = float("inf")
+    best_iteration = 0
+    chisqd: torch.Tensor | None = None
+    expanded_internal: torch.Tensor | None = None
+    for step_index in progress.iterable:
+        iteration = step_index + 1
+        # Zero out gradient, else they will accumulate between iterations
+        optimizer.zero_grad()
+
+        lr = update_learning_rate(
+            step_index,
+            optimizer,
+            config.learning_rate,
+            config.learning_rate_schedule,
+            config.n_iterations,
+            config.n_cooldown,
+            config.b_bounds_1_cycle,
+        )
+
+        geometry_inputs = _iteration_geometry_inputs(
+            tensors["zm"],
+            prepared.torsion_permutations,
+            config.Z_prime,
+        )
+        expanded_internal = geometry_inputs.expanded_internal
+
+        # Forward pass - this gets a tensor of shape (n_samples, 1) with a
+        # chisqd value for each set of external/internal DoFs.
+        chisqd, asymmetric_frac_coords = _evaluate_chisqd(
+            geometry_inputs.zm_tensors,
+            tensors,
+            prepared.profile_tensors,
+            prepared.po_tensors,
+            config,
+        )
+
+        if config.use_restraints:
+            if prepared.restraint_tensors is None:
+                raise RuntimeError("restraint tensors were not prepared")
+            restraint_penalty: torch.Tensor | int = restraints.get_restraint_penalties(
+                asymmetric_frac_coords, **prepared.restraint_tensors
+            )
+        else:
+            restraint_penalty = 0
+
+        loss_value = get_loss(
+            chisqd, restraint_penalty, config.loss, config.restraint_weight_type
+        )
+
+        # Backward pass to calculate gradients
+        loss_value.backward()
+        if config.save_loss:
+            losses.append(loss_value.detach().cpu().numpy())
+        min_chisqd = float(torch.min(chisqd).item())
+        if step_index == 0:
+            best_value = min_chisqd
+            best_iteration = 1
+        elif step_index % config.check_min == 0 and min_chisqd < best_value:
+            best_value = min_chisqd
+            best_iteration = step_index
+        if config.verbose:
+            _log_iteration(
+                config,
+                iteration,
+                lr,
+                chisqd,
+                best_value,
+                best_iteration,
+                start_time,
+            )
+        elif config.use_progress_bar and not config.streamlit:
+            if _should_report(iteration, config.print_every):
+                progress.iterable.set_description(
+                    "GALLOP iter {:04d} LO iter {:04d} min chisqd {:.1f}".format(
+                        config.run + 1, iteration, min_chisqd
+                    )
+                )
+        if config.save_trajectories:
+            trajectories.append(
+                [
+                    tensors["zm"]["external"].detach().cpu().numpy(),
+                    tensors["zm"]["internal"].detach().cpu().numpy(),
+                    chisqd.detach().cpu().numpy(),
+                    loss_value.detach().cpu().numpy(),
+                ]
+            )
+        if config.save_grad:
+            gradients.append(
+                [
+                    tensors["zm"]["external"].grad.detach().cpu().numpy(),
+                    tensors["zm"]["internal"].grad.detach().cpu().numpy(),
+                ]
+            )
+        if iteration != config.n_iterations:
+            optimizer.step()
+        if config.streamlit:
+            _update_streamlit_progress(progress, iteration, min_chisqd, config)
+    if chisqd is None:
+        raise ValueError("n_iterations must be at least 1")
+    result = RunResult(
+        external=tensors["zm"]["external"].detach().cpu().numpy(),
+        internal=tensors["zm"]["internal"].detach().cpu().numpy(),
+        chisqd=chisqd.detach().cpu().numpy(),
+        iteration=config.run,
+    )
+    if config.torsion_shadowing:
+        if expanded_internal is None:
+            raise RuntimeError(
+                "torsion shadowing did not produce expanded internal coordinates"
+            )
+        result.internal = expanded_internal.detach().cpu().numpy()
+    return _ForwardOutput(
+        result=result,
+        trajectories=trajectories,
+        gradients=gradients,
+        losses=losses,
+    )
+
+
+def _best_particle_reference(
+    Crystal: Any,
+    result: RunResult,
+    config: _MinimiseConfig,
+    po_tensors: _POTensors | None,
+) -> tuple[float, torch.Tensor, np.ndarray]:
+    """Recompute best-particle intensities and H-inclusive chi-squared on CPU."""
+    best_mask = result.chisqd == result.chisqd.min()
+    best_index = int(np.flatnonzero(best_mask)[0])
+    ignore_H_setting = Crystal.ignore_H_atoms
+    Crystal.ignore_H_atoms = False
+    best_tensors = chisqd_inputs.get_all_required_tensors(
+        Crystal,
+        external=result.external[best_index].reshape(1, -1),
+        internal=result.internal[best_index].reshape(1, -1),
+        requires_grad=False,
+        device=torch.device("cpu"),
+        verbose=False,
+    )
+    Crystal.ignore_H_atoms = ignore_H_setting
+
+    with torch.no_grad():
+        best_asym = geometry.asymmetric_coords(
+            **best_tensors["zm"],
+            backend="reference",
+            triton_block_s=config.triton_block_s,
+        )
+        best_intensities = intensities.calculate_intensities(
+            best_asym,
+            backend="reference",
+            allow_compile=config.allow_compile,
+            compile_mode=config.compile_mode,
+            **best_tensors["int_tensors"],
+        )
+        if po_tensors is not None:
+            best_intensities = intensities.apply_MD_PO_correction(
+                best_intensities,
+                po_tensors.cos_p.cpu(),
+                po_tensors.sin_p.cpu(),
+                po_tensors.factor[best_index].cpu().reshape(1, 1),
+            )
+
+    if ignore_H_setting:
+        chisqd_h = chisqd_core.calc_int_chisqd(
+            best_intensities, **best_tensors["chisqd_tensors"]
+        )
+        best_chisqd_with_h = float(chisqd_h.detach().cpu().numpy()[0])
+    else:
+        best_chisqd_with_h = float(result.chisqd.min())
+    return best_chisqd_with_h, best_intensities, best_mask
+
+
+def _dash_profile_fields(
+    Crystal: Any,
+    result: RunResult,
+    best_mask: np.ndarray,
+    best_intensities: torch.Tensor,
+) -> None:
+    """Populate the DASH rescaled profile chi-squared fields for the best particle."""
+    if Crystal.source.lower() != "dash":
+        return
+    calc_profile = (
+        best_intensities.detach().cpu().numpy().reshape(max(best_intensities.shape), 1)
+        * Crystal.baseline_peaks[: max(best_mask.shape)]
+    ).sum(axis=0)
+    subset = Crystal.n_contributing_peaks != 0
+    sum1 = calc_profile[subset].sum()
+    sum2 = Crystal.profile[:, 1][subset].sum()
+    rescale = sum2 / sum1
+    profile_chisqd = (
+        (Crystal.profile[:, 2] ** (-2))
+        * (rescale * calc_profile - Crystal.profile[:, 1]) ** 2
+    )[subset].sum() / (subset.sum() - 2)
+    result.profile_chisqd = float(profile_chisqd)
+    result.calculated_profile = rescale * calc_profile
+
+
+def _postprocess_result(
+    Crystal: Any,
+    config: _MinimiseConfig,
+    forward: _ForwardOutput,
+    po_tensors: _POTensors | None,
+) -> RunResult:
+    """Attach reference H-inclusive/profile results, saved arrays, PO data and CIF."""
+    result = forward.result
+    best_chisqd_with_h, best_intensities, best_mask = _best_particle_reference(
+        Crystal, result, config, po_tensors
+    )
+    result.best_chisqd_with_h = best_chisqd_with_h
+    _dash_profile_fields(Crystal, result, best_mask, best_intensities)
+    if config.save_trajectories:
+        result.trajectories = forward.trajectories
+    if config.save_loss:
+        result.losses = np.array(forward.losses)
+    if config.save_grad:
+        result.gradients = forward.gradients
+    if po_tensors is not None:
+        result.md_factor = po_tensors.factor.detach().cpu().numpy() ** 2
+        result.po_axis = config.PO_axis
+    if config.save_CIF:
+        write_best_result_cif(Crystal, result, config.start_time, config.n_reflections)
+    return result
 
 
 def minimise(
@@ -393,480 +1276,51 @@ def minimise(
         freedom and their associated chi-squared values, plus optional
         trajectory, loss, gradient, PO and profile fields.
     """
-    run_settings = settings if settings is not None else Settings()
-    if n_iterations is None:
-        n_iterations = run_settings.n_LO_iters
-    if n_cooldown is None:
-        n_cooldown = run_settings.n_cooldown
-    if learning_rate_schedule is None:
-        learning_rate_schedule = run_settings.learning_rate_schedule
-    if optimizer is None:
-        optimizer = run_settings.optim
-    if loss is None:
-        loss = run_settings.loss
-    if learning_rate is None:
-        learning_rate = run_settings.lr
-    if torsion_shadowing is None:
-        torsion_shadowing = run_settings.torsion_shadowing
-    if Z_prime is None:
-        Z_prime = run_settings.Z_prime
-    if include_dw_factors is None:
-        include_dw_factors = run_settings.include_dw_factors
-    if restraint_weight_type is None:
-        restraint_weight_type = run_settings.restraint_weight_type
-    if include_PO is None:
-        include_PO = run_settings.include_PO
-    if PO_axis is None:
-        PO_axis = run_settings.PO_axis
-    if use_restraints is None:
-        use_restraints = bool(
-            Crystal.distance_restraints
-            or Crystal.angle_restraints
-            or Crystal.torsion_restraints
-        )
-    geometry_backend = (
-        run_settings.geometry_backend
-        if run_settings.geometry_backend is not None
-        else run_settings.backend
-    )
-    intensity_backend = (
-        run_settings.intensities_backend
-        if run_settings.intensities_backend is not None
-        else run_settings.backend
-    )
-    compile_kwargs = {
-        "allow_compile": run_settings.allow_compile,
-        "compile_mode": run_settings.compile_mode,
-    }
-    if device is None:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if dtype is None:
-        dtype = torch.float32
-    if b_bounds_1_cycle is None:
-        b_bounds_1_cycle = {
-            "upperb1": 0.95,
-            "lowb1": 0.85,
-            "upperb2": 0.9,
-            "lowb2": 0.9,
-        }
-    if betas is None:
-        betas = [0.9, 0.9]
-    if streamlit:
-        import streamlit as st
-    trajectories = []
-    gradients = []
-    losses = []
-
-    if torsion_shadowing:
-        # Only pay attention to the first block of torsions accounting for Z'>1.
-        # This assumes that all of the fragments have similar torsion angles.
-        # This can significantly speed up solving Z'>1 structures where this
-        # assumption is valid.
-        # To use this, the ZMs supplied must be in blocks that correspond to the
-        # unique fragments in Z', for example, a structure with two flexible
-        # fragments and two ions would need to be entered into the structure as
-        # ion1 fragment1 ion2 fragment2
-        # This is different to the way DASH converts ZMs by default, where ions
-        # tend to come as zm1 and zm2, then the flex fragments as zm3 and zm4.
-        if internal is not None:
-            t_permutations = np.ones((internal.shape[0], Z_prime))
-        else:
-            raise RuntimeError(
-                "You must supply the internal coordinates if using torsion shadowing"
-            )
-        if not Crystal.centrosymmetric or mapping:
-            for i in range(Z_prime - 1):
-                for j in range(2**i):
-                    t_permutations[j + (2**i) :: 2 ** (i + 1), -i - 1] *= -1
-        t_permutations = torch.from_numpy(t_permutations).type(dtype).to(device)
-        internal = internal[:, : int(internal.shape[1] / Z_prime)]
-
-    if use_restraints:
-        restraint_tensors = chisqd_inputs.get_restraint_tensors(Crystal, dtype, device)
-
-    if profile:
-        profile_tensors = chisqd_inputs.get_profile_tensors(
-            Crystal, step, dtype, device
-        )
-    # Load the tensors and other parameters needed
-    tensors = chisqd_inputs.get_all_required_tensors(
+    config = _resolve_config(
         Crystal,
-        external=external,
-        internal=internal,
-        n_samples=n_samples,
+        n_iterations=n_iterations,
+        n_cooldown=n_cooldown,
         device=device,
         dtype=dtype,
         n_reflections=n_reflections,
+        learning_rate_schedule=learning_rate_schedule,
+        b_bounds_1_cycle=b_bounds_1_cycle,
+        check_min=check_min,
+        optimizer=optimizer,
         verbose=verbose,
+        print_every=print_every,
+        learning_rate=learning_rate,
+        betas=betas,
+        eps=eps,
+        loss=loss,
+        start_time=start_time,
+        run=run,
+        torsion_shadowing=torsion_shadowing,
+        Z_prime=Z_prime,
+        save_trajectories=save_trajectories,
+        save_grad=save_grad,
+        save_loss=save_loss,
         include_dw_factors=include_dw_factors,
+        chisqd_solved=chisqd_solved,
+        use_progress_bar=use_progress_bar,
+        save_CIF=save_CIF,
+        streamlit=streamlit,
+        use_restraints=use_restraints,
+        restraint_weight_type=restraint_weight_type,
+        include_PO=include_PO,
+        PO_axis=PO_axis,
+        notebook=notebook,
+        profile=profile,
+        step=step,
+        settings=settings,
     )
-    if include_PO:
-        cosP, sinP, factor = chisqd_inputs.get_PO_tensors(
-            Crystal,
-            PO_axis,
-            n_reflections,
-            tensors["zm"]["external"].shape[0],
-            device,
-            dtype,
-        )
-    # Initialize the optimizer
-    if isinstance(optimizer, str):
-        if learning_rate_schedule.lower() == "array":
-            init_lr = learning_rate[0]
-        else:
-            init_lr = learning_rate
-        if optimizer.lower() == "adam":
-            optimizer = torch.optim.Adam(
-                [tensors["zm"]["external"], tensors["zm"]["internal"]],
-                lr=init_lr,
-                betas=betas,
-                eps=eps,
-            )
-        elif optimizer.lower() == "yogi":
-            optimizer = t_optim.Yogi(
-                [tensors["zm"]["external"], tensors["zm"]["internal"]],
-                lr=init_lr,
-                betas=betas,
-                eps=eps,
-            )
-        elif optimizer.lower() == "diffgrad":
-            optimizer = t_optim.DiffGrad(
-                [tensors["zm"]["external"], tensors["zm"]["internal"]],
-                lr=init_lr,
-                betas=betas,
-                eps=eps,
-            )
-        else:
-            raise ValueError(
-                'Only supported optimizers are "Adam", "DiffGrad" or "Yogi".'
-            )
-    else:
-        # Ensure that the optimizer is a torch compatible optimizer that
-        # accepts learning rate changes
-        if not hasattr(optimizer, "param_groups"):
-            raise ValueError("Optimizer not compatible")
-        else:
-            optimizer.param_groups[0]["params"] = [
-                tensors["zm"]["external"],
-                tensors["zm"]["internal"],
-            ]
-            for param_group in optimizer.param_groups:
-                if learning_rate_schedule.lower() == "array":
-                    param_group["lr"] = learning_rate[0]
-                else:
-                    param_group["lr"] = learning_rate
-
-    if include_PO:
-        optimizer.add_param_group({"params": [factor]})
-
-    if start_time is None:
-        t1 = time.time()
-    else:
-        t1 = start_time
-
-    # Add the progress bar, if using
-    if use_progress_bar and not streamlit:
-        if notebook:
-            from tqdm.notebook import trange
-        else:
-            from tqdm import trange
-        iters = trange(n_iterations)
-    else:
-        iters = range(n_iterations)
-        if streamlit:
-            col1, col2, col3 = st.columns([10, 1, 1])
-            with col1:
-                prog_bar = st.progress(0.0)
-            with col2:
-                st.write(r"$\chi^{2}_{min}$")
-            with col3:
-                chisqd_result = st.empty()
-
-    # Now perform the optimisation iterations
-    for i in iters:
-        # Zero out gradient, else they will accumulate between iterations
-        optimizer.zero_grad()
-
-        lr = update_learning_rate(
-            i,
-            optimizer,
-            learning_rate,
-            learning_rate_schedule,
-            n_iterations,
-            n_cooldown,
-            b_bounds_1_cycle,
-        )
-
-        # Forward pass - this gets a tensor of shape (n_samples, 1) with a
-        # chisqd value for each set of external/internal DoFs.
-        if use_restraints or include_PO or torsion_shadowing:
-            if torsion_shadowing:
-                internal = tensors["zm"]["internal"]
-                all_tors = torch.einsum("ij,ik->ikj", internal, t_permutations).reshape(
-                    internal.shape[0], internal.shape[1] * Z_prime
-                )
-                zm_tensors = {}
-                zm_tensors.update(tensors["zm"])
-                zm_tensors["internal"] = all_tors
-                asymmetric_frac_coords = geometry.asymmetric_coords(
-                    **zm_tensors,
-                    backend=geometry_backend,
-                    triton_block_s=run_settings.triton_block_s,
-                )
-            else:
-                asymmetric_frac_coords = geometry.asymmetric_coords(
-                    **tensors["zm"],
-                    backend=geometry_backend,
-                    triton_block_s=run_settings.triton_block_s,
-                )
-
-            calculated_intensities = intensities.calculate_intensities(
-                asymmetric_frac_coords,
-                backend=intensity_backend,
-                **compile_kwargs,
-                **tensors["int_tensors"],
-            )
-            chisqd_intensities = calculated_intensities
-            if include_PO:
-                chisqd_intensities = intensities.apply_MD_PO_correction(
-                    calculated_intensities, cosP, sinP, factor
-                )
-            if profile:
-                chisqd = chisqd_core.calc_prof_chisqd(
-                    chisqd_intensities, **profile_tensors
-                )
-            else:
-                chisqd = chisqd_core.calc_int_chisqd(
-                    chisqd_intensities, **tensors["chisqd_tensors"]
-                )
-        else:
-            if profile:
-                chisqd = chisqd_core.get_chisqd(
-                    **tensors,
-                    profile=profile_tensors,
-                    backend=run_settings.backend,
-                    geometry_backend=geometry_backend,
-                    intensities_backend=intensity_backend,
-                    allow_compile=run_settings.allow_compile,
-                    compile_mode=run_settings.compile_mode,
-                    triton_block_s=run_settings.triton_block_s,
-                )
-            else:
-                chisqd = chisqd_core.get_chisqd(
-                    **tensors,
-                    backend=run_settings.backend,
-                    geometry_backend=geometry_backend,
-                    intensities_backend=intensity_backend,
-                    allow_compile=run_settings.allow_compile,
-                    compile_mode=run_settings.compile_mode,
-                    triton_block_s=run_settings.triton_block_s,
-                )
-
-        if use_restraints:
-            restraint_penalty = restraints.get_restraint_penalties(
-                asymmetric_frac_coords, **restraint_tensors
-            )
-        else:
-            restraint_penalty = 0
-
-        L = get_loss(chisqd, restraint_penalty, loss, restraint_weight_type)
-
-        # Backward pass to calculate gradients
-        L.backward()
-        if save_loss:
-            losses.append(L.detach().cpu().numpy())
-        if i == 0:
-            best = torch.min(chisqd).item()
-            best_iteration = 1
-        else:
-            if i % check_min == 0:
-                if torch.min(chisqd).item() < best:
-                    best = torch.min(chisqd).item()
-                    best_iteration = i
-        i += 1
-        if verbose:
-            if i % print_every == 0 or i == 1:
-                detached_chisqd = chisqd.detach().cpu().numpy()
-                if chisqd_solved is not None:
-                    n_solved = detached_chisqd[detached_chisqd < chisqd_solved]
-                    printstring = (
-                        "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||",
-                        "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
-                        "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}",
-                        "in iter {:04d} || n<{:.1f}: {:05d}",
-                    )
-                    logger.info(
-                        "%s",
-                        "".join(printstring).format(
-                            run + 1,
-                            i,
-                            lr,
-                            chisqd.max().item(),
-                            chisqd.mean().item(),
-                            chisqd.min().item(),
-                            time.time() - t1,
-                            (time.time() - t1) / 60,
-                            best,
-                            best_iteration,
-                            chisqd_solved,
-                            n_solved.shape[0],
-                        ),
-                    )
-                else:
-                    printstring = (
-                        "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||",
-                        "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
-                        "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}in iter {:04d}",
-                    )
-                    logger.info(
-                        "%s",
-                        "".join(printstring).format(
-                            run + 1,
-                            i,
-                            lr,
-                            chisqd.max().item(),
-                            chisqd.mean().item(),
-                            chisqd.min().item(),
-                            time.time() - t1,
-                            (time.time() - t1) / 60,
-                            best,
-                            best_iteration,
-                        ),
-                    )
-        elif use_progress_bar and not streamlit:
-            if i % print_every == 0 or i == 1:
-                iters.set_description(
-                    "GALLOP iter {:04d} LO iter {:04d} min chisqd {:.1f}".format(
-                        run + 1, i, chisqd.min().item()
-                    )
-                )
-        if save_trajectories:
-            trajectories.append(
-                [
-                    tensors["zm"]["external"].detach().cpu().numpy(),
-                    tensors["zm"]["internal"].detach().cpu().numpy(),
-                    chisqd.detach().cpu().numpy(),
-                    L.detach().cpu().numpy(),
-                ]
-            )
-        if save_grad:
-            gradients.append(
-                [
-                    tensors["zm"]["external"].grad.detach().cpu().numpy(),
-                    tensors["zm"]["internal"].grad.detach().cpu().numpy(),
-                ]
-            )
-        if i != n_iterations:
-            optimizer.step()
-        if streamlit:
-            # prog_bar.progress(i/n_iterations)
-            # with col1:
-            prog_bar.progress(i / n_iterations)
-            # with col2:
-            if i % print_every == 0 or i == 1:
-                with chisqd_result:
-                    st.write(str(chisqd.min().item())[:6])
-    result = RunResult(
-        external=tensors["zm"]["external"].detach().cpu().numpy(),
-        internal=tensors["zm"]["internal"].detach().cpu().numpy(),
-        chisqd=chisqd.detach().cpu().numpy(),
-        iteration=run,
+    prepared = _prepare_run(
+        Crystal,
+        config,
+        external=external,
+        internal=internal,
+        n_samples=n_samples,
+        mapping=mapping,
     )
-
-    if torsion_shadowing:
-        result.internal = all_tors.detach().cpu().numpy()
-
-    # Calculate H-inclusive intensity chi-squared and optional profile chi-squared.
-    ignore_H_setting = Crystal.ignore_H_atoms
-    Crystal.ignore_H_atoms = False
-    best = result.chisqd == result.chisqd.min()
-    if best.sum() > 1:
-        best_tensors = chisqd_inputs.get_all_required_tensors(
-            Crystal,
-            external=result.external[best][0].reshape(1, -1),
-            internal=result.internal[best][0].reshape(1, -1),
-            requires_grad=False,
-            device=torch.device("cpu"),
-            verbose=False,
-        )
-    else:
-        best_tensors = chisqd_inputs.get_all_required_tensors(
-            Crystal,
-            external=result.external[best].reshape(1, -1),
-            internal=result.internal[best].reshape(1, -1),
-            requires_grad=False,
-            device=torch.device("cpu"),
-            verbose=False,
-        )
-    Crystal.ignore_H_atoms = ignore_H_setting
-
-    with torch.no_grad():
-        best_asym = geometry.asymmetric_coords(
-            **best_tensors["zm"],
-            backend="reference",
-            triton_block_s=run_settings.triton_block_s,
-        )
-
-        best_intensities = intensities.calculate_intensities(
-            best_asym,
-            backend="reference",
-            **compile_kwargs,
-            **best_tensors["int_tensors"],
-        )
-        if include_PO:
-            best_intensities = intensities.apply_MD_PO_correction(
-                best_intensities,
-                cosP.cpu(),
-                sinP.cpu(),
-                factor[best][0].cpu().reshape(1, 1),
-            )
-
-    if ignore_H_setting:
-        chisqd_h = chisqd_core.calc_int_chisqd(
-            best_intensities, **best_tensors["chisqd_tensors"]
-        )
-        result.best_chisqd_with_h = float(chisqd_h.detach().cpu().numpy()[0])
-    else:
-        result.best_chisqd_with_h = float(result.chisqd.min())
-
-    if Crystal.source.lower() == "dash":
-        calc_profile = (
-            best_intensities.detach()
-            .cpu()
-            .numpy()
-            .reshape(max(best_intensities.shape), 1)
-            * Crystal.baseline_peaks[: max(best.shape)]
-        ).sum(axis=0)
-        sum1 = calc_profile[Crystal.n_contributing_peaks != 0].sum()
-        sum2 = Crystal.profile[:, 1][Crystal.n_contributing_peaks != 0].sum()
-        rescale = sum2 / sum1
-        subset = Crystal.n_contributing_peaks != 0
-        profile_chisqd = (
-            (Crystal.profile[:, 2] ** (-2))
-            * (rescale * calc_profile - Crystal.profile[:, 1]) ** 2
-        )[subset].sum() / (subset.sum() - 2)
-        result.profile_chisqd = float(profile_chisqd)
-        result.calculated_profile = rescale * calc_profile
-
-    if save_trajectories:
-        result.trajectories = trajectories
-    if save_loss:
-        result.losses = np.array(losses)
-    if save_grad:
-        result.gradients = gradients
-    if include_PO:
-        result.md_factor = factor.detach().cpu().numpy() ** 2
-        result.po_axis = PO_axis
-        del factor, cosP, sinP
-
-    if save_CIF:
-        write_best_result_cif(Crystal, result, start_time, n_reflections)
-
-    if torsion_shadowing:
-        del t_permutations
-    if use_restraints:
-        del restraint_tensors
-    if profile:
-        del profile_tensors
-    del tensors
-    return result
+    forward = _run_forward_optimisation(config, prepared)
+    return _postprocess_result(Crystal, config, forward, prepared.po_tensors)

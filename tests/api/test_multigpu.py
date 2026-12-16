@@ -1,4 +1,4 @@
-"""Multi-GPU dispatcher unit tests using fake workers to stay CPU-only."""
+"""Multi-GPU backend unit tests using fake workers to stay CPU-only."""
 
 from __future__ import annotations
 
@@ -10,31 +10,59 @@ import torch
 
 from gallop.api import multigpu as multi_gpu
 from gallop.api.results import RunResult
-from gallop.optim.settings import Settings
 from gallop.core.backends.selector import Backend
+from gallop.optim.settings import Settings
 
 
-def test_multi_gpu_worker_slices_inputs_and_returns_device_key(
+class _FakeStructure:
+    """Minimal structure stub accepting serialised attribute dictionaries."""
+
+    def __init__(self) -> None:
+        """Create an empty structure stub ready for attribute restoration."""
+        self.attributes: dict[str, Any] | None = None
+
+    def from_json(self, attributes: dict[str, Any], is_json: bool = False) -> None:
+        """Record the serialised attributes and flag passed by a worker."""
+        del is_json
+        self.attributes = attributes
+
+
+class _SerialisableStructure:
+    """Minimal structure exposing dict-mode serialisation for task building."""
+
+    def to_json(self, return_json: bool = False) -> dict[str, Any]:
+        """Return a deterministic serialised structure dictionary."""
+        del return_json
+        return {"name": "test", "sg_number": 14}
+
+
+def _settings() -> Settings:
+    """Build small CPU reference settings for backend tests."""
+    return Settings(backend=Backend.REFERENCE)
+
+
+def test_run_gpu_worker_restores_structure_and_returns_device_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The worker slices particles, restores the structure and returns a device-keyed typed result."""
-
-    class _FakeStructure:
-        """Minimal structure stub accepting serialised JSON attributes."""
-
-        source = "gsas"
-
-        def from_json(self, attributes: dict[str, Any], is_json: bool = False) -> None:
-            """Record the serialised structure attributes passed by the worker."""
-            self.attributes = attributes
-
+    """The worker restores the structure, slices inputs and tags its result with the device."""
     captured: dict[str, Any] = {}
+    structures: list[_FakeStructure] = []
+    empty_cache_calls: list[bool] = []
+
+    def fake_crystal() -> _FakeStructure:
+        """Create and record a fake worker-side structure."""
+        structure = _FakeStructure()
+        structures.append(structure)
+        return structure
 
     def fake_minimise(
         structure: Any, external: np.ndarray, internal: np.ndarray, **settings: Any
     ) -> RunResult:
-        """Return a synthetic typed result for the worker's particle slice."""
-        captured.update(settings)
+        """Capture worker inputs and return a synthetic typed result."""
+        captured["structure"] = structure
+        captured["external"] = external
+        captured["internal"] = internal
+        captured["args"] = settings
         return RunResult(
             external=external,
             internal=internal,
@@ -42,90 +70,356 @@ def test_multi_gpu_worker_slices_inputs_and_returns_device_key(
             iteration=0,
         )
 
-    monkeypatch.setattr(multi_gpu.crystal, "Crystal", _FakeStructure)
+    monkeypatch.setattr(multi_gpu.crystal, "Crystal", fake_crystal)
     monkeypatch.setattr(multi_gpu.optim.local, "minimise", fake_minimise)
-    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(
+        torch.cuda,
+        "empty_cache",
+        lambda: empty_cache_calls.append(True),
+    )
+    settings = _settings()
+    config = multi_gpu.WorkerConfig(
+        structure_attributes={"name": "x"},
+        settings=settings,
+        n_reflections=2,
+        dtype=torch.float64,
+        learning_rate=0.25,
+        save_trajectories=True,
+        profile=True,
+        step=3,
+        use_progress_bar=True,
+        verbose=True,
+    )
     external = np.array([[1.0], [2.0], [3.0]])
     internal = np.array([[4.0], [5.0], [6.0]])
-    settings = Settings(backend=Backend.REFERENCE)
-    result = multi_gpu.multiGPU(
-        0, 1, 3, external, internal, {"name": "x"}, settings, use_progress_bar=True
+    task = multi_gpu.GpuTask(
+        gpu=1, external=external[1:3], internal=internal[1:3], config=config
     )
-    assert set(result) == {0}
-    assert np.array_equal(result[0].external, external[1:3])
-    assert np.array_equal(result[0].internal, internal[1:3])
-    assert captured["device"] == torch.device("cuda:0")
-    assert captured["settings"] == settings
-    assert captured["use_progress_bar"] is True
+    result = multi_gpu.run_gpu_worker(task)
+    assert result.gpu == 1
+    assert np.array_equal(result.result.external, external[1:3])
+    assert np.array_equal(result.result.internal, internal[1:3])
+    assert structures[0].attributes == {"name": "x"}
+    assert captured["structure"] is structures[0]
+    args = captured["args"]
+    assert args["device"] == torch.device("cuda:1")
+    assert args["settings"] == settings
+    assert args["n_reflections"] == 2
+    assert args["dtype"] is torch.float64
+    assert args["learning_rate"] == 0.25
+    assert args["save_trajectories"] is True
+    assert args["save_CIF"] is False
+    assert args["streamlit"] is False
+    assert args["use_progress_bar"] is True
+    assert args["verbose"] is True
+    assert args["profile"] is True
+    assert args["step"] == 3
+    assert empty_cache_calls == [True]
 
 
-def test_multi_gpu_minimise_wrapper_splits_work_and_combines_results(
+def test_build_tasks_splits_particles_with_ceil_semantics_and_config() -> None:
+    """Task construction slices particles cumulatively with ceil semantics per device."""
+    settings = _settings()
+    backend = multi_gpu.MultiGpuBackend(
+        devices=((0, 50.0), (1, 30.0), (2, 20.0)),
+        n_reflections=7,
+        dtype=torch.float32,
+        learning_rate=0.05,
+        save_trajectories=True,
+        profile=True,
+        step=2,
+        use_progress_bar=True,
+        verbose=True,
+    )
+    external = np.arange(20, dtype=np.float32).reshape(10, 2)
+    internal = np.arange(30, dtype=np.float32).reshape(10, 3)
+    tasks = backend.build_tasks(_SerialisableStructure(), external, internal, settings)
+    assert [task.gpu for task in tasks] == [0, 1, 2]
+    # ceil(0.5 * 10) = 5, ceil(0.3 * 10) = 3, ceil(0.2 * 10) = 2.
+    slices = [(0, 5), (5, 8), (8, 10)]
+    for task, (start, end) in zip(tasks, slices, strict=True):
+        assert np.array_equal(task.external, external[start:end])
+        assert np.array_equal(task.internal, internal[start:end])
+        config = task.config
+        assert config.structure_attributes == {"name": "test", "sg_number": 14}
+        assert config.settings == settings
+        assert config.n_reflections == 7
+        assert config.dtype is torch.float32
+        assert config.learning_rate == 0.05
+        assert config.save_trajectories is True
+        assert config.profile is True
+        assert config.step == 2
+        assert config.verbose is True
+    assert tasks[0].config.use_progress_bar is True
+    assert tasks[1].config.use_progress_bar is False
+    assert tasks[2].config.use_progress_bar is False
+
+
+def test_build_tasks_preserves_cumulative_ceil_overflow_clipping() -> None:
+    """Equal thirds can over-cover a non-divisible particle count; numpy slicing clips."""
+    backend = multi_gpu.MultiGpuBackend(devices=((0, 33.3), (1, 33.3), (2, 33.4)))
+    external = np.arange(10, dtype=np.float32).reshape(10, 1)
+    tasks = backend.build_tasks(
+        _SerialisableStructure(), external, external, _settings()
+    )
+    # ceil(3.33) = ceil(3.34) = 4, so slices are 0:4, 4:8 and 8:12 (clipped to 8:10).
+    assert [task.external.shape[0] for task in tasks] == [4, 4, 2]
+
+
+def test_backend_minimise_maps_tasks_uses_pool_and_merges_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The minimise wrapper constructs per-GPU slices, calls the pool and merges typed results."""
+    """The backend maps its picklable worker over tasks and merges results in device order."""
     captured: dict[str, Any] = {}
 
-    class _FakeSwarm:
-        """Minimal swarm carrying only the particle count needed for splitting."""
-
-        n_particles = 10
-
-    class _FakeStructure:
-        """Minimal structure exposing dict-mode serialization for worker arguments."""
-
-        source = "gsas"
-
-        def to_json(self, return_json: bool = False) -> dict[str, int]:
-            """Return a dummy structure dictionary."""
-            return {"n": 1}
-
     class _FakePool:
-        """Pool stub recording arguments and returning contiguous per-worker results."""
+        """Pool stub recording mapped arguments and returning synthetic slice results."""
 
-        def starmap(
-            self, func: Any, args: list[tuple[Any, ...]]
-        ) -> list[dict[int, RunResult]]:
-            """Capture worker arguments and synthesize one typed result per worker call."""
-            captured["args"] = args
+        def __init__(self) -> None:
+            """Mark the pool as open."""
+            self.closed = False
+            self.joined = False
+
+        def map(
+            self, func: Any, tasks: list[multi_gpu.GpuTask]
+        ) -> list[multi_gpu.GpuResult]:
+            """Capture the worker callback and tasks and synthesize per-device results."""
+            captured["func"] = func
+            captured["tasks"] = tasks
             return [
-                {
-                    int(argument[0]): RunResult(
-                        external=np.zeros((2, 1)),
-                        internal=np.zeros((2, 1)),
-                        chisqd=np.ones(2),
-                        iteration=3,
-                        best_chisqd_with_h=1.0,
-                    )
-                }
-                for argument in args
+                multi_gpu.GpuResult(
+                    gpu=task.gpu,
+                    result=RunResult(
+                        external=task.external,
+                        internal=task.internal,
+                        chisqd=np.full(task.external.shape[0], task.gpu + 1.0),
+                        iteration=99,
+                        best_chisqd_with_h=float(task.gpu + 10),
+                    ),
+                )
+                for task in tasks
             ]
 
+        def close(self) -> None:
+            """Mark the pool closed."""
+            self.closed = True
+
+        def join(self) -> None:
+            """Mark the pool joined."""
+            self.joined = True
+
     saved: dict[str, Any] = {}
-    monkeypatch.setattr(multi_gpu.time, "time", lambda: 123.0)
-    monkeypatch.setattr(
-        multi_gpu,
-        "write_best_result_cif",
-        lambda *args, **kwargs: saved.update({"called": True}),
+
+    def fake_cif(
+        structure: Any, result: RunResult, start_time: float, n_reflections: Any
+    ) -> None:
+        """Capture the merged CIF writer arguments without touching the filesystem."""
+        saved.update(
+            {
+                "structure": structure,
+                "result": result,
+                "start_time": start_time,
+                "n_reflections": n_reflections,
+            }
+        )
+
+    monkeypatch.setattr(multi_gpu, "write_best_result_cif", fake_cif)
+    settings = _settings()
+    backend = multi_gpu.MultiGpuBackend(
+        devices=((0, 50.0), (1, 50.0)), n_reflections=2, worker=multi_gpu.run_gpu_worker
     )
-    settings = Settings(backend=Backend.REFERENCE)
-    result = multi_gpu.minimise(
-        3,
-        _FakeStructure(),
-        _FakeSwarm(),
-        np.zeros((10, 1)),
-        np.zeros((10, 1)),
-        [[0, 50.0], [1, 50.0]],
-        settings,
-        n_reflections=2,
-        pool=_FakePool(),
-        start_time=10.0,
+    external = np.arange(20, dtype=np.float32).reshape(10, 2)
+    internal = np.arange(30, dtype=np.float32).reshape(10, 3)
+    structure = _SerialisableStructure()
+    pool = _FakePool()
+    result = backend.minimise(
+        3, structure, external, internal, settings, pool=pool, start_time=10.0
     )
-    args = captured["args"]
-    assert [a[0] for a in args] == [0, 1]
-    assert [(a[1], a[2]) for a in args] == [(0, 5), (5, 10)]
-    assert all(a[6] == settings for a in args)
+    assert captured["func"] is multi_gpu.run_gpu_worker
+    tasks = captured["tasks"]
+    assert [task.gpu for task in tasks] == [0, 1]
+    assert [task.external.shape[0] for task in tasks] == [5, 5]
+    assert pool.closed is False
+    assert pool.joined is False
     assert result.iteration == 3
-    assert result.external.shape == (4, 1)
+    assert result.external.shape == (10, 2)
+    assert result.internal.shape == (10, 3)
+    assert result.chisqd.tolist() == [1.0] * 5 + [2.0] * 5
+    assert result.best_chisqd_with_h == pytest.approx(10.0)
+    assert saved["structure"] is structure
+    assert saved["result"] is result
+    assert saved["start_time"] == 10.0
+    assert saved["n_reflections"] == 2
+
+
+def test_backend_minimise_skips_cif_when_save_cif_is_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disabling save_cif keeps the backend from writing result files."""
+
+    class _FakePool:
+        """Pool stub returning synthetic per-task results."""
+
+        def map(
+            self, func: Any, tasks: list[multi_gpu.GpuTask]
+        ) -> list[multi_gpu.GpuResult]:
+            """Return typed results in task order."""
+            del func
+            return [
+                multi_gpu.GpuResult(
+                    gpu=task.gpu,
+                    result=RunResult(
+                        external=task.external,
+                        internal=task.internal,
+                        chisqd=np.ones(task.external.shape[0]),
+                        iteration=0,
+                    ),
+                )
+                for task in tasks
+            ]
+
+    def fail_cif(*args: Any, **kwargs: Any) -> None:
+        """Raise if the CIF writer is called while saving is disabled."""
+        del args, kwargs
+        raise AssertionError("CIF writer must not be called when save_cif is false")
+
+    monkeypatch.setattr(multi_gpu, "write_best_result_cif", fail_cif)
+    backend = multi_gpu.MultiGpuBackend(devices=((0, 50.0), (1, 50.0)), save_cif=False)
+    external = np.zeros((4, 1), dtype=np.float32)
+    result = backend.minimise(
+        1,
+        _SerialisableStructure(),
+        external,
+        external,
+        _settings(),
+        pool=_FakePool(),
+    )
     assert result.chisqd.shape == (4,)
-    assert result.best_chisqd_with_h == pytest.approx(1.0)
-    assert saved["called"] is True
+
+
+def test_backend_minimise_owns_spawn_pool_when_none_supplied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a supplied pool the backend creates, uses and closes a spawn pool."""
+    captured: dict[str, Any] = {}
+
+    class _FakePool:
+        """Pool stub implementing map and lifecycle hooks."""
+
+        def map(
+            self, func: Any, tasks: list[multi_gpu.GpuTask]
+        ) -> list[multi_gpu.GpuResult]:
+            """Return typed results in task order."""
+            del func
+            return [
+                multi_gpu.GpuResult(
+                    gpu=task.gpu,
+                    result=RunResult(
+                        external=task.external,
+                        internal=task.internal,
+                        chisqd=np.ones(task.external.shape[0]),
+                        iteration=0,
+                    ),
+                )
+                for task in tasks
+            ]
+
+        def close(self) -> None:
+            """Record that the backend closed its owned pool."""
+            captured["closed"] = True
+
+        def join(self) -> None:
+            """Record that the backend joined its owned pool."""
+            captured["joined"] = True
+
+    class _FakeContext:
+        """Spawn context stub returning the fake pool."""
+
+        def Pool(self, processes: int) -> _FakePool:
+            """Record the worker count and return the fake pool."""
+            captured["processes"] = processes
+            return _FakePool()
+
+    monkeypatch.setattr(multi_gpu.mp, "get_context", lambda _method: _FakeContext())
+    monkeypatch.setattr(multi_gpu, "write_best_result_cif", lambda *args: None)
+    monkeypatch.setattr(multi_gpu.time, "time", lambda: 123.0)
+    backend = multi_gpu.MultiGpuBackend(devices=((0, 60.0), (1, 40.0)))
+    external = np.zeros((5, 1), dtype=np.float32)
+    result = backend.minimise(
+        1, _SerialisableStructure(), external, external, _settings()
+    )
+    assert captured["processes"] == 2
+    assert captured["closed"] is True
+    assert captured["joined"] is True
+    assert result.external.shape == (5, 1)
+
+
+def test_merge_results_selects_profile_po_and_best_fields() -> None:
+    """Merging picks the lowest profile result, stacks MD factors and reduces best H chi-squared."""
+    first = multi_gpu.GpuResult(
+        gpu=0,
+        result=RunResult(
+            external=np.array([[1.0], [2.0]]),
+            internal=np.array([[3.0], [4.0]]),
+            chisqd=np.array([5.0, 6.0]),
+            iteration=1,
+            best_chisqd_with_h=4.0,
+            profile_chisqd=2.5,
+            calculated_profile=np.array([1.5, 2.5]),
+            md_factor=np.array([[0.8], [0.9]]),
+            po_axis=(0, 0, 1),
+        ),
+    )
+    second = multi_gpu.GpuResult(
+        gpu=1,
+        result=RunResult(
+            external=np.array([[7.0]]),
+            internal=np.array([[8.0]]),
+            chisqd=np.array([1.0]),
+            iteration=2,
+            best_chisqd_with_h=3.0,
+            profile_chisqd=0.5,
+            calculated_profile=np.array([0.25]),
+            md_factor=np.array([[0.7]]),
+            po_axis=(0, 1, 0),
+        ),
+    )
+    merged = multi_gpu._merge_results([first, second], iteration=9)
+    assert merged.iteration == 9
+    assert merged.external.tolist() == [[1.0], [2.0], [7.0]]
+    assert merged.internal.tolist() == [[3.0], [4.0], [8.0]]
+    assert merged.chisqd.tolist() == [5.0, 6.0, 1.0]
+    assert merged.best_chisqd_with_h == pytest.approx(3.0)
+    assert merged.profile_chisqd == pytest.approx(0.5)
+    assert merged.calculated_profile is not None
+    assert merged.calculated_profile.tolist() == [0.25]
+    assert merged.po_axis == (0, 0, 1)
+    assert merged.md_factor is not None
+    assert merged.md_factor.tolist() == [[0.8], [0.9], [0.7]]
+
+
+def test_merge_results_leaves_optional_fields_unset_when_absent() -> None:
+    """Merging without optional per-device fields leaves them as None."""
+    slice_result = multi_gpu.GpuResult(
+        gpu=0,
+        result=RunResult(
+            external=np.array([[1.0]]),
+            internal=np.array([[2.0]]),
+            chisqd=np.array([3.0]),
+            iteration=0,
+        ),
+    )
+    merged = multi_gpu._merge_results([slice_result], iteration=0)
+    assert merged.best_chisqd_with_h is None
+    assert merged.profile_chisqd is None
+    assert merged.calculated_profile is None
+    assert merged.po_axis is None
+    assert merged.md_factor is None
+    with pytest.raises(ValueError):
+        multi_gpu._merge_results([], iteration=0)
+
+
+def test_multi_gpu_backend_requires_at_least_one_device() -> None:
+    """A backend with an empty device split is rejected at construction."""
+    with pytest.raises(ValueError):
+        multi_gpu.MultiGpuBackend(devices=())

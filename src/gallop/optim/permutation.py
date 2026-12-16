@@ -20,13 +20,15 @@ atom correspondence that permutes atoms cannot be represented as a map on
 (t, q, torsions). Detection therefore compares exact internal geometry under the
 identity mapping.
 
-Wired into Swarm._minimal_image behind the pso_perm setting (default off, via
-Swarm._minimal_image_dispatch). Tests in tests/optim/test_permutation.py cover
-detection, no-op bit-identity and swap invariance in both swarm vector layouts.
+Wired into the ASU minimal-image dispatch behind the pso_perm setting (default
+off, via Swarm._canonicalise_reference -> AsuPlacement). Tests in
+tests/optim/test_permutation.py cover detection, no-op bit-identity and swap
+invariance in both swarm vector layouts.
 """
 
 import itertools
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -168,7 +170,7 @@ def detect_groups(
                 logger.info("    frags %s,%s: %s - %s", i, j, tag, reason)
             if ok:
                 parent[find(i)] = find(j)
-    buckets = {}
+    buckets: dict[int, list[int]] = {}
     for i in range(n):
         buckets.setdefault(find(i), []).append(i)
     out = [sorted(v) for v in buckets.values() if len(v) >= 2]
@@ -179,10 +181,10 @@ def detect_groups(
 
 def groups_for(state: "Swarm", verbose: bool = False) -> list[list[int]]:
     """Cached ``detect_groups`` for a Swarm instance's structure."""
-    cached = getattr(state, "_perm_groups_cache", None)
+    cached = state.permutation_groups
     if cached is None:
         cached = detect_groups(state.Crystal.zmatrices, verbose=verbose)
-        state._perm_groups_cache = cached
+        state.permutation_groups = cached
     return cached
 
 
@@ -209,7 +211,7 @@ def _wrapped_norm(t: np.ndarray) -> np.ndarray:
 
 
 def torsion_columns(
-    zmatrices: list["Fragment"], st: dict[str, Any], wrap: bool
+    zmatrices: list["Fragment"], st: Mapping[str, Any], wrap: bool
 ) -> list[np.ndarray]:
     """Absolute column indices of each fragment's torsion block.
 
@@ -302,10 +304,10 @@ def permutation_minimal_image(
     groups: list[list[int]] | None = None,
     stats: list[dict[str, Any]] | None = None,
 ) -> np.ndarray:
-    """``Swarm._minimal_image`` extended with the identical-copy assignment.
+    """Space-group minimal image extended with identical-copy permutation assignment.
 
-    Drop-in replacement. It *starts* from the existing space-group result, so
-    with no identical copies it returns exactly what ``_minimal_image`` returns -
+    It starts from the space-group minimal-image result, so with no identical
+    copies it returns exactly what ``AsuPlacement.minimal_image`` returns -
     that bit-identity is the no-op oracle.
 
     The cost of pairing reference copy a with particle copy b is the distance
@@ -318,7 +320,7 @@ def permutation_minimal_image(
     selected; choosing the image per reference copy first and matching afterwards
     would score pairs against the wrong image.
     """
-    st = state._asu_setup()
+    st = state.asu.setup()
     if not st["ops"]:
         return ref_vec
     ref_vec = np.asarray(ref_vec, dtype=np.float64)
@@ -329,13 +331,13 @@ def permutation_minimal_image(
     if ref_vec.shape[0] == 1 and n > 1:
         ref_vec = np.repeat(ref_vec, n, axis=0)
 
-    out = state._minimal_image(ref_vec, pos_vec)  # space-group pass first
+    out = state.asu.minimal_image(ref_vec, pos_vec)  # space-group pass first
 
     gs = groups_for(state) if groups is None else groups
     if not gs:
         return out
 
-    wrap = state._wrap_mode()
+    wrap = state.representation.is_angles
     idx = np.arange(n)
     tsl_abs = torsion_columns(state.Crystal.zmatrices, st, wrap)
     swapped = np.zeros(n, dtype=bool)
@@ -343,11 +345,13 @@ def permutation_minimal_image(
     for g in gs:
         k = len(g)
         # per reference copy: its space-group candidate images (m, n, {3,4})
-        cand_t, cand_q, ok = [], [], True
+        cand_t: list[np.ndarray] = []
+        cand_q: list[np.ndarray | None] = []
+        ok = True
         for fa in g:
             frag_a = st["frags"][fa]
-            t_r, q_r = state._placement_from_vec(ref_vec, frag_a, wrap)
-            ct, cq = state._fragment_images(t_r, q_r, frag_a, st)
+            t_r, q_r = state.asu.placement_from_vec(ref_vec, frag_a, wrap)
+            ct, cq = state.asu.fragment_images(t_r, q_r, frag_a, st)
             if ct is None:
                 ok = False
                 break
@@ -359,7 +363,7 @@ def permutation_minimal_image(
         pos_t, pos_q = [], []
         for fb in g:
             frag_b = st["frags"][fb]
-            t_p, q_p = state._placement_from_vec(pos_vec, frag_b, wrap)
+            t_p, q_p = state.asu.placement_from_vec(pos_vec, frag_b, wrap)
             pos_t.append(t_p)
             pos_q.append(q_p)
 
@@ -372,12 +376,13 @@ def permutation_minimal_image(
                 d = np.asarray(d)
                 if d.ndim == 1:
                     d = d.reshape(1, n)
-                if cq is not None and pos_q[bi] is not None:
+                q_pb = pos_q[bi]
+                if cq is not None and q_pb is not None:
                     cqn = cq / np.maximum(
                         np.linalg.norm(cq, axis=2, keepdims=True), 1e-12
                     )
-                    qpn = pos_q[bi] / np.maximum(
-                        np.linalg.norm(pos_q[bi], axis=1, keepdims=True), 1e-12
+                    qpn = q_pb / np.maximum(
+                        np.linalg.norm(q_pb, axis=1, keepdims=True), 1e-12
                     )
                     d = d + W_QUAT * (
                         2.0 - 2.0 * np.abs(np.einsum("mnj,nj->mn", cqn, qpn))
@@ -399,34 +404,36 @@ def permutation_minimal_image(
         # (Writing reference copy a's image into fragment g[a] is the forward
         # map and leaves a cross-copy swap unrepaired.)
         inv = np.empty_like(perm)
-        for a in range(k):
-            inv[idx, perm[:, a]] = a
+        for ref_i in range(k):
+            inv[idx, perm[:, ref_i]] = ref_i
         CT = np.stack(cand_t, axis=0)  # (k, m, n, 3)
-        CQ = None if cand_q[0] is None else np.stack(cand_q, axis=0)
+        if cand_q[0] is None:
+            CQ: np.ndarray | None = None
+        else:
+            CQ = np.stack([q for q in cand_q if q is not None], axis=0)  # (k, m, n, 4)
         for bi, fb in enumerate(g):
-            a = inv[:, bi]  # (n,) reference copy -> copy bi
-            sel_img = img[a, bi, idx]  # (n,) its best image index
-            sel_t = CT[a, sel_img, idx]
-            sel_q = None
+            ref_for_copy = inv[:, bi]  # (n,) reference copy -> copy bi
+            sel_img = img[ref_for_copy, bi, idx]  # (n,) its best image index
+            sel_t = CT[ref_for_copy, sel_img, idx]
+            sel_q: np.ndarray | None = None
             if CQ is not None:
-                sel_q = CQ[a, sel_img, idx]
-                if pos_q[bi] is not None:
-                    sgn = np.where(
-                        np.einsum("nj,nj->n", sel_q, pos_q[bi]) < 0.0, -1.0, 1.0
-                    )
+                sel_q = CQ[ref_for_copy, sel_img, idx]
+                q_pb = pos_q[bi]
+                if q_pb is not None:
+                    sgn = np.where(np.einsum("nj,nj->n", sel_q, q_pb) < 0.0, -1.0, 1.0)
                     sel_q = sel_q * sgn[:, None]
-            state._write_placement(out, st["frags"][fb], sel_t, sel_q, wrap)
+            state.asu.write_placement(out, st["frags"][fb], sel_t, sel_q, wrap)
             # Torsions travel with the block. _write_placement only handles
             # placement, so without this a swapped torsion block would survive
             # and the repaired reference would not match the particle.
-            for a0 in range(k):
-                sa, sb = tsl_abs[g[a0]], tsl_abs[g[bi]]
+            for ref_i in range(k):
+                sa, sb = tsl_abs[g[ref_i]], tsl_abs[g[bi]]
                 if sb.size == 0:
                     continue
-                m = a == a0
-                if m.any():
-                    out[np.ix_(m, sb)] = ref_vec[np.ix_(m, sa)]
-            swapped |= a != bi
+                row_indices = np.flatnonzero(ref_for_copy == ref_i)
+                if row_indices.size:
+                    out[np.ix_(row_indices, sb)] = ref_vec[np.ix_(row_indices, sa)]
+            swapped |= ref_for_copy != bi
     if stats is not None:
         stats.append(dict(n_swapped=int(swapped.sum()), n=n))
     return out

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from gallop.app import streamlit as su
 from gallop import optim
-from gallop.api.multigpu import minimise as multigpu_minimise
+from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import run_settings_to_settings
 from gallop.config import save_settings_document
 from gallop.core import crystal
@@ -149,6 +149,21 @@ elif function == "GALLOP":
             # Outer loop over the number of independent runs requested
             nruns = int(run_settings.run.n_GALLOP_runs)
             torsion_shadowing = run_settings.optimiser.torsion_shadowing
+            GPU_split = run_settings.run.particle_division
+            n_GPUs = torch.cuda.device_count()
+            multi_gpu_backend = None
+            if GPU_split is not None and n_GPUs >= len(GPU_split):
+                multi_gpu_backend = MultiGpuBackend(
+                    devices=tuple(
+                        (int(gpu), float(weight)) for gpu, weight in GPU_split
+                    ),
+                    n_reflections=n_reflections,
+                    dtype=torch.float32,
+                    learning_rate=learning_rate,
+                    save_trajectories=ui_state.animate_structure,
+                    profile=use_profile,
+                    step=step,
+                )
             for run in range(nruns):
                 if run > 0:
                     # New swarm and starting positions for each independent run
@@ -163,9 +178,7 @@ elif function == "GALLOP":
                 iter_placeholder = st.empty()  # Which iteration of run N
                 progress_bar_placeholder = st.empty()
                 result_placeholder = st.empty()
-                GPU_split = run_settings.run.particle_division
-                n_GPUs = torch.cuda.device_count()
-                if GPU_split is not None and n_GPUs >= len(GPU_split):
+                if multi_gpu_backend is not None:
                     import torch.multiprocessing as mp
 
                     mp.set_start_method("spawn", force=True)  # For use with CUDA on
@@ -190,21 +203,13 @@ elif function == "GALLOP":
                     # Run the local optimisation component of GALLOP
                     with progress_bar_placeholder:
                         try:
-                            if GPU_split is not None and n_GPUs >= len(GPU_split):
-                                result = multigpu_minimise(
+                            if multi_gpu_backend is not None:
+                                result = multi_gpu_backend.minimise(
                                     i,
                                     struct,
-                                    swarm,
                                     external,
                                     internal,
-                                    GPU_split,
                                     current_settings,
-                                    n_reflections=n_reflections,
-                                    dtype=torch.float32,
-                                    learning_rate=learning_rate,
-                                    save_trajectories=ui_state.animate_structure,
-                                    profile=use_profile,
-                                    step=step,
                                     pool=pool,
                                     start_time=start_time,
                                 )
@@ -337,6 +342,6 @@ elif function == "GALLOP":
                             -0.157, 0.157, size=internal.shape
                         )
 
-                if GPU_split is not None and n_GPUs >= len(GPU_split):
+                if multi_gpu_backend is not None:
                     pool.close()
                     pool.join()

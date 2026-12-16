@@ -1,0 +1,117 @@
+"""Unit tests for the swarm update-rule collaborator."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from gallop.optim.settings import Settings
+from gallop.optim.swarm_representation import SwarmConfig, SwarmRepresentation
+from gallop.optim.swarm_updates import (
+    compute_velocity_update,
+    reset_state,
+    resolve_inertia,
+    select_global_best,
+    update_best,
+)
+
+
+def _representation() -> SwarmRepresentation:
+    """Angle-space representation for a one-translation synthetic structure."""
+    crystal = SimpleNamespace(
+        total_position_degrees_of_freedom=1,
+        total_rotation_degrees_of_freedom=0,
+        total_internal_degrees_of_freedom=0,
+    )
+    config = SwarmConfig.from_settings(
+        Settings(pso_representation="angles", pso_quat_correct=False)
+    )
+    return SwarmRepresentation(crystal, config)
+
+
+def test_resolve_inertia_variants(caplog: pytest.LogCaptureFixture) -> None:
+    """Inertia resolution handles explicit values, random, ranked and fallback."""
+    array_inertia = np.array([[0.3], [0.7]])
+    assert resolve_inertia(0.5, np.array([1.0]), (0.4, 0.9), 2) == 0.5
+    assert (
+        resolve_inertia(array_inertia, np.array([1.0]), (0.4, 0.9), 2) is array_inertia
+    )
+
+    np.random.seed(5)
+    random_inertia = resolve_inertia("random", np.array([1.0, 2.0, 3.0]), (0.4, 0.9), 3)
+    np.random.seed(5)
+    expected_random = np.random.uniform(0.4, 0.9, size=(3, 1))
+    assert isinstance(random_inertia, np.ndarray)
+    assert np.array_equal(random_inertia, expected_random)
+
+    best = np.array([4.0, 1.0, 9.0])
+    ranked = resolve_inertia("ranked", best, (0.0, 1.0), 3)
+    assert isinstance(ranked, np.ndarray)
+    assert np.allclose(ranked[:, 0], [2.0 / 3.0, 1.0 / 3.0, 1.0])
+
+    r_ranked = resolve_inertia("r_ranked", best, (0.0, 1.0), 3)
+    assert isinstance(r_ranked, np.ndarray)
+    assert np.allclose(r_ranked[:, 0], [1.0, 1.0 / 3.0, 2.0 / 3.0])
+
+    with caplog.at_level(logging.WARNING):
+        fallback = resolve_inertia("unknown", best, (0.0, 1.0), 3)
+    assert fallback == 0.5
+    assert "Unknown inertia type!" in caplog.text
+
+
+def test_compute_velocity_update_matches_seeded_formula() -> None:
+    """The velocity update matches the PSO equation under the representation layout."""
+    rep = _representation()
+    np.random.seed(17)
+    r1 = np.random.uniform(0, 1, size=(1, 1))
+    r2 = np.random.uniform(0, 1, size=(1, 1))
+    expected = 1.2 * r1 * 0.25 + 0.7 * r2 * 0.5
+    np.random.seed(17)
+    out = compute_velocity_update(
+        rep,
+        previous_velocity=np.array([[0.0]]),
+        position=np.array([[0.0]]),
+        particle_best_pos=np.array([[0.5]]),
+        global_best_pos=np.array([[0.25]]),
+        best_chisqd=np.array([1.0]),
+        inertia=0.5,
+        c1=1.2,
+        c2=0.7,
+        use_matrix=True,
+        col_period=np.array([1.0]),
+        quat_slices=None,
+    )
+    assert np.allclose(out, expected)
+
+
+def test_select_global_best_and_update_best() -> None:
+    """Global-best selection picks the first minimum; update_best keeps improvements only."""
+    particle_best = np.array([[10.0], [3.0], [5.0]])
+    chisqd = np.array([2.0, 1.0, 1.0])
+    assert np.array_equal(select_global_best(particle_best, chisqd), [3.0])
+
+    position = np.array([[1.0, 2.0], [3.0, 4.0]])
+    best_position = np.zeros((2, 2))
+    best_chisqd = np.array([10.0, 10.0])
+    update_best(np.array([12.0, 5.0]), position, best_position, best_chisqd)
+    assert best_chisqd.tolist() == [10.0, 5.0]
+    assert best_position[0].tolist() == [0.0, 0.0]
+    assert best_position[1].tolist() == [3.0, 4.0]
+
+
+def test_reset_state_clears_run_state() -> None:
+    """Reset clears per-run best, velocity, progress and subswarm bookkeeping."""
+    state = SimpleNamespace(
+        particle_best_position=np.ones((2, 2)),
+        velocity=np.ones((2, 2)),
+        swarm_progress=[[1.0]],
+        best_subswarm_chisqd=[1.0],
+    )
+    reset_state(state)
+    assert state.particle_best_position is None
+    assert state.velocity is None
+    assert state.swarm_progress == []
+    assert state.best_subswarm_chisqd == []

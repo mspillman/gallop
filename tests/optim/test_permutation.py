@@ -108,7 +108,7 @@ def test_permutation_minimal_image_noop_is_bit_identical(
     wrap: bool,
     case: tuple[str, str, str, list[str]],
 ) -> None:
-    """With no identical copies the permutation path returns exactly Swarm._minimal_image."""
+    """With no identical copies the permutation path returns exactly AsuPlacement.minimal_image."""
     _key, name, sdi, zms = case
     s = _build_structure(data_dir, name, sdi, zms, copies=1)
     sw, vec = _make_swarm(
@@ -120,8 +120,7 @@ def test_permutation_minimal_image_noop_is_bit_identical(
             pso_perm=False,
         ),
     )
-    sw._perm_groups_cache = []
-    a = sw._minimal_image(vec[:1], vec)
+    a = sw.asu.minimal_image(vec[:1], vec)
     b = P.permutation_minimal_image(sw, vec[:1], vec)
     assert np.array_equal(a, b)
 
@@ -168,7 +167,7 @@ def test_permutation_swap_invariance_identical_copies(
     )
     groups = P.groups_for(sw)
     assert groups == [[0, 1]]
-    st = sw._asu_setup()
+    st = sw.asu.setup()
     tcols_abs = P.torsion_columns(s.zmatrices, st, wrap)
     c0 = _frag_blocks(st, 0, wrap, tcols_abs)
     c1 = _frag_blocks(st, 1, wrap, tcols_abs)
@@ -180,7 +179,7 @@ def test_permutation_swap_invariance_identical_copies(
         swapped[:, cols1] = vec[:, cols0]
 
     # The SG-only rule cannot repair a cross-copy swap; permutation must.
-    d_sg = float(np.abs(sw._minimal_image(swapped, vec) - vec).max())
+    d_sg = float(np.abs(sw.asu.minimal_image(swapped, vec) - vec).max())
     out = P.permutation_minimal_image(sw, swapped, vec)
     d_perm = float(np.abs(out - vec).max())
     assert d_sg > 1e-3, "swap test is vacuous if SG-only already repairs it"
@@ -203,11 +202,6 @@ def test_permutation_dispatch_runs_when_asu_is_disabled(
             pso_perm=True,
         ),
     )
-    out = sw._minimal_image_dispatch(vec[:1], vec)
-    assert out.shape == vec.shape
-    assert sw._perm_stats["calls"] == 1
-    assert np.isfinite(out).all()
-    before = sw._perm_stats["calls"]
     update = sw.PSO_velocity_update(
         np.zeros_like(vec),
         vec,
@@ -218,4 +212,5 @@ def test_permutation_dispatch_runs_when_asu_is_disabled(
         c2=1.5,
     )
     assert update.shape == vec.shape
-    assert sw._perm_stats["calls"] > before
+    assert np.isfinite(update).all()
+    assert sw.permutation_stats["calls"] >= 1

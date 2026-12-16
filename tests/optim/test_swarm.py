@@ -11,9 +11,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from gallop.api.results import RunResult
 from gallop.optim import Swarm, seed_everything
 from gallop.optim import swarm as swarm_module
 from gallop.optim.settings import Settings
+from gallop.optim.swarm_representation import wrapped_norm
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 
@@ -92,16 +94,16 @@ def test_asu_layout_decodes_and_roundtrips_placements(
     s = sw.Crystal
     n_pos = s.total_position_degrees_of_freedom
     pos = sw.get_position_from_dof(ext, internal)
-    st = sw._asu_setup()
+    st = sw.asu.setup()
     kq = 0
     for fi, frag in enumerate(st["frags"]):
-        t, q = sw._placement_from_vec(pos, frag, wrap)
+        t, q = sw.asu.placement_from_vec(pos, frag, wrap)
         assert np.max(np.abs(t - ext[:, 3 * fi : 3 * fi + 3] % 1.0)) <= TOL
         if frag["rot"] is not None:
             assert _quat_gap(q, ext[:, n_pos + 4 * kq : n_pos + 4 * kq + 4]) <= TOL
             kq += 1
         out = np.array(pos, copy=True)
-        sw._write_placement(out, frag, t, q, wrap)
+        sw.asu.write_placement(out, frag, t, q, wrap)
         cols = list(frag["pos"]) + ([] if frag["rot"] is None else list(frag["rot"]))
         if not wrap:
             cols += [n_pos + c for c in frag["pos"]]
@@ -127,26 +129,26 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     n_place = off_q + n_rot
     torsions = slice(n_place, None)
     pos = sw.get_position_from_dof(ext, internal)
-    st = sw._asu_setup()
+    st = sw.asu.setup()
 
     ref = np.array(pos, copy=True)
     moved = 0
     for frag in st["frags"]:
-        t, q = sw._placement_from_vec(pos, frag, wrap)
-        ct, cq = sw._fragment_images(t, q, frag, st)
+        t, q = sw.asu.placement_from_vec(pos, frag, wrap)
+        ct, cq = sw.asu.fragment_images(t, q, frag, st)
         if ct is None:
             continue
-        d = swarm_module._wrapped_norm(ct - t[None, :, :])
+        d = wrapped_norm(ct - t[None, :, :])
         if cq is not None and q is not None:
             d = d + (2.0 - 2.0 * np.abs(np.einsum("mnj,nj->mn", _unit(cq), _unit(q))))
         k = int(np.argmax(d.mean(axis=1)))
         if d[k].mean() < 1e-6:
             continue
-        sw._write_placement(ref, frag, ct[k], None if cq is None else cq[k], wrap)
+        sw.asu.write_placement(ref, frag, ct[k], None if cq is None else cq[k], wrap)
         moved += 1
     assert moved > 0, "test would be vacuous without a non-identity image"
     ref[:, torsions] = 0.75 * pos[:, torsions]
-    mi = sw._minimal_image(ref, pos)
+    mi = sw.asu.minimal_image(ref, pos)
 
     def sign_aware(a: np.ndarray, b: np.ndarray) -> float:
         """Return the max absolute difference after aligning quaternion signs."""
@@ -239,7 +241,7 @@ def test_position_round_trip_both_layouts(data_dir: Path) -> None:
 
 
 def test_asymmetric_modes_follow_settings() -> None:
-    """The PSO mode helpers reflect the corresponding Settings fields independently."""
+    """The typed config dispatch reflects the corresponding Settings fields."""
     structure = Crystal()
     disabled = Swarm(
         structure,
@@ -249,22 +251,24 @@ def test_asymmetric_modes_follow_settings() -> None:
             wrap=False, quat=False, haar=False, asu=False, perm=False
         ),
     )
-    assert disabled._wrap_mode() is False
-    assert disabled._quat_mode() is False
-    assert disabled._haar_mode() is False
-    assert disabled._asu_mode() is False
-    assert disabled._perm_mode() is False
+    assert disabled.config.representation == "sincos"
+    assert disabled.representation.is_angles is False
+    assert disabled.config.quat_correct is False
+    assert disabled.config.haar_init is False
+    assert disabled.config.asu is False
+    assert disabled.config.perm is False
     enabled = Swarm(
         structure,
         n_particles=2,
         n_swarms=1,
         settings=_pso_settings(wrap=True, quat=True, haar=True, asu=True, perm=True),
     )
-    assert enabled._wrap_mode() is True
-    assert enabled._quat_mode() is True
-    assert enabled._haar_mode() is True
-    assert enabled._asu_mode() is True
-    assert enabled._perm_mode() is True
+    assert enabled.config.representation == "angles"
+    assert enabled.representation.is_angles is True
+    assert enabled.config.quat_correct is True
+    assert enabled.config.haar_init is True
+    assert enabled.config.asu is True
+    assert enabled.config.perm is True
 
 
 def test_velocity_update_matches_seeded_formula(data_dir: Path) -> None:
@@ -547,7 +551,7 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
     external = np.array([[0.1], [0.2], [0.3], [0.4]])
     internal = np.array([[-1.0], [0.0], [1.0], [2.0]])
     chisqd = np.array([4.0, 3.0, 2.0, 1.0])
-    result = swarm_module.RunResult(
+    result = RunResult(
         external=external,
         internal=internal,
         chisqd=chisqd,

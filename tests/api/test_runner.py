@@ -240,24 +240,25 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
             return _FakePool(processes)
 
     def fake_dispatch(
+        self: Any,
         iteration: int,
         structure: Any,
-        swarm: Any,
         external: np.ndarray,
         internal: np.ndarray,
-        division: list[list[float]],
         settings: Settings,
-        **kwargs: Any,
+        *,
+        pool: Any = None,
+        start_time: float | None = None,
     ) -> RunResult:
-        """Record multi-GPU dispatch arguments and return a typed merged result."""
-        del structure, swarm, settings
+        """Record multi-GPU backend dispatch arguments and return a merged result."""
+        del structure, settings, start_time
         captured.update(
             {
+                "backend": self,
                 "iteration": iteration,
-                "division": division,
                 "external": external,
                 "internal": internal,
-                "pool": kwargs["pool"],
+                "pool": pool,
             }
         )
         return RunResult(
@@ -271,9 +272,7 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(runner_module.mp, "get_context", lambda _method: _FakeContext())
-    import gallop.api.multigpu as multigpu_module
-
-    monkeypatch.setattr(multigpu_module, "minimise", fake_dispatch)
+    monkeypatch.setattr(runner_module.MultiGpuBackend, "minimise", fake_dispatch)
     settings = _settings(
         run={
             "device": "multi",
@@ -288,17 +287,34 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
             zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
             settings=settings,
             save_cif=False,
+            save_trajectories=True,
+            profile=True,
+            step=3,
+            use_progress_bar=True,
+            verbose=True,
         )
     )
     assert runner.use_multi_gpu is True
     assert runner.device == torch.device("cuda:0")
     result = runner.run()
     assert result.chisqd.shape == (4,)
+    assert result.metadata["resolved_backend"] == "reference"
     assert captured["processes"] == 2
     assert captured["closed"] is True
     assert captured["joined"] is True
-    assert captured["division"] == [[0, 50.0], [1, 50.0]]
     assert captured["pool"] is not None
+    backend = captured["backend"]
+    assert backend is runner.multi_gpu_backend
+    assert backend.devices == ((0, 50.0), (1, 50.0))
+    assert backend.n_reflections == runner.n_reflections
+    assert backend.learning_rate == pytest.approx(0.01)
+    assert backend.save_trajectories is True
+    assert backend.profile is True
+    assert backend.step == 3
+    assert backend.use_progress_bar is True
+    assert backend.verbose is True
+    assert backend.save_cif is False
+    assert backend.worker.__module__ == "gallop.api.multigpu"
 
 
 def test_runner_warns_on_hydrogen_torsion_and_applies_restraints(

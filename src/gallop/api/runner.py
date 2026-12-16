@@ -14,6 +14,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 import torch
 
+from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
 from gallop.config.request import RunRequest
 from gallop.core import intensities as intensities_core
@@ -115,6 +116,7 @@ class Runner:
         self.swarm: Swarm | None = None
         self.device: torch.device = self._resolve_device()
         self.use_multi_gpu: bool = self._uses_multi_gpu()
+        self.multi_gpu_backend: MultiGpuBackend | None = None
         self.n_reflections: int = self._reflection_count()
         self.learning_rate: float = self.settings.lr
         self.metadata: dict[str, Any] = self._build_metadata()
@@ -313,28 +315,15 @@ class Runner:
     ) -> RunResult:
         """Run one local-minimisation iteration on the single- or multi-GPU path."""
         if self.use_multi_gpu:
-            from gallop.api.multigpu import minimise as multigpu_minimise
-
-            division = [
-                [int(gpu), float(weight)]
-                for gpu, weight in (self.settings.particle_division or ())
-            ]
-            if self.swarm is None:
-                raise RuntimeError("swarm has not been initialised")
-            return multigpu_minimise(
+            backend = self.multi_gpu_backend
+            if backend is None:
+                raise RuntimeError("multi-GPU backend has not been initialised")
+            return backend.minimise(
                 iteration,
                 self.structure,
-                self.swarm,
                 external,
                 internal,
-                division,
                 settings,
-                n_reflections=self.n_reflections,
-                dtype=torch.float32,
-                learning_rate=self.learning_rate,
-                save_trajectories=self.request.save_trajectories,
-                profile=self.request.profile,
-                step=self.request.step,
                 pool=pool,
                 start_time=start_time,
             )
@@ -381,6 +370,24 @@ class Runner:
             if self.settings.find_lr
             else self.settings.lr
         )
+        if self.use_multi_gpu:
+            self.multi_gpu_backend = MultiGpuBackend(
+                devices=tuple(
+                    (int(gpu), float(weight))
+                    for gpu, weight in (self.settings.particle_division or ())
+                ),
+                n_reflections=self.n_reflections,
+                dtype=torch.float32,
+                learning_rate=self.learning_rate,
+                save_trajectories=self.request.save_trajectories,
+                profile=self.request.profile,
+                step=self.request.step,
+                use_progress_bar=self.request.use_progress_bar,
+                verbose=self.request.verbose,
+                save_cif=self.request.save_cif,
+            )
+        else:
+            self.multi_gpu_backend = None
         last_result: RunResult | None = None
         total_runs = int(self.settings.n_GALLOP_runs)
         total_iterations = int(self.settings.n_GALLOP_iters)
@@ -395,11 +402,9 @@ class Runner:
             run_start_time = time.time()
             run_results: list[RunResult] = []
             pool: Any = None
-            if self.use_multi_gpu:
+            if self.multi_gpu_backend is not None:
                 context = mp.get_context("spawn")
-                pool = context.Pool(
-                    processes=len(self.settings.particle_division or ())
-                )
+                pool = context.Pool(processes=len(self.multi_gpu_backend.devices))
             try:
                 with run_cache_scope():
                     for iteration in range(total_iterations):

@@ -128,7 +128,6 @@ ignore_missing_imports = true
 # refactors land; remove each entry as the corresponding module is cleaned up.
 [[tool.mypy.overrides]]
 module = [
-    "gallop.api.multigpu",
     "gallop.app.streamlit.files",
     "gallop.app.streamlit.main",
     "gallop.app.streamlit.plots",
@@ -144,9 +143,6 @@ module = [
     "gallop.core.fragments",
     "gallop.core.geometry",
     "gallop.core.intensities",
-    "gallop.optim.local",
-    "gallop.optim.permutation",
-    "gallop.optim.swarm",
     "gallop.report.viz",
 ]
 ignore_errors = true

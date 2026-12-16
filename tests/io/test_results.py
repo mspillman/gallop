@@ -9,8 +9,13 @@ import pytest
 from gallop.api.results import RunResult
 from gallop.core.crystal import Crystal
 from gallop.io.cif import read_cif_data
-from gallop.io.results import trajectory_cif_frames, write_best_result_cif
+from gallop.io.results import (
+    trajectory_cif_frames,
+    write_best_result_cif,
+    write_swarm_best_cifs,
+)
 from gallop.io.zmatrix import add_zmatrix
+from gallop.optim import Swarm
 
 
 def _structure(data_dir: Path) -> Crystal:
@@ -89,6 +94,57 @@ def test_trajectory_cif_frames_returns_one_parseable_cif_per_frame(
         parsed = read_cif_data(str(path))
         assert parsed.space_group_number == structure.sg_number
         assert len(parsed.atom_sites) > 0
+
+
+def _swarm_with_best_state(data_dir: Path) -> Swarm:
+    """Build a Swarm with deterministic particle-best state for writer tests."""
+    structure = _structure(data_dir)
+    swarm = Swarm(structure, n_particles=4, n_swarms=2)
+    external, internal = swarm.get_initial_positions()
+    position = swarm.get_position_from_dof(
+        np.asarray(external, float), np.asarray(internal, float)
+    )
+    swarm.position = position
+    swarm.particle_best_position = position.copy()
+    swarm.best_chisqd = np.array([4.0, 1.0, 3.0, 2.0])
+    swarm.velocity = np.zeros_like(position)
+    swarm.swarm_progress = [[1.0]]
+    return swarm
+
+
+def test_write_swarm_best_cifs_writes_one_cif_per_subswarm(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """One CIF per subswarm is named for its subswarm and global-best chisqd."""
+    swarm = _swarm_with_best_state(data_dir)
+    paths = write_swarm_best_cifs(swarm, filename_root=str(tmp_path / "swarm"))
+    assert len(paths) == 2
+    assert all(path.exists() for path in paths)
+    assert "_swarm_0_" in paths[0].name
+    assert "_swarm_1_" in paths[1].name
+    assert "0002_1.000_chisqd" in paths[0].name
+    assert "0002_2.000_chisqd" in paths[1].name
+    for path in paths:
+        assert read_cif_data(str(path)).space_group_number == swarm.Crystal.sg_number
+
+
+def test_write_swarm_best_cifs_single_global_best_uses_run_and_reflections(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """The single-best mode writes one CIF with explicit run and reflection count."""
+    swarm = _swarm_with_best_state(data_dir)
+    swarm.swarm_progress = [[1.0], [0.5]]
+    paths = write_swarm_best_cifs(
+        swarm,
+        n_reflections=16,
+        one_for_each_subswarm=False,
+        filename_root=str(tmp_path / "best"),
+        run=5,
+    )
+    assert len(paths) == 1
+    assert paths[0].exists()
+    assert "_swarm_0_" in paths[0].name
+    assert "0006_1.000_chisqd_16_refs" in paths[0].name
 
 
 def test_trajectory_cif_frames_requires_saved_trajectories(data_dir: Path) -> None:

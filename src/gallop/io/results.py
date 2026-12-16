@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pymatgen.core
@@ -133,6 +133,93 @@ def write_best_result_cif(
     )
     writer.write_file(filename)
     return Path(filename)
+
+
+class SwarmBestSource(Protocol):
+    """Structural view of a swarm providing its best particle state."""
+
+    Crystal: Any
+    n_swarms: int
+    n_particles: int
+    particle_best_position: np.ndarray
+    best_chisqd: np.ndarray
+    swarm_progress: list[Any]
+
+    def get_new_external_internal(
+        self, position: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Convert a swarm position vector to external/internal degrees of freedom."""
+
+
+def write_swarm_best_cifs(
+    swarm: SwarmBestSource,
+    n_reflections: int | None = None,
+    one_for_each_subswarm: bool = True,
+    filename_root: str | None = None,
+    run: int | None = None,
+    start_time: float | None = None,
+) -> list[Path]:
+    """Write CIFs of the best swarm results and return the written paths.
+
+    When ``one_for_each_subswarm`` is true, one CIF is written for the best
+    particle of every subswarm, with the suffix ``_swarm_<i>``; otherwise a
+    single CIF is written for the globally best particle under ``_swarm_0``.
+    """
+    if not one_for_each_subswarm:
+        external, internal = swarm.get_new_external_internal(
+            swarm.particle_best_position
+        )
+        chisqd = swarm.best_chisqd
+        external = external[chisqd == chisqd.min()]
+        internal = internal[chisqd == chisqd.min()]
+        if external.shape[0] > 1:
+            external = external[0]
+            internal = internal[0]
+        chisqd_list = [chisqd.min()]
+        external = external.reshape(1, -1)
+        internal = internal.reshape(1, -1)
+    else:
+        positions: list[np.ndarray] = []
+        chisqd_list = []
+        subswarm = swarm.n_particles // swarm.n_swarms
+        for i in range(swarm.n_swarms):
+            begin = i * subswarm
+            end = (i + 1) * subswarm
+            swarm_best_pos = swarm.particle_best_position[begin:end]
+            swarm_chisqd = swarm.best_chisqd[begin:end]
+            best_pos = swarm_best_pos[swarm_chisqd == swarm_chisqd.min()]
+            # If more than one particle has the same chisqd, only save one.
+            if best_pos.shape[0] > 1:
+                best_pos = best_pos[0].reshape(1, -1)
+            best_chisqd = swarm_chisqd.min()
+            positions.append(best_pos)
+            chisqd_list.append(best_chisqd)
+        positions_arr = np.vstack(positions)
+        external, internal = swarm.get_new_external_internal(positions_arr)
+    if filename_root is None:
+        filename_root = swarm.Crystal.name
+    from gallop.api.results import RunResult
+
+    paths: list[Path] = []
+    for i in range(external.shape[0]):
+        result = RunResult(
+            external=np.asarray(external[i]).reshape(1, -1),
+            internal=np.asarray(internal[i]).reshape(1, -1),
+            chisqd=np.atleast_1d(np.asarray(chisqd_list[i])),
+            iteration=len(swarm.swarm_progress) if run is None else run,
+        )
+        if start_time is None:
+            start_time = time.time()
+        paths.append(
+            write_best_result_cif(
+                swarm.Crystal,
+                result,
+                start_time,
+                n_reflections,
+                filename_root=filename_root + "_swarm_" + str(i),
+            )
+        )
+    return paths
 
 
 def trajectory_cif_frames(
