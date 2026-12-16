@@ -101,7 +101,7 @@ Priorities follow the base-plan key (P0 = correctness-critical, CPU-cheap).
   per-worker rebuilt, never pickled. References C5 + `target_architecture.md`
   §3.4.3.
 - **TP-3/TP-4**: the try/except twotheta fallback and `AssertionError`s are
-  superseded by `normalise_inputs` with field-level errors; tests assert the
+  superseded by `normalise_chi2_inputs` with field-level errors; tests assert the
   new errors, and the old fallback behaviour is pinned once as
   characterisation then deleted with the code.
 - **SET-4/SST-4 (schema pins)**: extend the key inventory with the new backend

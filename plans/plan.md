@@ -60,13 +60,13 @@ or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
 | C3 (registry cannot be called from inside JIT) | Forced Phase 7 dispatch-outside-JIT design | **Moot for intensities.** One kernel covers all SGs; per-SG dispatch is gone. Registry is still right for *parsers* (F19), not for SG kernels. |
 | F20 / Phase 7 (22-branch refactor with per-branch references) | Highest-risk phase, precondition F33 | **Do not execute as written.** HANDOVER explicitly built, validated, then *rejected* per-SG kernels (three transcription bugs, slower than the halved fallback). Phase 7 becomes "consolidate on the fused fallback, retire the 22 branches as dead code behind a flag" — see §5 Phase 8. |
 | F25 (prefix build cost) | Phase 9 vectorise/cache | Still open (HANDOVER did not touch it), but **demoted**: the memory-roofline win is already banked. Remaining quantified items are device syncs (~0.1 ms/iter, ~2%) and the slicing/`cat` glue (~1 ms, launch-bound); the quat→R→L remainder is done (§11). Intensity (~70% of loop) is bandwidth/SFU-bound — further gains there are algorithmic or fast-math-with-revalidation. Fast-math trig is now scheduled as the Phase 1.6 probe (below); CUDA graphs, reflection reduction and phase factorisation are explicitly backlogged behind it. |
-| C1 (`**`-unpacking blocks TensorBundle) | Dissolved by hard break | Still dissolved; unaffected. |
+| C1 (`**`-unpacking blocks Chi2Inputs) | Dissolved by hard break | Still dissolved; unaffected. |
 
 ### 2.2 New architectural debt HANDOVER introduces (structure_analysis predates it)
 
 1. **Triton is now a load-bearing dependency with no packaging story.**
    CPU-only install, missing `triton`, non-CUDA device, and small-N/odd-shape
-   inputs must all fall back cleanly. `TensorBundle`/device-policy work must
+   inputs must all fall back cleanly. `Chi2Inputs`/device-policy work must
    include the Triton edge from day one.
 2. **Three-tier dispatch is new maintenance surface** (Triton → compile →
    script) plus per-process stdout announcements (a fresh F16 violation) and
@@ -263,7 +263,7 @@ PSO release gate is under-powered relative to the evidence already present in
    break, Principle 1); the Phase 9 migration table maps old→new. Note
    `GALLOP_TRITON_BLOCK` is read at *import* time today, so the frozen
    `Settings` must carry the block size into the kernel call as an argument.
-3. **Tensor boundary contract (additive to TensorBundle).** Inputs are
+3. **Tensor boundary contract (additive to Chi2Inputs).** Inputs are
    normalised once: contiguous `hkl`, documented dtypes/shapes (`jaxtyping` on
    wrappers, never inside compiled kernels), single `resolve_device()`, no
    `torch.device(...)` ad hoc. Cache keys, bounds, and invalidation rules are
@@ -279,7 +279,7 @@ PSO release gate is under-powered relative to the evidence already present in
 6. **Two numerical tiers, real signatures.** The end state is eager PyTorch
    reference (CPU) plus the Triton fused kernels (CUDA); `torch.jit` is gone
    from `gallop/`, and the semantic functions take typed keyword arguments
-   (`TensorBundle` + explicit `backend`/`layout`) with no `*args/**kwargs`
+   (`Chi2Inputs` + explicit `backend`/`layout`) with no `*args/**kwargs`
    dispatchers. The `compile` tier survives only if the Phase 8 T-D5
    measurement justifies it. Retired one-release oracles (the χ² identity's
    original formulation, the ITA branches) are replaced by Phase 1 fixtures,
@@ -497,7 +497,7 @@ unchanged; short-run compile cost characterised in docs, not asserted in tests.
 
 ### Phase 7 — Internal model, device policy, tensor bundle (3–4 days)
 
-`TensorBundle` + contiguous/dtype contract + `resolve_device()` (delete the 8
+`Chi2Inputs` + contiguous/dtype contract + `resolve_device()` (delete the 8
 ad-hoc constructions); geometry has one eager implementation (the codegen
 machinery was deleted in Phase 4); `PYTHONHASHSEED` fix; `minimise` stops
 mutating the crystal (F6);
@@ -507,7 +507,7 @@ the Phase 1–2 safety net; `jaxtyping` overhead measured — *conditional* on t
 number, not assumed (T-D4). **TorchScript retirement lands here:** remove the
 remaining `@torch.jit.script` decorators and `# type:` comments (geometry,
 intensities, χ², restraints) and delete `_jit_calculate_intensities`, then
-apply the frozen typed signatures once `TensorBundle` exists. Acceptance
+apply the frozen typed signatures once `Chi2Inputs` exists. Acceptance
 record: eager-vs-scripted CPU measurements (fresh process, fixed seed, N≈10³)
 on a packaged example, committed with the Phase 1 metadata.
 *Exit:* fixtures incl. CIF path; pickled round-trip for multiprocessing green;

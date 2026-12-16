@@ -118,6 +118,17 @@ normalisation function at the boundary, plus a permanent regression test.
 6. **Explicit data, no ambient mutation.** Configuration in, results out —
    unchanged; now also covers caches (bounded, keyed, owned) and layouts
    (declared at the boundary, not smuggled in kwargs).
+8. **Self-documenting names.** Types are named for the domain concept they
+   represent, not for their implementation detail: `Chi2Inputs` (not
+   `TensorBundle`), `Crystal`, `Fragment`, `RunSettings`, `Backend`. Avoid
+   `Bundle`, `Data`, `Info`, `Manager`, `Helper`, `Util`, `Object`, `Handler`
+   unless the thing genuinely is one. Functions are named for the action they
+   perform (`normalise_chi2_inputs`, `resolve_device`); predicates read as
+   assertions (`*_capable`, `is_*`, `has_*`). Modules are named after their
+   content (`chi2_inputs.py`, not `tensors.py`; no `utils.py`). Domain
+   abbreviations (`hkl`, `dof`, `chi2`, `asu`, `pso`) stay - they are the
+   vocabulary. Where an existing name fails this test, the Phase 4 rename is
+   the moment to fix it rather than document around it.
 7. **Registries for parsers, not for SG kernels.** Rev 3's registry principle
    is narrowed: input formats get a registry (F19 stands); space groups
    explicitly do **not** (HANDOVER proved the table a liability).
@@ -143,7 +154,7 @@ gallop/zm_to_cart_triton.py    →     gallop/core/backends/zmchain_triton.py
 gallop/intensities_triton.py   →     gallop/core/backends/intensities_triton.py
                                      gallop/core/backends/__init__.py  (Backend enum, capability predicates)
 gallop/chi2.py                 →     gallop/core/chi2.py          (identity canonical)
-gallop/tensor_prep.py          →     gallop/core/tensors.py      TensorBundle + normalise()
+gallop/tensor_prep.py          →     gallop/core/chi2_inputs.py     Chi2Inputs + normalise_chi2_inputs()
 gallop/zm_to_cart.py           →     gallop/core/geometry.py     (semantic fn + dispatch + codegen writers)
 gallop/optim/restraints.py     →     gallop/core/restraints.py
                                      gallop/core/scattering.py  ← extracted (F5/F25)
@@ -250,7 +261,7 @@ Sample-major `(n_samples, n_atoms, 3)` is the canonical layout at every public
 boundary (Runner, restraints, reporting, reference kernels). Atom-major
 `(n_atoms, 3, n_samples)` is a **declared internal fast path** between the
 fused chain and the fused intensities, threaded as an explicit argument on the
-internal call (not a popped kwarg), recorded in `TensorBundle` (§5), and
+internal call (not a popped kwarg), recorded in `Chi2Inputs` (§5), and
 converted at exactly two points: chain-emit and restraint-consume. The
 `try/except NotImplementedError` negotiation in `get_chi_2` is deleted; the
 Runner chooses the pipeline from the backend predicate up front.
@@ -315,12 +326,12 @@ fields); `optim`/`core` never see pydantic or the environment. The
 names are scientific-run configuration and belong in `RunSettings`; anything
 widget-shaped stays in `UIState`.
 
-## 5. Data contracts: `TensorBundle` + normalisation
+## 5. Data contracts: `Chi2Inputs` + normalisation
 
 ```python
-# gallop/core/tensors.py
+# gallop/core/chi2_inputs.py
 @dataclass(frozen=True, slots=True)
-class TensorBundle:
+class Chi2Inputs:
     external: Float[Tensor, "n_samples n_dof_ext"]
     internal: Float[Tensor, "n_samples n_dof_int"]
     hkl: Int[Tensor, "3 n_refl"]            # contiguous, normalised once
@@ -335,7 +346,7 @@ class TensorBundle:
     # plus restraint/profile tensors in their existing shapes
 ```
 
-`normalise_inputs(...)` runs once per Runner setup: contiguous `hkl`,
+`normalise_chi2_inputs(...)` runs once per Runner setup: contiguous `hkl`,
 dtype/device coercion to the resolved device (§6), shape assertions with
 field-level errors (replacing the TP-3/TP-4 `AssertionError`s and the
 try/except twotheta fallback in F19). `jaxtyping` annotations ride the
@@ -460,7 +471,7 @@ correctness and structure only.
 | # | Decision | Recommendation | Blocks |
 |---|---|---|---|
 | D1 | Fragment-cache ownership: harden module key in place vs move to Runner now | Harden key now (cheap), move ownership in Phase 6/7 | Phase 2 test names |
-| D2 | Layout threading: explicit arg on internal calls (proposed) vs `TensorBundle.layout` only | Explicit arg + bundle field mirrors it; conversion points enumerated in §3.3 | Phase 6 |
+| D2 | Layout threading: explicit arg on internal calls (proposed) vs `Chi2Inputs.layout` only | Explicit arg + the `Chi2Inputs.layout` field mirrors it; conversion points enumerated in §3.3 | Phase 6 |
 | D3 | `NewType` unit markers: drop (proposed) vs keep at scalar boundaries | Drop; no covered bug class | Phase 5 |
 | D4 | `beartype` enforcement in the fused loop | Measure in Phase 7, lock in Phase 9; default on for reference paths | Phase 7 |
 | D5 | Keep the `torch.compile` intensities tier? | Keep until Phase 9 measurement; if Triton-on-CUDA + reference-on-CPU cover everything measurably, delete it — three tiers are two too many as a permanent state | Phase 9 |
@@ -481,6 +492,6 @@ policy, report split, app extraction, import-linter-as-test, version
 single-sourcing, `ui` extra ordering. Amended: §6.6 JIT edge → §3 (backend
 edge); C3 dispatch rule → §3.1 predicates (compile tier only); Phase 7 →
 Phase 8 gated retirement; jaxtyping-always-on → conditional (D4); NewTypes →
-dropped (D3); `TensorBundle` → §5 contract with layouts and normalisation.
+dropped (D3); `Chi2Inputs` → §5 contract with layouts and normalisation.
 Superseded visuals: the §3.1 import-direction diagram gains `core/backends/`
 and the `api→config→optim/core` conversion arrow for backend fields. PSO rework: §0.9 ground truth, §4 config rows, §10 contract, D38 gate; no layout change (`optim/swarm.py` stays).
