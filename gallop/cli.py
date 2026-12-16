@@ -1,24 +1,29 @@
 # gallop/cli.py
+import logging
 import subprocess
 import sys
 from importlib.resources import files
 
+logger = logging.getLogger(__name__)
+
+
 def main() -> None:
     """Launches the Streamlit app from within the package."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         script_path = files('gallop').joinpath('gallop_streamlit.py')
 
     except (ModuleNotFoundError, FileNotFoundError):
-        print("Error: Could not find the gallop_streamlit.py script inside the gallop package.", file=sys.stderr)
-        print("Please ensure 'gallop' is installed correctly and the file was included.", file=sys.stderr)
+        logger.error("Error: Could not find the gallop_streamlit.py script inside the gallop package.")
+        logger.error("Please ensure 'gallop' is installed correctly and the file was included.")
         sys.exit(1)
 
     command = [sys.executable, "-m", "streamlit", "run", str(script_path)]
-    print(f"Starting Gallop UI... (running: {' '.join(command)})")
+    logger.info("Starting Gallop UI... (running: %s)", " ".join(command))
 
     try:
         subprocess.run(command, check=True)
     except FileNotFoundError:
-        print("Error: 'streamlit' command not found.", file=sys.stderr)
-        print("Please make sure Streamlit is installed in your environment (`pip install streamlit`).", file=sys.stderr)
+        logger.error("Error: 'streamlit' command not found.")
+        logger.error("Please make sure Streamlit is installed in your environment (`pip install streamlit`).")
         sys.exit(1)

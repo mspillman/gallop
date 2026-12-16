@@ -37,7 +37,11 @@ def get_name(all_settings: dict[str, Any], pawley_program: str, sdi: str | None,
     return name
 
 def add_data(struct: Any, all_settings: dict[str, Any], pawley_program: str, sdi: str | None, gpx: str | None, out: str | None, cif: str | None, ins: str | None, hkl: str | None) -> None:
-    """Load Pawley or SHELX data into the structure for the selected program."""
+    """Load Pawley or SHELX data into the structure for the selected program.
+
+    GSAS-II ``.gpx`` inputs are Python pickle streams, so opening an untrusted
+    ``.gpx`` file can execute arbitrary code; only trusted files should be used.
+    """
     if pawley_program == "DASH":
         struct.add_data(sdi, source="DASH",
                     percentage_cutoff=all_settings["percentage_cutoff"])

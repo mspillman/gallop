@@ -6,6 +6,7 @@ Provides functions for calculating chi-squared given a set of external and
 internal degrees of freedom.
 """
 
+import logging
 import os
 from typing import Any
 
@@ -16,6 +17,8 @@ from torch import Tensor
 import gallop.intensities as intensities
 import gallop.zm_to_cart as zm_to_cart
 import gallop.tensor_prep as tensor_prep
+
+logger = logging.getLogger(__name__)
 
 
 @torch.jit.script
@@ -138,8 +141,9 @@ def calc_prof_chisqd(calculated_intensities: Tensor, baseline_peaks: Tensor,
             and D is not None):
         if not _PROFILE_IDENTITY_ANNOUNCED:
             _PROFILE_IDENTITY_ANNOUNCED = True
-            print("[gallop] profile chi2 algebraic identity "
-                  "(GALLOP_PROFILE_IDENTITY=0 to disable)")
+            logger.info(
+                "profile chi2 algebraic identity (GALLOP_PROFILE_IDENTITY=0 to disable)"
+            )
         return _ProfChi2Identity.apply(
             calculated_intensities, M, b, c, D, scale_numerator,
             int(n_points if n_points is not None else profile.shape[0]))

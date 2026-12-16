@@ -224,11 +224,14 @@ def test_intensity_prefix_absorbs_h_occupancy_and_uses_dw_factors() -> None:
     assert np.allclose(prefix, base_prefix * (3.0 / 6.0), atol=1e-12)
 
 
-def test_prefix_empty_zmatrix_guard_prints_and_returns_none(capsys: pytest.CaptureFixture[str]) -> None:
-    """Calling prefix generation without Z-matrices prints a guard message and returns None."""
+def test_prefix_empty_zmatrix_guard_logs_and_returns_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Calling prefix generation without Z-matrices logs a warning and returns None."""
+    caplog.set_level("WARNING", logger="gallop.structure")
     structure = Structure(ignore_H_atoms=True)
     assert structure.generate_intensity_calculation_prefix(just_asymmetric=False) is None
-    assert "No Z-matrices have been added" in capsys.readouterr().out
+    assert "No Z-matrices have been added" in caplog.text
 
 
 @pytest.mark.xfail(

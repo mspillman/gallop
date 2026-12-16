@@ -69,6 +69,11 @@ def get_files() -> list[Any]:
                                         "pik", "dbf", "json"],
                                     key=None)
         elif pawley_program == "GSAS-II":
+            st.warning(
+                "GSAS-II .gpx files are Python pickle files, not plain data: "
+                "opening one can execute arbitrary code. Only upload .gpx files "
+                "from a trusted source."
+            )
             uploaded_files = st.file_uploader("Upload GSAS-II project file and\
                                     Z-matrices",
                                     accept_multiple_files=True,

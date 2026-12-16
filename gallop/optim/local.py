@@ -7,6 +7,7 @@ Provides functions for local optimisation
 
 from collections.abc import Callable
 from typing import Any
+import logging
 import time
 import torch
 import numpy as np
@@ -19,7 +20,7 @@ from gallop import intensities
 from gallop import zm_to_cart
 from gallop.optim import restraints
 
-
+logger = logging.getLogger(__name__)
 
 
 def get_minimiser_settings(Structure: Any) -> dict[str, Any]:
@@ -192,7 +193,7 @@ def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
                 try:
                     L = loss(chi_2)
                 except RuntimeError:
-                    print("Unknown / incompatible loss function",loss)
+                    logger.error("Unknown / incompatible loss function %s", loss)
     return L
 
 def find_learning_rate(Structure: Any, external: Any=None, internal: Any=None,
@@ -270,7 +271,7 @@ def find_learning_rate(Structure: Any, external: Any=None, internal: Any=None,
         minimum_point = trial_values[losses == losses.min()][0]
         return trial_values, losses, multiplication_factor, multiplication_factor * minimum_point
     else:
-        print("ERROR! Minimiser Settings are needed!")
+        logger.error("ERROR! Minimiser Settings are needed!")
         return None
 
 def update_learning_rate(i: int, optimizer: Any,
@@ -291,21 +292,21 @@ def update_learning_rate(i: int, optimizer: Any,
             for param_group in optimizer.param_groups:
                 param_group['lr'] = lr
         except IndexError:
-            print("Error in learning rate array")
+            logger.error("Error in learning rate array")
             if len(learning_rate) < i:
-                print("Insufficient entries in list, using last value")
+                logger.warning("Insufficient entries in list, using last value")
                 lr = learning_rate[-1]
             else:
-                print("Check and try again")
+                logger.error("Check and try again")
                 exit()
     else:
         if i == 0:
-            print("Learning rate scheduler unknown, using 1cycle")
+            logger.warning("Learning rate scheduler unknown, using 1cycle")
             learning_rate_schedule="1cycle"
             lr = adjust_lr_1_cycle(optimizer, i, learning_rate/10,
                     learning_rate, n_iterations-n_cooldown, n_iterations)
         else:
-            print("An error has occurred with lr scheduling")
+            logger.error("An error has occurred with lr scheduling")
     return lr
 
 def minimise(Structure: Any, external: Any=None, internal: Any=None, n_samples: int=10000,
@@ -551,14 +552,15 @@ def minimise(Structure: Any, external: Any=None, internal: Any=None, n_samples: 
                                         tensors["zm"]["internal"]],
                                         lr=init_lr, betas=betas, eps=eps)
         else:
-            print("Only supported optimizers are \"Adam\", \"DiffGrad\" or",
-            "\"Yogi\".")
+            logger.error(
+                "Only supported optimizers are \"Adam\", \"DiffGrad\" or \"Yogi\"."
+            )
             exit()
     else:
         # Ensure that the optimizer is a torch compatible optimizer that
         # accepts learning rate changes
         if not hasattr(optimizer, "param_groups"):
-            print("Optimizer not compatible")
+            logger.error("Optimizer not compatible")
             exit()
         else:
             optimizer.param_groups[0]["params"] = [tensors["zm"]["external"],
@@ -673,7 +675,7 @@ def minimise(Structure: Any, external: Any=None, internal: Any=None, n_samples: 
                         "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
                         "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}",
                         "in iter {:04d} || n<{:.1f}: {:05d}")
-                    print("".join(printstring).format(
+                    logger.info("%s", "".join(printstring).format(
                             run+1, i, lr,
                             chi_2.max().item(), chi_2.mean().item(),
                             chi_2.min().item(), time.time() - t1,
@@ -685,7 +687,7 @@ def minimise(Structure: Any, external: Any=None, internal: Any=None, n_samples: 
                         "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
                         "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}"
                         "in iter {:04d}")
-                    print("".join(printstring).format(
+                    logger.info("%s", "".join(printstring).format(
                             run+1, i, lr,
                             chi_2.max().item(), chi_2.mean().item(),
                             chi_2.min().item(), time.time() - t1,

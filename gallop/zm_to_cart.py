@@ -300,7 +300,7 @@ def zm_to_cart_writer(zm_number: int, samples: Any, atoms: int,
             "\t# type: (Tensor, Tensor, Tensor) -> Tensor",
             "\tD2 = modify_D2_"+str(zm_number)+"(torsions, init_D2, refinable_torsion_indices)"]
     if usejit:
-        print("Using JIT for ZM", zm_number)
+        logger.info("Using JIT for ZM %s", zm_number)
         lines = ["@torch.jit.script"] + lines_D2 + ["@torch.jit.script"] + lines_zm
     else:
         lines = lines_D2 + lines_zm
@@ -364,7 +364,7 @@ def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
     "\tR = torch.transpose(R, 2, 1)",
     "\treturn R\n"]
     if usejit:
-        print("Using JIT for rotation")
+        logger.info("Using JIT for rotation")
         rotation_matrix = ["@torch.jit.script"] + rotation_matrix
 
     header = "import torch\n\n"
@@ -403,7 +403,7 @@ def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
             lines.append("\tfractional"+str(i)+" = translation"+str(i))
     lines.append("\treturn torch.cat(["+", ".join(["fractional"+str(i) for i in range(len(zmatrices_degrees_of_freedom))])+"], dim=1)\n")
     if os.path.exists(filename):
-        print("Deleting previous")
+        logger.info("Deleting previous")
         os.remove(filename)
     with open(filename, "w") as out_file:
         out_file.write(header)
@@ -437,7 +437,7 @@ def zm_to_cart_writer(zm_number: int, samples: Any, atoms: int,
                 f"\tD2 = modify_D2_{zm_number}(torsions, init_D2, refinable_torsion_indices)"]
 
     if usejit:
-        print(f"Using JIT for ZM {zm_number}")
+        logger.info("Using JIT for ZM %s", zm_number)
         lines = [f"@torch.jit.script"] + lines_D2 + [f"@torch.jit.script"] + lines_zm
     else:
         lines = lines_D2 + lines_zm
@@ -499,7 +499,7 @@ def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
                       f"\treturn R"]
 
     if usejit:
-        print("Using JIT for rotation")
+        logger.info("Using JIT for rotation")
         rotation_matrix = [f"@torch.jit.script"] + rotation_matrix
 
     header = "import torch\n\n"
@@ -546,7 +546,7 @@ def unrolled_module_writer(input_tensors: Any, filename: str = "unrolled.py",
     lines.append(f"\treturn torch.cat([fractional{i} for i in range(len(zmatrices_degrees_of_freedom))], dim=1)")
 
     if os.path.exists(filename):
-        print("Deleting previous")
+        logger.info("Deleting previous")
         os.remove(filename)
 
     with open(filename, "w") as out_file:

@@ -3,6 +3,10 @@
 # Distributed under the terms of the GPL v3 License.
 """
 Provides functions for working with GSAS files.
+
+GSAS-II stores ``.gpx`` project files as Python pickle streams. Reading a
+``.gpx`` file therefore executes pickle instructions and can run arbitrary code;
+only open ``.gpx`` files from a trusted source.
 """
 from typing import Any
 import pickle
@@ -19,6 +23,10 @@ def get_data_from_GSAS_gpx(filename: str, percentage_cutoff_inv_cov: float=20) -
     As well as:
         - pymatgen lattice
         - pymatgen Space group
+
+    Security note: GSAS-II ``.gpx`` files are Python pickle streams, so loading
+    one executes pickle instructions and can run arbitrary code. Only pass
+    trusted ``.gpx`` files.
 
     Args:
         filename (str): Path to the GSAS project file (.gpx).
@@ -79,6 +87,9 @@ def IndexGPX(GPXfile: str) -> Any:
     Pinched from the GSAS-II source code, and modified to allow it to work
     without needing extra GSAS related imports. See original source here:
     https://gsas-ii.readthedocs.io/en/latest/_modules/GSASIIstrIO.html#IndexGPX
+
+    Security note: the ``.gpx`` file is read with ``pickle.load``; only open
+    files from a trusted source, because pickle can execute arbitrary code.
 
     Original docstring below:
     >    Create an index to a GPX file, optionally the file into memory.

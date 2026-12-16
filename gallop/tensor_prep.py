@@ -6,10 +6,13 @@ Provides functions to generate all of the tensors needed for local optimisation
 """
 
 from typing import Any
+import logging
 import os
 
 import torch
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 
 def get_zm_related_tensors(Structure: Any, n_samples: int, dtype: torch.dtype, device: Any) -> dict[str, Any]:
@@ -267,10 +270,10 @@ def get_data_related_tensors(Structure: Any, n_reflections: int | None, dtype: t
             try:
                 res = Structure.dspacing[n_reflections-1]
             except IndexError:
-                print("List index out of range!")
+                logger.warning("List index out of range!")
 
-        print("Using",n_reflections,"of",total_ref,"available reflections.")
-        print("Resolution with",n_reflections,"reflections:",res)
+        logger.info("Using %s of %s available reflections.", n_reflections, total_ref)
+        logger.info("Resolution with %s reflections: %s", n_reflections, res)
 
     intensity_tensors = {}
     chi2_tensors = {}
@@ -360,7 +363,7 @@ def get_all_required_tensors(Structure: Any, external: Any=None, internal: Any=N
             if requires_grad:
                 external.requires_grad = True
         except TypeError:
-            print("Can't convert input",external,"to pytorch tensor")
+            logger.error("Can't convert input %s to pytorch tensor", external)
 
     if internal is None:
         tor = torch.rand((n_samples,
@@ -378,7 +381,7 @@ def get_all_required_tensors(Structure: Any, external: Any=None, internal: Any=N
             if requires_grad:
                 internal.requires_grad = True
         except TypeError:
-            print("Can't convert input",internal,"to pytorch tensor")
+            logger.error("Can't convert input %s to pytorch tensor", internal)
 
     if include_dw_factors:
         if from_CIF:

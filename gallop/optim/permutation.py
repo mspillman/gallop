@@ -26,6 +26,7 @@ detection, no-op bit-identity and swap invariance in both swarm vector layouts.
 """
 
 import itertools
+import logging
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -33,6 +34,8 @@ import numpy as np
 if TYPE_CHECKING:
     from gallop.optim.swarm import Swarm
     from gallop.z_matrix import Z_matrix
+
+logger = logging.getLogger(__name__)
 
 # Weighting of the three incommensurable distance terms. The cost mixes turns
 # (translations), a sign-agnostic quaternion chord, and radians (torsions), so
@@ -146,7 +149,7 @@ def detect_groups(zmatrices: list["Z_matrix"], verbose: bool = False) -> list[li
             ok, reason = identical(zmatrices[i], zmatrices[j])
             if verbose:
                 tag = "interchangeable" if ok else "NOT interchangeable"
-                print(f"    frags {i},{j}: {tag} - {reason}")
+                logger.info("    frags %s,%s: %s - %s", i, j, tag, reason)
             if ok:
                 parent[find(i)] = find(j)
     buckets = {}
@@ -154,7 +157,7 @@ def detect_groups(zmatrices: list["Z_matrix"], verbose: bool = False) -> list[li
         buckets.setdefault(find(i), []).append(i)
     out = [sorted(v) for v in buckets.values() if len(v) >= 2]
     if verbose:
-        print(f"    identical-copy groups: {out}")
+        logger.info("    identical-copy groups: %s", out)
     return out
 
 
@@ -255,8 +258,11 @@ def assign(cost: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
             sums[pi] = sum(cost[a, p[a]] for a in range(k))
         best = np.argmin(sums, axis=0)
         return np.array(perms, dtype=np.int64)[best], sums[best, np.arange(n)]
-    print(f"[gallop] permutation group of size {k} exceeds the vectorised "
-          f"limit ({MAX_VECTORISED_K}); using a per-particle Hungarian loop")
+    logger.warning(
+        "permutation group of size %s exceeds the vectorised limit (%s); "
+        "using a per-particle Hungarian loop",
+        k, MAX_VECTORISED_K,
+    )
     from scipy.optimize import linear_sum_assignment
     perm = np.empty((n, k), dtype=np.int64)
     tot = np.empty(n)

@@ -23,14 +23,18 @@ def test_cli_launches_streamlit_on_resolved_script(monkeypatch: pytest.MonkeyPat
     assert calls[0][4].endswith("gallop_streamlit.py")
 
 
-def test_cli_errors_when_streamlit_command_missing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """A missing streamlit executable reports an error and exits non-zero."""
+def test_cli_errors_when_streamlit_command_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A missing streamlit executable logs an error and exits non-zero."""
     def fake_run(command: list[str], check: bool = False) -> None:
         """Simulate a missing streamlit executable."""
         raise FileNotFoundError("streamlit")
 
+    caplog.set_level("ERROR", logger="gallop.cli")
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 1
-    assert "streamlit" in capsys.readouterr().err
+    assert "streamlit" in caplog.text

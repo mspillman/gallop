@@ -174,3 +174,37 @@ def test_environment_access_is_limited_to_documented_switches() -> None:
         if unexpected:
             problems.append(f"{relative}: {sorted(unexpected)}")
     assert not problems, "Unapproved environment access:\n" + "\n".join(problems)
+
+PRINT_GATE_EXEMPT_PREFIXES = (
+    "gallop/gallop_streamlit.py",
+    "gallop/streamlit_utils/",
+)
+
+
+def _print_call_lines(path: Path) -> list[int]:
+    """Return line numbers of direct print() calls in one module."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_core_modules_do_not_call_print() -> None:
+    """Core modules use logging rather than print; only the Streamlit UI is exempt."""
+    problems: list[str] = []
+    for path in sorted((ROOT / "gallop").rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        if relative.startswith(PRINT_GATE_EXEMPT_PREFIXES):
+            continue
+        lines = _print_call_lines(path)
+        if lines:
+            problems.append(f"{relative}:{lines}")
+    assert not problems, "print() calls in core modules:\n" + "\n".join(problems)

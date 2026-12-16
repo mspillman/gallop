@@ -6,7 +6,10 @@ Z-matrix class, used to read in DASH Z-matrices.
 """
 from typing import Any
 import json
+import logging
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 #
 # Things to add - extract occupancies from the ZM
@@ -67,19 +70,25 @@ class Z_matrix(object):
                                                 self.torsion_connection_no_H)
                 self.H_atom_torsion_defs = False
             except IndexError:
-                print("Error in Z-matrix " + self.filename + \
-                ": check to see if refinable torsions are defined in terms of \
-                hydrogen atoms in original Z-matrix")
-                print("All atoms refinable torsions = ",
-                                            self.torsion_refinable.sum())
-                print("Non-H atoms refinable torsions = ",
-                                            self.torsion_refinable_no_H.sum())
+                logger.error(
+                    "Error in Z-matrix %s: check to see if refinable torsions are "
+                    "defined in terms of hydrogen atoms in original Z-matrix",
+                    self.filename,
+                )
+                logger.error(
+                    "All atoms refinable torsions = %s",
+                    self.torsion_refinable.sum(),
+                )
+                logger.error(
+                    "Non-H atoms refinable torsions = %s",
+                    self.torsion_refinable_no_H.sum(),
+                )
                 self.H_atom_torsion_defs = True
 
             if self.bond_refinable.sum() > 0:
-                print("refinable bonds not yet supported")
+                logger.warning("refinable bonds not yet supported")
             if self.angle_refinable.sum() > 0:
-                print("refinable angles not yet supported")
+                logger.warning("refinable angles not yet supported")
 
             self.get_degrees_of_freedom()
 

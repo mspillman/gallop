@@ -6,6 +6,7 @@ Provides functions for working with files.
 """
 
 from typing import Any
+import logging
 import numpy as np
 import pymatgen as pmg
 from pymatgen.symmetry import groups
@@ -26,6 +27,8 @@ from . import shelx
 
 import gallop.zm_to_cart as zm_to_cart
 
+logger = logging.getLogger(__name__)
+
 def get_CIF_atomic_coords_and_species(Structure: Any, filename: str,
                                         add_CIF_dw_factors: bool = True) -> None:
     """
@@ -43,7 +46,7 @@ def get_CIF_atomic_coords_and_species(Structure: Any, filename: str,
             Defaults to True.
     """
 
-    print("Ensure that CIF and structure fit files are in the same setting")
+    logger.warning("Ensure that CIF and structure fit files are in the same setting")
     cif_file_structure = cif.CifParser(filename).as_dict()
     cif_file_structure = cif_file_structure[list(cif_file_structure.keys())[0]]
     Structure.cif_species = cif_file_structure["_atom_site_type_symbol"]

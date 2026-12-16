@@ -8,12 +8,15 @@ attempts.
 
 from typing import Any
 import json
+import logging
 import os
 import numpy as np
 import pymatgen as pmg
 from pymatgen.symmetry import groups
 import gallop.z_matrix as z_matrix
 import gallop.files as files
+
+logger = logging.getLogger(__name__)
 
 
 atomic_numbers = {
@@ -222,7 +225,7 @@ class Structure(object):
         """
         self.zmatrices.append(z_matrix.Z_matrix(filename))
         if verbose:
-            print("Added Z-matrix with",self.zmatrices[-1])
+            logger.info("Added Z-matrix with %s", self.zmatrices[-1])
 
     def get_resolution(self, twotheta: Any, decimal_places: int=3) -> Any:
         """
@@ -254,6 +257,9 @@ class Structure(object):
                 matrix. Defaults to 20 to be comparable with DASH,
                 however, this doesn't affect the speed of GALLOP so can
                 be set as desired without impacting performance.
+
+        Security note: GSAS-II ``.gpx`` files are Python pickle streams; loading
+        a ``.gpx`` file can execute arbitrary code, so only use trusted files.
         """
         self.data_file = filename
         if source.lower() == "dash":
@@ -286,11 +292,10 @@ class Structure(object):
                 setattr(self, k, v)
             self.source = "shelx"
         else:
-            print("This program is not yet supported.")
-            print("Currently supported programs:")
-            print(" - DASH")
-            print(" - GSAS-II")
-            print(" - TOPAS")
+            logger.warning(
+                "This program is not yet supported. Currently supported programs: "
+                "- DASH, - GSAS-II, - TOPAS"
+            )
         self.centrosymmetric = self.check_centre_of_symmetry()
         self.affine_matrices = self.get_affine_matrices()
 
@@ -513,7 +518,7 @@ class Structure(object):
         if debye_waller_factors is None:
             debye_waller_factors = {}
         if len(self.zmatrices) == 0 and not from_cif:
-            print("No Z-matrices have been added!")
+            logger.warning("No Z-matrices have been added!")
         else:
             all_atoms_coords, all_atoms_elements, all_atoms_n_H_connected, \
             all_occus, fractional_coords, just_asymmetric \
@@ -611,10 +616,14 @@ class Structure(object):
         self.total_position_degrees_of_freedom = total_position
         self.total_rotation_degrees_of_freedom = total_rotation
         if verbose:
-            print("Total degrees of freedom:", total_dof)
-            print("Total external degrees of freedom:", total_external,
-                "(pos:",total_position,"rot:",total_rotation,")")
-            print("Total internal degrees of freedom:", total_internal)
+            logger.info("Total degrees of freedom: %s", total_dof)
+            logger.info(
+                "Total external degrees of freedom: %s (pos: %s rot: %s)",
+                total_external, total_position, total_rotation,
+            )
+            logger.info(
+                "Total internal degrees of freedom: %s", total_internal
+            )
         zm_torsions = []
         for zmat in self.zmatrices:
             if self.ignore_H_atoms:

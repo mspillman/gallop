@@ -128,12 +128,13 @@ def test_minimise_torsion_shadowing_requires_internal_coordinates(_famotidine: S
 
 
 def test_find_learning_rate_requires_settings_and_reports_trials(
-    _famotidine: Structure, capsys: pytest.CaptureFixture[str],
+    _famotidine: Structure, caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """find_learning_rate errors without settings and computes the adjusted best rate from losses."""
+    """find_learning_rate logs an error without settings and computes the adjusted best rate from losses."""
+    caplog.set_level("ERROR", logger="gallop.optim.local")
     assert local.find_learning_rate(_famotidine, minimiser_settings=None) is None
-    assert "Minimiser Settings are needed" in capsys.readouterr().out
+    assert "Minimiser Settings are needed" in caplog.text
     captured: dict[str, object] = {}
 
     def fake_minimise(**kwargs: object) -> dict[str, np.ndarray]:

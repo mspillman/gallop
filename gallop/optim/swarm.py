@@ -6,6 +6,7 @@ Provides a class for particle swarm.
 """
 
 from typing import Any
+import logging
 import os
 import time
 import tqdm
@@ -14,6 +15,8 @@ from scipy.stats import gaussian_kde
 from scipy.stats import qmc
 
 from gallop import files
+
+logger = logging.getLogger(__name__)
 
 
 # Default wrapped-velocity clamp fraction: each non-quaternion component is
@@ -318,9 +321,9 @@ class Swarm(object):
 
         assert method in ["uniform", "latin"], "method must be latin or uniform"
         if self.n_particles % self.n_swarms != 0:
-            print("n_particles should be divisible by n_swarms.")
+            logger.warning("n_particles should be divisible by n_swarms.")
             self.n_particles = self.n_swarms * (self.n_particles//self.n_swarms)
-            print("Setting n_particles to", self.n_particles)
+            logger.info("Setting n_particles to %s", self.n_particles)
         subswarm = int(self.n_particles // self.n_swarms)
         init_external = []
         init_internal = []
@@ -376,7 +379,7 @@ class Swarm(object):
         init_internal = np.vstack(init_internal)
 
         if MDB is not None or self.distributions is not None:
-            print("Using MDBs for initial torsion angles")
+            logger.info("Using MDBs for initial torsion angles")
             if MDB is not None:
                 distributions = []
                 with open(MDB) as dbf:
@@ -404,9 +407,9 @@ class Swarm(object):
                 kdes.append(kde)
             if init_internal.shape[1] != len(kdes):
                 if len(kdes) < init_internal.shape[1]:
-                    print("Not enough MDBs for the number of torsions.")
+                    logger.warning("Not enough MDBs for the number of torsions.")
                 else:
-                    print("Too many MDBs for the number of torsions.")
+                    logger.warning("Too many MDBs for the number of torsions.")
             else:
                 new_internal = []
                 for k in kdes:
@@ -1003,8 +1006,8 @@ class Swarm(object):
                                         - inertia_bounds[0]))/ranks.shape[0]
                 inertia = inertia.reshape(-1,1)
             else:
-                print("Unknown inertia type!", inertia)
-                print("Setting inertia to 0.5")
+                logger.warning("Unknown inertia type! %s", inertia)
+                logger.warning("Setting inertia to 0.5")
                 inertia = 0.5
         if use_matrix:
             R1 = np.random.uniform(0,1,size=(position.shape[0],
@@ -1092,7 +1095,7 @@ class Swarm(object):
                 use_ranked_all = True
         if global_update:
             if verbose:
-                print("Global")
+                logger.info("Global")
             if use_ranked_all:
                 self.velocity = self.PSO_velocity_update(self.velocity,
                                     self.position, self.particle_best_position,
@@ -1205,7 +1208,7 @@ class Swarm(object):
             run = result["GALLOP Iter"]
         else:
             if external is None and internal is None:
-                print("No DoFs supplied!")
+                logger.error("No DoFs supplied!")
                 exit()
         # GALLOP_PSO_ASU: the space-group orbit is handled in the velocity
         # update (minimal-image comparison of the references), so the particle
@@ -1233,10 +1236,12 @@ class Swarm(object):
         self.position = self.position + self.velocity
 
         if verbose:
-            print(self.velocity.min(), self.velocity.max(),
-            self.velocity.mean(),
-            self.velocity.std(), np.abs(self.velocity).mean(),
-            np.abs(self.velocity).std())
+            logger.info(
+                "%s %s %s %s %s %s",
+                self.velocity.min(), self.velocity.max(),
+                self.velocity.mean(), self.velocity.std(),
+                np.abs(self.velocity).mean(), np.abs(self.velocity).std(),
+            )
 
         external, internal = self.get_new_external_internal(self.position)
 
