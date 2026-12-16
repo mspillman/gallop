@@ -606,7 +606,7 @@ error clearly; active tree grep-clean for `LEGACY_KEY_MAP`, `from_legacy_dict`,
 `get_minimiser_settings`; Streamlit loads/saves typed settings; CPU/Triton/slow
 suites and 12/12 baselines green.
 
-### Phase 5.7 — Canonical `chi2` → `chisqd` spelling sweep (0.5–1 day, separate commit after 5.6)
+### Phase 5.7 — Canonical `chi2` → `chisqd` spelling sweep (DONE, `8b70dcb`)
 
 Sweep every active `chi2`/`chi_2` variant to `chisqd` across source, tests,
 tools, README/help and serialised metadata. Scope includes the whole active tree
