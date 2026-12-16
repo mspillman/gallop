@@ -693,7 +693,7 @@ return typed data directly; `io/results.py` API lands for 6.5; import-linter
 allows pydantic in IO/config only; no `print()` under `src/gallop` and no
 package `T20` ignore; CPU/Triton/slow suites and 12/12 baselines green.
 
-### Phase 6 — Orchestration seam### Phase 6 — Orchestration seam (2 days)
+### Phase 6 — Orchestration seam (in progress: 6.1–6.2 DONE, `a772afc`/`e80f332`; 6.3–6.5 next)
 
 `api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)
 and the **per-run cache ownership** (T-D1 / §3.4.3): it creates and drops the
