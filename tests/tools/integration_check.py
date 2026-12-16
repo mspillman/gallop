@@ -1,7 +1,9 @@
 """Integration check for the wired-in Triton ZM->Cart path.
 
 Runs the real chi2 pipeline with GALLOP_TRITON=1 and GALLOP_TRITON=0 and compares
-coordinates, chi2 values and gradients. Also times forward+backward for both.
+coordinates, chi2 values and gradients. The reference leg also disables the
+compiled-intensity tier so it measures the reference implementation throughout.
+Also times forward+backward for both.
 
     .venv/bin/python tests/tools/integration_check.py
 """
@@ -50,8 +52,8 @@ print(f"{name}: {len(s.zmatrices)} fragments, "
       f"n_refl={len(s.hkl)}, N={N}")
 
 
-def build() -> dict[str, Any]:
-    """Build the input tensors and coordinate gradients for one backend mode."""
+def build() -> tuple[dict[str, Any], torch.Tensor, torch.Tensor]:
+    """Build a mode-local Z-matrix dict plus its external and internal gradient leaves."""
     ext = base["external"].detach().clone().requires_grad_(True)
     intn = base["internal"].detach().clone().requires_grad_(True)
     return dict(base, external=ext, internal=intn), ext, intn
@@ -62,6 +64,7 @@ def run(use_triton: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, tor
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     os.environ["GALLOP_TRITON_INTENSITIES"] = "1" if use_triton else "0"
     os.environ["GALLOP_TRITON_FAST_TRIG"] = "1" if use_triton else "0"
+    os.environ["GALLOP_COMPILE_INTENSITIES"] = "1" if use_triton else "0"
     zm, ext, intn = build()
     coords = zm_to_cart.get_asymmetric_coords(**zm)
     out = chi2.get_chi_2(zm=zm, int_tensors=intt, chisqd_tensors=chit)
@@ -74,6 +77,7 @@ def timed(use_triton: bool, reps: int = 20, warmup: int = 5) -> float:
     os.environ["GALLOP_TRITON"] = "1" if use_triton else "0"
     os.environ["GALLOP_TRITON_INTENSITIES"] = "1" if use_triton else "0"
     os.environ["GALLOP_TRITON_FAST_TRIG"] = "1" if use_triton else "0"
+    os.environ["GALLOP_COMPILE_INTENSITIES"] = "1" if use_triton else "0"
     zm, ext, intn = build()
 
     def step() -> None:
@@ -124,7 +128,6 @@ print(f"  speedup   : {t_ref / t_triton:6.2f}x")
 print("\n=== timing: zm_to_cart forward only ===")
 os.environ["GALLOP_TRITON"] = "1"
 zm, _, _ = build()
-f_t = timed(True) if False else None
 for flag, label in ((True, "triton"), (False, "reference")):
     os.environ["GALLOP_TRITON"] = "1" if flag else "0"
     fn = lambda: zm_to_cart.get_asymmetric_coords(**zm)

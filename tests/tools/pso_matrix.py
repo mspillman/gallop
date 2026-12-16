@@ -50,9 +50,10 @@ _DEFAULT_SEEDS = [1234, 2345, 3456, 4567, 5678]
 SEEDS = [int(s) for s in os.environ.get("PSO_SEEDS", "").split(",") if s.strip()] \
     or _DEFAULT_SEEDS
 # orig = pre-change swarm (sin/cos state, old flat +/-vmax clamp, no Haar, no
-# ASU); new_q25 = all new defaults with the quarter-period velocity clamp.
+# ASU); new_q10 = current defaults (10%-period velocity clamp); new_q25 =
+# previous defaults (quarter-period velocity clamp).
 ARMS = [a for a in os.environ.get("PSO_ARMS", "").split(",") if a.strip()] \
-    or ["orig", "new_q25"]
+    or ["orig", "new_q10"]
 PROTOCOLS = {
     "sorb": dict(dataset="sorb", n_particles=100000, n_swarms=100,
                  n_iters=20, thresh=100.0),

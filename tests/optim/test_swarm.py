@@ -433,35 +433,52 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
         swarm.update_position(verbose=False)
 
 
-def test_update_position_global_update_frequency_and_n_swarms(
+def test_update_position_overrides_n_swarms_with_real_subswarm_bookkeeping(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """update_position overrides n_swarms and triggers a global update on the configured run cadence."""
+    """update_position overrides n_swarms and runs the real per-subswarm velocity and best tracking."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
     monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
     monkeypatch.setenv("GALLOP_PSO_ASU", "0")
     monkeypatch.setenv("GALLOP_PSO_PERM", "0")
-    swarm = Swarm(_synthetic_structure(), n_particles=4, n_swarms=1,
-                  inertia=0.5, c1=1.0, c2=0.0, limit_velocity=False,
-                  global_update=True, global_update_freq=2)
-    calls: list[bool] = []
-
-    def fake_get_new_velocities(global_update: bool = True,
-                                verbose: bool = True) -> None:
-        """Record the global_update flag without changing the swarm velocity."""
-        calls.append(global_update)
-
-    monkeypatch.setattr(swarm, "get_new_velocities", fake_get_new_velocities)
-    external = np.array([[0.1], [0.2], [0.3], [0.4]])
-    internal = np.array([[0.0], [0.1], [0.2], [0.3]])
-    chi_2 = np.array([4.0, 3.0, 2.0, 1.0])
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(_synthetic_structure(), n_particles=6, n_swarms=1,
+                  inertia=0.0, c1=1.0, c2=0.0, limit_velocity=False)
+    external = np.linspace(0.1, 0.6, 6).reshape(6, 1)
+    internal = np.linspace(0.0, 0.5, 6).reshape(6, 1)
+    chi_2 = np.array([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
     swarm.update_position(external=external, internal=internal, chi_2=chi_2,
                           run=0, global_update=False, verbose=False, n_swarms=3)
     assert swarm.n_swarms == 3
+    assert swarm.best_subswarm_chi2 == [5.0, 3.0, 1.0]
+    expected_velocity = np.zeros((6, 2))
+    expected_velocity[[0, 2, 4]] = [0.1, 0.1]
+    assert np.allclose(swarm.velocity, expected_velocity, atol=1e-12)
+    assert swarm.velocity[5].tolist() == [0.0, 0.0]
+
+
+def test_update_position_global_update_frequency_uses_real_velocity_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run cadence switches the real velocity update between subswarm replacement and global append."""
+    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
+    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
+    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(_synthetic_structure(), n_particles=6, n_swarms=3,
+                  inertia=0.5, c1=0.0, c2=0.0, limit_velocity=False,
+                  global_update=True, global_update_freq=2)
+    external = np.zeros((6, 1))
+    internal = np.zeros((6, 1))
+    chi_2 = np.array([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
+    swarm.update_position(external=external, internal=internal, chi_2=chi_2,
+                          run=0, global_update=False, verbose=False)
+    assert len(swarm.best_subswarm_chi2) == 3
     swarm.update_position(external=external, internal=internal, chi_2=chi_2,
                           run=1, global_update=False, verbose=False)
+    assert len(swarm.best_subswarm_chi2) == 6
     swarm.update_position(external=external, internal=internal, chi_2=chi_2,
                           run=2, global_update=False, verbose=False)
-    assert calls == [False, True, False]
+    assert len(swarm.best_subswarm_chi2) == 3
 
 
 def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(

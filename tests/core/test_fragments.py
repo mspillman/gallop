@@ -5,7 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
+from gallop import zm_to_cart
 from gallop.z_matrix import Z_matrix
 
 
@@ -143,8 +145,16 @@ def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:
 def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None:
     """NumPy NeRF Cartesian coordinates reproduce bond lengths, angles and torsions."""
     z = Z_matrix(str(data_dir / "FOGVIG03_1.zmatrix"))
-    cart = z.initial_cartesian_no_H
     internal = z.coords_radians_no_H
+    cart = z.zm_to_cart(internal, z.bond_connection_no_H,
+                        z.angle_connection_no_H, z.torsion_connection_no_H)
+    assert np.allclose(cart, z.initial_cartesian_no_H, atol=1e-12)
+    r, theta, phi = internal[:3, 0], internal[:3, 1], internal[:3, 2]
+    expected_first_three = r[:, None] * np.stack(
+        [-np.cos(theta), np.cos(phi) * np.sin(theta), np.sin(phi) * np.sin(theta)],
+        axis=1,
+    )
+    assert np.allclose(cart[:3], expected_first_three, atol=1e-12)
     for atom in range(3, len(cart)):
         parent = int(z.bond_connection_no_H[atom])
         angle_parent = int(z.angle_connection_no_H[atom])
@@ -177,12 +187,20 @@ def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> N
         [-np.cos(theta), np.cos(phi) * np.sin(theta), np.sin(phi) * np.sin(theta)],
         axis=1,
     )
+    refinable = z.torsion_refinable_indices_no_H
     stored = z.initial_D2_no_H
     assert stored.shape == (len(internal), 3)
+    direct = z.get_initial_D2_for_torch(internal, refinable)
+    assert np.allclose(direct, stored, atol=1e-12)
     reconstructed = stored.copy()
-    refinable = z.torsion_refinable_indices_no_H
     reconstructed[refinable, 1] *= np.cos(phi[refinable])
     reconstructed[refinable, 2] *= np.sin(phi[refinable])
     assert np.allclose(reconstructed, base_d2, atol=1e-9)
     non_refinable = np.setdiff1d(np.arange(len(internal)), refinable)
     assert np.allclose(stored[non_refinable], base_d2[non_refinable], atol=1e-12)
+    d2_tensor = torch.tensor(stored, dtype=torch.float64).unsqueeze(0)
+    tors_tensor = torch.tensor(internal[refinable, 2], dtype=torch.float64).unsqueeze(0)
+    modified = zm_to_cart.modify_D2(
+        tors_tensor, d2_tensor, torch.tensor(refinable, dtype=torch.long)
+    )
+    assert np.allclose(modified.squeeze(0).numpy(), base_d2, atol=1e-9)

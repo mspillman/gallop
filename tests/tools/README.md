@@ -55,11 +55,12 @@ coverage lands.
 
 | Tool | Purpose |
 |---|---|
-| `pso_bench.py` | One PSO arm cell; resumable JSON written after every iteration. |
-| `pso_matrix.py` | Resumable driver for a dataset's variant × seed matrix (calls `pso_bench.py`). |
+| `pso_bench.py` | One PSO arm cell; writes progress JSON after every iteration (restarts from iteration 0 if re-run). |
+| `pso_matrix.py` | Driver for a dataset's variant × seed matrix (calls `pso_bench.py`); skips complete cells and overwrites partial cells. |
 | `pso_analyse.py` | McNemar / paired Wilcoxon / first-crossing analysis of `pso_bench_results/`. |
-| `pso_converge.py` | Manual convergence protocol: seeds × repo-owned examples × arms, per-iteration best χ², iterations-to-threshold, final best χ²; resumable JSON; `--smoke` tiny CPU path (no timing claims). Real protocol run is deferred until the velocity-clamp behaviour is decided. |
+| `pso_converge.py` | Manual convergence protocol: seeds × repo-owned examples × arms, per-iteration best χ², iterations-to-threshold, final best χ²; cell-level progress JSON (complete cells skipped, partial cells overwritten); `--smoke` tiny CPU path (no timing claims). Real protocol run is deferred until after the refactor gate. |
 | `pso_bench_results/` | Local-only result JSONs (gitignored), including `profile/` and `archive_fast_trig0/`; never tracked because some derive from external datasets. |
+| `pso_converge_results/` | Local-only convergence protocol JSON output (gitignored); compact enough to promote only in a curated evidence commit. |
 
 ## Golden baseline fixtures
 

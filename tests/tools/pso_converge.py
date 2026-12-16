@@ -11,11 +11,12 @@ repository-owned examples:
 
 It is recorded evidence, never a CI-gated test. Runs are seeds × examples ×
 arms; each cell is updated after every iteration and the driver resumes at cell
-level (complete cells are skipped; partial cells are overwritten from the start). The real
-protocol is 100 subswarms × 1000 particles (the historical GALLOP protocol):
-launch it with enough time / GPU budget, and once the velocity-clamp behaviour
-has been decided. A tiny CPU smoke path is provided for validating the tool itself
-(no timing claims):
+level (complete cells are skipped; partial cells are overwritten from the start).
+Results are written to local-only, gitignored `tests/tools/pso_converge_results/`
+by default (use `--outdir` for a curated location). The real protocol is 100
+subswarms × 1000 particles (the historical GALLOP protocol): launch it with
+enough time / GPU budget after the refactor gate. A tiny CPU smoke path is
+provided for validating the tool itself (no timing claims):
 
     .venv/bin/python tests/tools/pso_converge.py --smoke
 

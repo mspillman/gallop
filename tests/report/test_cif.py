@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -73,17 +74,23 @@ def test_get_chi2_from_cif_matches_manual_pipeline(
     assert no_dw.shape == out.shape
 
 
+def _famotidine_for_save(data_dir: Path) -> Structure:
+    """Build the packaged Famotidine structure for CIF-save tests."""
+    structure = Structure(name="Famotidine_save", ignore_H_atoms=True)
+    structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    structure.get_total_degrees_of_freedom(verbose=False)
+    return structure
+
+
 def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
     data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Saving the best result writes one timestamped CIF, restores ignore_H_atoms and includes comments."""
+    """Saving the best result writes one timestamped CIF, restores ignore_H_atoms and includes comments/PO data."""
     from gallop.optim import local
 
     monkeypatch.chdir(tmp_path)
-    s = Structure(name="Famotidine_save", ignore_H_atoms=True)
-    s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    s.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
-    s.get_total_degrees_of_freedom(verbose=False)
+    s = _famotidine_for_save(data_dir)
     external = np.zeros((256, s.total_external_degrees_of_freedom), dtype=np.float32)
     external[:, s.total_position_degrees_of_freedom:] = np.array([1.0, 0.0, 0.0, 0.0])
     internal = np.zeros((256, s.total_internal_degrees_of_freedom), dtype=np.float32)
@@ -106,4 +113,37 @@ def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
     assert "# GALLOP External Coords" in text
     assert "# GALLOP Internal Coords" in text
     assert "# Profile chisqd" in text
+    assert "_pd_proc_ls_pref_orient_corr" in text
+    assert "March-Dollase:" in text
+    assert "Orientation = 0   0   1" in text
+    assert "Magnitude = 1.0" in text
     assert s.ignore_H_atoms is True
+    available_reflections = len(s.hkl)
+    files.save_CIF_of_best_result(
+        s, result, start_time=None, n_reflections=available_reflections + 50,
+        filename_root="clamped")
+    clamped = list(tmp_path.glob("clamped_*.cif"))
+    assert len(clamped) == 1
+    assert f"_chisqd_{available_reflections}_refs.cif" in clamped[0].name
+
+
+def test_save_cif_uses_start_time_in_filename(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Passing a run start time adds the elapsed-minutes suffix to the CIF filename."""
+    monkeypatch.chdir(tmp_path)
+    structure = _famotidine_for_save(data_dir)
+    internal_values = np.zeros((256, structure.total_internal_degrees_of_freedom), dtype=np.float32)
+    external_values = np.zeros((256, structure.total_external_degrees_of_freedom), dtype=np.float32)
+    external_values[:, structure.total_position_degrees_of_freedom:] = np.array([1.0, 0.0, 0.0, 0.0])
+    result: dict[str, Any] = {
+        "external": external_values,
+        "internal": internal_values,
+        "chi_2": np.arange(1, 257, dtype=np.float32),
+        "GALLOP Iter": 1,
+    }
+    monkeypatch.setattr("gallop.files.time.time", lambda: 1000.0)
+    files.save_CIF_of_best_result(
+        structure, result, start_time=940.0, n_reflections=16, filename_root="timed")
+    expected = tmp_path / "timed_0002_1.000_chisqd_16_refs_1.0_mins.cif"
+    assert expected.exists()

@@ -7,11 +7,16 @@ checkout.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 import importlib.util
+import os
+import random
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
+import torch
 
 TESTS_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_ROOT.parent
@@ -136,6 +141,30 @@ def fixtures_dir() -> Path:
 def baselines_dir() -> Path:
     """Golden metadata under `tests/baselines/`."""
     return BASELINES_DIR
+
+
+@pytest.fixture(autouse=True)
+def _restore_global_seeding_state() -> Iterator[None]:
+    """Restore PYTHONHASHSEED and process RNG state after every test."""
+    old_hash_seed = os.environ.get("PYTHONHASHSEED")
+    python_state = random.getstate()
+    numpy_state = np.random.get_state()
+    torch_state = torch.get_rng_state()
+    cuda_states = None
+    if torch.cuda.is_initialized():
+        cuda_states = torch.cuda.get_rng_state_all()
+    try:
+        yield
+    finally:
+        if old_hash_seed is None:
+            os.environ.pop("PYTHONHASHSEED", None)
+        else:
+            os.environ["PYTHONHASHSEED"] = old_hash_seed
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
+        torch.set_rng_state(torch_state)
+        if cuda_states is not None:
+            torch.cuda.set_rng_state_all(cuda_states)
 
 
 @pytest.fixture

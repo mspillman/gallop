@@ -3,8 +3,8 @@
     .venv/bin/python tests/tools/pso_analyse.py [dataset] [arm_a] [arm_b]
 
 Defaults: all datasets, arm_a=orig (historical baseline: sin/cos state, old
-clamp, no Haar, no ASU), arm_b=new_q25 (new defaults: angle-space state,
-quarter-period clamp, Haar init, ASU on). Legacy variant names are accepted.
+clamp, no Haar, no ASU), arm_b=new_q10 (current defaults: angle-space state,
+10%-period clamp, Haar init, ASU on). Legacy variant names are accepted.
 
 The two arms are paired by seed: ASU does not change the initial positions, so
 seed s gives the same 100 starting particles in both arms. The primary tests are
@@ -50,7 +50,7 @@ DATASET_ALIASES = {"selex": "selexipag"}
 dataset = sys.argv[1] if len(sys.argv) > 1 else "all"
 dataset = DATASET_ALIASES.get(dataset, dataset)
 arm_a = sys.argv[2] if len(sys.argv) > 2 else "orig"
-arm_b = sys.argv[3] if len(sys.argv) > 3 else "new_q25"
+arm_b = sys.argv[3] if len(sys.argv) > 3 else "new_q10"
 arm_a = ALIASES.get(arm_a, arm_a)
 arm_b = ALIASES.get(arm_b, arm_b)
 

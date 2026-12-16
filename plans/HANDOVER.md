@@ -13,8 +13,8 @@ It is intended to be self-contained: no prior context needed.
 > probes under `tests/tools/repro/`); the work is committed on `refactor`, so
 > the "uncommitted" statements in the appendices are historical. Phase 1.2/1.3
 > golden fixtures are in `tests/fixtures/` + `tests/baselines/`; F8 is fixed
-> (bounded LRU cache, lazy `M,b,c,D`); the pytest suite is Phase 2 and not yet
-> written.
+> (bounded LRU cache, lazy `M,b,c,D`); the pytest suite lives under `tests/`
+> with the golden fixtures/baselines.
 
 **Headline result.** The per-iteration cost of the local optimiser dropped by
 **7–9×** on the two packaged examples at N=10,000, and **11–14×** on all four
@@ -1026,23 +1026,20 @@ Recorded because all three were stated confidently and were wrong:
 
 ### 13.6 What to do next, in order
 
-1. **Resume the paused batch** (`PSO_SEEDS=1234,2345,3456 PSO_ARMS=new_q10,new_q25_perm`
-   then `PSO_ARMS=orig,new_q25,new_q05` on sorbitol). Cells are resumable and
-   `new_q10` seed 1234 is already complete and will be skipped. ~9.5 h.
-2. **Locate the clamp optimum** — `new_q05` (queued) and, if it still improves,
-   further tightening; conversely check whether 0.10-0.15 is flat enough that the
-   exact value does not matter.
-3. **Test the combined configuration** `new_q10_perm` on selexipag (3 seeds),
-   once 1 and 2 establish the two effects separately.
-4. **Complete the backend-consistent sorbitol set**, then re-check the
-   `new_q10` vs `orig` comparison on it.
-5. **Decide T-D38** on the resulting evidence, with the likely shape: keep the
-   tighter clamp, and keep `GALLOP_PSO_PERM` default-off until it has a
-   multi-seed win on the one dataset where it applies.
-6. **Port the permutation invariants into the test suite** as PS-family rows
-   (detection accept/reject, no-op bit-identity, swap invariance in both
-   layouts) — `permutation_check.py` is the prototype.
-7. **Structural follow-up, not yet scheduled:** the maintainer's remaining
+The quick-round matrix is complete; its results are recorded in `plans/TODO.md`
+and the q10 clamp has been adopted provisionally (revisit after the refactor).
+
+1. **Revisit PSO defaults after the refactor** — q10 is the provisional default;
+   the selexipag high-quality-tail caveat remains to be checked.
+2. **Test `new_q10_perm`** on selexipag (3 seeds) once external data is available;
+   `GALLOP_PSO_PERM` stays default-off until it has a multi-seed win on the one
+   dataset where it applies.
+3. **Run the real convergence protocol** (`pso_converge.py` on the repo-owned
+   examples) when GPU budget allows; outputs are local-only/gitignored.
+4. **Do not re-run the sorbitol `orig` cells as a consistency check** — `HAAR=0`
+   uses a fresh unseeded LHS draw, so a re-run is a new sample, not a repeat of
+   the same seed.
+5. **Structural follow-up, not yet scheduled:** the maintainer's remaining
    question is whether the clamp should be per-DoF rather than a single
    fraction (translations and torsions currently scale together from one `vmax`).
 
@@ -1072,9 +1069,9 @@ Recorded because all three were stated confidently and were wrong:
 | `plans/PSO_ASU_notes.md` | isolation results, permutation correction, sorbitol premise correction |
 
 **At the time of writing everything above was uncommitted; it is now committed on
-`refactor`.** Nothing in this section is wired into the default path except the §12 fast-trig change; `GALLOP_PSO_PERM` is off, and the
-four original PSO flags remain on (i.e. the configuration the evidence says is
-*worse* than the baseline — the T-D38 decision is the thing that resolves this).
+`refactor`.** The q10 clamp is the provisional default (`PSO_CLAMP_FRACTION=0.10`;
+WRAP/QUAT/HAAR/ASU on, `GALLOP_PSO_PERM` off); defaults are to be revisited after
+the refactor.
 
 
 ---

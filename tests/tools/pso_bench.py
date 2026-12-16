@@ -23,11 +23,10 @@ period; the old flat-clamp arms keep `vmax=1.0`:
   orig_asu       : WRAP=0 QUAT=0 HAAR=0 ASU=1   old clamp
   haar           : WRAP=0 QUAT=0 HAAR=1 ASU=0   old clamp
   haar_asu       : WRAP=0 QUAT=0 HAAR=1 ASU=1   old clamp
-  new_q25        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q25  (new defaults)
-  new_q25_noasu  : WRAP=1 QUAT=1 HAAR=1 ASU=0   q25
+  new_q10        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q10  (current defaults)
+  new_q25        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q25  (previous defaults)
   new_q50        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q50  (0.5 turn / pi)
   new_q15        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q15
-  new_q10        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q10
   new_q75        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q75  (0.75 turn / 1.5pi)
   new_q100       : WRAP=1 QUAT=1 HAAR=1 ASU=1   q100 (= no clamping)
   new_q05        : WRAP=1 QUAT=1 HAAR=1 ASU=1   q05  (0.05 turn / 0.1pi)
@@ -35,6 +34,11 @@ period; the old flat-clamp arms keep `vmax=1.0`:
   new_q25_perm   : new_q25 + GALLOP_PSO_PERM=1
 
 Leave-one-out from the new bundle (for attributing a regression to one flag):
+  new_q10_noasu  : WRAP=1 QUAT=1 HAAR=1 ASU=0   q10
+  new_q10_nohaar : WRAP=1 QUAT=1 HAAR=0 ASU=1   q10
+  new_q10_noquat : WRAP=1 QUAT=0 HAAR=1 ASU=1   q10
+  new_q10_min    : WRAP=1 QUAT=0 HAAR=1 ASU=0   q10
+  wrap_q10       : WRAP=1 QUAT=0 HAAR=0 ASU=0   q10 (unpaired: HAAR=0)
   new_q25_noasu  : WRAP=1 QUAT=1 HAAR=1 ASU=0   q25
   new_q25_nohaar : WRAP=1 QUAT=1 HAAR=0 ASU=1   q25
   new_q25_noquat : WRAP=1 QUAT=0 HAAR=1 ASU=1   q25

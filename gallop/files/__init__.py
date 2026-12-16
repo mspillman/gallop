@@ -102,7 +102,7 @@ class DASHCifWriter:
             sg_number (int): Space-group number written into the CIF.
             comment (str, optional): Free-text CIF header comment.
             site_labels (list, optional): Explicit atom labels.
-            PO (array-like, optional): Preferred-orientation parameters.
+            PO (dict, optional): Preferred-orientation parameters with 'axis' and 'magnitude' keys.
             wavelength (float, optional): Radiation wavelength.
             Z_prime (int, optional): Number of formula units in the asymmetric unit.
             temperature (float, optional): Refinement temperature.

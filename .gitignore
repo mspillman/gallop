@@ -134,7 +134,9 @@ gallop/example_data/6_Ritonavir/
 gallop/example_data/Selexipag/
 gallop/example_data/CT-DMF2/
 
-# Smoke output of tests/tools/pso_converge.py --smoke (not evidence)
+# Local-only convergence protocol output (use a curated commit if evidence is
+# ever promoted); smoke output is not evidence.
+tests/tools/pso_converge_results/
 tests/tools/pso_converge_smoke_results/
 
 # Benchmark results derived from local-only external datasets: keep locally,

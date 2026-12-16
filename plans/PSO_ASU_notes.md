@@ -1,6 +1,6 @@
 # PSO / ASU canonicalisation — working notes (session state)
 
-Companion to `HANDOVER.md` §11. Everything below is *uncommitted* working state.
+Companion to `HANDOVER.md` §11. The current work is committed on branch `refactor`; historical notes below are kept for provenance.
 
 ## Variant names (renamed 2026 — see the table before reading results)
 
@@ -68,7 +68,7 @@ parameter-distant — the swarm then drags them around each other for nothing.
 Implemented so far: **space-group placement orbits**, handled as a
 *minimal-image comparison* (not a state rewrite).
 
-## Flags (all default on; `=0` reverts)
+## Flags (default on except `GALLOP_PSO_PERM`; `=0` reverts)
 
 | flag | effect |
 |---|---|
@@ -76,6 +76,7 @@ Implemented so far: **space-group placement orbits**, handled as a
 | `GALLOP_PSO_QUAT` | quaternion sign canonicalisation (q == -q) + tangent-space velocity projection |
 | `GALLOP_PSO_HAAR` | Haar-uniform (LHC-stratified Marsaglia) seeded initial rotations |
 | `GALLOP_PSO_ASU` | **minimal-image comparison against space-group images of the references** (on by default — so a plain run is an ASU-on run) |
+| `GALLOP_PSO_PERM` | identical-fragment S_k permutation assignment/minimal image (default off) |
 
 ## What the ASU flag does now (`gallop/optim/swarm.py`)
 
@@ -139,9 +140,9 @@ Fix (both halves, inside the ASU `TO REVERT` blocks): rotation start
 reproducer: before the fix `WRAP=0` gave minimal-image residual **1.99** (and
 translations off by half a turn) against `WRAP=1`'s 3e-15; after the fix all
 four WRAP x QUAT combinations give ~2e-15. Regression test:
-`tests/tools/asu_layout_check.py` (4 structures x both layouts, checks
-decode, write round trip, minimal-image invariance, torsion pass-through) ->
-PASS.
+`tests/optim/test_swarm.py` (4 structures x both layouts, checks decode,
+write round trip, minimal-image invariance, torsion pass-through; the original
+`asu_layout_check.py` script was ported to pytest and deleted) -> PASS.
 
 Note the reviewer's own reproducer indexes the *external* DoF array with
 *position-vector* column slices, which coincides in `WRAP=1` but not `WRAP=0`;
@@ -494,8 +495,8 @@ carries `variant` + `variant_legacy`.
 
 Other harnesses from earlier work: `inner_loop_breakdown.py` (inner-loop
 timings), `pso_probe.py` (instrumented outer loop), `pso_symmetry_test.py`
-(torsion/rotor/enantiomer audit), `asu_layout_check.py` (layout regression test
-for the ASU placement helpers - run it after touching them).
+(torsion/rotor/enantiomer audit), and `tests/optim/test_swarm.py` (layout
+regression tests for the ASU placement helpers - run them after touching them).
 
 ## Open items from the adversarial review (all P2, none the bug)
 

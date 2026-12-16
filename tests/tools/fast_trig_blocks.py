@@ -21,7 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-os.environ.setdefault("GALLOP_TRITON_FAST_TRIG", "1")
+os.environ["GALLOP_TRITON_FAST_TRIG"] = "1"
 
 from gallop.structure import Structure
 from gallop import tensor_prep, zm_to_cart, intensities_triton as ti

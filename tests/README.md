@@ -16,8 +16,9 @@ uv run pytest -m "not cuda and not slow"
 ```
 
 The scaffold uses `--import-mode=importlib` so mirrored directories may repeat
-basenames (`tests/config/test_restraints.py` vs `tests/optim/test_restraints.py`;
-`tests/io/test_cif.py` vs `tests/report/test_cif.py`). `tests/conftest.py`
+basenames as the suite grows (for example, `tests/report/test_cif.py` can later
+coexist with a mirrored `tests/io/test_cif.py`). Current tests use unique
+basenames. `tests/conftest.py`
 inserts this checkout (`src/` once present, else the repo root) at
 `sys.path[0]` and fails loudly if `gallop` resolves outside the repository
 (the shared virtualenv's editable install currently points at the main

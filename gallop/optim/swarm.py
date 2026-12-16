@@ -946,22 +946,29 @@ class Swarm(object):
             particle_best_pos (numpy array): Best position for each particle
             best_chi_2 (numpy array): Best chi_2 for each particle
             inertia (str, numpy array or float, optional): Inertia to use.
-                If string, can currently only be "random" or "ranked".
-                If random, then the inertia is randomly set for each particle
-                within the bounds supplied in the parameter inertia_bounds.
-                If "ranked", then set the inertia values linearly between the
-                bounds, with the lowest inertia for the best particle. If a
-                float, then all particles are assigned the same inertia.
+                If string, can be "random", "ranked" or "r_ranked".
+                "random" sets a draw for each particle within inertia_bounds;
+                "ranked" assigns inertia linearly between the bounds with the
+                lowest inertia for the best particle; "r_ranked" reverses that
+                ranking (highest inertia for the best particle). A per-particle
+                numpy array or a float assigns the supplied inertia directly.
                 Defaults to "random".
-            c1 (int, optional): c1 (social) parameter in PSO equation.
+            c1 (float, optional): c1 (social) parameter in PSO equation.
                 Defaults to 1.5.
-            c2 (int, optional): c2 (cognitive) parameter in PSO equation.
+            c2 (float, optional): c2 (cognitive) parameter in PSO equation.
                 Defaults to 1.5.
             inertia_bounds (tuple, optional): The upper and lower bound of the
-                values that inertia can take if inertia is set to "random" or
-                "ranked". Defaults to (0.4,0.9)
+                values that inertia can take if inertia is "random", "ranked"
+                or "r_ranked". Defaults to (0.4,0.9)
             use_matrix (bool, optional): Take a different step size in every
                 degree of freedom. Defaults to True.
+            col_period (numpy array, optional): Per-column periodic span used
+                for wrapped (minimal-image) pull differences; non-positive
+                entries mark non-periodic columns. Defaults to None.
+            quat_slices (list of tuple, optional): (start, end) column slices of
+                quaternion blocks. References are sign-canonicalised against the
+                particle before differencing and the resulting quaternion
+                velocity is projected onto the tangent space. Defaults to None.
 
         Returns:
             numpy array: The updated velocity of each particle
