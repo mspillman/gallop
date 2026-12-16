@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 from pymatgen.core import Lattice
-from pymatgen.symmetry import groups
 
 from gallop.errors import UnknownSourceError
 from gallop.io import DataSource, PxrdData, get_parser, parse_pxrd_data
@@ -18,6 +17,7 @@ from gallop.io.gsas import GsasParser
 from gallop.io.shelx import ShelxParser
 from gallop.io.topas import TopasParser
 from gallop.core.crystal import Crystal
+from gallop.core.space_group import resolve_space_group
 
 
 def _valid_data() -> PxrdData:
@@ -27,7 +27,7 @@ def _valid_data() -> PxrdData:
         intensities=np.array([10.0, 20.0], dtype=np.float64),
         inverse_covariance_matrix=np.eye(2, dtype=np.float64),
         lattice=Lattice.cubic(5.0),
-        space_group=groups.SpaceGroup.from_int_number(1),
+        space_group=resolve_space_group(it_number=1),
         sg_number=1,
         source=DataSource.DASH,
         twotheta=np.array([10.0, 20.0], dtype=np.float64),
@@ -372,3 +372,37 @@ def test_parser_classes_return_typed_data_and_keep_typed_helpers(
     hkl_file = tmp_path / "legacy.hkl"
     hkl_file.write_text("1 0 0 100.0 2.0\n", encoding="utf-8")
     assert shelx.get_data_from_hkl(str(hkl_file))[0].shape[1] == 3
+
+
+def test_pxrd_data_validates_space_group_setting_metadata() -> None:
+    """PxrdData carries resolved setting metadata and rejects an inconsistent setting token."""
+    base = _valid_data()
+    resolved = resolve_space_group(it_number=14)
+    shared = base.model_dump(
+        include=set(PxrdData.model_fields)
+        - {
+            "space_group",
+            "sg_number",
+            "sg_setting",
+            "sg_dash_number",
+            "sg_hermann_mauguin",
+        }
+    )
+    valid = PxrdData(
+        **shared,
+        space_group=resolved,
+        sg_number=14,
+        sg_setting="b1",
+        sg_dash_number=64,
+        sg_hermann_mauguin="P 1 21/c 1",
+    )
+    assert valid.space_group.choice == "b1"
+    assert valid.sg_dash_number == 64
+    assert valid.sg_hermann_mauguin == "P 1 21/c 1"
+    with pytest.raises(ValidationError, match="sg_setting"):
+        PxrdData(
+            **shared,
+            space_group=resolved,
+            sg_number=14,
+            sg_setting="b3",
+        )

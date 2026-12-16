@@ -22,6 +22,7 @@ dependencies = [
     "pydantic-settings>=2.4",
     "pymatgen>=2025.6.14",
     "scipy>=1.15.3",
+    "spglib>=2.6.0",
     # Validated GPU stack: torch 2.7.1 with triton 3.3.x (see the cuda extra).
     # Upgrade the GPU stack together only after revalidating on the target
     # architectures (the dev GPU is sm_75 / RTX 2060).

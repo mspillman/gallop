@@ -16,7 +16,14 @@ from pydantic import (
     model_validator,
 )
 from pymatgen.core import Lattice
-from pymatgen.symmetry.groups import SpaceGroup
+
+from gallop.core.space_group import (
+    ResolvedSpaceGroup,
+    resolve_space_group,
+    same_symmetry_operations,
+    space_group_from_cif_metadata,
+    validate_space_group_operations,
+)
 
 
 class DataSource(StrEnum):
@@ -37,7 +44,7 @@ class PxrdData(BaseModel):
     intensities: NDArray[np.float64]
     inverse_covariance_matrix: NDArray[np.float64]
     lattice: Lattice
-    space_group: SpaceGroup
+    space_group: ResolvedSpaceGroup
     sg_number: int
     source: DataSource
     wavelength: float | None = None
@@ -49,6 +56,8 @@ class PxrdData(BaseModel):
     n_contributing_peaks: NDArray[np.float64] | None = None
     pawley_chi_sq: float | None = None
     sg_setting: str | None = None
+    sg_dash_number: int | None = None
+    sg_hermann_mauguin: str | None = None
     original_sg_number: int | None = None
     unit_cell: NDArray[np.float64] | None = None
     single_crystal: bool = False
@@ -115,8 +124,8 @@ class PxrdData(BaseModel):
         """Validate shapes, finite values, covariance symmetry, cell and symmetry domains."""
         if not isinstance(self.lattice, Lattice):
             raise ValueError("lattice must be a Lattice instance")
-        if not isinstance(self.space_group, SpaceGroup):
-            raise ValueError("space_group must be a SpaceGroup instance")
+        if not isinstance(self.space_group, ResolvedSpaceGroup):
+            raise ValueError("space_group must be a ResolvedSpaceGroup instance")
         n_refl = int(self.hkl.shape[0])
         if self.intensities.shape != (n_refl,):
             raise ValueError("intensities length must match hkl row count")
@@ -188,6 +197,23 @@ class PxrdData(BaseModel):
             raise ValueError(
                 "sg_number must match the space group international number"
             )
+        if self.sg_setting is not None:
+            resolved_setting = resolve_space_group(
+                it_number=self.sg_number, setting=self.sg_setting
+            )
+            if not same_symmetry_operations(
+                resolved_setting.symmetry_ops, self.space_group.symmetry_ops
+            ):
+                raise ValueError(
+                    "sg_setting is inconsistent with the resolved space group"
+                )
+        if self.sg_dash_number is not None and self.sg_dash_number <= 0:
+            raise ValueError("sg_dash_number must be positive")
+        if self.sg_hermann_mauguin is not None and not self.sg_hermann_mauguin.strip():
+            raise ValueError("sg_hermann_mauguin must not be empty")
+        validate_space_group_operations(
+            self.space_group.symmetry_ops, lattice=self.lattice
+        )
         if self.wavelength is not None:
             if not np.isfinite(self.wavelength) or self.wavelength <= 0.0:
                 raise ValueError("wavelength must be finite and positive")
@@ -220,9 +246,9 @@ class PxrdData(BaseModel):
         return value.as_dict()
 
     @field_serializer("space_group", when_used="json")
-    def _serialize_space_group(self, value: SpaceGroup) -> str:
-        """Serialise the space group using its Hermann-Mauguin symbol."""
-        return value.symbol
+    def _serialize_space_group(self, value: ResolvedSpaceGroup) -> dict[str, Any]:
+        """Serialise the resolved space group together with its setting metadata."""
+        return value.as_dict()
 
 
 class ZMatrixData(BaseModel):
@@ -370,6 +396,8 @@ class CifData(BaseModel):
     cell_esds: tuple[float | None, ...] = (None, None, None, None, None, None)
     space_group_name: str | None = None
     space_group_number: int | None = None
+    space_group_hall_symbol: str | None = None
+    space_group_setting: str | None = None
     symmetry_operations: tuple[str, ...] = ()
     atom_sites: tuple[CifAtomSite, ...] = ()
     wavelength: float | None = None
@@ -393,6 +421,15 @@ class CifData(BaseModel):
             1 <= self.space_group_number <= 230
         ):
             raise ValueError("space_group_number must be between 1 and 230")
+        if self.space_group_hall_symbol is not None and not (
+            self.space_group_hall_symbol.strip()
+        ):
+            raise ValueError("space_group_hall_symbol must not be empty")
+        if (
+            self.space_group_setting is not None
+            and not self.space_group_setting.strip()
+        ):
+            raise ValueError("space_group_setting must not be empty")
         if self.wavelength is not None and (
             not np.isfinite(self.wavelength) or self.wavelength <= 0.0
         ):
@@ -418,4 +455,20 @@ class CifData(BaseModel):
             ):
                 if esd is not None and (not np.isfinite(esd) or esd < 0.0):
                     raise ValueError("atom-site ESDs must be finite and non-negative")
+        if (
+            self.space_group_number is not None
+            or self.space_group_name is not None
+            or self.space_group_hall_symbol is not None
+            or self.space_group_setting is not None
+            or self.symmetry_operations
+        ):
+            lattice = Lattice.from_parameters(*self.cell)
+            space_group_from_cif_metadata(
+                it_number=self.space_group_number,
+                hermann_mauguin=self.space_group_name,
+                hall_symbol=self.space_group_hall_symbol,
+                setting=self.space_group_setting,
+                symmetry_operations=self.symmetry_operations,
+                lattice=lattice,
+            )
         return self

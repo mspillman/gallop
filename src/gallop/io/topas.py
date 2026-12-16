@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 from pymatgen.core import Lattice
-from pymatgen.symmetry.groups import SpaceGroup
 
+from gallop.core.space_group import resolve_space_group
 from gallop.io.models import DataSource, PxrdData
 
 
@@ -228,8 +228,10 @@ class TopasParser:
             dtype=np.float64,
         )
         lattice = Lattice.from_parameters(*unit_cell)
-        space_group = SpaceGroup(space_group_name)
-        sg_number = int(space_group.int_number)
+        space_group = resolve_space_group(
+            hermann_mauguin=space_group_name, lattice=lattice
+        )
+        sg_number = space_group.int_number
         return PxrdData(
             hkl=hkl,
             intensities=intensity_mult_corrected,
@@ -242,6 +244,8 @@ class TopasParser:
             twotheta=twotheta,
             dspacing=None,
             sigma=None,
+            sg_setting=space_group.choice or None,
+            sg_hermann_mauguin=space_group_name,
             original_sg_number=sg_number,
             single_crystal=False,
         )

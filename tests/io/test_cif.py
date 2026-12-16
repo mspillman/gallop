@@ -7,8 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from pymatgen.core import Lattice, Structure
 
 from gallop.core import chisqd, chisqd_inputs, intensities
+from gallop.core.space_group import resolve_space_group, same_symmetry_operations
+from gallop.io.cif_writer import DASHCifWriter
 from gallop.optim.settings import Settings
 from gallop.io import cif as io_cif
 from gallop.io.results import write_best_result_cif
@@ -339,3 +342,143 @@ def test_cif_numeric_parser_handles_uncertainty_before_exponent(tmp_path: Path) 
             cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
             cell_esds=(1.0, None, None, None, None, -1.0),
         )
+
+
+_NONSTANDARD_CIF_TEXT = (
+    "data_nonstandard_b3\n"
+    "_cell_length_a 17.76619\n_cell_length_b 5.33365\n_cell_length_c 18.31337\n"
+    "_cell_angle_alpha 90.0\n_cell_angle_beta 123.6388\n_cell_angle_gamma 90.0\n"
+    "_symmetry_space_group_name_H-M 'P 1 21/a 1'\n"
+    "_symmetry_Int_Tables_number 14\n"
+    "_space_group_name_Hall '-P 2yab'\n"
+    "loop_\n_symmetry_equiv_pos_as_xyz\n"
+    "'x, y, z'\n'-x, -y, -z'\n'-x+1/2, y+1/2, -z'\n'x+1/2, -y+1/2, z'\n"
+    "loop_\n_atom_site_label\n_atom_site_type_symbol\n"
+    "_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n"
+    "C1 C 0.1 0.2 0.3\n"
+)
+
+
+def test_cif_setting_hall_and_symmetry_metadata_round_trip(tmp_path: Path) -> None:
+    """CIF reading/writing preserves non-standard H-M name, Hall symbol, operations and setting."""
+    path = tmp_path / "nonstandard.cif"
+    path.write_text(_NONSTANDARD_CIF_TEXT, encoding="utf-8")
+    data = io_cif.read_cif_data(str(path))
+    assert data.space_group_name == "P 1 21/a 1"
+    assert data.space_group_number == 14
+    assert data.space_group_hall_symbol == "-P 2yab"
+    assert data.space_group_setting == "b3"
+    assert data.symmetry_operations == (
+        "x, y, z",
+        "-x, -y, -z",
+        "-x+1/2, y+1/2, -z",
+        "x+1/2, -y+1/2, z",
+    )
+    resolved = io_cif.resolve_cif_space_group(data)
+    assert resolved.int_number == 14
+    assert resolved.choice == "b3"
+    assert resolved.hall_number == 83
+    assert resolved.symbol == "P 1 21/a 1"
+    assert resolved.is_standard is False
+    assert resolved.is_centrosymmetric is True
+
+    output = tmp_path / "roundtrip.cif"
+    io_cif.write_cif_data(data, str(output))
+    restored = io_cif.read_cif_data(str(output))
+    assert restored.space_group_name == data.space_group_name
+    assert restored.space_group_number == data.space_group_number
+    assert restored.space_group_hall_symbol == data.space_group_hall_symbol
+    assert restored.space_group_setting == data.space_group_setting
+    assert restored.symmetry_operations == data.symmetry_operations
+    restored_resolved = io_cif.resolve_cif_space_group(restored)
+    assert restored_resolved.choice == "b3"
+    assert restored_resolved.hall_number == 83
+    assert restored_resolved.is_standard is False
+    assert same_symmetry_operations(
+        restored_resolved.symmetry_ops, resolved.symmetry_ops
+    )
+
+
+def test_cif_explicit_symmetry_operations_resolve_nonstandard_setting(
+    tmp_path: Path,
+) -> None:
+    """Short H-M names plus explicit operations resolve the non-default setting from the operations."""
+    path = tmp_path / "explicit_ops.cif"
+    path.write_text(
+        "data_ops\n"
+        "_cell_length_a 10.0\n_cell_length_b 11.0\n_cell_length_c 12.0\n"
+        "_cell_angle_alpha 90.0\n_cell_angle_beta 105.0\n_cell_angle_gamma 90.0\n"
+        "_symmetry_space_group_name_H-M 'P 21/c'\n"
+        "_symmetry_Int_Tables_number 14\n"
+        "loop_\n_symmetry_equiv_pos_as_xyz\n"
+        "'x, y, z'\n'-x, -y, -z'\n'-x+1/2, y+1/2, -z'\n'x+1/2, -y+1/2, z'\n",
+        encoding="utf-8",
+    )
+    data = io_cif.read_cif_data(str(path))
+    resolved = io_cif.resolve_cif_space_group(data)
+    assert resolved.choice == "b3"
+    assert resolved.hall_number == 83
+    assert resolved.is_standard is False
+
+
+@pytest.mark.parametrize(
+    ("metadata", "match"),
+    [
+        (
+            "_symmetry_space_group_name_H-M 'P 1 21/c 1'\n"
+            "_symmetry_Int_Tables_number 14\n"
+            "_space_group_name_Hall '-P 2yab'\n",
+            "inconsistent",
+        ),
+        (
+            "_symmetry_space_group_name_H-M 'P 1 21/a 1'\n"
+            "_symmetry_Int_Tables_number 14\n"
+            "_space_group_name_Hall '-P bogus'\n",
+            "unknown Hall symbol",
+        ),
+        (
+            "_symmetry_space_group_name_H-M 'P 1 21/a 1'\n"
+            "_symmetry_Int_Tables_number 14\n",
+            "incompatible",
+        ),
+    ],
+    ids=["hall-name-mismatch", "unknown-hall", "cell-setting-mismatch"],
+)
+def test_cif_reader_rejects_unknown_or_inconsistent_space_group_metadata(
+    tmp_path: Path, metadata: str, match: str
+) -> None:
+    """CIF space-group metadata that is unknown or inconsistent fails during validation."""
+    path = tmp_path / "bad_space_group.cif"
+    path.write_text(
+        "data_bad\n"
+        "_cell_length_a 17.76619\n_cell_length_b 5.33365\n_cell_length_c 18.31337\n"
+        "_cell_angle_alpha 90.0\n_cell_angle_beta 123.6388\n_cell_angle_gamma 105.0\n"
+        f"{metadata}",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=match):
+        io_cif.read_cif_data(str(path))
+
+
+def test_dash_cif_writer_emits_setting_specific_symbol_hall_and_operations(
+    tmp_path: Path,
+) -> None:
+    """The result CIF writer emits the resolved setting metadata without standardising the cell."""
+    resolved = resolve_space_group(it_number=14, setting="3")
+    lattice = Lattice.from_parameters(10.0, 11.0, 12.0, 90.0, 105.0, 90.0)
+    structure = Structure(lattice=lattice, species=["C"], coords=[[0.1, 0.2, 0.3]])
+    writer = DASHCifWriter(
+        structure, space_group=resolved, data_name="nonstandard_result"
+    )
+    path = tmp_path / "nonstandard_result.cif"
+    writer.write_file(str(path))
+    parsed = io_cif.read_cif_data(str(path))
+    assert parsed.space_group_name == "P 1 21/a 1"
+    assert parsed.space_group_hall_symbol == "-P 2yab"
+    assert parsed.space_group_setting == "b3"
+    assert parsed.space_group_number == 14
+    assert parsed.cell == pytest.approx((10.0, 11.0, 12.0, 90.0, 105.0, 90.0))
+    resolved_parsed = io_cif.resolve_cif_space_group(parsed)
+    assert resolved_parsed.choice == "b3"
+    assert resolved_parsed.is_standard is False
+    assert same_symmetry_operations(resolved_parsed.symmetry_ops, resolved.symmetry_ops)

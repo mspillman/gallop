@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from pymatgen.core import Lattice
-from pymatgen.symmetry.groups import SpaceGroup
 
+from gallop.core.space_group import resolve_space_group
 from gallop.io.models import DataSource, PxrdData
 
 
@@ -281,15 +282,62 @@ def read_DASH_pik(
     return profile, baseline_peaks, n_contributing
 
 
-def _read_sdi_metadata(
-    filename: str,
-) -> tuple[str, str, str, str, np.ndarray, int, str, float | None, bool]:
+@dataclass(frozen=True, slots=True)
+class _SdiMetadata:
+    """Space-group, cell and file-reference metadata read from a DASH .sdi file."""
+
+    hcv_path: str
+    pik_path: str
+    tic_path: str
+    dsl_path: str
+    unit_cell: np.ndarray
+    sg_number: int
+    sg_setting: str | None
+    sg_dash_number: int
+    sg_hermann_mauguin: str | None
+    pawley_chi_sq: float | None
+    single_crystal: bool
+
+
+def _parse_dash_space_group(
+    fields: list[str], *, filename: str, line_no: int
+) -> tuple[int, str | None, int, str | None]:
+    """Parse a DASH SpaceGroup line into IT number, raw setting, DASH number and H-M symbol."""
+    if len(fields) < 3:
+        raise ValueError(f"{filename}:{line_no}: malformed SpaceGroup line")
+    dash_number = _parse_int(
+        fields[1], filename=filename, line_no=line_no, field="DASH space-group number"
+    )
+    token = fields[2]
+    hermann_mauguin = " ".join(fields[3:]).strip() or None
+    if ":" in token:
+        it_token, setting_token = token.split(":", 1)
+        setting_token = setting_token.strip()
+        if not it_token or not setting_token:
+            raise ValueError(
+                f"{filename}:{line_no}: malformed space-group token {token!r}"
+            )
+        sg_number = _parse_int(
+            it_token, filename=filename, line_no=line_no, field="space-group number"
+        )
+        sg_setting: str | None = setting_token
+    else:
+        sg_number = _parse_int(
+            token, filename=filename, line_no=line_no, field="space-group number"
+        )
+        sg_setting = None
+    return sg_number, sg_setting, dash_number, hermann_mauguin
+
+
+def _read_sdi_metadata(filename: str) -> _SdiMetadata:
     """Read DASH .sdi file references, cell, space group and Pawley status."""
     base_dir = Path(filename).resolve().parent
     references: dict[str, str] = {}
     unit_cell: np.ndarray | None = None
     sg_number: int | None = None
     sg_setting: str | None = None
+    sg_dash_number: int | None = None
+    sg_hermann_mauguin: str | None = None
     pawley_chi_sq: float | None = None
     single_crystal = False
     with open(filename, encoding="utf-8") as handle:
@@ -324,16 +372,12 @@ def _read_sdi_metadata(
                     dtype=np.float64,
                 )
             elif key == "SpaceGroup":
-                if len(fields) < 3:
-                    raise ValueError(f"{filename}:{line_no}: malformed SpaceGroup line")
-                sg_token = fields[2]
-                sg_number = _parse_int(
-                    sg_token.split(":")[0],
-                    filename=filename,
-                    line_no=line_no,
-                    field="space-group number",
-                )
-                sg_setting = sg_token.split(":")[-1]
+                (
+                    sg_number,
+                    sg_setting,
+                    sg_dash_number,
+                    sg_hermann_mauguin,
+                ) = _parse_dash_space_group(fields, filename=filename, line_no=line_no)
             elif key == "PawleyChiSq":
                 if len(fields) < 2:
                     raise ValueError(f"{filename}:{line_no}: missing PawleyChiSq value")
@@ -352,7 +396,7 @@ def _read_sdi_metadata(
         )
     if unit_cell is None:
         raise ValueError(f"{filename}: missing Cell metadata")
-    if sg_number is None or sg_setting is None:
+    if sg_number is None or sg_dash_number is None:
         raise ValueError(f"{filename}: missing SpaceGroup metadata")
     for key in ("HCV", "PIK", "TIC", "DSL"):
         referenced_path = Path(references[key])
@@ -360,16 +404,18 @@ def _read_sdi_metadata(
             raise FileNotFoundError(
                 f"{filename}: referenced {key} file not found: {referenced_path}"
             )
-    return (
-        references["HCV"],
-        references["PIK"],
-        references["TIC"],
-        references["DSL"],
-        unit_cell,
-        sg_number,
-        sg_setting,
-        pawley_chi_sq,
-        single_crystal,
+    return _SdiMetadata(
+        hcv_path=references["HCV"],
+        pik_path=references["PIK"],
+        tic_path=references["TIC"],
+        dsl_path=references["DSL"],
+        unit_cell=unit_cell,
+        sg_number=sg_number,
+        sg_setting=sg_setting,
+        sg_dash_number=sg_dash_number,
+        sg_hermann_mauguin=sg_hermann_mauguin,
+        pawley_chi_sq=pawley_chi_sq,
+        single_crystal=single_crystal,
     )
 
 
@@ -390,32 +436,30 @@ class DashParser:
     ) -> PxrdData:
         """Parse one DASH data set into validated PXRD data."""
         del hklfile
-        (
-            hcv_path,
-            pik_path,
-            tic_path,
-            dsl_path,
-            unit_cell,
-            sg_number,
-            sg_setting,
-            pawley_chi_sq,
-            single_crystal,
-        ) = _read_sdi_metadata(filename)
-        wavelength = read_DASH_dsl(dsl_path)
+        metadata = _read_sdi_metadata(filename)
+        wavelength = read_DASH_dsl(metadata.dsl_path)
         hkl, intensities, sigma, inverse_covariance = read_DASH_hcv(
-            hcv_path, percentage_cutoff_inv_cov=percentage_cutoff
+            metadata.hcv_path, percentage_cutoff_inv_cov=percentage_cutoff
         )
-        twotheta = read_DASH_tic(tic_path)
-        profile, baseline_peaks, n_contributing = read_DASH_pik(pik_path)
-        lattice = Lattice.from_parameters(*unit_cell)
-        space_group = SpaceGroup.from_int_number(sg_number)
+        twotheta = read_DASH_tic(metadata.tic_path)
+        profile, baseline_peaks, n_contributing = read_DASH_pik(metadata.pik_path)
+        lattice = Lattice.from_parameters(*metadata.unit_cell)
+        try:
+            space_group = resolve_space_group(
+                it_number=metadata.sg_number,
+                setting=metadata.sg_setting,
+                hermann_mauguin=metadata.sg_hermann_mauguin,
+                lattice=lattice,
+            )
+        except ValueError as exc:
+            raise ValueError(f"{filename}: {exc}") from exc
         return PxrdData(
             hkl=hkl,
             intensities=intensities,
             inverse_covariance_matrix=inverse_covariance,
             lattice=lattice,
             space_group=space_group,
-            sg_number=sg_number,
+            sg_number=space_group.int_number,
             source=self.source,
             wavelength=wavelength,
             twotheta=twotheta,
@@ -424,9 +468,11 @@ class DashParser:
             profile=profile,
             baseline_peaks=baseline_peaks,
             n_contributing_peaks=n_contributing.astype(np.float64),
-            pawley_chi_sq=pawley_chi_sq,
-            sg_setting=sg_setting,
-            original_sg_number=sg_number,
-            unit_cell=unit_cell,
-            single_crystal=single_crystal,
+            pawley_chi_sq=metadata.pawley_chi_sq,
+            sg_setting=metadata.sg_setting,
+            sg_dash_number=metadata.sg_dash_number,
+            sg_hermann_mauguin=metadata.sg_hermann_mauguin,
+            original_sg_number=space_group.int_number,
+            unit_cell=metadata.unit_cell,
+            single_crystal=metadata.single_crystal,
         )

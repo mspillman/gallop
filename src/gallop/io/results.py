@@ -90,11 +90,6 @@ def _best_result_cif_document(
         po = None
     if crystal.source.lower() == "dash" and result.profile_chisqd is not None:
         comment += "\n# Profile chisqd = " + str(np.around(result.profile_chisqd, 3))
-    sg_number = (
-        crystal.original_sg_number
-        if crystal.original_sg_number is not None
-        else crystal.sg_number
-    )
     filename_root = crystal.name if filename_root is None else filename_root
     if start_time is not None:
         filename = (
@@ -108,8 +103,7 @@ def _best_result_cif_document(
         )
     writer = DASHCifWriter(
         output_structure,
-        symprec=1e-12,
-        sg_number=sg_number,
+        space_group=crystal.space_group,
         comment=comment,
         site_labels=site_labels,
         PO=po,

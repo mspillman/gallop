@@ -8,7 +8,8 @@ from typing import Any
 import gemmi
 import numpy as np
 from pymatgen.core import Structure
-from pymatgen.symmetry import groups
+
+from gallop.core.space_group import ResolvedSpaceGroup, resolve_space_group
 
 
 def _format_fixed(value: float, significant_figures: int) -> str:
@@ -42,9 +43,8 @@ class DASHCifWriter:
     def __init__(
         self,
         struct: Structure,
-        symprec: float | None = None,
+        space_group: ResolvedSpaceGroup | None = None,
         significant_figures: int = 8,
-        sg_number: int = 1,
         comment: str | None = None,
         site_labels: list[str] | None = None,
         PO: dict[str, Any] | None = None,
@@ -53,23 +53,25 @@ class DASHCifWriter:
         temperature: float | None = None,
         data_name: str | None = None,
     ) -> None:
-        """Build a gemmi CIF document for a pymatgen Structure."""
+        """Build a gemmi CIF document for a pymatgen Structure in its supplied setting."""
         self._significant_figures = significant_figures
         self._document = gemmi.cif.Document()
+        resolved_space_group = (
+            resolve_space_group(it_number=1) if space_group is None else space_group
+        )
 
         def format_number(value: float) -> str:
             """Format a lattice or site coordinate with the requested precision."""
             return _format_fixed(value, significant_figures)
 
-        spacegroup = (
-            groups.sg_symbol_from_int_number(sg_number),
-            str(sg_number),
-        )
         composition = struct.composition
         no_oxi_comp = composition.element_composition
         block_name = data_name if data_name is not None else no_oxi_comp.reduced_formula
         block = self._document.add_new_block(block_name)
-        block.set_pair("_symmetry_space_group_name_H-M", gemmi.cif.quote(spacegroup[0]))
+        block.set_pair(
+            "_symmetry_space_group_name_H-M",
+            gemmi.cif.quote(resolved_space_group.symbol),
+        )
         lattice = struct.lattice
         for cell_attr in ("a", "b", "c"):
             block.set_pair(
@@ -81,21 +83,32 @@ class DASHCifWriter:
                 "_cell_angle_" + cell_attr,
                 format_number(getattr(lattice, cell_attr)),
             )
-        block.set_pair("_symmetry_Int_Tables_number", spacegroup[1])
+        block.set_pair(
+            "_symmetry_Int_Tables_number", str(resolved_space_group.int_number)
+        )
+        if resolved_space_group.hall_symbol is not None:
+            block.set_pair(
+                "_space_group_name_Hall",
+                gemmi.cif.quote(resolved_space_group.hall_symbol),
+            )
+        if resolved_space_group.choice:
+            block.set_pair(
+                "_space_group_setting",
+                gemmi.cif.quote(resolved_space_group.choice),
+            )
         block.set_pair(
             "_chemical_formula_structural",
             gemmi.cif.quote(no_oxi_comp.reduced_formula),
         )
         block.set_pair("_chemical_formula_sum", gemmi.cif.quote(no_oxi_comp.formula))
         block.set_pair("_cell_volume", format_number(lattice.volume))
-        space_group = groups.SpaceGroup.from_int_number(sg_number)
         if Z_prime is None:
             _, formula_units = no_oxi_comp.get_reduced_composition_and_factor()
         else:
             formula_units = Z_prime
         block.set_pair(
             "_cell_formula_units_Z",
-            str(formula_units * len(space_group.symmetry_ops)),
+            str(formula_units * len(resolved_space_group.symmetry_ops)),
         )
         if wavelength is not None:
             block.set_pair("_diffrn_radiation_wavelength", str(wavelength))
@@ -115,12 +128,7 @@ class DASHCifWriter:
                 "_pd_proc_ls_pref_orient_corr",
                 gemmi.cif.quote(head + orientation + magnitude),
             )
-        if symprec is None:
-            symmetry_ops = ["x, y, z"]
-        else:
-            sg_symbol = groups.sg_symbol_from_int_number(sg_number)
-            space_group_obj = groups.SpaceGroup(sg_symbol)
-            symmetry_ops = [op.as_xyz_str() for op in space_group_obj.symmetry_ops]
+        symmetry_ops = [op.as_xyz_str() for op in resolved_space_group.symmetry_ops]
         _append_loop(
             block,
             "_symmetry_equiv_pos_",

@@ -85,6 +85,35 @@ def intensities_from_full_cell_contents(
         return Asqd + Bsqd
 
 
+def _intensities_from_symmetry_expansion(
+    asymmetric_frac_coords: Tensor,
+    hkl: Tensor,
+    intensity_calc_prefix_fs: Tensor,
+    nsamples_ones: Tensor,
+    affine_matrices: Tensor,
+    centrosymmetric: bool,
+) -> Tensor:
+    """Expand the asymmetric unit and evaluate intensities from the full cell.
+
+    Args:
+        asymmetric_frac_coords: Asymmetric-unit fractional coordinates.
+        hkl: Miller indices of the observed reflections.
+        intensity_calc_prefix_fs: Full-cell scattering prefix.
+        nsamples_ones: Ones tensor used to append homogeneous coordinates.
+        affine_matrices: Setting-specific space-group affine matrices.
+        centrosymmetric: Whether the space group contains inversion.
+
+    Returns:
+        Calculated intensities of shape ``(n_samples, n_reflections)``.
+    """
+    frac_all = get_symmetry_equivalent_points(
+        asymmetric_frac_coords, nsamples_ones, affine_matrices
+    )
+    return intensities_from_full_cell_contents(
+        frac_all, hkl, intensity_calc_prefix_fs, centrosymmetric
+    )
+
+
 def _calculate_intensities_body(
     asymmetric_frac_coords: Tensor,
     hkl: Tensor,
@@ -94,6 +123,7 @@ def _calculate_intensities_body(
     affine_matrices: Tensor,
     centrosymmetric: bool,
     space_group_number: int,
+    use_dedicated_branch: bool = True,
 ) -> Tensor:
     """
     Calculate the intensities for a set of Miller indices and atomic fractional
@@ -124,6 +154,9 @@ def _calculate_intensities_body(
             else False
         space_group_number (integer): The space group number for the current
             crystal
+        use_dedicated_branch (bool): Whether the dedicated standard-setting
+            equations for ``space_group_number`` may be used. Non-standard
+            settings skip the branch table and expand through ``affine_matrices``.
 
     Returns:
         intensities: A tensor of shape (n_samples, n_reflections) containing
@@ -131,6 +164,15 @@ def _calculate_intensities_body(
     """
     pi = 3.141592653589793
     peaks = hkl.shape[1]
+    if not use_dedicated_branch:
+        return _intensities_from_symmetry_expansion(
+            asymmetric_frac_coords,
+            hkl,
+            intensity_calc_prefix_fs,
+            nsamples_ones,
+            affine_matrices,
+            centrosymmetric,
+        )
     if space_group_number == 1:
         # P1
         hxkylz = 2 * pi * torch.einsum("ji,klj->kil", hkl, asymmetric_frac_coords)
@@ -942,12 +984,13 @@ def _calculate_intensities_body(
 
     else:
         # Use a fall-back method to generate all equivalent positions in the unit cell
-        frac_all = get_symmetry_equivalent_points(
-            asymmetric_frac_coords, nsamples_ones, affine_matrices
-        )
-        # And then the P1 structure factor equation to obtain the intensities.
-        intensities = intensities_from_full_cell_contents(
-            frac_all, hkl, intensity_calc_prefix_fs, centrosymmetric
+        intensities = _intensities_from_symmetry_expansion(
+            asymmetric_frac_coords,
+            hkl,
+            intensity_calc_prefix_fs,
+            nsamples_ones,
+            affine_matrices,
+            centrosymmetric,
         )
 
     return intensities
@@ -1071,6 +1114,7 @@ def calculate_intensities(
     affine_matrices = inputs.affine
     centrosymmetric = inputs.centrosymmetric
     space_group_number = inputs.space_group_number
+    use_dedicated_branch = inputs.use_dedicated_branch
 
     if compile_mode not in _COMPILE_MODES:
         allowed = ", ".join(sorted(_COMPILE_MODES))
@@ -1085,8 +1129,12 @@ def calculate_intensities(
         affine_matrices,
         coords_sample_major=coords_sample_major,
     )
-    compile_reason = backends.compile_unavailable_reason(
-        space_group_number, _COMPILED_SGS, allow_compile=allow_compile
+    compile_reason = (
+        backends.compile_unavailable_reason(
+            space_group_number, _COMPILED_SGS, allow_compile=allow_compile
+        )
+        if use_dedicated_branch
+        else "non-standard space-group setting has no dedicated branch to compile"
     )
     if requested_backend is None and _fused_disabled:
         fused_reason = fused_reason or "fused kernels disabled after an earlier failure"
@@ -1180,6 +1228,7 @@ def calculate_intensities(
             affine_matrices,
             centrosymmetric,
             space_group_number,
+            use_dedicated_branch,
         )
         if _compile_warmed:
             return _compiled_calculate_intensities(*body_args)
@@ -1213,6 +1262,7 @@ def calculate_intensities(
         affine_matrices,
         centrosymmetric,
         space_group_number,
+        use_dedicated_branch,
     )
 
 

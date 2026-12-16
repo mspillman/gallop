@@ -5,7 +5,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+from pymatgen.core import Lattice
 
+from gallop.core.crystal import Crystal
+from gallop.core.space_group import resolve_space_group
 from gallop.optim.settings import Settings
 from gallop.optim.swarm_asu import (
     AsuPlacement,
@@ -107,3 +110,55 @@ def test_dihedral_matches_known_right_angle() -> None:
     p2 = np.array([0.0, 1.0, 0.0])
     p3 = np.array([0.0, 1.0, 1.0])
     assert np.isclose(abs(dihedral(p0, p1, p2, p3)), np.pi / 2)
+
+
+def _nonstandard_setting_crystal() -> Crystal:
+    """Build a Crystal carrying the non-standard SG 14 b3 affine setting."""
+    resolved = resolve_space_group(it_number=14, setting="3")
+    crystal = Crystal(name="asu_nonstandard", ignore_H_atoms=True)
+    crystal.lattice = Lattice.from_parameters(10.0, 11.0, 12.0, 90.0, 105.0, 90.0)
+    crystal.space_group = resolved
+    crystal.sg_number = 14
+    crystal.affine_matrices = crystal.get_affine_matrices()
+    crystal.total_position_degrees_of_freedom = 3
+    crystal.total_rotation_degrees_of_freedom = 0
+    crystal.total_internal_degrees_of_freedom = 0
+    crystal.zmatrices = [
+        SimpleNamespace(
+            degrees_of_freedom=3,
+            initial_cartesian_no_H=np.zeros((1, 3)),
+        )
+    ]
+    crystal.centrosymmetric = crystal.check_centre_of_symmetry()
+    return crystal
+
+
+def test_asu_placement_uses_nonstandard_setting_affines_and_minimal_image() -> None:
+    """ASU placement derives images from the resolved non-standard setting operations."""
+    crystal = _nonstandard_setting_crystal()
+    config = SwarmConfig.from_settings(
+        Settings(pso_representation="angles", pso_quat_correct=True)
+    )
+    representation = SwarmRepresentation(crystal, config)
+    asu = AsuPlacement(crystal, representation, config)
+    setup = asu.setup()
+    expected_affines = crystal.affine_matrices
+    assert len(setup["ops"]) == expected_affines.shape[0]
+    for (rotation, translation), affine in zip(
+        setup["ops"], expected_affines, strict=True
+    ):
+        assert np.allclose(rotation, affine[:3, :3])
+        assert np.allclose(translation, affine[:3, 3])
+    frag = setup["frags"][0]
+    ref_vec = np.array([[0.1, 0.2, 0.3]])
+    candidate_t, candidate_q = asu.fragment_images(ref_vec, None, frag, setup)
+    assert candidate_q is None and candidate_t is not None
+    assert candidate_t.shape == (len(frag["ops"]), 1, 3)
+    for candidate_index, op_index in enumerate(frag["ops"]):
+        rotation, translation = setup["ops"][op_index]
+        expected = (ref_vec[0] @ rotation.T + translation) % 1.0
+        assert np.allclose(candidate_t[candidate_index, 0], expected)
+    particle = candidate_t[-1].reshape(1, 3)
+    assert np.allclose(particle[0], [0.6, 0.3, 0.3])
+    minimal = asu.minimal_image(ref_vec, particle, setup)
+    assert np.allclose(minimal % 1.0, particle % 1.0, atol=1e-12)

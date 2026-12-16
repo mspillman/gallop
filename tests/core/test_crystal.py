@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from pymatgen.core import Lattice, Structure as PmgStructure
-from pymatgen.symmetry import groups
 
 import gallop
 from gallop.io.models import DataSource, PxrdData
 from gallop.core import scattering
 from gallop.core.crystal import Crystal
+from gallop.core.space_group import resolve_space_group
 from gallop.io.zmatrix import add_zmatrix
 
 
@@ -66,7 +66,7 @@ def test_dash_data_loading_and_resolution(data_dir: Path) -> None:
 def test_centre_of_symmetry_matches_space_group_point_group(sg: int) -> None:
     """Centrosymmetry is true exactly for the Laue point groups."""
     s = Crystal()
-    s.space_group = groups.SpaceGroup.from_int_number(sg)
+    s.space_group = resolve_space_group(it_number=sg)
     expected = s.space_group.point_group in [
         "-1",
         "2/m",
@@ -190,7 +190,7 @@ def _single_atom_prefix_structure(
     """Create a one-carbon P1 structure for independent scattering-prefix checks."""
     s = Crystal(ignore_H_atoms=True, radiation=radiation)
     s.lattice = Lattice.cubic(10.0)
-    s.space_group = groups.SpaceGroup.from_int_number(1)
+    s.space_group = resolve_space_group(it_number=1)
     s.sg_number = 1
     s.hkl = np.array([[1, 0, 0], [2, 1, 0]], dtype=float) if hkl is None else hkl
     s.zmatrices = [
@@ -348,7 +348,7 @@ def test_add_data_single_crystal_source_characterisation(
         intensities=np.zeros(1, dtype=np.float64),
         inverse_covariance_matrix=np.eye(1, dtype=np.float64),
         lattice=Lattice.cubic(10.0),
-        space_group=groups.SpaceGroup.from_int_number(1),
+        space_group=resolve_space_group(it_number=1),
         sg_number=1,
         source=DataSource.DASH,
         twotheta=np.array([10.0], dtype=np.float64),

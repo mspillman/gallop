@@ -16,6 +16,8 @@ import torch
 from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
+from gallop.core.space_group import ResolvedSpaceGroup, resolve_space_group
+
 import gallop.core.intensities as I
 import gallop.core.scattering as scattering
 import gallop.core.chisqd_inputs as chisqd_inputs
@@ -124,6 +126,33 @@ def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
     return float((a - b).abs().max().item() / max(scale, 1e-30))
 
 
+def _compatible_lattice(space_group: ResolvedSpaceGroup) -> Lattice:
+    """Return a unit cell whose metric is compatible with the resolved setting."""
+    system = groups.SpaceGroup.from_int_number(space_group.int_number).crystal_system
+    if system == "triclinic":
+        return Lattice.from_parameters(9.1, 10.3, 11.7, 86.0, 97.0, 104.0)
+    if system == "monoclinic":
+        axis = space_group.choice[:1] if space_group.choice else "b"
+        if axis == "a":
+            angles = (97.0, 90.0, 90.0)
+        elif axis == "c":
+            angles = (90.0, 90.0, 97.0)
+        else:
+            angles = (90.0, 97.0, 90.0)
+        return Lattice.from_parameters(9.1, 10.3, 11.7, *angles)
+    if system == "orthorhombic":
+        return Lattice.from_parameters(9.1, 10.3, 11.7, 90.0, 90.0, 90.0)
+    if system == "tetragonal":
+        return Lattice.from_parameters(9.1, 9.1, 11.7, 90.0, 90.0, 90.0)
+    if system == "trigonal":
+        if space_group.choice == "R":
+            return Lattice.from_parameters(9.1, 9.1, 9.1, 97.0, 97.0, 97.0)
+        return Lattice.from_parameters(9.1, 9.1, 11.7, 90.0, 90.0, 120.0)
+    if system == "hexagonal":
+        return Lattice.from_parameters(9.1, 9.1, 11.7, 90.0, 90.0, 120.0)
+    return Lattice.from_parameters(9.1, 9.1, 9.1, 90.0, 90.0, 90.0)
+
+
 def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group: Any) -> np.ndarray:
     """Non-systematically-absent reflections from the fallback over 3 seeds."""
     n_ops = len(space_group.symmetry_ops)
@@ -161,8 +190,8 @@ class _SyntheticZM:
 
 def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     """Build one synthetic structure and both prefixes for a space group."""
-    space_group = groups.SpaceGroup.from_int_number(sg_number)
-    lattice = Lattice.from_parameters(9.1, 10.3, 11.7, 86.0, 97.0, 104.0)
+    space_group = resolve_space_group(it_number=sg_number)
+    lattice = _compatible_lattice(space_group)
     # Use the real Crystal methods that generate the prefixes.
     from gallop.core.crystal import Crystal
 

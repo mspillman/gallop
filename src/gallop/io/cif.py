@@ -8,7 +8,12 @@ from typing import Any, cast
 
 import gemmi
 import numpy as np
+from pymatgen.core import Lattice
 
+from gallop.core.space_group import (
+    ResolvedSpaceGroup,
+    space_group_from_cif_metadata,
+)
 from gallop.io.cif_writer import (
     DASHCifWriter,
     _append_loop,
@@ -23,6 +28,7 @@ __all__ = [
     "get_CIF_atomic_coords_and_species",
     "read_cif_data",
     "render_cif_data",
+    "resolve_cif_space_group",
     "write_cif_data",
 ]
 
@@ -162,6 +168,27 @@ def read_cif_data(filename: str) -> CifData:
         space_group_number = int(round(parsed_number[0]))
         if abs(parsed_number[0] - space_group_number) > 1e-9:
             raise ValueError(f"{filename}: space-group number must be an integer")
+    hall_symbol_raw = _first_scalar(
+        block,
+        (
+            "_symmetry_space_group_name_Hall",
+            "_space_group_name_Hall",
+            "_symmetry_space_group_name_hall",
+        ),
+    )
+    space_group_hall_symbol = (
+        _clean_cif_value(hall_symbol_raw) if hall_symbol_raw is not None else None
+    )
+    setting_raw = _first_scalar(
+        block,
+        (
+            "_space_group_setting",
+            "_symmetry_space_group_setting",
+        ),
+    )
+    space_group_setting_raw = (
+        _clean_cif_value(setting_raw) if setting_raw is not None else None
+    )
     symmetry_ops_raw = None
     for tag in (
         "_symmetry_equiv_pos_as_xyz",
@@ -197,12 +224,36 @@ def read_cif_data(filename: str) -> CifData:
     cell_tuple = cast(
         tuple[float, float, float, float, float, float], tuple(cell_values)
     )
+    space_group_setting = space_group_setting_raw
+    if (
+        space_group_number is not None
+        or space_group_name is not None
+        or space_group_hall_symbol is not None
+        or space_group_setting is not None
+        or symmetry_ops
+    ):
+        lattice = Lattice.from_parameters(*cell_tuple)
+        try:
+            resolved_space_group = space_group_from_cif_metadata(
+                it_number=space_group_number,
+                hermann_mauguin=space_group_name,
+                hall_symbol=space_group_hall_symbol,
+                setting=space_group_setting,
+                symmetry_operations=symmetry_ops,
+                lattice=lattice,
+            )
+        except ValueError as exc:
+            raise ValueError(f"{filename}: {exc}") from exc
+        if space_group_setting is None and resolved_space_group.choice:
+            space_group_setting = resolved_space_group.choice
     return CifData(
         block_name=block.name,
         cell=cell_tuple,
         cell_esds=tuple(cell_esds),
         space_group_name=space_group_name,
         space_group_number=space_group_number,
+        space_group_hall_symbol=space_group_hall_symbol,
+        space_group_setting=space_group_setting,
         symmetry_operations=symmetry_ops,
         atom_sites=atom_sites,
         wavelength=None if wavelength_parsed is None else wavelength_parsed[0],
@@ -340,6 +391,30 @@ def _read_atom_sites(
     return tuple(sites)
 
 
+def resolve_cif_space_group(cif: CifData) -> ResolvedSpaceGroup:
+    """Resolve the space-group setting stored in a parsed CIF record.
+
+    Args:
+        cif: Validated CIF record carrying cell, number, H-M name, Hall symbol
+            and/or explicit symmetry operations.
+
+    Returns:
+        The setting-aware :class:`ResolvedSpaceGroup` in the CIF cell basis.
+
+    Raises:
+        ValueError: If the CIF space-group metadata are unknown or inconsistent.
+    """
+    lattice = Lattice.from_parameters(*cif.cell)
+    return space_group_from_cif_metadata(
+        it_number=cif.space_group_number,
+        hermann_mauguin=cif.space_group_name,
+        hall_symbol=cif.space_group_hall_symbol,
+        setting=cif.space_group_setting,
+        symmetry_operations=cif.symmetry_operations,
+        lattice=lattice,
+    )
+
+
 def get_CIF_atomic_coords_and_species(
     Crystal: Any, filename: str, add_CIF_dw_factors: bool = True
 ) -> None:
@@ -406,6 +481,14 @@ def render_cif_data(data: CifData, comments: str | None = None) -> str:
         )
     if data.space_group_number is not None:
         block.set_pair("_symmetry_Int_Tables_number", str(data.space_group_number))
+    if data.space_group_hall_symbol is not None:
+        block.set_pair(
+            "_space_group_name_Hall", gemmi.cif.quote(data.space_group_hall_symbol)
+        )
+    if data.space_group_setting is not None:
+        block.set_pair(
+            "_space_group_setting", gemmi.cif.quote(data.space_group_setting)
+        )
     if data.wavelength is not None:
         block.set_pair("_diffrn_radiation_wavelength", f"{data.wavelength}")
     if data.temperature is not None:

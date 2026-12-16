@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from gallop.core.crystal import Crystal
 from gallop.io import dash
 
 
@@ -15,6 +16,10 @@ def test_dash_sdi_loads_expected_arrays_and_metadata(data_dir: Path) -> None:
     data = dash.DashParser().parse(str(data_dir / "Famotidine.sdi"))
     assert data.sg_number == 14
     assert data.sg_setting == "b1"
+    assert data.sg_dash_number == 64
+    assert data.sg_hermann_mauguin == "P 1 21/c 1"
+    assert data.space_group.choice == "b1"
+    assert data.space_group.is_standard is True
     assert data.pawley_chi_sq == pytest.approx(5.24)
     assert np.allclose(
         data.unit_cell, [17.76619, 5.33365, 18.31337, 90.0, 123.6388, 90.0]
@@ -150,3 +155,117 @@ def test_dash_parser_rejects_malformed_hcv_tokens(
     (tmp_path / "bad.pik").write_text("5.0 1.0 0.1 0\n")
     with pytest.raises(ValueError, match="bad.hcv:1"):
         dash.DashParser().parse(str(sdi))
+
+
+def _write_synthetic_dash_dataset(
+    tmp_path: Path,
+    space_group_line: str,
+    *,
+    cell_line: str = "Cell 17.76619 5.33365 18.31337 90.0 123.6388 90.0",
+) -> Path:
+    """Create a minimal self-contained DASH data set with a chosen SpaceGroup line."""
+    (tmp_path / "synth.hcv").write_text("1 0 0 10.0 1.0 1\n", encoding="utf-8")
+    (tmp_path / "synth.tic").write_text("10.0 1 1 5.0\n", encoding="utf-8")
+    (tmp_path / "synth.dsl").write_text("rad 1.54056\n", encoding="utf-8")
+    (tmp_path / "synth.pik").write_text("5.0 1.0 0.1 1\n1 0.5\n", encoding="utf-8")
+    sdi = tmp_path / "synth.sdi"
+    sdi.write_text(
+        "HCV .\\synth.hcv\n"
+        "PIK .\\synth.pik\n"
+        "TIC .\\synth.tic\n"
+        "DSL .\\synth.dsl\n"
+        f"{cell_line}\n"
+        f"{space_group_line}\n"
+        "PawleyChiSq 1.0\n",
+        encoding="utf-8",
+    )
+    return sdi
+
+
+def test_dash_sdi_parses_numeric_setting_token_without_using_dash_number(
+    tmp_path: Path,
+) -> None:
+    """A 14:3 token preserves the raw setting and resolves the non-standard b3 setting."""
+    sdi = _write_synthetic_dash_dataset(tmp_path, "SpaceGroup 123 14:3 P 1 21/a 1")
+    data = dash.DashParser().parse(str(sdi))
+    assert data.sg_number == 14
+    assert data.sg_setting == "3"
+    assert data.sg_dash_number == 123
+    assert data.sg_hermann_mauguin == "P 1 21/a 1"
+    assert data.space_group.int_number == 14
+    assert data.space_group.choice == "b3"
+    assert data.space_group.hall_number == 83
+    assert data.space_group.hall_symbol == "-P 2yab"
+    assert data.space_group.symbol == "P 1 21/a 1"
+    assert data.space_group.is_standard is False
+    assert data.space_group.affine_matrices.shape == (4, 4, 4)
+
+
+def test_dash_sdi_without_setting_token_preserves_default_setting(
+    tmp_path: Path,
+) -> None:
+    """A SpaceGroup line without a colon records no explicit setting and resolves P-1."""
+    sdi = _write_synthetic_dash_dataset(
+        tmp_path,
+        "SpaceGroup 2 2 P -1",
+        cell_line="Cell 10.0 11.0 12.0 80.0 85.0 95.0",
+    )
+    data = dash.DashParser().parse(str(sdi))
+    assert data.sg_number == 2
+    assert data.sg_setting is None
+    assert data.sg_dash_number == 2
+    assert data.sg_hermann_mauguin == "P -1"
+    assert data.space_group.int_number == 2
+    assert data.space_group.choice == ""
+    assert data.space_group.is_standard is True
+    assert data.space_group.is_centrosymmetric is True
+
+
+@pytest.mark.parametrize(
+    ("line", "cell", "match"),
+    [
+        (
+            "SpaceGroup 64 14:bogus P 1 21/c 1",
+            "Cell 17.76619 5.33365 18.31337 90.0 123.6388 90.0",
+            "unknown setting",
+        ),
+        (
+            "SpaceGroup 64 14:3 P 1 21/c 1",
+            "Cell 17.76619 5.33365 18.31337 90.0 123.6388 90.0",
+            "inconsistent",
+        ),
+        (
+            "SpaceGroup 64 14: P 1 21/c 1",
+            "Cell 17.76619 5.33365 18.31337 90.0 123.6388 90.0",
+            "malformed space-group token",
+        ),
+        (
+            "SpaceGroup 64 14:3 P 1 21/a 1",
+            "Cell 17.76619 5.33365 18.31337 90.0 123.6388 105.0",
+            "incompatible",
+        ),
+    ],
+    ids=["unknown", "symbol-mismatch", "malformed-token", "cell-mismatch"],
+)
+def test_dash_sdi_rejects_unknown_or_inconsistent_space_group_settings(
+    tmp_path: Path, line: str, cell: str, match: str
+) -> None:
+    """Invalid DASH space-group tokens and cell/setting mismatches fail with file context."""
+    sdi = _write_synthetic_dash_dataset(tmp_path, line, cell_line=cell)
+    with pytest.raises(ValueError, match=match) as exc_info:
+        dash.DashParser().parse(str(sdi))
+    assert str(sdi) in str(exc_info.value)
+
+
+def test_dash_nonstandard_setting_loads_into_crystal_affines(tmp_path: Path) -> None:
+    """A parsed non-standard DASH setting reaches Crystal affines and centrosymmetry."""
+    sdi = _write_synthetic_dash_dataset(tmp_path, "SpaceGroup 123 14:3 P 1 21/a 1")
+    structure = Crystal(name="dash_nonstandard", ignore_H_atoms=True)
+    structure.add_data(str(sdi), source="DASH")
+    assert structure.sg_number == 14
+    assert structure.sg_setting == "3"
+    assert structure.space_group is not None
+    assert structure.space_group.choice == "b3"
+    assert structure.space_group.is_standard is False
+    assert structure.centrosymmetric is True
+    assert np.allclose(structure.affine_matrices, structure.space_group.affine_matrices)

@@ -9,10 +9,10 @@ from pathlib import Path
 
 import numpy as np
 from pymatgen.core import Lattice
-from pymatgen.symmetry.groups import SpaceGroup
 
+from gallop.core.space_group import resolve_space_group, space_group_from_cif_metadata
 from gallop.io.cif import read_cif_data
-from gallop.io.models import DataSource, PxrdData
+from gallop.io.models import CifData, DataSource, PxrdData
 
 
 def _parse_float(token: str, *, filename: str, line_no: int, field: str) -> float:
@@ -166,17 +166,18 @@ class ShelxParser:
             stem = filename.rsplit(".", 1)[0]
             hklfile = stem + ".hkl"
         suffix = Path(filename).suffix.lower()
+        cif: CifData | None = None
+        source_symbol: str | None = None
         if suffix == ".cif":
-            cif = read_cif_data(filename)
-            if cif.space_group_number is None:
+            cif_data = read_cif_data(filename)
+            if cif_data.space_group_number is None and not cif_data.symmetry_operations:
                 raise ValueError(f"{filename}: CIF has no space-group number")
-            cell = np.asarray(cif.cell, dtype=np.float64)
-            wavelength = cif.wavelength
-            space_group = SpaceGroup.from_int_number(cif.space_group_number)
+            cell = np.asarray(cif_data.cell, dtype=np.float64)
+            wavelength = cif_data.wavelength
+            cif = cif_data
         elif suffix == ".ins":
-            space_group_symbol, cell_array, wavelength = get_data_from_ins(filename)
+            source_symbol, cell_array, wavelength = get_data_from_ins(filename)
             cell = cell_array[:6]
-            space_group = SpaceGroup(space_group_symbol)
         else:
             raise ValueError(
                 f"{filename}: unsupported SHELX metadata format {suffix!r}; "
@@ -184,12 +185,27 @@ class ShelxParser:
             )
         hkl, intensities, sigma = get_data_from_hkl(hklfile)
         lattice = Lattice.from_parameters(*cell)
+        if cif is not None:
+            space_group = space_group_from_cif_metadata(
+                it_number=cif.space_group_number,
+                hermann_mauguin=cif.space_group_name,
+                hall_symbol=cif.space_group_hall_symbol,
+                setting=cif.space_group_setting,
+                symmetry_operations=cif.symmetry_operations,
+                lattice=lattice,
+            )
+            source_symbol = cif.space_group_name
+        else:
+            assert source_symbol is not None
+            space_group = resolve_space_group(
+                hermann_mauguin=source_symbol, lattice=lattice
+            )
         reciprocal = lattice.reciprocal_lattice_crystallographic.matrix
         d_hkl = 1.0 / np.sqrt(np.sum(np.dot(hkl, reciprocal) ** 2, axis=1))
         d_hkl_sort = np.argsort(-1.0 * d_hkl)
         sorted_sigma = sigma[d_hkl_sort]
         inverse_covariance = np.diag(1.0 / (sorted_sigma**2))
-        sg_number = int(space_group.int_number)
+        sg_number = space_group.int_number
         return PxrdData(
             hkl=hkl[d_hkl_sort],
             intensities=intensities[d_hkl_sort],
@@ -202,6 +218,8 @@ class ShelxParser:
             twotheta=None,
             dspacing=d_hkl[d_hkl_sort],
             sigma=sorted_sigma,
+            sg_setting=space_group.choice or None,
+            sg_hermann_mauguin=source_symbol,
             original_sg_number=sg_number,
             single_crystal=False,
         )

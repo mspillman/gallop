@@ -84,6 +84,10 @@ class ChisqdInputs:
             ``(n_reflections,)``.
         centrosymmetric: Whether the space group is centrosymmetric.
         space_group_number: International Tables space-group number.
+        use_dedicated_branch: Whether the reference intensity path may use the
+            dedicated standard-setting equations for ``space_group_number``.
+            Non-standard settings must expand through the setting-aware affine
+            matrices instead.
         nsamples_ones: Ones tensor used for full-cell symmetry expansion.
         position: Per-fragment position index tensors into ``external``.
         rotation: Per-fragment quaternion index tensors into ``external``.
@@ -126,6 +130,7 @@ class ChisqdInputs:
     init_cart_coords: tuple[Tensor | None, ...]
     asymmetric_frac_coords: Tensor | None = None
     layout: Layout = Layout.SAMPLE_MAJOR
+    use_dedicated_branch: bool = True
 
     @property
     def from_cif(self) -> bool:
@@ -204,6 +209,11 @@ def normalise_chisqd_inputs(
         ValueError: If any field has an unsupported type, shape, dtype class or
             incompatible batch/reflection dimension.
     """
+    _require(
+        isinstance(inputs.use_dedicated_branch, bool),
+        "use_dedicated_branch",
+        "must be a boolean",
+    )
     reference = inputs.hkl
     target_device = (
         resolve_device(device)
@@ -869,7 +879,7 @@ def build_chisqd_inputs(
             .contiguous()
         )
         nsamples_ones = (
-            torch.ones(n_samples, n_atoms_asymmetric, 1)
+            torch.ones(asymmetric_frac_coords.shape[0], n_atoms_asymmetric, 1)
             .type(resolved_dtype)
             .to(resolved_device)
             .contiguous()
@@ -878,20 +888,29 @@ def build_chisqd_inputs(
         assert zm_tensors is not None
         nsamples_ones = zm_tensors.nsamples_ones
 
-    full_prefix = scattering.generate_intensity_calculation_prefix(
-        Crystal,
-        debye_waller_factors=dw_factors,
-        just_asymmetric=False,
-        from_cif=from_CIF,
-    )
     asymm_prefix = scattering.generate_intensity_calculation_prefix(
         Crystal,
         debye_waller_factors=dw_factors,
         just_asymmetric=True,
         from_cif=from_CIF,
     )
-    if full_prefix is None or asymm_prefix is None:
+    if asymm_prefix is None:
         raise ValueError("intensity calculation prefix could not be generated")
+    if from_CIF:
+        # The CIF prefix builder returns the asymmetric-unit columns; expand
+        # them over the setting's affine operations in the same op-major order
+        # used by get_symmetry_equivalent_points for the full-cell prefix.
+        n_ops = int(np.asarray(Crystal.affine_matrices).shape[0])
+        full_prefix = np.tile(asymm_prefix, (1, n_ops))
+    else:
+        full_prefix = scattering.generate_intensity_calculation_prefix(
+            Crystal,
+            debye_waller_factors=dw_factors,
+            just_asymmetric=False,
+            from_cif=False,
+        )
+        if full_prefix is None:
+            raise ValueError("intensity calculation prefix could not be generated")
     full_prefix = full_prefix[:n_reflections_resolved]
     asymm_prefix = asymm_prefix[:n_reflections_resolved]
     prefix_full = (
@@ -927,6 +946,8 @@ def build_chisqd_inputs(
         torsion_refinable_indices = zm_tensors.torsion_refinable_indices
         init_cart_coords = zm_tensors.init_cart_coords
 
+    space_group = getattr(Crystal, "space_group", None)
+    use_dedicated_branch = bool(getattr(space_group, "is_standard", True))
     bundle = ChisqdInputs(
         external=external_tensor,
         internal=internal_tensor,
@@ -952,6 +973,7 @@ def build_chisqd_inputs(
         torsion_refinable_indices=torsion_refinable_indices,
         init_cart_coords=init_cart_coords,
         asymmetric_frac_coords=asymmetric_frac_coords,
+        use_dedicated_branch=use_dedicated_branch,
     )
     return normalise_chisqd_inputs(bundle, dtype=resolved_dtype, device=resolved_device)
 

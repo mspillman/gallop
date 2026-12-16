@@ -12,8 +12,8 @@ import logging
 import numpy as np
 import pymatgen as pmg
 import pymatgen.core
-from pymatgen.symmetry import groups
 import gallop.core.fragments as fragments
+from gallop.core.space_group import ResolvedSpaceGroup, validate_space_group_operations
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class Crystal(object):
             the ZMs in the asymmetric unit
             Stored in Crystal.zmatrices (list of Z-matrix objects)
         - Crystal.lattice = pymatgen lattice
-        - Crystal.space_group = pymatgen space_group
+        - Crystal.space_group = setting-aware ResolvedSpaceGroup
         - Crystal.sg_number = sg_number (integer)
         - Crystal.centrosymmetric = centrosymmetric (bool)
 
@@ -88,7 +88,7 @@ class Crystal(object):
         self.wavelength = None
         self.hkl = None
         self.twotheta = []
-        self.space_group = None
+        self.space_group: ResolvedSpaceGroup | None = None
         self.lattice = None
         self.cif_frac_coords_no_H = None
         self.cif_species_no_H = None
@@ -143,6 +143,8 @@ class Crystal(object):
                     dumpable[k] = [zm.to_json(return_json=return_json) for zm in v]
                 elif k == "lattice":
                     dumpable[k] = v.as_dict()
+                elif k == "space_group":
+                    dumpable[k] = None if v is None else v.as_dict()
             else:
                 if isinstance(v, np.ndarray):
                     dumpable[k] = [v.tolist(), True]
@@ -179,12 +181,17 @@ class Crystal(object):
                 elif k == "lattice":
                     lattice = pmg.core.Lattice.from_dict(v)
                     setattr(self, k, lattice)
+                elif k == "space_group":
+                    setattr(
+                        self,
+                        k,
+                        None if v is None else ResolvedSpaceGroup.from_dict(v),
+                    )
             else:
                 if v[1]:
                     setattr(self, k, np.array(v[0]))
                 else:
                     setattr(self, k, v[0])
-        setattr(self, "space_group", groups.SpaceGroup.from_int_number(self.sg_number))
 
     def get_resolution(self, twotheta: Any, decimal_places: int = 3) -> Any:
         """
@@ -269,44 +276,40 @@ class Crystal(object):
 
     def check_centre_of_symmetry(self) -> bool:
         """
-        Check if a structure is centrosymmetric
+        Check if a structure is centrosymmetric from its resolved symmetry operations.
+
+        The resolved setting operations are authoritative, so non-standard settings
+        of centrosymmetric groups are recognised without coercing the cell or origin.
 
         Returns:
-            bool: True if centrosymmetric
+            bool: True if the resolved symmetric operations contain inversion.
         """
-        laue = [
-            "-1",
-            "2/m",
-            "mmm",
-            "4/m",
-            "4/mmm",
-            "-3",
-            "-3m",
-            "6/m",
-            "6/mmm",
-            "m-3",
-            "m-3m",
-        ]
-        return self.space_group.point_group in laue
+        if self.space_group is None:
+            raise ValueError("space_group must be set before checking centrosymmetry")
+        return self.space_group.is_centrosymmetric
 
     def get_affine_matrices(self) -> np.ndarray:
         """
-        Get the affine matrices of the space group
-        Used as a fall-back (generic) method for structure factor
-        calculation.
+        Get the setting-specific affine matrices of the space group.
 
-        GALLOP Crystal must have a pymatgen space_group assigned
+        Used as the generic symmetry-expansion method for structure-factor
+        calculation.  The operations are validated for group closure and cell
+        compatibility before being returned.
 
         Returns:
-            numpy array:    affine matrices for the space group
-                            of shape (n,4,4) where n is the number
-                            of equivalent positions for the space
-                            group.
+            numpy array: affine matrices for the space group setting of shape
+            (n, 4, 4), where n is the number of equivalent positions.
+
+        Raises:
+            ValueError: If no space group is assigned or the operations are
+                invalid for the assigned lattice.
         """
-        affine_matrices = []
-        for op in self.space_group.symmetry_ops:
-            affine_matrices.append(op.affine_matrix)
-        return np.array(affine_matrices)
+        if self.space_group is None:
+            raise ValueError("space_group must be set before computing affines")
+        validate_space_group_operations(
+            self.space_group.symmetry_ops, lattice=self.lattice
+        )
+        return self.space_group.affine_matrices
 
     def get_total_degrees_of_freedom(self, verbose: bool = True) -> None:
         """
