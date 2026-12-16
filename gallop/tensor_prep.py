@@ -5,6 +5,8 @@
 Provides functions to generate all of the tensors needed for local optimisation
 """
 
+import os
+
 import torch
 import numpy as np
 
@@ -568,20 +570,32 @@ def get_restraint_tensors(Structure, dtype, device):
     return restraints
 
 
+_PROFILE_TENSOR_CACHE_MAX = 4
+
+
 def get_profile_tensors(Structure, step, dtype, device):
     # Get the Torch tensors we'll need for calculating the profile chisquared.
     # The identity constants M,b,c,D are the expensive part (O(n_refl^2*n_pts)
-    # in float64, ~15 ms for selexipag), so cache the whole result on the
-    # Structure. Without this, every local-minimise call inside a PSO iteration
-    # would rebuild them.
-    _key = (id(Structure.profile), id(Structure.baseline_peaks), int(step),
-            str(dtype), str(device))
+    # in float64, ~15 ms for selexipag) and are only built when the identity
+    # path is enabled, so GALLOP_PROFILE_IDENTITY=0 is a cost-neutral revert.
+    #
+    # The cache lives on the Structure, is bounded (LRU, evicting the oldest
+    # entry), and holds references to the source numpy arrays whose ids are in
+    # the key: an id cannot be recycled while the entry exists, so a replaced
+    # profile array can never produce a stale hit.
+    identity = os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
+    profile_np = Structure.profile
+    baseline_np = Structure.baseline_peaks
+    _key = (id(profile_np), id(baseline_np), int(step), str(dtype),
+            str(device), bool(identity))
     _cache = getattr(Structure, "_profile_tensor_cache", None)
     if _cache is None:
         _cache = {}
         Structure._profile_tensor_cache = _cache
     if _key in _cache:
-        return _cache[_key]
+        _out, _p, _b = _cache.pop(_key)
+        _cache[_key] = (_out, _p, _b)          # move to newest
+        return _out
     subset = Structure.n_contributing_peaks > 0
     baseline_peaks = torch.from_numpy(
                             Structure.baseline_peaks[:,subset][:,::step]
@@ -592,21 +606,26 @@ def get_profile_tensors(Structure, step, dtype, device):
     scale_numerator = profile[:,1].sum()
     weights = profile[:,2]**(-2)
 
-    # Identity constants for the profile chi2 (see chi2.calc_prof_chisqd):
-    #   P = I @ B, chi2 = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
-    # expands to   (s^2 A - 2 s C + D)/(n_pts-2)  with
-    #   M = B diag(w) B^T, b = B 1, c = B (w*obs), D = obs^T diag(w) obs.
-    # Accumulated in float64 once per dataset, then cast to the working dtype.
-    B64 = baseline_peaks.to(torch.float64)
-    w64 = weights.to(torch.float64)
-    obs64 = profile[:, 1].to(torch.float64)
-    M = (B64 @ (w64[:, None] * B64.T)).to(dtype)
-    b = (B64 @ torch.ones(B64.shape[1], device=B64.device,
-                          dtype=torch.float64)).to(dtype)
-    c = (B64 @ (w64 * obs64)).to(dtype)
-    D = (w64 * obs64 * obs64).sum().to(dtype)
     out = {"baseline_peaks":baseline_peaks, "profile":profile,
            "scale_numerator":scale_numerator, "weights":weights,
-           "M":M, "b":b, "c":c, "D":D, "n_points":profile.shape[0]}
-    _cache[_key] = out
+           "n_points":profile.shape[0]}
+
+    if identity:
+        # Identity constants for the profile chi2 (see chi2.calc_prof_chisqd):
+        #   P = I @ B, chi2 = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
+        # expands to   (s^2 A - 2 s C + D)/(n_pts-2)  with
+        #   M = B diag(w) B^T, b = B 1, c = B (w*obs), D = obs^T diag(w) obs.
+        # Accumulated in float64 once per dataset, then cast to the working dtype.
+        B64 = baseline_peaks.to(torch.float64)
+        w64 = weights.to(torch.float64)
+        obs64 = profile[:, 1].to(torch.float64)
+        out["M"] = (B64 @ (w64[:, None] * B64.T)).to(dtype)
+        out["b"] = (B64 @ torch.ones(B64.shape[1], device=B64.device,
+                                     dtype=torch.float64)).to(dtype)
+        out["c"] = (B64 @ (w64 * obs64)).to(dtype)
+        out["D"] = (w64 * obs64 * obs64).sum().to(dtype)
+
+    while len(_cache) >= _PROFILE_TENSOR_CACHE_MAX:
+        _cache.pop(next(iter(_cache)))
+    _cache[_key] = (out, profile_np, baseline_np)
     return out
