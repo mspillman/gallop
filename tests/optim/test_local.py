@@ -446,3 +446,161 @@ def test_minimise_fused_matches_reference_contract_and_values(
             )
             <= 1e-4
         )
+
+
+def test_find_learning_rate_auto_multiplier_and_constant_schedule(
+    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """find_learning_rate's automatic multiplier and constant-schedule factor are deterministic."""
+    traces = {
+        "rising": np.array([5.0, 2.0, 3.0, 4.0, 6.0]),
+        "falling": np.array([5.0, 2.0, 3.0, 4.0, 1.0]),
+    }
+    current = {"losses": traces["rising"]}
+
+    def fake_minimise(Crystal: object, **kwargs: object) -> local.RunResult:
+        """Return one fixed loss trace controlled by the test."""
+        del Crystal, kwargs
+        return local.RunResult(
+            external=np.zeros((1, 1)),
+            internal=np.zeros((1, 1)),
+            chisqd=np.array([1.0]),
+            iteration=-1,
+            losses=current["losses"],
+        )
+
+    monkeypatch.setattr(local, "minimise", fake_minimise)
+    settings = Settings(backend="reference")
+    trials, losses, factor, best = local.find_learning_rate(
+        _famotidine,
+        settings=settings,
+        min_lr=-3,
+        max_lr=-1,
+        n_trials=5,
+        plot=False,
+        multiplication_factor=None,
+    )
+    assert factor == pytest.approx(0.5)
+    assert best == pytest.approx(0.5 * trials[1])
+
+    current["losses"] = traces["falling"]
+    trials, losses, factor, best = local.find_learning_rate(
+        _famotidine,
+        settings=settings,
+        min_lr=-3,
+        max_lr=-1,
+        n_trials=5,
+        plot=False,
+        multiplication_factor=None,
+    )
+    assert factor == pytest.approx(0.75)
+    assert best == pytest.approx(0.75 * trials[4])
+
+    constant_settings = Settings(backend="reference", learning_rate_schedule="constant")
+    trials, losses, factor, best = local.find_learning_rate(
+        _famotidine,
+        settings=constant_settings,
+        min_lr=-3,
+        max_lr=-1,
+        n_trials=5,
+        plot=False,
+        multiplication_factor=0.75,
+    )
+    assert factor == pytest.approx(0.375)
+    assert best == pytest.approx(0.375 * trials[4])
+
+
+def test_minimise_small_particle_subset_computes_profile_without_broadcast_error(
+    _famotidine: Crystal,
+) -> None:
+    """The DASH profile reconstruction scales the reflection baseline by reflection count."""
+    external, internal = _fixed_dofs(_famotidine)
+    result = local.minimise(
+        _famotidine,
+        external=external[:4],
+        internal=internal[:4],
+        n_samples=4,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert result.chisqd.shape == (4,)
+    assert result.calculated_profile is not None
+    assert np.isfinite(result.profile_chisqd)
+
+
+def test_minimise_postprocessing_honours_reflection_and_dw_options(
+    _famotidine: Crystal,
+) -> None:
+    """Best-particle reporting uses the configured reflection subset and DW policy."""
+    external, internal = _fixed_dofs(_famotidine)
+    subset = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        include_dw_factors=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    all_reflections = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        include_dw_factors=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert subset.best_chisqd_with_h is not None
+    assert all_reflections.best_chisqd_with_h is not None
+    assert subset.best_chisqd_with_h != pytest.approx(
+        all_reflections.best_chisqd_with_h
+    )
+
+
+def test_minimise_auto_start_time_is_used_in_cif_filename(
+    _famotidine: Crystal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When start_time is None, CIF output still carries an elapsed-minutes suffix."""
+    external, internal = _fixed_dofs(_famotidine)
+    monkeypatch.chdir(tmp_path)
+    local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=True,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert list(tmp_path.glob("*_mins.cif"))

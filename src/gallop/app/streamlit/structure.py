@@ -6,6 +6,7 @@ Provides functions for the web app for working with gallop structures
 """
 
 from typing import Any
+from collections.abc import Callable
 import os
 import numpy as np
 import streamlit as st
@@ -216,6 +217,26 @@ def get_swarm(struct: Any, run_settings: RunSettings) -> Any:
     )
 
 
+def make_local_progress_callback() -> Callable[[int, int, float], None]:
+    """Build Streamlit progress widgets and return a local-iteration callback."""
+    col1, col2, col3 = st.columns([10, 1, 1])
+    with col1:
+        progress_bar = st.progress(0.0)
+    with col2:
+        st.write(r"$\chi^{2}_{min}$")
+    with col3:
+        result_slot = st.empty()
+
+    def callback(iteration: int, total_iterations: int, min_chisqd: float) -> None:
+        """Update the local-optimiser progress bar and minimum chi-squared display."""
+        progress_bar.progress(iteration / total_iterations)
+        if iteration == 1 or iteration % 10 == 0:
+            with result_slot:
+                st.write(str(min_chisqd)[:6])
+
+    return callback
+
+
 def find_learning_rate(
     run_settings: RunSettings,
     ui_state: UIState,
@@ -244,7 +265,11 @@ def find_learning_rate(
             struct,
             external=external[0:end],
             internal=internal[0:end],
-            multiplication_factor=run_settings.optimiser.mult,
+            multiplication_factor=(
+                None
+                if run_settings.optimiser.find_lr_auto_mult
+                else run_settings.optimiser.mult
+            ),
             min_lr=-4,
             max_lr=np.log10(0.15),
             plot=False,
@@ -256,7 +281,8 @@ def find_learning_rate(
             step=step,
             save_trajectories=ui_state.animate_structure,
             verbose=False,
-            streamlit=True,
+            use_progress_bar=False,
+            progress_callback=make_local_progress_callback(),
         )
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -312,23 +338,11 @@ def find_learning_rate(
                         prop={"size": 8},
                     )
                     st.pyplot(fig)
+                    learning_rate = float(lr[3])
+                    st.write("Learning rate:", np.around(learning_rate, 4))
                     if run_settings.optimiser.find_lr_auto_mult:
-                        final_1 = (lrs[minpoint:] - lrs[minpoint:].min())[-1]
-                        final_0pt5 = 0.5 * final_1
-                        final_0pt25 = 0.25 * final_1
-                        if losses[-1] < final_0pt25:
-                            mult = 1.0
-                        elif losses[-1] < final_0pt5:
-                            mult = 0.75
-                        else:
-                            mult = 0.5
-                        learning_rate = float(lr[-1] * mult)
-                        st.write("Learning rate:", np.around(learning_rate, 4))
-                        st.write("Mult:", np.around(mult, 4))
-                        run_settings.optimiser.mult = mult
-                    else:
-                        learning_rate = float(lr[-1])
-                        st.write("Learning rate:", np.around(learning_rate, 4))
+                        run_settings.optimiser.mult = float(lr[2])
+                        st.write("Mult:", np.around(lr[2], 4))
     except RuntimeError as e:
         if "memory" in str(e):
             st.error("GPU memory error! Reset GALLOP, then:")

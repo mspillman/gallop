@@ -131,3 +131,45 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_optim_and_core_imports_avoid_pydantic_and_config(repo_root: Path) -> None:
+    """Importing numerical core and optimiser modules neither loads pydantic nor config."""
+    script = textwrap.dedent(
+        """
+        import sys
+        from importlib.abc import MetaPathFinder
+
+        BLOCKED = {"pydantic", "pydantic_settings", "gallop.config"}
+
+        class BlockBoundary(MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname in BLOCKED or fullname.startswith("pydantic."):
+                    raise ModuleNotFoundError(f"blocked boundary import: {fullname}")
+                return None
+
+        sys.meta_path.insert(0, BlockBoundary())
+        sys.path.insert(0, "src")
+        from gallop.core import (
+            chisqd,
+            chisqd_inputs,
+            crystal,
+            fragments,
+            geometry,
+            intensities,
+            restraints,
+        )
+        from gallop.optim import local, permutation, schedules, seeding, swarm
+
+        assert local.RunResult is not None
+        assert "pydantic" not in sys.modules
+        assert "gallop.config" not in sys.modules
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

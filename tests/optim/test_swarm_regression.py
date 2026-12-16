@@ -62,6 +62,7 @@ def _run_case(
     method: str = "latin",
     inertia: str = "ranked",
     global_update: bool = False,
+    global_update_freq: int = 10,
 ) -> dict[str, object]:
     """Seed, sample, run deterministic synthetic updates and digest the state."""
     seed_everything(1234)
@@ -73,6 +74,7 @@ def _run_case(
         settings=settings,
         inertia=inertia,
         global_update=global_update,
+        global_update_freq=global_update_freq,
     )
     external, internal = swarm.get_initial_positions(method=method)
     ext = np.asarray(external, float)
@@ -162,12 +164,17 @@ _CASES: dict[str, dict[str, object]] = {
     },
     "global_update_ranked_all": {
         "initial": "843087fac748aebb74b02ae4319d77dbca987b58b68281d3c40f6795201da0c5",
-        "final_ext": "bcdb6ee27028a91fe9ae38176e2dca1ede45131352f00c0dcee510cb2d7263ff",
-        "position": "697c7dcf3063132a7f721cf280fff90693638f2843c3148866d44c378ea6caf9",
-        "velocity": "779040e83960bf3604529c4e20a3f083159f04e82c556bf3edf7c9e8a40ee29e",
+        "final_ext": "0d6a18e8d15656180b61b6e65135eeb9b63385913f0defb59e69516274144c4c",
+        "position": "ecc876385da51f3b2e74693fa48e6a1208f9d6bef3f79ced5e4542fec8f6e712",
+        "velocity": "bc821dab8069ecae9b294c06a2e398cc56d95a2cf0aef826cc6a615e2390e261",
         "pbest_pos": "6fab33fc3cf64a3326dc87960cacad99b9038f6808b6f58a4e1bf54cd14e23ad",
         "best": "f4b477855b1c63a0f40ee77becee3ab24822d792f917eb30e11c6b1a8c7cf0c8",
-        "progress": [12.556238617807157, 12.376554681797847],
+        "progress": [
+            12.873963099895358,
+            13.21797001910663,
+            12.556238617807157,
+            12.376554681797847,
+        ],
         "progress_len": 2,
     },
 }
@@ -198,7 +205,12 @@ def test_fixed_seed_state_and_trajectory_digests(data_dir: Path, case: str) -> N
     if case == "uniform_haar_false":
         kwargs.update(method="uniform", n_iter=1)
     elif case == "global_update_ranked_all":
-        kwargs.update(inertia="ranked_all", n_iter=2, global_update=True)
+        kwargs.update(
+            inertia="ranked_all",
+            n_iter=2,
+            global_update=True,
+            global_update_freq=2,
+        )
     else:
         kwargs.update(n_iter=2)
     actual = _run_case(

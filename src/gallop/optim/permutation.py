@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from gallop.optim.swarm import Swarm
     from gallop.core.fragments import Fragment
 
+from gallop.optim.swarm_representation import wrapped_norm
+
 logger = logging.getLogger(__name__)
 
 # Weighting of the three incommensurable distance terms. The cost mixes turns
@@ -205,11 +207,6 @@ def torsion_slices(zmatrices: list["Fragment"]) -> list[slice]:
     return out
 
 
-def _wrapped_norm(t: np.ndarray) -> np.ndarray:
-    """Component-wise wrapped L2 norm of fractional translations (..., 3)."""
-    return np.linalg.norm(t - np.round(t), axis=-1)
-
-
 def torsion_columns(
     zmatrices: list["Fragment"], st: Mapping[str, Any], wrap: bool
 ) -> list[np.ndarray]:
@@ -243,19 +240,6 @@ def _torsion_norm(a: np.ndarray, b: np.ndarray, wrap: bool) -> np.ndarray:
     d = a - b
     if wrap:
         d = d - 2.0 * np.pi * np.round(d / (2.0 * np.pi))
-    return np.linalg.norm(d, axis=1)
-
-
-def _torsion_cols(st: dict[str, Any], wrap: bool) -> slice:
-    """Slice covering the torsion columns in the current swarm vector layout."""
-    n_pos, n_rot = st["n_pos"], st["n_rot"]
-    return slice(n_pos + n_rot if wrap else 2 * n_pos + n_rot, None)
-
-
-def _wrapped_torsion_norm(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Per-row wrapped angular distance between two torsion blocks."""
-    d = a - b
-    d = d - 2.0 * np.pi * np.round(d / (2.0 * np.pi))
     return np.linalg.norm(d, axis=1)
 
 
@@ -372,7 +356,7 @@ def permutation_minimal_image(
         for ai in range(k):
             ct, cq = cand_t[ai], cand_q[ai]
             for bi in range(k):
-                d = W_TRANS * _wrapped_norm(ct - pos_t[bi][None, :, :])
+                d = W_TRANS * wrapped_norm(ct - pos_t[bi][None, :, :])
                 d = np.asarray(d)
                 if d.ndim == 1:
                     d = d.reshape(1, n)

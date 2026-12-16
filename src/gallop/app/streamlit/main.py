@@ -245,7 +245,8 @@ elif function == "GALLOP":
                                     step=step,
                                     save_trajectories=ui_state.animate_structure,
                                     save_CIF=True,
-                                    streamlit=True,
+                                    use_progress_bar=False,
+                                    progress_callback=su.structure.make_local_progress_callback(),
                                     run=i,
                                     start_time=start_time,
                                 )

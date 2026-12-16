@@ -1,8 +1,13 @@
 # coding: utf-8
 # Copyright (c) Mark Spillman.
 # Distributed under the terms of the GPL v3 License.
-"""
-Provides functions for local optimisation
+"""Local optimisation stages, loss composition and learning-rate search.
+
+The public ``minimise`` entry point resolves configuration, prepares tensors and
+optimiser state, runs the forward optimisation loop, then computes best-particle
+reference outputs and optional result artefacts. Focused stage helpers and
+typed internal records keep those phases independently testable while preserving
+the local-optimiser contract.
 """
 
 from __future__ import annotations
@@ -64,7 +69,7 @@ class _MinimiseConfig:
     chisqd_solved: float | None
     use_progress_bar: bool
     save_CIF: bool
-    streamlit: bool
+    progress_callback: Callable[[int, int, float], None] | None
     notebook: bool
     profile: bool
     step: int
@@ -112,16 +117,14 @@ class _ForwardOutput:
     trajectories: list[Any]
     gradients: list[Any]
     losses: list[Any]
+    start_time: float
 
 
 @dataclass(slots=True)
 class _ProgressHandles:
-    """Iteration handles and widget references for one progress display mode."""
+    """Iteration handle for one progress display mode."""
 
     iterable: Any
-    streamlit_module: Any | None = None
-    streamlit_bar: Any | None = None
-    streamlit_slot: Any | None = None
 
 
 def _weighted_restraint_penalty(
@@ -212,7 +215,7 @@ def find_learning_rate(
     save_trajectories: bool = False,
     use_progress_bar: bool = True,
     verbose: bool = False,
-    streamlit: bool = False,
+    progress_callback: Callable[[int, int, float], None] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float, float] | None:
     """Sweep a log-spaced range of learning rates and return the best trial.
 
@@ -241,7 +244,7 @@ def find_learning_rate(
         save_trajectories: Save per-iteration trajectories during trials.
         use_progress_bar: Show the trial progress bar.
         verbose: Enable verbose local-minimiser logging.
-        streamlit: Use Streamlit progress widgets.
+        progress_callback: Optional per-iteration callback for UI progress.
 
     Returns:
         Trial rates, losses, multiplication factor and adjusted best learning
@@ -264,7 +267,7 @@ def find_learning_rate(
         save_trajectories=save_trajectories,
         use_progress_bar=use_progress_bar,
         verbose=verbose,
-        streamlit=streamlit,
+        progress_callback=progress_callback,
         settings=settings,
         n_reflections=n_reflections,
         device=device,
@@ -331,7 +334,7 @@ def _resolve_config(
     chisqd_solved: float | None,
     use_progress_bar: bool,
     save_CIF: bool,
-    streamlit: bool,
+    progress_callback: Callable[[int, int, float], None] | None,
     use_restraints: bool | None,
     restraint_weight_type: str | None,
     include_PO: bool | None,
@@ -449,7 +452,7 @@ def _resolve_config(
         chisqd_solved=chisqd_solved,
         use_progress_bar=use_progress_bar,
         save_CIF=save_CIF,
-        streamlit=streamlit,
+        progress_callback=progress_callback,
         notebook=notebook,
         profile=profile,
         step=step,
@@ -750,29 +753,13 @@ def _evaluate_chisqd(
 
 
 def _build_progress(config: _MinimiseConfig) -> _ProgressHandles:
-    """Create tqdm, Streamlit or plain iteration handles for the forward loop."""
-    if config.use_progress_bar and not config.streamlit:
+    """Create tqdm or plain iteration handles for the forward loop."""
+    if config.use_progress_bar:
         if config.notebook:
             from tqdm.notebook import trange
         else:
             from tqdm import trange
         return _ProgressHandles(iterable=trange(config.n_iterations))
-    if config.streamlit:
-        import streamlit as st
-
-        col1, col2, col3 = st.columns([10, 1, 1])
-        with col1:
-            progress_bar = st.progress(0.0)
-        with col2:
-            st.write(r"$\chi^{2}_{min}$")
-        with col3:
-            result_slot = st.empty()
-        return _ProgressHandles(
-            iterable=range(config.n_iterations),
-            streamlit_module=st,
-            streamlit_bar=progress_bar,
-            streamlit_slot=result_slot,
-        )
     return _ProgressHandles(iterable=range(config.n_iterations))
 
 
@@ -834,25 +821,6 @@ def _log_iteration(
             best_iteration,
         )
     logger.info("%s", message)
-
-
-def _update_streamlit_progress(
-    progress: _ProgressHandles,
-    iteration: int,
-    min_chisqd: float,
-    config: _MinimiseConfig,
-) -> None:
-    """Advance the Streamlit progress bar and refresh the minimum chi-squared slot."""
-    if (
-        progress.streamlit_bar is None
-        or progress.streamlit_slot is None
-        or progress.streamlit_module is None
-    ):
-        raise RuntimeError("Streamlit progress handles were not initialised")
-    progress.streamlit_bar.progress(iteration / config.n_iterations)
-    if _should_report(iteration, config.print_every):
-        with progress.streamlit_slot:
-            progress.streamlit_module.write(str(min_chisqd)[:6])
 
 
 def _run_forward_optimisation(
@@ -937,7 +905,7 @@ def _run_forward_optimisation(
                 best_iteration,
                 start_time,
             )
-        elif config.use_progress_bar and not config.streamlit:
+        elif config.use_progress_bar:
             if _should_report(iteration, config.print_every):
                 progress.iterable.set_description(
                     "GALLOP iter {:04d} LO iter {:04d} min chisqd {:.1f}".format(
@@ -962,8 +930,8 @@ def _run_forward_optimisation(
             )
         if iteration != config.n_iterations:
             optimizer.step()
-        if config.streamlit:
-            _update_streamlit_progress(progress, iteration, min_chisqd, config)
+        if config.progress_callback is not None:
+            config.progress_callback(iteration, config.n_iterations, min_chisqd)
     if chisqd is None:
         raise ValueError("n_iterations must be at least 1")
     result = RunResult(
@@ -983,6 +951,7 @@ def _run_forward_optimisation(
         trajectories=trajectories,
         gradients=gradients,
         losses=losses,
+        start_time=start_time,
     )
 
 
@@ -1001,6 +970,8 @@ def _best_particle_reference(
         Crystal,
         external=result.external[best_index].reshape(1, -1),
         internal=result.internal[best_index].reshape(1, -1),
+        n_reflections=config.n_reflections,
+        include_dw_factors=config.include_dw_factors,
         requires_grad=False,
         device=torch.device("cpu"),
         verbose=False,
@@ -1047,9 +1018,12 @@ def _dash_profile_fields(
     """Populate the DASH rescaled profile chi-squared fields for the best particle."""
     if Crystal.source.lower() != "dash":
         return
+    del best_mask
+    intensity_values = best_intensities.detach().cpu().numpy().reshape(-1)
+    n_reflections = int(intensity_values.shape[0])
     calc_profile = (
-        best_intensities.detach().cpu().numpy().reshape(max(best_intensities.shape), 1)
-        * Crystal.baseline_peaks[: max(best_mask.shape)]
+        intensity_values.reshape(n_reflections, 1)
+        * Crystal.baseline_peaks[:n_reflections]
     ).sum(axis=0)
     subset = Crystal.n_contributing_peaks != 0
     sum1 = calc_profile[subset].sum()
@@ -1086,7 +1060,7 @@ def _postprocess_result(
         result.md_factor = po_tensors.factor.detach().cpu().numpy() ** 2
         result.po_axis = config.PO_axis
     if config.save_CIF:
-        write_best_result_cif(Crystal, result, config.start_time, config.n_reflections)
+        write_best_result_cif(Crystal, result, forward.start_time, config.n_reflections)
     return result
 
 
@@ -1122,7 +1096,7 @@ def minimise(
     chisqd_solved: float | None = None,
     use_progress_bar: bool = True,
     save_CIF: bool = True,
-    streamlit: bool = False,
+    progress_callback: Callable[[int, int, float], None] | None = None,
     use_restraints: bool | None = None,
     restraint_weight_type: str | None = None,
     include_PO: bool | None = None,
@@ -1256,16 +1230,17 @@ def minimise(
             feedback on run progress. Defaults to True.
         save_CIF (bool, optional): Save a CIF of the best structure found
             after optimising. Defaults to True.
-        streamlit (bool, optional): If using the streamlit webapp interface,
-            this is set to True to enable a progress bar etc. Defaults to False
-        use_restraints (bool, optional): Use distance-based restraints as an
-            additional penalty term in the loss function. Must be added to the
-            Crystal object via Crystal.add_restraint() before use. Defaults
-            to False.
+        progress_callback (callable, optional): Optional callback receiving
+            (iteration, total_iterations, min_chisqd) for UI progress.
+        use_restraints (bool, optional): Use restraints as an additional penalty
+            term in the loss function. When None, auto-detects whether restraints
+            were added to the Crystal via Crystal.add_restraint(). Defaults to
+            None (auto-detect).
         restraint_weight_type (str, optional): One of chisqd, min_chisqd, constant.
-            If constant, then then instead of weighting the restraints relative
-            to the chisqd value (or minimum of all chisqd values), the weights
-            supplied are used as constant weighting factors. Defaults to min_chisqd.
+            If constant, then instead of weighting the restraints relative to the
+            chisqd value (or minimum of all chisqd values), the supplied weights
+            are used as constant weighting factors. Defaults to the Settings value
+            (chisqd).
         include_PO (bool, optional): Include a preferred orientation correction
             to the intensities during optimization. Defaults to False.
         PO_axis (tuple, optional): The axis along which to apply the
@@ -1311,7 +1286,7 @@ def minimise(
         chisqd_solved=chisqd_solved,
         use_progress_bar=use_progress_bar,
         save_CIF=save_CIF,
-        streamlit=streamlit,
+        progress_callback=progress_callback,
         use_restraints=use_restraints,
         restraint_weight_type=restraint_weight_type,
         include_PO=include_PO,

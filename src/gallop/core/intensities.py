@@ -1201,3 +1201,13 @@ def calculate_intensities(
         centrosymmetric,
         space_group_number,
     )
+
+
+def compiled_space_groups() -> frozenset[int]:
+    """Return the space groups that currently have dedicated reference branches."""
+    return _COMPILED_SGS
+
+
+def compilation_disabled() -> bool:
+    """Return whether the compile intensity tier has been disabled for this process."""
+    return bool(_compile_disabled)

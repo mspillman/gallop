@@ -1122,6 +1122,7 @@ def test_compile_first_call_cost_is_characterised(
     record_property: Callable[[str, object], None],
 ) -> None:
     """Record compile first-call overhead on CPU while checking correctness without a timing gate."""
+    torch.manual_seed(2)
     _structure, zm, intt = _cpu_problem(data_dir, n_samples=4)
     coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)

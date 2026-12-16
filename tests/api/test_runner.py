@@ -269,6 +269,7 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
         )
 
     monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(runner_module.mp, "get_context", lambda _method: _FakeContext())
@@ -414,3 +415,69 @@ def test_runner_uses_learning_rate_search_when_enabled(
     runner.run()
     assert runner.learning_rate == pytest.approx(0.015)
     assert captured_rates == [pytest.approx(0.015)]
+
+
+def test_runner_explicit_non_multi_device_ignores_particle_division(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CPU/CUDA single-device request never dispatches to multi-GPU despite divisions."""
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=_settings(
+                run={
+                    "device": "cpu",
+                    "particle_division": [[0, 50.0], [1, 50.0]],
+                }
+            ),
+            save_cif=False,
+        )
+    )
+    assert runner.use_multi_gpu is False
+
+
+def test_runner_warns_and_falls_back_when_multi_gpu_devices_are_insufficient(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Insufficient GPUs for the requested split warns and uses single-device execution."""
+    reporter = _RecordingReporter()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=_settings(
+                run={
+                    "device": "multi",
+                    "particle_division": [[0, 50.0], [1, 50.0]],
+                }
+            ),
+            save_cif=False,
+        ),
+        reporter=reporter,
+    )
+    assert runner.use_multi_gpu is False
+    assert any("falling back" in message for message in reporter.warnings)
+
+
+def test_runner_explicit_cuda_on_unavailable_host_raises_clear_error(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Requesting CUDA when unavailable fails with a clear ValueError during setup."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(ValueError, match="CUDA"):
+        Runner(
+            RunRequest(
+                data_file=str(data_dir / "Famotidine.sdi"),
+                source="DASH",
+                zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+                settings=_settings(run={"device": "cuda:0"}),
+                save_cif=False,
+            )
+        )

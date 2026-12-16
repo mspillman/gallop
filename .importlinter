@@ -74,6 +74,16 @@ forbidden_modules =
 ignore_imports =
     gallop.config.settings -> pydantic_settings
 
+[importlinter:contract:streamlit-boundary]
+name = Numerical and optimiser modules do not import Streamlit
+type = forbidden
+allow_indirect_imports = False
+source_modules =
+    gallop.core
+    gallop.optim
+forbidden_modules =
+    streamlit
+
 [importlinter:contract:triton-boundary]
 name = Triton imports confined to the Triton backend modules
 type = forbidden

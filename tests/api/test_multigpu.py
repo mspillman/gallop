@@ -109,7 +109,6 @@ def test_run_gpu_worker_restores_structure_and_returns_device_result(
     assert args["learning_rate"] == 0.25
     assert args["save_trajectories"] is True
     assert args["save_CIF"] is False
-    assert args["streamlit"] is False
     assert args["use_progress_bar"] is True
     assert args["verbose"] is True
     assert args["profile"] is True
@@ -423,3 +422,62 @@ def test_multi_gpu_backend_requires_at_least_one_device() -> None:
     """A backend with an empty device split is rejected at construction."""
     with pytest.raises(ValueError):
         multi_gpu.MultiGpuBackend(devices=())
+
+
+def test_multi_gpu_backend_rejects_incomplete_device_weights() -> None:
+    """Device weight sums other than 100 percent are rejected by the backend."""
+    with pytest.raises(ValueError, match="sum to 100"):
+        multi_gpu.MultiGpuBackend(devices=((0, 50.0), (1, 40.0)))
+    with pytest.raises(ValueError, match="non-negative"):
+        multi_gpu.MultiGpuBackend(devices=((0, 120.0), (1, -20.0)))
+
+
+def test_merge_results_preserves_optional_trajectory_loss_and_gradient_fields() -> None:
+    """Merging concatenates per-slice trajectories/gradients, sums losses and merges metadata."""
+    first = multi_gpu.GpuResult(
+        gpu=0,
+        result=RunResult(
+            external=np.array([[1.0], [2.0]]),
+            internal=np.array([[3.0], [4.0]]),
+            chisqd=np.array([5.0, 6.0]),
+            iteration=1,
+            losses=np.array([2.0, 1.0]),
+            gradients=[[np.array([[1.0], [2.0]]), np.array([[3.0], [4.0]])]],
+            trajectories=[
+                [
+                    np.array([[1.0], [2.0]])[:, None],
+                    np.array([[3.0], [4.0]])[:, None],
+                    np.array([5.0, 6.0]),
+                    np.array(2.0),
+                ]
+            ],
+            metadata={"resolved_backend": "fused"},
+        ),
+    )
+    second = multi_gpu.GpuResult(
+        gpu=1,
+        result=RunResult(
+            external=np.array([[7.0]]),
+            internal=np.array([[8.0]]),
+            chisqd=np.array([1.0]),
+            iteration=1,
+            losses=np.array([1.0, 2.0]),
+            gradients=[[np.array([[5.0]]), np.array([[6.0]])]],
+            trajectories=[
+                [
+                    np.array([[7.0]])[:, None],
+                    np.array([[8.0]])[:, None],
+                    np.array([1.0]),
+                    np.array(3.0),
+                ]
+            ],
+            metadata={"device": "cuda:1"},
+        ),
+    )
+    merged = multi_gpu._merge_results([first, second], iteration=1)
+    assert merged.losses is not None and merged.losses.tolist() == [3.0, 3.0]
+    assert merged.gradients is not None and merged.gradients[0][0].shape == (3, 1)
+    assert merged.trajectories is not None
+    assert merged.trajectories[0][2].tolist() == [5.0, 6.0, 1.0]
+    assert merged.metadata["resolved_backend"] == "fused"
+    assert merged.metadata["device"] == "cuda:1"

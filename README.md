@@ -179,7 +179,28 @@ In general, the script or notebook should:
 6. Optionally find an appropriate ```learning_rate``` for the local optimiser
 6. Have a loop that performs some number of local optimisation steps, followed by a swarm update step.
 
-A simple example is given below, which will output a CIF of the best structure found after each iteration:
+The supported programmatic entry point is `gallop.api.Runner` with a typed
+`RunRequest`; it owns the run loop, reporting, backend selection and per-run
+caches, and writes best-result CIFs through the IO boundary:
+```python
+from gallop.api import Runner
+from gallop.config import RunRequest, RunSettings
+
+request = RunRequest(
+    data_file="./src/gallop/example_data/Famotidine.sdi",
+    source="DASH",
+    zmatrices=["./src/gallop/example_data/FOGVIG03_1.zmatrix"],
+    settings=RunSettings(
+        run={"n_GALLOP_iters": 10},
+        optimiser={"n_LO_iters": 500, "loss": "xlogx", "lr": 0.05},
+    ),
+)
+result = Runner(request).run()
+```
+
+A lower-level manual loop over `Swarm` and `local.minimise` is also available
+for custom workflows. It is shown below and writes a CIF of the best structure
+found after each iteration:
 ```python
 import time
 from gallop.core.crystal import Crystal
@@ -191,6 +212,7 @@ from gallop.optim.settings import Settings
 mystructure = Crystal(name="Famotidine", ignore_H_atoms=True)
 mystructure.add_data("./src/gallop/example_data/Famotidine.sdi", source="DASH")
 from gallop.io.zmatrix import add_zmatrix
+
 add_zmatrix(mystructure, "./src/gallop/example_data/FOGVIG03_1.zmatrix")
 
 # Create swarm object and get the initial particle positions.
@@ -234,7 +256,6 @@ for i in range(gallop_iters):
     external, internal = swarm.update_position(result=result)
     # Inspect the best chi-squared value found by each subswarm
     print(swarm.best_subswarm_chisqd)
-
 ```
 For more sophisticated control of the optimisation, add the following imports:
 

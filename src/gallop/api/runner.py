@@ -93,7 +93,7 @@ def _triton_version() -> str:
 
 def _cuda_arch(device: torch.device) -> str:
     """Return the CUDA compute-capability label for a device, or 'cpu'."""
-    if device.type != "cuda":
+    if device.type != "cuda" or not torch.cuda.is_available():
         return "cpu"
     index = 0 if device.index is None else int(device.index)
     major, minor = torch.cuda.get_device_capability(index)
@@ -163,15 +163,30 @@ class Runner:
             division = self.settings.particle_division
             if not division:
                 raise ValueError("multi-device requires particle_division")
+            if not torch.cuda.is_available():
+                raise ValueError("multi-device requires CUDA, but CUDA is unavailable")
             return torch.device(f"cuda:{int(division[0][0])}")
-        return torch.device(self.settings.device)
+        requested = torch.device(self.settings.device)
+        if requested.type == "cuda" and not torch.cuda.is_available():
+            raise ValueError(
+                f"CUDA device {self.settings.device!r} requested but CUDA is unavailable"
+            )
+        return requested
 
     def _uses_multi_gpu(self) -> bool:
         """Return whether the run splits particles across multiple CUDA devices."""
         division = self.settings.particle_division
-        if division is None:
+        if self.settings.device != "multi" or division is None:
             return False
-        return torch.cuda.device_count() >= len(division)
+        available = torch.cuda.device_count()
+        if available < len(division):
+            self.reporter.warn(
+                f"multi-GPU requested with {len(division)} splits but only "
+                f"{available} CUDA device(s) are available; falling back to "
+                "single-device execution"
+            )
+            return False
+        return True
 
     def _reflection_count(self) -> int:
         """Return the reflection subset selected by the configured percentage."""
@@ -298,7 +313,6 @@ class Runner:
                 save_trajectories=self.request.save_trajectories,
                 use_progress_bar=False,
                 verbose=False,
-                streamlit=False,
             )
         if result is None:
             raise RuntimeError("learning-rate search did not return an estimate")
@@ -351,7 +365,6 @@ class Runner:
             step=self.request.step,
             save_trajectories=self.request.save_trajectories,
             save_CIF=self.request.save_cif,
-            streamlit=False,
             run=iteration,
             start_time=start_time,
             use_progress_bar=self.request.use_progress_bar,

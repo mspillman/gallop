@@ -28,3 +28,24 @@ def test_run_cache_scope_creates_fresh_dropped_caches() -> None:
             inner = active_run_cache("static")
             assert inner is not outer
         assert active_run_cache("static") is outer
+
+
+def test_run_cache_bounds_entries_with_lru_eviction() -> None:
+    """Per-run caches keep the documented bound and evict least-recently-used entries."""
+    with run_cache_scope():
+        static_cache = active_run_cache("static")
+        assert static_cache is not None
+        for index in range(10):
+            static_cache[index] = index
+        assert len(static_cache) <= 4
+        assert 9 in static_cache
+        assert 0 not in static_cache
+        _ = static_cache[9]
+        static_cache[10] = 10
+        assert 6 not in static_cache
+        assert 10 in static_cache
+        fragment_cache = active_run_cache("fragment")
+        assert fragment_cache is not None
+        for index in range(12):
+            fragment_cache[index] = index
+        assert len(fragment_cache) <= 8

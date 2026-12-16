@@ -15,7 +15,6 @@ import pymatgen as pmg
 import pymatgen.core
 from pymatgen.symmetry import groups
 import gallop.core.fragments as fragments
-from gallop.io.registry import parse_pxrd_data
 
 logger = logging.getLogger(__name__)
 
@@ -351,6 +350,8 @@ class Crystal(object):
         Security note: GSAS-II ``.gpx`` files are Python pickle streams; loading
         a ``.gpx`` file can execute arbitrary code, so only use trusted files.
         """
+        from gallop.io.registry import parse_pxrd_data
+
         data = parse_pxrd_data(
             filename,
             source,

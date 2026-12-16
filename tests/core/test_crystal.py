@@ -13,7 +13,6 @@ from pymatgen.symmetry import groups
 
 import gallop
 from gallop.io.models import DataSource, PxrdData
-from gallop.core import crystal as crystal_module
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 
@@ -361,7 +360,9 @@ def test_add_data_single_crystal_source_characterisation(
         del filename, source, hklfile, percentage_cutoff
         return minimal
 
-    monkeypatch.setattr(crystal_module, "parse_pxrd_data", fake_parser)
+    from gallop.io import registry as io_registry
+
+    monkeypatch.setattr(io_registry, "parse_pxrd_data", fake_parser)
     s = Crystal(ignore_H_atoms=True)
     s.add_data("synthetic.sdi", source="DASH")
     assert s.source == "dash single crystal"

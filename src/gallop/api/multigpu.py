@@ -90,7 +90,6 @@ def run_gpu_worker(task: GpuTask) -> GpuResult:
         learning_rate=task.config.learning_rate,
         save_trajectories=task.config.save_trajectories,
         save_CIF=False,
-        streamlit=False,
         use_progress_bar=task.config.use_progress_bar,
         verbose=task.config.verbose,
         profile=task.config.profile,
@@ -236,9 +235,14 @@ class MultiGpuBackend:
     worker: WorkerCallback = run_gpu_worker
 
     def __post_init__(self) -> None:
-        """Reject a backend configured with no device splits."""
+        """Reject empty device splits or weights that do not total 100 percent."""
         if not self.devices:
             raise ValueError("multi-GPU backend requires at least one device split")
+        if any(weight < 0.0 for _gpu, weight in self.devices):
+            raise ValueError("multi-GPU device weights must be non-negative")
+        total = sum(weight for _gpu, weight in self.devices)
+        if abs(total - 100.0) > 1e-6:
+            raise ValueError(f"multi-GPU device weights must sum to 100, got {total}")
 
     def build_tasks(
         self,
