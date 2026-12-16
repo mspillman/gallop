@@ -5,6 +5,8 @@
 Calculates PXRD intensities given fractional atomic coordinates.
 """
 
+import os
+
 import torch
 from torch import Tensor
 
@@ -63,8 +65,7 @@ def intensities_from_full_cell_contents(frac_all, hkl, intensity_calc_prefix_fs,
         Bsqd = torch.einsum("ij,bij->bij",intensity_calc_prefix_fs,torch.sin(hxkylz)).sum(dim=2)**2
         return Asqd + Bsqd
 
-@torch.jit.script
-def calculate_intensities(asymmetric_frac_coords, hkl, intensity_calc_prefix_fs,
+def _calculate_intensities_body(asymmetric_frac_coords, hkl, intensity_calc_prefix_fs,
         intensity_calc_prefix_fs_asymmetric, nsamples_ones, affine_matrices,
         centrosymmetric, space_group_number):
     # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, int) -> Tensor
@@ -506,3 +507,119 @@ def apply_MD_PO_correction(calculated_intensities, cosP, sinP, factor, eps=1e-12
     """
     A_all = (1.0/torch.sqrt((((factor+eps)**2)*cosP)**2+sinP**2/((factor+eps)**2)))**3
     return calculated_intensities * A_all
+
+
+# ---------------------------------------------------------------------------
+# EXPERIMENTAL / TEMPORARY: fuse the intensity calculation with torch.compile.
+#
+# The eager/scripted implementation materialises a
+# (n_samples, n_reflections, n_atoms) tensor - 327 MB at 10k samples, 252
+# reflections and 34 atoms - and touches it four times, so it already runs at
+# the memory roofline and the only way to speed it up is to fuse the
+# intermediate away. Inductor does that, and fuses the backward pass too, which
+# is why it is preferred over hand-written kernels for this stage.
+# Measured on the packaged examples: ~5x (SG 2) to ~15x (SG 14) for
+# forward+backward, with gradients agreeing to ~1e-5 relative.
+#
+#   GALLOP_COMPILE_INTENSITIES=0   force the TorchScript implementation
+#   GALLOP_COMPILE_MODE=<mode>     inductor mode, e.g. reduce-overhead
+#
+# TO REVERT: delete this block and restore the @torch.jit.script decorator on
+# _calculate_intensities_body, renaming it back to calculate_intensities.
+# ---------------------------------------------------------------------------
+
+# Only space groups with a dedicated branch are compiled. The fall-back path
+# calls @torch.jit.script helpers that Dynamo cannot trace into, so it stays on
+# TorchScript.
+_COMPILED_SGS = frozenset({1, 2, 3, 4, 5, 7, 9, 11, 12, 13, 14, 15, 18, 19, 29,
+                           33, 60, 61, 62, 88, 92, 148})
+
+_compiled_calculate_intensities = None
+_jit_calculate_intensities = None
+_compile_warmed = False
+_compile_disabled = False
+
+
+def _space_group_number_from_call(args, kwargs):
+    if "space_group_number" in kwargs:
+        return kwargs["space_group_number"]
+    if len(args) >= 8:
+        return args[7]
+    return None
+
+
+def calculate_intensities(*args, **kwargs):
+    """Calculate PXRD intensities from fractional atomic coordinates.
+
+    Args are exactly those of the implementation in
+    _calculate_intensities_body, which this dispatches to: a torch.compile'd
+    version for space groups with a dedicated structure-factor equation, and the
+    TorchScript version otherwise (and whenever compilation is disabled).
+
+    Accepts one extra keyword, coords_sample_major (default True): when False
+    the coordinates arrive as (n_atoms, 3, n_samples), the internal layout of
+    the fused Triton kernels. Only the Triton path can consume that layout
+    directly; the compiled/TorchScript paths get the coordinates permuted back
+    to (n_samples, n_atoms, 3) first.
+    """
+    global _compiled_calculate_intensities, _jit_calculate_intensities
+    global _compile_warmed, _compile_disabled
+
+    coords_sample_major = bool(kwargs.pop("coords_sample_major", True))
+    sg_number = _space_group_number_from_call(args, kwargs)
+
+    # Fused Triton kernels for the space groups they cover (2 and 14). These
+    # avoid materialising the (n_samples, n_refl, n_atoms) tensor at all, which
+    # is what limits the compiled backward in particular.
+    if os.environ.get("GALLOP_TRITON_INTENSITIES", "1") != "0":
+        try:
+            from gallop import intensities_triton as _ti
+        except Exception as _exc:
+            print(f"[gallop] fused intensity kernels unavailable ({_exc})")
+            _ti = None
+        if _ti is not None:
+            try:
+                return _ti.calculate_intensities(
+                    *args, coords_sample_major=coords_sample_major, **kwargs)
+            except _ti.Unsupported:
+                pass
+
+    if not coords_sample_major:
+        # the compiled / TorchScript implementations expect (n_samples, n_atoms, 3)
+        if args:
+            args = (args[0].permute(2, 0, 1).contiguous(),) + args[1:]
+        else:
+            c = kwargs["asymmetric_frac_coords"]
+            kwargs["asymmetric_frac_coords"] = \
+                c.permute(2, 0, 1).contiguous()
+
+    want_compile = os.environ.get("GALLOP_COMPILE_INTENSITIES", "1") != "0"
+
+    if want_compile and not _compile_disabled and sg_number in _COMPILED_SGS:
+        if _compiled_calculate_intensities is None:
+            _compiled_calculate_intensities = torch.compile(
+                _calculate_intensities_body,
+                mode=os.environ.get("GALLOP_COMPILE_MODE", "default"),
+                dynamic=False)
+        if _compile_warmed:
+            return _compiled_calculate_intensities(*args, **kwargs)
+        # First call: trace it. If Dynamo cannot handle it, disable compilation
+        # for the rest of the process rather than failing a live run.
+        try:
+            out = _compiled_calculate_intensities(*args, **kwargs)
+        except Exception as exc:
+            _compile_disabled = True
+            print(f"[gallop] torch.compile for intensities failed to trace "
+                  f"({type(exc).__name__}: {str(exc)[:200]}); "
+                  "using the TorchScript implementation")
+        else:
+            _compile_warmed = True
+            print(f"[gallop] using torch.compile for the intensity calculation "
+                  f"(SG {sg_number}, mode "
+                  f"{os.environ.get('GALLOP_COMPILE_MODE', 'default')}); "
+                  "GALLOP_COMPILE_INTENSITIES=0 to disable")
+            return out
+
+    if _jit_calculate_intensities is None:
+        _jit_calculate_intensities = torch.jit.script(_calculate_intensities_body)
+    return _jit_calculate_intensities(*args, **kwargs)

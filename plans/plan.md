@@ -1,0 +1,599 @@
+# GALLOP — Forward Plan: modern idiomatic codebase, well tested, performance retained
+
+**Goal.** A modern, idiomatic, well-tested GALLOP codebase that keeps the
+HANDOVER performance wins (7.1–9.4× per iteration at N=10⁴ at handover, ~12.5×
+cumulative after the follow-up session; 11.5–14.2× at N=2×10³; peak memory
+14–18× lower end-to-end at N=10⁴ and 26–38× lower on the intensity stage alone
+for the larger cases), is easier to maintain, and stays on Streamlit for now. UI redesign
+/ front-end swap is explicitly out of scope.
+
+**Non-goals.** No algorithmic change (tolerance-equivalence everywhere). No
+Streamlit replacement. No TPU work. No behaviour fixes smuggled inside
+refactors — defects are pinned first, fixed deliberately.
+
+**Status of this plan.** Supersedes the *ordering and several assumptions* of
+`structure_analysis.md` (rev 3) and `testing_plan.md`, which remain the evidence
+base. Companion documents: `target_architecture.md` (§0–§10 are the component
+contracts; §11 holds decisions D1–D10, D38, D39, cited here as `T-Dn`) and
+`testing_addendum.md` (test deltas A.1–A.10). Where this plan's phase text and a
+companion disagree, the phase text governs *execution order*; the companion
+governs *component contracts and test IDs*. §2.5 collects errata adopted against
+the reference set. A plain `Dn` below is a defect row from `testing_plan.md` §9
+or `testing_addendum.md` A.6; target-document decisions are written `T-Dn`. Read
+§2 before quoting any of the documents.
+
+---
+
+## 1. Starting position (facts)
+
+1. **Performance work is done but uncommitted.** `gallop/zm_to_cart_triton.py`,
+   `gallop/intensities_triton.py`, `triton_kernels/` (harness) and `HANDOVER.md`
+   are untracked; `zm_to_cart.py`, `intensities.py`, `chi2.py` are modified with
+   originals preserved as `_reference` plus `TO REVERT` notes. Everything is
+   behind env vars (`GALLOP_TRITON`, `GALLOP_TRITON_INTENSITIES`,
+   `GALLOP_COMPILE_INTENSITIES`, `GALLOP_COMPILE_MODE`, `GALLOP_CHI2_IDENTITY`,
+   `GALLOP_TRITON_BLOCK`). First call pays ~0.4 s Triton / ~2 s inductor
+   compilation. Four new example datasets are also untracked (~20 MB: D-sorbitol
+   SG 18, Ritonavir SG 19, Selexipag + CT-DMF2 SG 14) — the real acentric
+   coverage HANDOVER §4 called thin — and `triton_kernels/pso_bench.py` +
+   `pso_bench_results/` already hold 24 PSO runs. Both are handled in Phase 0.2.
+2. **The active numerical path has changed.** `@torch.jit.script` is removed
+   from the active intensity path (three-tier dispatcher: Triton → torch.compile
+   → TorchScript). The single fused intensity kernel covers all space groups via
+   the general P1/P-1 fallback + coset halving. χ² uses the algebraic identity.
+3. **No test suite exists.** The evidence base is `triton_kernels/` harness
+   scripts plus `sg_oracle_probe.py` — valuable, but not a regression suite.
+4. **Known defects are catalogued** (testing plan §9 D1–D29; HANDOVER §6
+   pre-existing bugs; structure findings F1–F33). None are fixed yet.
+5. **A PSO rework is present but undocumented** (~250 lines in `optim/swarm.py`: angle-space state, wrapped differences, quaternion canonicalisation + tangent projection, Haar-uniform seeded init; three default-on flags). Behavioural, not numerical — handled under an improvement gate, never equivalence.
+6. **A follow-up kernel session landed** (HANDOVER §11): quat→R→L fusion, rigid-body kernels, atom-major unification, centric-B elimination — ~12.5× cumulative at N=10⁴. Its re-ranked opportunity list (§11.7: intensity ~70% of loop, syncs ~2%, ZM glue launch-bound) replaces §10's.
+
+## 2. How HANDOVER changes the other two documents
+
+### 2.1 Constraints from structure_analysis that are now dissolved or stale
+
+| ID | Was | Now |
+|---|---|---|
+| C2 (TorchScript type constraints shape the design) | Load-bearing; justified §6.6 boundary split | **Legacy-path only.** Active path is Triton / torch.compile. Keep the boundary-split *idea* (human types outside, compiler-friendly args inside) but re-target it at the Triton edge, not TorchScript. Phase 4 must be rewritten, not just executed. |
+| C3 (registry cannot be called from inside JIT) | Forced Phase 7 dispatch-outside-JIT design | **Moot for intensities.** One kernel covers all SGs; per-SG dispatch is gone. Registry is still right for *parsers* (F19), not for SG kernels. |
+| F20 / Phase 7 (22-branch refactor with per-branch references) | Highest-risk phase, precondition F33 | **Do not execute as written.** HANDOVER explicitly built, validated, then *rejected* per-SG kernels (three transcription bugs, slower than the halved fallback). Phase 7 becomes "consolidate on the fused fallback, retire the 22 branches as dead code behind a flag" — see §5 Phase 8. |
+| F25 (prefix build cost) | Phase 9 vectorise/cache | Still open (HANDOVER did not touch it), but **demoted**: the memory-roofline win is already banked. Remaining quantified items are device syncs (~0.1 ms/iter, ~2%) and the slicing/`cat` glue (~1 ms, launch-bound); the quat→R→L remainder is done (§11). Intensity (~70% of loop) is bandwidth/SFU-bound — further gains there are algorithmic or fast-math-with-revalidation. Fast-math trig is now scheduled as the Phase 1.6 probe (below); CUDA graphs, reflection reduction and phase factorisation are explicitly backlogged behind it. |
+| C1 (`**`-unpacking blocks TensorBundle) | Dissolved by hard break | Still dissolved; unaffected. |
+
+### 2.2 New architectural debt HANDOVER introduces (structure_analysis predates it)
+
+1. **Triton is now a load-bearing dependency with no packaging story.**
+   CPU-only install, missing `triton`, non-CUDA device, and small-N/odd-shape
+   inputs must all fall back cleanly. `TensorBundle`/device-policy work must
+   include the Triton edge from day one.
+2. **Three-tier dispatch is new maintenance surface** (Triton → compile →
+   script) plus per-process stdout announcements (a fresh F16 violation) and
+   env-var controls that bypass the planned typed `RunSettings`. Either the env
+   vars die (folded into `RunSettings` + `RunRequest`) or they become the
+   documented backend selector — not both, and not ambient.
+3. **`data_ptr`-keyed LRU caches** (coset analysis, transposed prefix) are
+   correct only with the held-reference + bounded-LRU discipline. That argument
+   must become a test, not a paragraph.
+4. **Multiprocessing/pickle story is unverified** for the new objects (C5
+   assumed pydantic/dataclasses are fine; Triton autograd closures and cached
+   tensors crossing `spawn` are not covered).
+5. **Non-contiguous `hkl`** bit twice during HANDOVER. It becomes a permanent
+   regression test, plus a normalisation contract at the tensor boundary.
+
+### 2.3 What HANDOVER changes about the testing plan
+
+1. **INT-3's "20 of 22" framing conflicts with HANDOVER's "22/22" claim.**
+   The probe compared branches against the fallback on *allowed* reflections and
+   found SG 88 / SG 148 genuine disagreements + SG 5 absence leakage; HANDOVER
+   compared the *fused kernel* against branches and reports agreement ≤1.1e-4.
+   Both can be true only under different masks/tolerances/settings. Reconciliation
+   is a Phase 1 task (§5); until then both pins stay, and no branch is deleted.
+2. **Equivalence testing must be per-path, not single-golden.** Every numeric
+   baseline needs the backend recorded (reference / fused / compile) and the
+   comparison must be tolerance + ranking (best-50 identical per HANDOVER §3.3),
+   never bitwise across paths or devices. Trajectory divergence over hundreds of
+   iterations is expected chaos — assert convergence *distributions*, not
+   trajectories.
+3. **HANDOVER's hard-won lesson becomes a test rule: weighted-gradient checks
+   only.** The unweighted `.sum()` check passed while the acentric backward was
+   wrong (incoming `gt` ignored). Every gradient test supplies a non-uniform
+   `grad_out`.
+4. **Harness promotion is now Phase 1, not an afterthought.**
+   `triton_kernels/{fallback_check,final_bench,chi2_identity_check,minimise_check,inner_loop_breakdown}`
+   + `sg_oracle_probe.py` become `tests/tools/` + the first equivalence tests.
+   Env-var matrix, N=1/CIF path, cache-correctness, and non-contiguous-`hkl`
+   tests are added (§5).
+5. **Timing methodology constrains CI.** Fresh-process, median-of-N, real-size
+   (N=10⁴) benchmarking stays out of CI; CI asserts correctness + structure.
+   Perf assertions (if any) are loose smoke bounds on a pinned runner, not gates.
+
+### 2.4 The PSO rework is a second, undocumented, behavioural work package
+
+- **Not covered by HANDOVER.** §11.5's file list omits `optim/swarm.py`; no section measures its quality effect or verifies it. The missing write-up is a Phase 1 task, not optional paperwork: without measured iterations-to-threshold and final-χ² comparisons, the defaults cannot be accepted.
+- **Breaks the equivalence rule by design.** Angle-space state, wrapped pulls, quat canonicalisation, and Haar init change optimisation trajectories beyond float noise. Rule for this package only: improvement-or-parity across seeds, old behaviour one flag away for one release (target §1 amendment, §10 contract, T-D38).
+- **Test impact.** SW-2/7/8/9/10 become mode-parametrised; PS-1…PS-5 added (addendum A.10); SW baselines record PSO mode. The `os.environ` reads in swarm join the backend flags in the Phase 5 config fold-in (target §4, §8).
+- **`uv.lock` moved CUDA 11→12** while `pyproject.toml` still pins a cu118 index for win32 — reconcile in Phase 3 (T-D39); see §2.5 for why this is a pin-policy item, not a lock mismatch.
+
+### 2.5 Errata in the reference documents (adopted)
+
+1. **F33's space groups are wrong; its conclusion stands.** The packaged
+   examples are SG 2 (Verapamil) and SG 14 (Famotidine): `Famotidine.sdi` reads
+   `SpaceGroup 64 14:b1 P 1 21/c 1`, and `files/dash.py` parses the *setting*
+   field (`line[2].split(":")[0]`), not DASH's internal number. Of the 22
+   branches, 20 still lack reference data. HANDOVER's "SG 14" is correct.
+2. **`triton` is not absent from `uv.lock`.** It is present at 3.3.1 (Linux
+   x86_64, cp311–cp313) as a torch 2.7.1 dependency; what is missing is the
+   explicit declaration in `pyproject.toml` and a Windows entry
+   (`triton-windows`, zero occurrences in the lock). The Phase 3 fix stands
+   unchanged; only the premise is corrected.
+3. **The Triton pin rationale needs verification, not assertion.** target §8
+   claims "post-3.3 triton drops older archs (upgrading removes hardware)".
+   Upstream history is mixed (MMAv1 deprecated with an FMA fallback for compute
+   capability < 8.0; a later PR restores Turing MMA). The 3.3 line remains the
+   *validated* combination (dev venv: torch 2.7.1 + triton 3.3.1, RTX 2060
+   sm_75), so pin it — but Phase 3 must check the release notes for the version
+   under consideration and record the reason in the pin comment.
+4. **T-D39 overstates the lock mismatch.** The lock already carries both
+   resolutions by marker: `torch 2.7.1+cu118` for win32 via the explicit
+   `pytorch-cu118` index, and `torch 2.7.1` with cu12 dependencies elsewhere.
+   The open item is the *pin policy statement* for `torch`/`triton` (which are
+   not pinned in `pyproject.toml` today), not a lock reconciliation.
+5. **`triton_kernels/README.md` is stale.** It still documents SG 2/SG 14-only
+   intensity kernels and a "known gap" where SG 14 loses to inductor — both
+   superseded by the single general kernel and HANDOVER §11. Phase 1 rewrites
+   it (or marks it historical) before promoting the directory.
+6. **target §4's "existing workflows keep working" is superseded for env names.**
+   Principle 1 (hard break) and the Phase 5 text below **delete** the legacy
+   `GALLOP_*` names rather than aliasing them; pydantic-settings still reads the
+   `GALLOP_` prefix for the *new* fields (`GALLOP_BACKEND`, …), and the Phase 9
+   migration table maps old→new.
+7. **The runtime codegen writers are dead code, not reference-path companions.**
+   `zm_to_cart_writer` / `unrolled_module_writer` (defined twice each,
+   `zm_to_cart.py:272/313` and `:402/443`) are never called anywhere in the
+   package; nothing imports or executes `unrolled.py`, and the reference path
+   (`_get_asymmetric_coords_reference`) calls the generic `zm_to_cart` /
+   `get_rotation_matrices` / `rotate_and_translate` functions directly. target
+   §2's "stay in `core/geometry.py` as the reference path's companions" is
+   therefore wrong: they should be deleted, not reduced to one copy (Phase 4/7).
+8. **target §0.3's compile-tier description is device-blind.** `_COMPILED_SGS`
+   is not gated on CUDA, so on a CPU-only machine the intensity fallback order
+   is `torch.compile` (22 branch SGs, ~2 s tracing) → TorchScript. The Phase 8
+   T-D5 measurement must therefore cover CPU as well as non-Triton CUDA.
+9. **target §4's `chi2_form` switch is dropped.** The algebraic identity is
+   canonical, with no runtime alternative: the original formulation's numbers
+   are frozen in Phase 1 fixtures instead of a one-release oracle field in
+   `RunSettings`. Same principle for the ITA branches (Phase 8).
+
+## 3. Critique of the reference documents (learnings adopted)
+
+**HANDOVER — good.** Fresh-process CUDA-event methodology with warmup/medians;
+ratios over absolutes on a shared GPU; each optimisation independently
+revertible; rejected-options log (`torch.compile` on the chain at 0.54×,
+general 22-SG table dropped after three transcription bugs, cudagraph failure)
+that stops future rework; honest non-verification list (no tests, trajectory
+divergence, thin acentric real-data coverage); host-overhead honesty (coset
+re-analysis masked the halving win until cached).
+
+**HANDOVER — bad / unjustified.** Uncommitted work (`git clean -fd` destroys
+it); "22/22" agreement stated without the masks/tolerances needed to reconcile
+with the probe's SG 88/148 findings; `data_ptr` cache safety argued, not
+tested; stdout dispatch announcements reintroduce the `print`-as-logging the
+other docs condemn; three-tier fallback dispatcher is the most complex new code
+and has the thinnest verification (N=1 path: one number); short-run compile
+cost noted but not carried into any test/UX consequence; device-sync and
+quaternion-remainder follow-ups are ranked but unmeasured against the new
+baseline.
+
+**structure_analysis — good.** Evidence-indexed findings with severities revised
+after audit (F7 retraction, F31 broken README, F32 pickle boundary, F33
+coverage gap all real); hard-break honesty about multi-week cost; principles
+that survive HANDOVER (pydantic at edges only, one orchestrator, registries for
+parsers, explicit data, tolerance verification, `extra="forbid"` split of
+`RunSettings`/`UIState`); `import-linter` to make the dependency rule a test.
+
+**structure_analysis — bad / unjustified.** §6.6/Phase 4/Phase 7 are stale per
+§2.1 (written for a TorchScript world); "jaxtyping+beartype always on, including
+production" is asserted without the measurement Phase 9 merely promises —
+make it conditional on that measurement; `NewType` degree/radian markers are
+low-value ceremony versus the live bug classes (attribute-name mismatches D7,
+index-block conventions TP-1, CWD dependence D12); rename-first ordering is
+right for a pure move but now drags Triton files + dispatchers + caches into
+the "mechanical" commit — baseline and commit must come first (§5 Phase 0);
+effort framing omits the Triton-maintenance burden (Triton version pinning,
+arch-specific autotune, CPU-fallback CI).
+
+**testing_plan — good.** Three layers (characterisation / oracle / smoke);
+oracles per domain with the symmetry-fallback as highest value; `strict=True`
+xfail mechanics so fixes flip to unexpected-pass; synthetic fixtures for
+missing formats; CWD/pickle/JIT-aware fixture rules; UI scope correctly
+demoted to additive Phase 6 with pure-function tests (SET-4/SST-4) as the only
+load-bearing UI items; probe-backed INT-3a–c instead of assumed 22/22.
+
+**testing_plan — bad / unjustified.** ~150 test IDs at 9.5–13 days is
+optimistic — fixture synthesis (GSAS/TOPAS/SHELX/CIF/MDB) plus baseline diff
+review alone can consume that; over-cataloguing risks a never-finishing
+programme (this plan slices a shippable core first, §5); `gpu` marker conflates
+"needs CUDA" with "needs Triton" — split them; no dispatcher/env-var-matrix,
+cache, N=1, non-contiguous-input, or announcement-capture tests; AppTest
+coverage (APP-3 full example run) will be slow/flaky enough to need quarantine
+from day one; coverage-gate question (§12.7) should default to *measure, don't
+gate* until the core suite is green.
+
+**target_architecture.md — good.** Grounds the design in the code as inspected
+(§0), specifies the backend edge (Backend enum, capability predicates, explicit
+vs `auto` failure semantics), and converts the new debt (env vars, dual layouts,
+`data_ptr` caches, intake) into named components and tests. **Gaps.** Its T-D5
+(keep the `compile` intensities tier?) is ordered *after* the phase that removes
+that tier's body; §0.7's `uv.lock` claim and §8's Triton-pin rationale are
+corrected in §2.5; T-D39's cu11→cu12 framing reads a lock that already resolves
+both platforms by marker.
+
+**testing_addendum.md — good.** The `cuda`/`triton` marker split, the
+weighted-gradient ban, best-50 ranking, baseline metadata, and the DT family
+convert HANDOVER's lessons into test policy; A.10 correctly quarantines PSO as
+improvement-gated. **Gaps.** DT-9 is not carried into the dispatch schedule;
+DT-4c asserts the cache keys are already hardened in Phase 2 while the phase
+plan schedules the hardening in Phase 7 (resolved in the revised sheet); and the
+PSO release gate is under-powered relative to the evidence already present in
+`triton_kernels/pso_bench_results/`.
+
+## 4. Target deltas (vs structure_analysis §6)
+
+1. **Backends, not branches.** `core/intensities.py` and `core/geometry.py`
+   expose one semantic function each with a `Backend` selector
+   (`fused | compile | reference`, default `auto`: fused where the capability
+   predicate holds, else the next tier). Explicit `fused` on incapable input is
+   a hard `BackendUnavailableError(ValueError)`, never a silent fallback.
+   `core/backends/__init__.py` owns the enum, the capability predicates (they
+   replace the `Unsupported` control flow) and the `auto` resolution order; it
+   is the only module that imports Triton. The 22 ITA branches survive only as
+   `reference` oracles behind the flag until §5 Phase 8 retires them (whose
+   disposition must also resolve T-D5). Triton is an *optional* dependency:
+   `import gallop` never requires it; absence logs once (via `logging`, not
+   `print`) and falls back.
+2. **Env vars fold into config.** Backend selection, block sizes, and compile
+   mode become `RunSettings` fields (env-prefixed, e.g. `GALLOP_BACKEND`),
+   validated by pydantic, converted once in `api/` to a frozen
+   `optim.settings.Settings`. The current ambient env reads die in Phase 5.
+   Legacy names (`GALLOP_TRITON`, `GALLOP_TRITON_INTENSITIES`,
+   `GALLOP_COMPILE_INTENSITIES`, `GALLOP_COMPILE_MODE`, `GALLOP_CHI2_IDENTITY`,
+   `GALLOP_TRITON_BLOCK`, `GALLOP_PSO_*`) are **deleted, not aliased** (hard
+   break, Principle 1); the Phase 9 migration table maps old→new. Note
+   `GALLOP_TRITON_BLOCK` is read at *import* time today, so the frozen
+   `Settings` must carry the block size into the kernel call as an argument.
+3. **Tensor boundary contract (additive to TensorBundle).** Inputs are
+   normalised once: contiguous `hkl`, documented dtypes/shapes (`jaxtyping` on
+   wrappers, never inside compiled kernels), single `resolve_device()`, no
+   `torch.device(...)` ad hoc. Cache keys, bounds, and invalidation rules are
+   documented on the function, not in HANDOVER prose.
+4. **Orchestration owns the loop; backends stay dumb.** `api.Runner` (with
+   `multigpu` as a backend) selects the backend, holds the cache lifetimes, and
+   routes progress through a `reporter` callback. Kernels never print, never
+   read env, never touch the filesystem.
+5. **Streamlit stays, but behind the seam.** No app refactor beyond what
+   `RunSettings`/`UIState` split and lazy-import packaging require. The 15-tuple
+   `get_files` contract gets pinned by one test (SFL-1) and nothing else in the
+   UI is allowed to block the core.
+6. **Two numerical tiers, real signatures.** The end state is eager PyTorch
+   reference (CPU) plus the Triton fused kernels (CUDA); `torch.jit` is gone
+   from `gallop/`, and the semantic functions take typed keyword arguments
+   (`TensorBundle` + explicit `backend`/`layout`) with no `*args/**kwargs`
+   dispatchers. The `compile` tier survives only if the Phase 8 T-D5
+   measurement justifies it. Retired one-release oracles (the χ² identity's
+   original formulation, the ITA branches) are replaced by Phase 1 fixtures,
+   not by shipping code kept for a release.
+
+## 5. Phased plan
+
+> Rule for every phase: tolerance-equivalence against the Phase 0–1 baseline,
+> typing ratchet honoured in-phase, no defect fixed without its pin going green
+> first (as unexpected-pass) — then the fix and pin removal land together.
+
+### Phase 0 — Commit and stabilise (0.5 day + 0.2 hygiene)
+
+**0.2 Repo/data hygiene (first, or with the commit).** Decide and record the
+example-data policy for the four untracked datasets (~20 MB: D-sorbitol SG 18,
+Ritonavir SG 19, Selexipag SG 14, CT-DMF2 SG 14) — recommended: commit curated
+subsets (drop zips/PDFs/DBF/duplicate refits) with recursive package-data globs
+for test-relevant files and a `tests/data/README.md` provenance note; the
+alternative is to keep them repo-only and say so. Fix `.gitignore` (the blanket
+`*.cif` blocks CIF fixtures → add `!tests/data/**/*.cif`; add `.pi/`). Agree the
+`triton_kernels/` inventory (keep→`tests/tools/`, archive/repro, delete —
+including `pso_bench.py` and `pso_bench_results/`, and the README rewrite).
+**Then** commit everything: new Triton files, modified dispatchers,
+`triton_kernels/`, the example data per policy, `HANDOVER.md`, probe scripts.
+Tag `pre-refactor-perf`. Fix version drift (F26) and single-source the version.
+No semantics change.
+*Exit:* clean `git status`; recorded data policy + harness inventory; `import
+gallop` on CPU and CUDA; dispatcher announcements visible once per process
+(last time they use `print`).
+
+### Phase 1 — Dual-path numerical baseline + oracle reconciliation (2–3 days + 0.5–1 day for the 1.6 probe)
+
+Promote the curated `triton_kernels/` harness + `sg_oracle_probe.py` to
+`tests/tools/` using the inventory agreed in Phase 0.2 (keep→tools,
+archive/repro, delete), and rewrite `triton_kernels/README.md` (stale: it still
+documents the retired SG 2/14 kernels and an obsolete SG 14 "known gap", §2.5).
+Capture golden fixtures **per backend** (reference + fused) with metadata: git
+SHA, seed, dtype, device, backend, env matrix, Triton/torch versions, reflection
+subset. **Fixture layout contract:** large numeric arrays in
+`tests/fixtures/*.npz`; small scalars/metadata in `tests/baselines/*.json`
+(testing_plan §4.4 policy); synthetic parser inputs under `tests/data/`.
+Include: per-iteration χ² + gradient norms (fixed CPU seed, small N), final
+intensities, best external/internal, CIF coordinates, χ²-identity ranking
+check, N=1/CIF path, non-contiguous-`hkl` case. Reconcile probe vs HANDOVER on
+SG 5/88/148 with recorded masks and tolerances; the outcome is a written verdict
+per SG (authoritative branch or authoritative fallback) before any branch is
+touched. Write the missing PSO HANDOVER section (measured quality effect;
+correct the §11.5 file list) and run the convergence non-regression protocol
+(target §10) as the T-D38 input.
+*Exit:* `tests/fixtures/*.npz` + `tests/baselines/*.json` + comparison harness;
+SG verdicts recorded; tolerances (rtol/atol per quantity) written down;
+trajectory-divergence non-criterion documented.
+
+**1.6 Fast-trig probe — DONE, ADOPTED (ran after the sorbitol PSO matrix and
+before the selexipag matrix).** The intensity stage is ~70% of the loop and
+bandwidth/SFU-bound, so it is the one place where a cheap numerical
+approximation can buy a lot. Replace the accurate libdevice `cos`/`sin` in
+`gallop/intensities_triton.py` (forward *and* backward) with
+`libdevice.fast_cosf`/`fast_sinf`, after explicitly reducing the phase to
+`[-π, π]` — the fast intrinsics are only accurate over a reduced range. Gate
+behind `GALLOP_TRITON_FAST_TRIG` (default off until validated). Triton 3.3.1
+exposes both intrinsics and sm_75 supports them, so this needs no new hardware.
+This is the one sanctioned numerical-approximation probe: it is gated on the
+existing target §10 contract, not a new one, and any relaxation of the
+end-to-end χ² 1e-6 gate needs maintainer sign-off. Validate on all four datasets
+(centric and acentric) with weighted gradients and the N=1/CIF path; re-sweep
+the intensity block sizes, since the optimum may move once trig is cheap. The
+ZM→Cart chain also uses `cos`/`sin` per atom, but the count is
+~`n_samples × n_atoms` versus `n_samples × n_refl × n_atoms` in the intensity
+stage (~1% of the trig work) and the chain is latency-bound, so the probe does
+not extend there unless the intensity result is surprising. Report gradient
+error with both the `max|ref|` denominator (the established `final_bench`/§10
+convention) and the mean-`|ref|` denominator; the two differ by ~2–4× and the
+choice must be explicit in the verdict.
+Adopt only if the intensity forward/weighted-gradient gates hold and the
+intensity stage improves by ≥10% at N=10⁴ on fresh-process medians; then
+default the flag on and run the selexipag matrix with it. If it fails, keep the
+flag off, record the negative result, and run selexipag on the baseline. This
+is deliberately before the selexipag matrix: a validated gain makes 40
+iterations of the much slower selexipag benchmark materially cheaper.
+*Result (adopted).* All gates held at N=10⁴, **including end-to-end χ² at
+2.5e-7–4.2e-7** against the existing 1e-6 gate, so no gate relaxation was
+needed. Intensity fwd+bwd 1.42–2.43×, end-to-end 1.18–2.18× (acentric 1.9–2.2×,
+centric 1.05–1.25×). The probe scope grew in two ways that were not planned:
+the intensity block sizes were re-tuned (`BLOCK_S_FB` 32→128, `BLOCK_A_FB` 4→8),
+which supplies much of the combined gain, and both gradient denominators are
+now reported (`max|ref|` is the §10 convention; `mean|ref|` is ~45–80× larger).
+`GALLOP_TRITON_FAST_TRIG` defaults on; §12 of HANDOVER carries the evidence.
+*Exit:* met — `fast_trig_check.py` green, timing table and error band recorded,
+selexipag matrix running on the adopted path.
+
+### Phase 2 — Test scaffold + core equivalence tests (3–4 days)
+
+Minimal `tests/` tree, `conftest.py`, `cuda` + `triton` markers with `gpu` kept
+as an alias and auto-skip, pyproject pytest config, dev extras, one
+`test_import_smoke`. **Cache hardening lands here**, not in Phase 7 (T-D1 /
+§3.4.2): the fragment key gains `(shape, dtype, device)` per tensor alongside
+the `id()`s and the static key gains `dtype`, then DT-4 pins both — otherwise
+DT-4c cannot go green. Port in order: NeRF NumPy↔Torch, quaternion invariants,
+scattering-factor limits, closed-form χ² (+ ranking), restraint analytics,
+LR-schedule closed forms, the `minimise` contract/improvement family (OL-6…16),
+INT-3 family per §2.3 (weighted gradients, allowed-mask derivation),
+ZM/intensity forward-vs-fused equivalence, cache-correctness (stale-hit attempt
+after free, key discipline), dispatcher matrix (every backend/layout/dtype
+combination routes as documented; capability predicates).
+*Exit:* canonical command `pytest -m "not cuda and not slow"` green on a
+CPU-only checkout with Streamlit and Triton absent (`gpu` accepted as an alias);
+fused tests skip cleanly without CUDA/Triton.
+
+### Phase 3 — Packaging, imports, tooling guardrails (1 day)
+
+Single-source version already done; declare missing deps (matplotlib, pandas,
+monty or lazy-import them); declare the `cuda` extra (`triton==3.3.*`;
+`triton-windows==3.3.*` on win32 — `uv.lock` already carries triton 3.3.1 on
+Linux x86_64 through torch 2.7.1, but the dependency must be explicit and
+Windows adds the fork), and **verify the pin rationale** against the Triton
+release notes for the candidate line before writing the pin comment (§2.5);
+state and apply the torch/triton pin policy (the validated combination is torch
+2.7.1 + triton 3.3.1; `pyproject.toml` currently floats `torch>=2.6.0`, which is
+incompatible with a hard Triton pin). Introduce the `ui` extra **with** an
+explicit lazy-import code workstream — `matplotlib` in `optim/local.py`,
+`py3Dmol` in `files/__init__.py`, and the eager re-exports in
+`gallop/__init__.py` — so `import gallop` works headless. `ruff`, mypy ratchet,
+`import-linter` (core→no pydantic/UI/Triton imports; `core/backends` is the only
+Triton importer), `pre-commit`, CI (lint → types → contracts → import → CPU
+suite). Logging replaces dispatch `print`s (core scope; the UI files follow in
+Phase 10); `.gpx` trust boundary documented (F32).
+*Exit:* CI green; a core-only install (no `ui`, no `cuda`) imports and runs the
+Python API on CPU.
+
+### Phase 4 — Mechanical rename to the §6.2 layout (1 day)
+
+Moves + renames only (`Structure`→`Crystal`, `Z_matrix`→`Fragment`,
+`files/`→`io/`+`report/`, new `api/`, `config/`, `core/` homes **including the
+Triton files**; the `core/backends/__init__.py` selector itself is created in
+Phase 5), dead-code deletion (the whole duplicated
+`zm_to_cart_writer`/`unrolled_module_writer` machinery — both copies are
+unreachable, §2.5.7 — and F10's identical branch), README
+example repair (F31). No signature or semantic change; backend behaviour
+identical per Phase 1 fixtures.
+*Exit:* fixtures reproduce within tolerance on both backends; `gallop-ui`
+launches; README example runs.
+
+### Phase 5 — Pydantic boundary, parser registry, backend config (2–3 days)
+
+`config/` (`RunSettings` incl. backend/block/compile fields, enums,
+`Restraint` union, `RunRequest`, `RunSummary`, `UIState` split),
+`api/results.py` (`RunResult` + key mapping, recording the resolved backend),
+`io/` registry + `CrystalData` dataclass with `__post_init__`,
+`UnknownSourceError`, `exit()`→exceptions (F15), validation asserts→models
+(F14). `core/backends/__init__.py`: the `Backend` enum, capability predicates
+encoding today's `Unsupported` conditions, `auto` resolution, and
+`BackendUnavailableError(ValueError)` for explicit-but-incapable requests;
+`_COMPILED_SGS` is derived from the branch table, never a second list (D32).
+Env-var reads removed (legacy names deleted, not aliased — §4.2); the frozen
+`Settings` carries the kernel block size; conversion `RunSettings`→`Settings`
+is one function in `api/`. Further errors in the taxonomy: `SGNotSupportedError`,
+`FragmentGeometryError`, `TopologyChangedError` (target §9). The contract also
+freezes the semantic signatures (`calculate_intensities`, `asymmetric_coords`,
+`calc_int_chisqd`, `get_chi_2`) as typed keyword calls — no `*args/**kwargs`;
+`RunSettings` carries no legacy `chi2_form` switch (identity is canonical;
+Phase 1 fixtures hold the original numbers, §2.5.9).
+*Exit:* settings round-trip identity; invalid files/restraints error clearly;
+reference/fused/compile paths selectable from config, not environment;
+predicate unit tests (DT-1) green without a GPU.
+
+### Phase 6 — Orchestration seam (2 days)
+
+`api/runner.py` owns the loop (shadowing-toggle, randomise-worst as options)
+and the **per-run cache ownership** (T-D1 / §3.4.3): it creates and drops the
+run's static/fragment caches, leaving the module-level bounded LRUs as a
+cross-run convenience only. `multigpu` becomes a backend with merging inside
+`RunResult`; `minimise`
+decomposed (schedules extracted, forward vs post-processing split, four
+intensity→χ² pairs de-duplicated); callbacks picklable (C5) with a spawn
+round-trip test for the new backend objects; device-sync follow-ups from
+HANDOVER §10.1 done here only if measurable.
+*Exit:* CPU vs multi-GPU agree within tolerance (never bitwise); UI behaviour
+unchanged; short-run compile cost characterised in docs, not asserted in tests.
+
+### Phase 7 — Internal model, device policy, tensor bundle (3–4 days)
+
+`TensorBundle` + contiguous/dtype contract + `resolve_device()` (delete the 8
+ad-hoc constructions); geometry has one eager implementation (the codegen
+machinery was deleted in Phase 4); `PYTHONHASHSEED` fix; `minimise` stops
+mutating the crystal (F6);
+fragment/static cache **ownership** confirmed against the Runner (key
+hardening already landed in Phase 2); `Crystal` decomposition begins only behind
+the Phase 1–2 safety net; `jaxtyping` overhead measured — *conditional* on that
+number, not assumed (T-D4). **TorchScript retirement lands here:** remove the
+remaining `@torch.jit.script` decorators and `# type:` comments (geometry,
+intensities, χ², restraints) and delete `_jit_calculate_intensities`, then
+apply the frozen typed signatures once `TensorBundle` exists. Acceptance
+record: eager-vs-scripted CPU measurements (fresh process, fixed seed, N≈10³)
+on a packaged example, committed with the Phase 1 metadata.
+*Exit:* fixtures incl. CIF path; pickled round-trip for multiprocessing green;
+no `torch.jit` under `gallop/`; no `*args/**kwargs` on core/optim public
+signatures; CPU eager-vs-scripted measurement recorded.
+
+### Phase 8 — Retire the 22 ITA branches (1–2 days, gated)
+
+**Gate:** Phase 1 SG verdicts. If fallback is authoritative: branches are
+pinned by the Phase 1 fixtures, then deleted in this phase (no one-release
+oracle window). If any branch is authoritative
+for a real instrument setting (DASH/GSAS-II emit it): that branch is preserved
+as a named backend variant with its setting documented and a real-data test —
+not silently kept. Either way the fused kernel is the only default.
+**T-D5 must be resolved in the same change:** the `compile` tier's body *is*
+the 22 branches, and Dynamo cannot trace the scripted fallback helpers, so a
+branch-free body disables the compile tier process-wide. Measure the compile
+tier against `reference` on non-Triton CUDA for one packaged example, then
+either (a) delete the compile tier and its `_COMPILED_SGS` here, (b) keep the
+branches the tier needs as a documented compile-only body, or (c) make the
+fallback helpers traceable and compile the fallback. Record the outcome with
+the SG verdicts.
+*Exit:* per-branch equivalence or per-setting justification on record; T-D5
+disposition recorded; dead branches (and dead tiers) deleted, not shrouded.
+
+### Phase 9 — Remaining performance + typing lock (1–2 days)
+
+Scattering-table cache + prefix vectorisation (F25) with summation-order
+validation; ZM slicing/`cat` glue (CUDA-graph only with extreme caution per §11.7) only if Phase 6 profiling still justifies
+it; mypy strict flipped to blocking on `core`/`io`/`config`/`api`/`optim`;
+`CHANGELOG.md` + README migration table.
+*Exit:* profile **and** χ²-equivalence; strict CI green.
+
+### Phase 10 — App extraction, additive UI pins (1–2 days, droppable)
+
+Streamlit code to `app/streamlit/`, `pkill` reset → session state (F17),
+`SFL-1` tuple-order pin + SET-4/SST-4 schema pins (+ the rest of Phase 6 of the
+testing plan only if cheap). Quarantine APP-3 (full example run) as `slow+ui`,
+never a core gate.
+*Exit:* CPU-only install runs the API; full install runs the app; dropping this
+phase invalidates nothing above.
+
+**Estimate.** The phase estimates above sum to **18–25.5 working days solo**
+(17–23.5 with Phase 10 dropped), not the 12–19 first written: that figure did
+not add up against its own per-phase numbers (vs 9.5–13 in the testing plan,
+which under-counts fixture synthesis, baseline review, and the Triton
+maintenance surface). The 1.6 probe added 0.5–1 day to Phase 1, and its finding opened 1.7 (sorbitol flag isolation, ~4 h) — not in the original estimate. Phases 0–3 are
+the shippable core safety net; stop-or-continue decisions happen there, not
+mid-rename.
+
+### Backlog — explicitly not scheduled (do not start before 1.6 reports)
+
+- **B1 CUDA graphs for the ZM glue.** ~1 ms of PyTorch slicing/`cat` around the
+  chain; sm_75 + CUDA 12.6 + torch 2.7.1 support capture. Needs static input
+  buffers, copy-in/replay/copy-out and a captured backward. Trigger: 1.6
+  adopted. Expected ~0.2–0.6 ms.
+- **B2 Reflection reduction.** Early-iteration low-resolution or weak-reflection
+  subsets, full set for refinement. Speed ~linear in `n_refl`; the cost is a
+  quality/PSO gate (behavioural), not a tolerance check. Trigger: 1.6 adopted
+  and the 1.5 convergence protocol exists.
+- **B3 Phase factorisation.** Per-axis exponential tables to replace trig with
+  complex multiplies. Tables are a few hundred MB at N=10⁴ and multiple GB at
+  N=10⁵ (does not fit 6 GB). Prototype at N≤10k only, and only if 1.6 leaves
+  the kernel demonstrably SFU-bound.
+- **B4 bf16/TF32 — rejected.** No tensor-core work in the hot path (elementwise
+  SFU, not matmul); the only matmul is small and cancellation-limited; bf16
+  needs sm_80+ and cannot be tested on the validated card. Do not retry
+  without a tensor-core reformulation.
+
+## 6. Risks
+
+1. Rename-can't-be-mechanical (import side effects, `__module__`-dependent
+   paths) — mitigated by Phase 0–1 fixtures and Phase 4 isolation.
+2. Triton pinning/arch drift (version, sm_75 autotune, CPU absence) — mitigated
+   by optional dependency, reference fallback, and `triton`-split markers.
+3. `extra="forbid"` breaking saved settings files — mitigated by the
+   `RunSettings`/`UIState` split, with old files updated at release.
+4. Packaged examples insufficient (F33) — **materially improved now**: real
+   acentric data exists in-repo but is untracked (D-sorbitol SG 18, Ritonavir
+   SG 19, Selexipag/CT-DMF2 SG 14; ~20 MB). Phase 0.2 decides the commit/package
+   policy; Phase 1 then uses the real datasets where available and synthetic
+   per-SG fixtures for the rest; the SG verdict gate still controls Phase 8.
+5. Baseline-as-bug (goldens enshrine D1/D2/D11 etc.) — mitigated by
+   `regression_baseline` marking + D-number comments on every characterisation.
+
+## 7. Definition of done
+
+1. Phases 0–3 green: CPU-only `pytest -m "not cuda and not slow"` from clean
+   checkout with Streamlit absent; GPU/Triton tests skip cleanly.
+2. Every P0 core ID has a test; every core defect row (D1–D18, D20–D22) has a
+   strict-xfail or characterisation pin naming its D-number (D19 is an exempt
+   summary row; D23–D29 are Phase-10/UI; D30–D37 are carried by the DT family,
+   the absence greps, or the deletions they describe); SG 5/88/148 verdicts
+   recorded. Target-document decisions are cited as `T-Dn` (§0 status note):
+   `T-D4` measured in Phase 7, `T-D5` resolved in Phase 8, `T-D38`/`T-D39` per
+   the open questions.
+3. Dual-path baselines committed with metadata + regeneration command; no test
+   asserts bitwise equality across numerically distinct paths or devices;
+   bitwise *is* required where the operation is a pure layout permutation
+   (atom-major ↔ sample-major, DT-3); gradient tests all use non-uniform
+   `grad_out`.
+4. `import gallop` headless; `ui` extra gates only the app; import contracts
+   enforced in CI; version single-sourced; `.gpx` boundary documented; no
+   `torch.jit` under `gallop/`; no `*args/**kwargs` on core/optim public
+   signatures; the CPU eager-vs-scripted measurement recorded.
+5. Hard break shipped as v0.2.0 with migration table; old paths deleted, no
+   shims, no `gallop.legacy`.
+6. (Optional) Phase 10: app runs from its new home; UI pins additive only.
+
+## 8. Open questions (for the maintainer)
+
+1. SG 88/148 authority: branch setting or fallback (testing plan §12.8)? Blocks
+   Phase 8.
+2. D11 single-crystal profile skip: intentional or oversight? Determines assert
+   vs xfail.
+3. Angle-restraint UI format, 5- vs 6-field (D26)? Determines which path is dead.
+4. Settings save location (D27): package dir vs user-writable? Changes behaviour
+   + test.
+5. Real anonymised `.gpx`/TOPAS/SHELX files available? Upgrades parser contract
+   tests to format tests.
+6. jaxtyping/beartype always-on in the loop, or measure-first (§3)? Default
+   proposed: measure in Phase 7, decide in Phase 9.
+7. Coverage: measure-only until core green, then decide a gate?
+8. Triton floor version + supported architectures for CI pinning?
+9. PSO defaults: keep wrap/quat/Haar (T-D38)?
+10. CUDA lock bump (cu11→cu12) vs win32 cu118 pin (T-D39)?

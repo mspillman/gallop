@@ -569,7 +569,19 @@ def get_restraint_tensors(Structure, dtype, device):
 
 
 def get_profile_tensors(Structure, step, dtype, device):
-    # Get the Torch tensors we'll need for calculating the profile chisquared
+    # Get the Torch tensors we'll need for calculating the profile chisquared.
+    # The identity constants M,b,c,D are the expensive part (O(n_refl^2*n_pts)
+    # in float64, ~15 ms for selexipag), so cache the whole result on the
+    # Structure. Without this, every local-minimise call inside a PSO iteration
+    # would rebuild them.
+    _key = (id(Structure.profile), id(Structure.baseline_peaks), int(step),
+            str(dtype), str(device))
+    _cache = getattr(Structure, "_profile_tensor_cache", None)
+    if _cache is None:
+        _cache = {}
+        Structure._profile_tensor_cache = _cache
+    if _key in _cache:
+        return _cache[_key]
     subset = Structure.n_contributing_peaks > 0
     baseline_peaks = torch.from_numpy(
                             Structure.baseline_peaks[:,subset][:,::step]
@@ -579,5 +591,22 @@ def get_profile_tensors(Structure, step, dtype, device):
                 ).type(dtype).to(device)
     scale_numerator = profile[:,1].sum()
     weights = profile[:,2]**(-2)
-    return {"baseline_peaks":baseline_peaks, "profile":profile,
-            "scale_numerator":scale_numerator, "weights":weights}
+
+    # Identity constants for the profile chi2 (see chi2.calc_prof_chisqd):
+    #   P = I @ B, chi2 = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
+    # expands to   (s^2 A - 2 s C + D)/(n_pts-2)  with
+    #   M = B diag(w) B^T, b = B 1, c = B (w*obs), D = obs^T diag(w) obs.
+    # Accumulated in float64 once per dataset, then cast to the working dtype.
+    B64 = baseline_peaks.to(torch.float64)
+    w64 = weights.to(torch.float64)
+    obs64 = profile[:, 1].to(torch.float64)
+    M = (B64 @ (w64[:, None] * B64.T)).to(dtype)
+    b = (B64 @ torch.ones(B64.shape[1], device=B64.device,
+                          dtype=torch.float64)).to(dtype)
+    c = (B64 @ (w64 * obs64)).to(dtype)
+    D = (w64 * obs64 * obs64).sum().to(dtype)
+    out = {"baseline_peaks":baseline_peaks, "profile":profile,
+           "scale_numerator":scale_numerator, "weights":weights,
+           "M":M, "b":b, "c":c, "D":D, "n_points":profile.shape[0]}
+    _cache[_key] = out
+    return out

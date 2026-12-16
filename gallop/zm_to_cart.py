@@ -5,6 +5,8 @@
 Fast conversion from internal to Cartesian coordinates.
 """
 
+import os
+
 import torch
 import gallop.tensor_prep as tensor_prep
 
@@ -147,7 +149,7 @@ def rotate_and_translate(cart_coords, R, translation, lattice_inv_matrix):
     fractional_coords = rot_cart + translation.view(translation.shape[0], 1, 3)
     return fractional_coords
 
-def get_asymmetric_coords(external, internal, position, rotation, torsion,
+def _get_asymmetric_coords_reference(external, internal, position, rotation, torsion,
     initial_D2, zmatrices_degrees_of_freedom, bond_connection, angle_connection,
     torsion_connection, torsion_refinable_indices, lattice_inv_matrix,
     init_cart_coords):
@@ -532,3 +534,50 @@ def unrolled_module_writer(input_tensors, filename="unrolled.py", usejit=True):
             out_file.write(line + "\n")
 
     return [header] + rotation_matrix + zm_to_cart_lines + lines
+
+
+# ---------------------------------------------------------------------------
+# EXPERIMENTAL / TEMPORARY: fused Triton implementation of the ZM -> Cartesian
+# chain. The kernels live in gallop/zm_to_cart_triton.py; this dispatcher is the
+# only change to existing code.
+#
+#   GALLOP_TRITON=0 in the environment forces the original implementation.
+#   GALLOP_TRITON_BLOCK=<int> overrides the kernel block size (default 128).
+#
+# TO REVERT: delete gallop/zm_to_cart_triton.py, delete this block, and rename
+# _get_asymmetric_coords_reference back to get_asymmetric_coords.
+# ---------------------------------------------------------------------------
+def get_asymmetric_coords(*args, **kwargs):
+    """Generate fractional coordinates of the asymmetric unit.
+
+    Dispatches to fused Triton kernels when they can handle the input, and to
+    the original PyTorch implementation otherwise (non-CUDA device, non-float32
+    dtype, torsion shadowing, or refinable torsions on the first three atoms of
+    a fragment).
+
+    Accepts one extra keyword, atom_major (default False): when True the fused
+    kernels return coordinates as (n_atoms, 3, n_samples) - the internal layout
+    the fused intensity kernels consume directly. Only the Triton path can
+    produce it; the reference implementation raises NotImplementedError, which
+    callers (the fused pipeline in chi2.get_chi_2) treat as "fall back to the
+    standard sample-major path". The default remains the reference-compatible
+    (n_samples, n_atoms, 3) layout, so this is still a drop-in replacement.
+    """
+    atom_major = bool(kwargs.pop("atom_major", False))
+    if os.environ.get("GALLOP_TRITON", "1") != "0":
+        try:
+            from gallop import zm_to_cart_triton as _triton_impl
+        except Exception as _exc:      # triton unavailable, or module broken
+            print(f"[gallop] fused Triton kernels unavailable ({_exc}); "
+                  "using the reference implementation")
+            _triton_impl = None
+        if _triton_impl is not None:
+            try:
+                return _triton_impl.get_asymmetric_coords(
+                    *args, atom_major=atom_major, **kwargs)
+            except _triton_impl.Unsupported:
+                pass                   # fall through to the reference
+    if atom_major:
+        raise NotImplementedError(
+            "atom_major coordinates need the fused Triton ZM->Cart path")
+    return _get_asymmetric_coords_reference(*args, **kwargs)

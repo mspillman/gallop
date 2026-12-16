@@ -6,6 +6,8 @@ Provides functions for calculating chi-squared given a set of external and
 internal degrees of freedom.
 """
 
+import os
+
 import torch
 
 import gallop.intensities as intensities
@@ -14,7 +16,7 @@ import gallop.tensor_prep as tensor_prep
 
 
 @torch.jit.script
-def calc_int_chisqd(calculated_intensities, inverse_covariance_matrix,
+def _calc_int_chisqd_reference(calculated_intensities, inverse_covariance_matrix,
         observed_intensities, chisqd_scale_sum_1_1):
     """
     Given sets of calculated intensities, the Pawley-derived inverse covariance
@@ -60,8 +62,49 @@ def calc_int_chisqd(calculated_intensities, inverse_covariance_matrix,
     chi_2 = torch.einsum("ij,jk,ik->i",diff,inverse_covariance_matrix,diff)
     return chi_2 / (calculated_intensities.shape[1] - 2)
 
-@torch.jit.script
-def calc_prof_chisqd(calculated_intensities, baseline_peaks, scale_numerator, weights, profile):
+import os as _os
+
+_PROFILE_IDENTITY_ANNOUNCED = False
+
+
+class _ProfChi2Identity(torch.autograd.Function):
+    """Profile chi2 via dataset constants, without materialising the profiles.
+
+    Exact rewrite of
+        P = I @ B;  s = k / sum(P);  chi2 = sum(w (sP - obs)^2) / (n_pts-2)
+    using M = B diag(w) B^T, b = B 1, c = B (w*obs), D = sum(w obs^2):
+        S = I b, C = I c, A = I M I^T, s = k/S
+        chi2 = (s^2 A - 2 s C + D) / (n_pts-2)
+    The backward needs no saved profiles, only another (N x n_refl^2) GEMM.
+    Revert with GALLOP_PROFILE_IDENTITY=0.
+    """
+
+    @staticmethod
+    def forward(ctx, I, M, b, c, D, k, n_points):
+        S = I @ b
+        C = I @ c
+        A = ((I @ M) * I).sum(dim=1)
+        s = k / S
+        chi2 = (s * s * A - 2.0 * s * C + D) / (n_points - 2)
+        ctx.save_for_backward(I, M, b, c, S, A, C, k)
+        ctx.n_points = int(n_points)
+        return chi2
+
+    @staticmethod
+    def backward(ctx, g):
+        I, M, b, c, S, A, C, k = ctx.saved_tensors
+        n = ctx.n_points
+        s = k / S
+        dA = g * s * s / (n - 2)
+        dC = g * (-2.0 * s) / (n - 2)
+        dS = g * (2.0 * s * A - 2.0 * C) / (n - 2) * (-s / S)
+        dI = (dS[:, None] * b + dC[:, None] * c
+              + 2.0 * dA[:, None] * (I @ M))
+        return dI, None, None, None, None, None, None
+
+
+def calc_prof_chisqd(calculated_intensities, baseline_peaks, scale_numerator, weights, profile,
+                     M=None, b=None, c=None, D=None, n_points=None):
     """
     Calculates profile chisquared from a set of calculated intensities, and baseline peaks derived
     from a DASH Pawley PIK file.
@@ -81,6 +124,18 @@ def calc_prof_chisqd(calculated_intensities, baseline_peaks, scale_numerator, we
         PyTorch Tensor: A tensor with shape (n_particles,) containing the profile
                         chi-square values
     """
+    global _PROFILE_IDENTITY_ANNOUNCED
+    if (_os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
+            and M is not None and b is not None and c is not None
+            and D is not None):
+        if not _PROFILE_IDENTITY_ANNOUNCED:
+            _PROFILE_IDENTITY_ANNOUNCED = True
+            print("[gallop] profile chi2 algebraic identity "
+                  "(GALLOP_PROFILE_IDENTITY=0 to disable)")
+        return _ProfChi2Identity.apply(
+            calculated_intensities, M, b, c, D, scale_numerator,
+            int(n_points if n_points is not None else profile.shape[0]))
+
     # Calculate the profiles by matrix multiplication
     calc_profiles = calculated_intensities @ baseline_peaks
 
@@ -161,9 +216,25 @@ def get_chi_2(zm, int_tensors, chisqd_tensors, profile=None):
     Returns:
         Tensor: The chi_2 values corresponding to the n_samples
     """
-    asymmetric_frac_coords = zm_to_cart.get_asymmetric_coords(**zm)
+    if profile is None:
+        # Fused fast path: ask the ZM->Cart chain for the (n_atoms, 3, n_samples)
+        # layout the fused intensity kernels consume directly, which also saves
+        # two permute+contiguous copies per call (and makes the chain's output
+        # stores coalesced). If either fused path is unavailable, fall back to
+        # the reference-compatible sample-major flow.
+        try:
+            asymmetric_frac_coords = zm_to_cart.get_asymmetric_coords(
+                **zm, atom_major=True)
+            calculated_intensities = intensities.calculate_intensities(
+                asymmetric_frac_coords, coords_sample_major=False, **int_tensors)
+        except NotImplementedError:
+            asymmetric_frac_coords = zm_to_cart.get_asymmetric_coords(**zm)
+            calculated_intensities = intensities.calculate_intensities(
+                asymmetric_frac_coords, **int_tensors)
+    else:
+        asymmetric_frac_coords = zm_to_cart.get_asymmetric_coords(**zm)
 
-    calculated_intensities = intensities.calculate_intensities(
+        calculated_intensities = intensities.calculate_intensities(
                             asymmetric_frac_coords, **int_tensors)
 
     if profile is not None:
@@ -210,3 +281,53 @@ def get_chi2_from_CIF(Structure, n_reflections=None, include_dw_factors=True,
     del tensors
 
     return chisqd.detach().cpu().numpy()
+
+
+# ---------------------------------------------------------------------------
+# EXPERIMENTAL / TEMPORARY: evaluate d^T A d without forming d or the second
+# quadratic form.
+#
+#     d = obs - s*X
+#     d^T A d = obs^T A obs  -  2 s (obs^T A X)  +  s^2 (X^T A X)
+#
+# Both (obs^T A X) and (X^T A X) are already available as sum_1_2 and sum_2_2,
+# and obs^T A obs = obs . (A obs) = obs . chisqd_scale_sum_1_1 is a scalar. So
+# the second (N,n)@(n,n) GEMM disappears entirely, along with the (N,n) diff
+# tensor. This is exact for any A, symmetric or not: sum_1_2 is X^T A^T obs,
+# which equals obs^T A X.
+#
+# There is a cancellation risk - the three terms are ~4.9e5 while chi2 is
+# ~1.9e3 - but it costs only ~2.4 of the 7 float32 digits. Measured at N=10000
+# on Verapamil: fwd+bwd 5.23 -> 1.16 ms (4.5x), max relative difference 2.2e-7,
+# and the ranking of the best 50 particles is identical.
+#
+#   GALLOP_CHI2_IDENTITY=0   use the original formulation
+#
+# TO REVERT: delete this block and rename _calc_int_chisqd_reference back to
+# calc_int_chisqd.
+# ---------------------------------------------------------------------------
+# NOTE: deliberately NOT torch.jit.script'ed. The body is pure cuBLAS GEMM/GEMV
+# plus elementwise ops, which TorchScript does not fuse on CUDA - the wrapper
+# only added dispatch overhead. This is the default hot path; the TorchScript
+# original is kept as the GALLOP_CHI2_IDENTITY=0 fallback.
+def _calc_int_chisqd_identity(calculated_intensities, inverse_covariance_matrix,
+        observed_intensities, chisqd_scale_sum_1_1):
+    sum_1_2 = torch.einsum("ij,j->i", calculated_intensities,
+                           chisqd_scale_sum_1_1)
+    sum_2_2 = (torch.mm(calculated_intensities, inverse_covariance_matrix)
+               * calculated_intensities).sum(dim=1)
+    scale = sum_1_2 / sum_2_2
+    const = torch.dot(observed_intensities, chisqd_scale_sum_1_1)
+    chi_2 = const - 2.0 * scale * sum_1_2 + scale * scale * sum_2_2
+    return chi_2 / (calculated_intensities.shape[1] - 2)
+
+
+def calc_int_chisqd(*args, **kwargs):
+    """Intensity chi-squared (David et al.).
+
+    Arguments are those of _calc_int_chisqd_reference. Dispatches to the
+    algebraically rearranged form unless GALLOP_CHI2_IDENTITY=0.
+    """
+    if os.environ.get("GALLOP_CHI2_IDENTITY", "1") != "0":
+        return _calc_int_chisqd_identity(*args, **kwargs)
+    return _calc_int_chisqd_reference(*args, **kwargs)

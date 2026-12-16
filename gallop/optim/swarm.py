@@ -5,6 +5,7 @@
 Provides a class for particle swarm.
 """
 
+import os
 import time
 import tqdm
 import numpy as np
@@ -12,6 +13,203 @@ from scipy.stats import gaussian_kde
 from scipy.stats import qmc
 
 from gallop import files
+
+
+# ---------------------------------------------------------------------------
+# Optional PSO changes for the torus/sphere geometry of the degrees of
+# freedom. All three default ON and can be reverted independently at runtime:
+#
+#   GALLOP_PSO_WRAP=0  revert to the original (sin, cos) circle representation
+#                      for translations and torsions. The new default stores
+#                      angles as angles (one column per angular DoF), takes
+#                      wrapped (minimal-image) differences in the PSO pull
+#                      terms - the chord representation's pull vanishes for
+#                      antipodal angles - and clamps vmax per DoF in native
+#                      units at a quarter of the wrap period scaled by vmax:
+#                      0.25 turns for translations and pi/2 radians for
+#                      torsions at the default vmax=1, plus 0.5*vmax per
+#                      quaternion component (the old clamp's effective limit
+#                      was ~0.25-0.3 turns of angular step per iteration).
+#   GALLOP_PSO_QUAT=0  revert to the original quaternion arithmetic (plain
+#                      component differences). The new default canonicalises
+#                      the sign of the best-position quaternions against the
+#                      particle (the -q double cover: -q is the same rotation,
+#                      so the pull should take the short way) and projects the
+#                      quaternion velocity onto the tangent space at the
+#                      particle, so the radial component that renormalisation
+#                      would discard no longer wastes step budget.
+#   GALLOP_PSO_HAAR=0  revert to Latin-hypercube sampling of the 4 quaternion
+#                      components (normalised 4-cube - measurably biased on
+#                      SO(3): overweights 90-130 deg rotations, underweights
+#                      the extremes) with an unseeded RNG. The new default
+#                      samples rotations Haar-uniform on S^3 (Marsaglia,
+#                      stratified by an LHC in 3D) and seeds the LHC from
+#                      numpy's global RNG so seed_everything reproduces runs.
+#
+# TO REVERT: set the variables to 0, or delete the blocks marked TO REVERT.
+# ---------------------------------------------------------------------------
+
+
+def _kabsch_residual(A, B):
+    """Max residual of the best rigid fit of A onto B (A, B: (n,3))."""
+    Ac, Bc = A.mean(0), B.mean(0)
+    H = (A - Ac).T @ (B - Bc)
+    U, _, Vt = np.linalg.svd(H)
+    d = np.sign(np.linalg.det(Vt.T @ U.T))
+    R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
+    return float(np.abs((A - Ac) @ R.T + Bc - B).max())
+
+
+def _dihedral(p0, p1, p2, p3):
+    b1, b2, b3 = p1 - p0, p2 - p1, p3 - p2
+    n1, n2 = np.cross(b1, b2), np.cross(b2, b3)
+    m = np.cross(n1, b2/np.maximum(np.linalg.norm(b2), 1e-12))
+    return np.arctan2(np.dot(m, n2), np.dot(n1, n2))
+
+
+def _mirror_representable(cart, bond, ang, tor, refinable):
+    """Can this fragment's shape represent its own mirror?
+
+    The crystal is invariant under every space-group operation, so an
+    operation can act on a fragment's placement only if the resulting shape is
+    reachable. Inverting/reflecting the shape requires negating every dihedral,
+    so:
+      * fewer than 3 atoms (a point/line)  -> always representable
+      * rigid fragment                     -> mirror is a rotation iff the
+                                              reflected shape is congruent
+      * flexible fragment                  -> the fixed (non-refinable)
+                                              dihedrals must all be 0 or pi, so
+                                              that negating them is a no-op
+    """
+    cart = np.asarray(cart, dtype=np.float64).reshape(-1, 3)
+    if cart.shape[0] < 3:
+        return True
+    n_geom = len(bond)
+    fixed = [a for a in range(3, min(n_geom, cart.shape[0]))
+             if a not in refinable]
+    # a dihedral only exists if its three parents do
+    fixed = [a for a in fixed
+             if max(int(bond[a]), int(ang[a]), int(tor[a])) < cart.shape[0]]
+    if len(fixed) > 0 and len(refinable) > 0:
+        for a in fixed:
+            d = abs(float(_dihedral(cart[int(tor[a])], cart[int(ang[a])],
+                                    cart[int(bond[a])], cart[a])))
+            if min(abs(d), abs(d - np.pi)) > 1e-3:
+                return False
+    return _kabsch_residual(cart * np.array([1.0, 1.0, -1.0]), cart) < 1e-3
+
+
+def _wrapped_norm(t):
+    """Component-wise wrapped L2 norm of fractional translations (...,3)."""
+    return np.linalg.norm(t - np.round(t), axis=-1)
+
+
+def _haar_quaternions(rng, n):
+    """n quaternions, Haar-uniform on S^3 (Marsaglia), stratified by an LHC
+    in 3D so the coverage stays quasi-random like the rest of the sampling."""
+    u = qmc.LatinHypercube(3, rng=rng).random(n)
+    u1, u2, u3 = u[:, 0], u[:, 1], u[:, 2]
+    s1 = np.sqrt(1.0 - u1)
+    s2 = np.sqrt(u1)
+    return np.stack([s1 * np.sin(2 * np.pi * u2), s1 * np.cos(2 * np.pi * u2),
+                     s2 * np.sin(2 * np.pi * u3), s2 * np.cos(2 * np.pi * u3)],
+                    axis=1)
+
+
+# ---------------------------------------------------------------------------
+# Space-group (ASU) canonicalisation of the particle placements.
+#
+# The structural DoF are per fragment: a fractional translation, a quaternion,
+# and torsions. The crystal is invariant under its space-group operations, so
+# the placement (t, q) and  (W t + w, W o q)  describe the SAME crystal, with
+# identical torsions. Only operations whose rotational part is proper (det +1)
+# qualify: an improper operation would map the fragment to its mirror image,
+# which this (chirality-locked) Z-matrix parametrisation cannot represent.
+#
+# Without canonicalisation, particles that represent the same crystal can sit at
+# parameter-distant placements, so the PSO pulls them around each other, and the
+# same solution can be counted several times. This maps every placement onto a
+# single deterministic representative, exactly as the translations are already
+# wrapped into the cell.
+#
+#   GALLOP_PSO_ASU=0  revert: keep whatever placement the local run returned.
+# TO REVERT: set GALLOP_PSO_ASU=0, or delete the blocks marked TO REVERT
+#            (the module helpers below and the _canonicalise_external call).
+# ---------------------------------------------------------------------------
+def _rotation_matrices_np(q):
+    """Pipeline convention: get_rotation_matrices(q) = conv(q)^T.
+
+    q: (N, 4). Returns (N, 3, 3) with x_placed = s @ R + p.
+    """
+    a, b, c, d = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+    conv = np.stack([
+        np.stack([1 - 2*(c*c + d*d), 2*(b*c - d*a), 2*(b*d + c*a)], axis=1),
+        np.stack([2*(b*c + d*a), 1 - 2*(b*b + d*d), 2*(c*d - b*a)], axis=1),
+        np.stack([2*(b*d - c*a), 2*(c*d + b*a), 1 - 2*(b*b + c*c)], axis=1)],
+        axis=1)
+    return np.swapaxes(conv, 1, 2)
+
+
+def _quat_from_rotation_matrices_np(R):
+    """Inverse of _rotation_matrices_np (robust to all traces)."""
+    M = np.swapaxes(R, 1, 2)                      # back to conv(q)
+    n = M.shape[0]
+    out = np.zeros((n, 4))
+    tr = M[:, 0, 0] + M[:, 1, 1] + M[:, 2, 2]
+    big = tr > 0
+    if big.any():
+        w = 0.5*np.sqrt(np.maximum(1 + tr[big], 0.0))
+        out[big, 0] = w
+        out[big, 1] = (M[big, 2, 1] - M[big, 1, 2])/(4*w)
+        out[big, 2] = (M[big, 0, 2] - M[big, 2, 0])/(4*w)
+        out[big, 3] = (M[big, 1, 0] - M[big, 0, 1])/(4*w)
+    rest = ~big
+    if rest.any():
+        rows_rest = np.where(rest)[0]
+        Mr = M[rest]
+        idx = np.argmax([Mr[:, 0, 0], Mr[:, 1, 1], Mr[:, 2, 2]], axis=0)
+        for k in range(3):
+            sel = idx == k
+            if not sel.any():
+                continue
+            Ms = Mr[sel]
+            if k == 0:
+                x = 0.5*np.sqrt(np.maximum(1 + Ms[:, 0, 0] - Ms[:, 1, 1] - Ms[:, 2, 2], 0))
+                x = np.where(x < 1e-9, 1e-9, x)
+                v = np.stack([(Ms[:, 2, 1] - Ms[:, 1, 2])/(4*x), x,
+                              (Ms[:, 0, 1] + Ms[:, 1, 0])/(4*x),
+                              (Ms[:, 0, 2] + Ms[:, 2, 0])/(4*x)], axis=1)
+            elif k == 1:
+                y = 0.5*np.sqrt(np.maximum(1 - Ms[:, 0, 0] + Ms[:, 1, 1] - Ms[:, 2, 2], 0))
+                y = np.where(y < 1e-9, 1e-9, y)
+                v = np.stack([(Ms[:, 0, 2] - Ms[:, 2, 0])/(4*y),
+                              (Ms[:, 0, 1] + Ms[:, 1, 0])/(4*y), y,
+                              (Ms[:, 1, 2] + Ms[:, 2, 1])/(4*y)], axis=1)
+            else:
+                z = 0.5*np.sqrt(np.maximum(1 - Ms[:, 0, 0] - Ms[:, 1, 1] + Ms[:, 2, 2], 0))
+                z = np.where(z < 1e-9, 1e-9, z)
+                v = np.stack([(Ms[:, 1, 0] - Ms[:, 0, 1])/(4*z),
+                              (Ms[:, 0, 2] + Ms[:, 2, 0])/(4*z),
+                              (Ms[:, 1, 2] + Ms[:, 2, 1])/(4*z), z], axis=1)
+            out[rows_rest[sel]] = v
+    nrm = np.linalg.norm(out, axis=1, keepdims=True)
+    return out/np.maximum(nrm, 1e-12)
+
+
+def _wrap_frac(t):
+    """Fractional translations into [0,1) (equivalent mod 1)."""
+    return t - np.floor(t)
+
+
+def _frames_from_points(p0, p1, p2):
+    """Orthonormal basis (N,3,3) with columns built from three point sets."""
+    e1 = p1 - p0
+    e1 = e1/np.maximum(np.linalg.norm(e1, axis=1, keepdims=True), 1e-12)
+    e2 = p2 - p0
+    e2 = e2 - (e2*e1).sum(axis=1, keepdims=True)*e1
+    e2 = e2/np.maximum(np.linalg.norm(e2, axis=1, keepdims=True), 1e-12)
+    e3 = np.cross(e1, e2)
+    return np.stack([e1, e2, e3], axis=2)
 
 
 
@@ -130,8 +328,29 @@ class Swarm(object):
         tot_external = total_pos+total_rot
         total_tors = self.Structure.total_internal_degrees_of_freedom
         # Separate hypercube for each subswarm
-        for _ in tqdm.tqdm(range(int(self.n_swarms))):
+        # TO REVERT (GALLOP_PSO_HAAR=0 restores the original block exactly):
+        # the seeded-LHC + Haar-quaternion sampling branch below. The LHC seed
+        # is drawn from numpy's global RNG state, so seed_everything makes the
+        # initial swarm reproducible (the original unseeded LatinHypercube is
+        # not). Rotations are Haar-uniform instead of normalised 4-cube LHC.
+        child_seeds = None
+        if os.environ.get("GALLOP_PSO_HAAR", "1") != "0":
+            child_seeds = np.random.SeedSequence(
+                np.random.randint(0, 2**31 - 1)).spawn(int(self.n_swarms))
+        for j, _ in enumerate(tqdm.tqdm(range(int(self.n_swarms)))):
             if method == "latin":
+                if child_seeds is not None:
+                    rng = np.random.default_rng(child_seeds[j])
+                    lhc = qmc.LatinHypercube(int(total_pos + total_tors),
+                                             rng=rng)
+                    all_dof = lhc.random(subswarm)
+                    pos = all_dof[:, :total_pos]
+                    tor = (all_dof[:, total_pos:] - 0.5) * 2. * np.pi
+                    rot = np.hstack([_haar_quaternions(rng, subswarm)
+                                     for _ in range(total_rot // 4)])
+                    init_external.append(np.hstack([pos, rot]))
+                    init_internal.append(tor)
+                    continue
                 lhc = qmc.LatinHypercube(int(total_pos+total_rot+total_tors))
                 all_dof = lhc.random(subswarm)
                 external = all_dof[:,:total_pos+total_rot]
@@ -207,6 +426,381 @@ class Swarm(object):
         self.particle_best_position[better] = self.position[better]
         self.best_chi_2[better] = chi_2[better]
 
+    def _wrap_mode(self):
+        """GALLOP_PSO_WRAP: angles-as-angles swarm state (default on)."""
+        return os.environ.get("GALLOP_PSO_WRAP", "1") != "0"
+
+    def _quat_mode(self):
+        """GALLOP_PSO_QUAT: quaternion sign canonicalisation + tangent-space
+        velocity projection (default on)."""
+        return os.environ.get("GALLOP_PSO_QUAT", "1") != "0"
+
+    def _haar_mode(self):
+        """GALLOP_PSO_HAAR: Haar-uniform seeded initial sampling (default on)."""
+        return os.environ.get("GALLOP_PSO_HAAR", "1") != "0"
+
+    def _asu_mode(self):
+        """GALLOP_PSO_ASU: canonicalise particle placements into one
+        space-group representative (default on)."""
+        return os.environ.get("GALLOP_PSO_ASU", "1") != "0"
+
+    # TO REVERT: delete _perm_mode and _minimal_image_dispatch (GALLOP_PSO_PERM)
+    def _perm_mode(self):
+        """GALLOP_PSO_PERM: also match *exactly-identical* fragments as an
+        assignment, not just per-fragment space-group images (default OFF).
+
+        The ASU rule handles the (SG)^k part of the invariance group; this adds
+        the S_k part. Off by default because it is newer than the rest and has
+        only been validated standalone (triton_kernels/permutation_check.py);
+        see gallop/optim/permutation.py for the exactness requirement - a
+        fragment pair is only interchangeable when its *internal geometry*
+        matches, so D-sorbitol's Z'=3 (same connectivity, different refinement)
+        is correctly refused.
+        """
+        return os.environ.get("GALLOP_PSO_PERM", "0") != "0"
+
+    def _minimal_image_dispatch(self, ref_vec, pos_vec):
+        """_minimal_image, optionally extended with the S_k assignment.
+
+        Accumulates swap statistics in ``self._perm_stats`` when the flag is on,
+        so a run can show the feature actually fired rather than merely being
+        enabled (an inert flag and a working one look identical in the results
+        otherwise - that trap was hit once while validating this).
+        """
+        if not self._perm_mode():
+            return self._minimal_image(ref_vec, pos_vec)
+        from gallop.optim import permutation as _perm
+        stats = []
+        out = _perm.permutation_minimal_image(self, ref_vec, pos_vec,
+                                             stats=stats)
+        if not hasattr(self, "_perm_stats"):
+            self._perm_stats = dict(calls=0, swapped=0, particles=0, groups=[])
+        self._perm_stats["calls"] += 1
+        for st in stats:
+            if "n_swapped" in st:
+                self._perm_stats["swapped"] += st["n_swapped"]
+                self._perm_stats["particles"] += st["n"]
+            else:
+                self._perm_stats["groups"] = st["group"]
+        return out
+
+    # TO REVERT: delete _asu_setup and _canonicalise_external (GALLOP_PSO_ASU)
+    def _asu_setup(self):
+        """Cached space-group data for the placement canonicalisation.
+
+        ops      - [(W (3,3), w (3,))] for the operations with proper rotation
+                   part (improper ones would mirror the fragment shape, which
+                   the parametrisation cannot represent)
+        Linv     - lattice inverse (fractional = cartesian @ Linv)
+        frags    - per fragment: (position cols, rotation cols or None, local
+                   frame atoms s0, s1, s2 or None)
+        """
+        if getattr(self, "_asu_cache", None) is not None:
+            return self._asu_cache
+        S = self.Structure
+        aff = np.asarray(S.affine_matrices, dtype=np.float64).reshape(-1, 4, 4)
+        ops = [(aff[k, :3, :3].copy(), aff[k, :3, 3].copy())
+               for k in range(aff.shape[0])]
+        proper = [k for k in range(aff.shape[0])
+                  if np.linalg.det(aff[k, :3, :3]) > 0]
+        Linv = np.asarray(S.lattice.inv_matrix, dtype=np.float64)
+        n_pos_tot = S.total_position_degrees_of_freedom
+        n_rot_tot = S.total_rotation_degrees_of_freedom
+        frags = []
+        # TO REVERT (part of GALLOP_PSO_ASU): the rotation block starts after
+        # ONE translation block in angle space, but after TWO (all sines, then
+        # all cosines) in the original sin/cos layout - see
+        # get_position_from_dof / get_new_external_internal. Hard-wiring
+        # n_pos_tot here made WRAP=0 read the quaternions out of the
+        # translation cosine columns.
+        rot_col = n_pos_tot if self._wrap_mode() else 2*n_pos_tot
+        for i, zobj in enumerate(S.zmatrices):
+            pos_cols = np.arange(3*i, 3*i + 3)
+            if getattr(zobj, "degrees_of_freedom", 0) >= 7 and n_rot_tot:
+                rot_cols = np.arange(rot_col, rot_col + 4)
+                rot_col += 4
+            else:
+                rot_cols = None
+            cart = getattr(zobj, "initial_cartesian_no_H", None)
+            if cart is None:
+                cart = getattr(zobj, "initial_cartesian", None)
+            cart = None if cart is None else np.asarray(cart).reshape(-1, 3)
+            s0 = s1 = s2 = None
+            if cart is not None and cart.shape[0] >= 3:
+                s0, s1, s2 = cart[0], cart[1], cart[2]
+            elif cart is not None and cart.shape[0] == 1:
+                s0 = cart[0]
+            # per-fragment operation set: proper rotations always, improper
+            # ones only when this fragment can represent its own mirror
+            if cart is None:
+                allowed = list(proper)
+            else:
+                ref = set(np.asarray(getattr(zobj, "torsion_refinable_indices_no_H",
+                                             [[]])).reshape(-1).tolist())
+                bond = np.asarray(getattr(zobj, "bond_connection_no_H", []))
+                ang = np.asarray(getattr(zobj, "angle_connection_no_H", []))
+                tor = np.asarray(getattr(zobj, "torsion_connection_no_H", []))
+                achiral = bool(_mirror_representable(cart, bond, ang, tor, ref)) \
+                    if len(bond) else True
+                allowed = list(proper) + ([] if achiral
+                                          else []) \
+                    + ([k for k in range(aff.shape[0]) if k not in proper]
+                       if achiral else [])
+            frags.append(dict(pos=pos_cols, rot=rot_cols, s0=s0, s1=s1, s2=s2,
+                              n_atoms=0 if cart is None else cart.shape[0],
+                              ops=allowed))
+        self._asu_cache = dict(ops=ops, Linv=Linv, Lmat=np.linalg.inv(Linv),
+                               frags=frags, n_pos=n_pos_tot, n_rot=n_rot_tot)
+        return self._asu_cache
+
+    # TO REVERT: delete _placement_from_vec / _write_placement / _fragment_images
+    def _placement_from_vec(self, vec, frag, wrap):
+        """(turns, quaternion) of one fragment from a swarm position vector."""
+        pos, rot = frag["pos"], frag["rot"]
+        if wrap:
+            t = np.asarray(vec)[:, pos] % 1.0
+            q = None if rot is None else np.asarray(vec)[:, rot]
+        else:
+            # TO REVERT (part of GALLOP_PSO_ASU): the sin/cos layout stores ALL
+            # sines and then ALL cosines, so the cosine partner of fragment i is
+            # at total_position + pos - NOT at len(pos) + pos. len(pos) is the
+            # per-fragment count (3), so using it paired every fragment with
+            # another fragment's columns whenever there was more than one.
+            n_pos_tot = int(self.Structure.total_position_degrees_of_freedom)
+            t = (np.arctan2(np.asarray(vec)[:, pos],
+                            np.asarray(vec)[:, n_pos_tot + pos])
+                 / (2*np.pi)) % 1.0
+            q = None if rot is None else np.asarray(vec)[:, rot]
+        return t, q
+
+    def _write_placement(self, vec, frag, t, q, wrap):
+        """Write (turns, quaternion) back into a swarm position vector."""
+        pos, rot = frag["pos"], frag["rot"]
+        if wrap:
+            vec[:, pos] = t % 1.0
+        else:
+            n_pos_tot = int(self.Structure.total_position_degrees_of_freedom)
+            ang = 2*np.pi*(t % 1.0)
+            vec[:, pos] = np.sin(ang)
+            vec[:, n_pos_tot + pos] = np.cos(ang)
+        if rot is not None and q is not None:
+            vec[:, rot] = q
+
+    def _fragment_images(self, t, q, frag, st):
+        """All representable images of a fragment placement.
+
+        t: (n,3) fractional turns; q: (n,4) or None. Returns (cand_t (m,n,3),
+        cand_q (m,n,4) or None) - one entry per allowed space-group operation.
+        """
+        if frag["s0"] is None or (q is not None
+                                  and (frag["s1"] is None
+                                       or frag["s2"] is None)):
+            return None, None
+        Linv, Lmat = st["Linv"], st["Lmat"]
+        ops = [st["ops"][k] for k in frag.get("ops", range(len(st["ops"])))]
+        if not ops:
+            return None, None
+        n = t.shape[0]
+        cand_t, cand_q = [], []
+        for W, w in ops:
+            if q is None:
+                off = frag["s0"] @ Linv
+                cand_t.append(_wrap_frac(((off + t) @ W.T + w) - off))
+                cand_q.append(None)
+                continue
+            qn = q/np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-12)
+            Rp = _rotation_matrices_np(qn)
+            s_ = (frag["s0"], frag["s1"], frag["s2"])
+            f = np.stack([(sj @ Rp) @ Linv + t for sj in s_], axis=1)
+            cw = (f @ W.T + w) @ Lmat
+            Bs = _frames_from_points(
+                *[np.broadcast_to(sj, (n, 3)) for sj in s_])
+            Bc = _frames_from_points(cw[:, 0], cw[:, 1], cw[:, 2])
+            Rp_new = np.swapaxes(Bc @ np.swapaxes(Bs, 1, 2), 1, 2)
+            p = cw[:, 0] - np.einsum("nj,njk->nk",
+                                     np.broadcast_to(s_[0], (n, 3)), Rp_new)
+            cand_t.append(_wrap_frac(p @ Linv))
+            cand_q.append(_quat_from_rotation_matrices_np(Rp_new))
+        return (np.stack(cand_t, axis=0),
+                None if cand_q[0] is None else np.stack(cand_q, axis=0))
+
+    def _minimal_image(self, ref_vec, pos_vec, st=None):
+        """Reference vector with each fragment replaced by the representable
+        image CLOSEST to pos_vec (per particle).
+
+        This is the minimal-image rule: nothing is moved, the comparison is
+        taken in the orbit of the reference, so a particle that already sits on
+        an equivalent image of the reference feels (almost) no pull.
+        """
+        st = self._asu_setup()
+        if not st["ops"]:
+            return ref_vec
+        wrap = self._wrap_mode()
+        ref_vec = np.asarray(ref_vec, dtype=np.float64)
+        pos_vec = np.asarray(pos_vec, dtype=np.float64)
+        if ref_vec.ndim == 1:
+            ref_vec = ref_vec.reshape(1, -1)
+        n = pos_vec.shape[0]
+        if ref_vec.shape[0] == 1 and n > 1:
+            # one reference (e.g. the gbest) but each particle chooses its own
+            # closest image, so the result is per-particle
+            ref_vec = np.repeat(ref_vec, n, axis=0)
+        out = np.array(ref_vec, copy=True)
+        for frag in st["frags"]:
+            if frag.get("ops") is None or len(frag.get("ops", [])) < 2:
+                continue                      # trivial orbit (e.g. P-1 molecule)
+            t_p, q_p = self._placement_from_vec(pos_vec, frag, wrap)
+            t_r, q_r = self._placement_from_vec(ref_vec, frag, wrap)
+            ct, cq = self._fragment_images(t_r, q_r, frag, st)
+            if ct is None:
+                continue
+            d = _wrapped_norm(ct - t_p[None, :, :])
+            if cq is not None and q_p is not None:
+                qpn = q_p/np.maximum(np.linalg.norm(q_p, axis=1, keepdims=True),
+                                     1e-12)
+                cqn = cq/np.maximum(np.linalg.norm(cq, axis=2, keepdims=True),
+                                    1e-12)
+                dot = np.einsum("mnj,nj->mn", cqn, qpn)
+                d = d + (2.0 - 2.0*np.abs(dot))       # chord, sign-agnostic
+            best = np.argmin(d, axis=0)
+            idx = np.arange(n)
+            # TO REVERT (part of GALLOP_PSO_ASU): q and -q are the same
+            # rotation, so write the reference in the PARTICLE's own cover.
+            # Without this the reference can come back sign-flipped for ~half
+            # the particles, and when GALLOP_PSO_QUAT=0 there is no sign fix in
+            # the velocity update, so the pull is near full magnitude.
+            cq_sel = None if cq is None else cq[best, idx].copy()
+            if cq_sel is not None and q_p is not None:
+                sgn = np.where(np.einsum("nj,nj->n", cq_sel, q_p) < 0.0,
+                               -1.0, 1.0)
+                cq_sel *= sgn[:, None]
+            self._write_placement(out, frag, ct[best, idx], cq_sel, wrap)
+        return out
+
+    def _canonicalise_external(self, external, reference=None):
+        """Map each particle's placement onto one space-group representative.
+
+        The crystal is invariant under the operations whose rotational part is
+        proper, so the whole asymmetric unit may be replaced by any of its
+        images:  (t, q) -> (W t + w, W o q)  per fragment, with the SAME
+        operation applied to every fragment of a particle (they move together -
+        per-fragment operations would only be valid for independently placed
+        molecules and would break bonded ones). Torsions are untouched.
+
+        For every particle the operation whose image is closest to a reference
+        placement is chosen (the swarm's best particle by default; distance to
+        the cell origin when no reference is given). With a fixed reference this
+        maps every representative of the same crystal onto the SAME parameters -
+        that is the point: two particles describing one crystal stop being
+        parameter-distant. The placement is refitted exactly from the fragment's
+        local frame atoms and the quaternion double cover (q == -q) is pinned.
+        """
+        if not self._asu_mode():
+            return external
+        st = self._asu_setup()
+        if external is None:
+            return external
+        ext = np.array(external, dtype=np.float64, copy=True)
+        ref = None if reference is None else np.asarray(reference,
+                                                        dtype=np.float64)
+        n = ext.shape[0]
+        Linv, Lmat = st["Linv"], st["Lmat"]
+        ops = st["ops"]
+        # -- per fragment: choose the allowed operation whose image is closest
+        # to the reference placement (or to the cell origin when no reference).
+        # Each fragment keeps its own orbit - replacing a fragment by an image
+        # of itself leaves the union of orbits (the crystal) unchanged.
+        for frag in st["frags"]:
+            pos, rot = frag["pos"], frag["rot"]
+            ops_f = [ops[k] for k in frag.get("ops", range(len(ops)))]
+            if not ops_f or frag["s0"] is None or (
+                    rot is not None and (frag["s1"] is None
+                                         or frag["s2"] is None)):
+                continue
+            t = ext[:, pos]
+            cand_t, cand_q, scores = [], [], []
+            for W, w in ops_f:
+                if rot is None:
+                    off = frag["s0"] @ Linv
+                    t_new = _wrap_frac(((off + t) @ W.T + w) - off)
+                    q_new = None
+                else:
+                    q = ext[:, rot]
+                    q = q/np.maximum(np.linalg.norm(q, axis=1, keepdims=True),
+                                     1e-12)
+                    Rp = _rotation_matrices_np(q)
+                    s_ = (frag["s0"], frag["s1"], frag["s2"])
+                    f = np.stack([(sj @ Rp) @ Linv + t for sj in s_], axis=1)
+                    cw = (f @ W.T + w) @ Lmat
+                    Bs = _frames_from_points(
+                        *[np.broadcast_to(sj, (n, 3)) for sj in s_])
+                    Bc = _frames_from_points(cw[:, 0], cw[:, 1], cw[:, 2])
+                    Rp_new = np.swapaxes(Bc @ np.swapaxes(Bs, 1, 2), 1, 2)
+                    p = cw[:, 0] - np.einsum(
+                        "nj,njk->nk", np.broadcast_to(s_[0], (n, 3)), Rp_new)
+                    t_new = _wrap_frac(p @ Linv)
+                    q_new = _quat_from_rotation_matrices_np(Rp_new)
+                cand_t.append(t_new)
+                cand_q.append(q_new)
+                if ref is not None and ref.ndim == 1:
+                    d = t_new - ref[pos][None, :]
+                else:
+                    d = t_new
+                scores.append(_wrapped_norm(d[:, None, :])[:, 0])
+            cand_t = np.stack(cand_t, axis=0)
+            scores = np.stack(scores, axis=0)
+            best = np.argmin(scores, axis=0)
+            idx = np.arange(n)
+            ext[:, pos] = cand_t[best, idx]
+            if rot is not None and cand_q[0] is not None:
+                cand_q = np.stack(cand_q, axis=0)
+                ext[:, rot] = cand_q[best, idx]
+
+        # pin the quaternion double cover (q == -q): always, even when the
+        # space group has no proper non-identity operation
+        for k in range(st["n_rot"] // 4):
+            cols = st["n_pos"] + 4*k + np.arange(4)
+            q = ext[:, cols]
+            q = q/np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-12)
+            sign = np.where(q[:, 0] < 0, -1.0, 1.0)
+            ext[:, cols] = q*sign[:, None]
+        return ext
+
+    def _swarm_layout(self):
+        """(col_period, quat_slices) describing the current position layout.
+
+        col_period - per-column wrap period for the velocity differences:
+        1.0 (turns) for translations, 2*pi for torsions, 0 for quaternions.
+        None when GALLOP_PSO_WRAP is off.
+        quat_slices - (start, end) column pairs of each quaternion block.
+        None when GALLOP_PSO_QUAT is off.
+        """
+        wrap = self._wrap_mode()
+        quat = self._quat_mode()
+        if not wrap and not quat:
+            return None, None
+        if self.Structure.total_position_degrees_of_freedom is None:
+            self.Structure.get_total_degrees_of_freedom()
+        n_pos = self.Structure.total_position_degrees_of_freedom
+        n_rot = self.Structure.total_rotation_degrees_of_freedom
+        n_tors = self.Structure.total_internal_degrees_of_freedom
+        if wrap:
+            width = n_pos + n_rot + n_tors
+            offset = n_pos
+        else:
+            width = 2*n_pos + n_rot + 2*n_tors
+            offset = 2*n_pos
+        col_period = None
+        if wrap:
+            col_period = np.zeros(width)
+            col_period[:n_pos] = 1.0
+            col_period[offset + n_rot:] = 2.0*np.pi
+        quat_slices = None
+        if quat:
+            quat_slices = [(offset + 4*i, offset + 4*(i+1))
+                           for i in range(n_rot // 4)]
+        return col_period, quat_slices
+
     def get_position_from_dof(self, external, internal):
         """
         Particle position values are unbounded, which can cause some issues
@@ -232,6 +826,11 @@ class Swarm(object):
             numpy array : The normalised and stacked positions of the particles.
                 Order is translation, rotation, torsion
         """
+        # TO REVERT (GALLOP_PSO_WRAP=0 removes this dispatch): in the default
+        # angle-space mode the position is one column per DoF - translations in
+        # fractional turns, quaternion components, torsions in radians.
+        if self._wrap_mode():
+            return self.get_position_from_dof_angles(external, internal)
         end_of_translations = self.Structure.total_position_degrees_of_freedom
         n_quaternions = self.Structure.total_rotation_degrees_of_freedom // 4
         translation = np.copy(external[:,:end_of_translations])
@@ -273,6 +872,10 @@ class Swarm(object):
         total_rotation = self.Structure.total_rotation_degrees_of_freedom
         total_torsional = self.Structure.total_internal_degrees_of_freedom
         n_quaternions = total_rotation // 4
+        # TO REVERT (GALLOP_PSO_WRAP=0 removes this dispatch): inverse of the
+        # angle-space representation.
+        if self._wrap_mode():
+            return self.get_new_external_internal_angles(position)
         end_external = (2*total_position) + total_rotation
         external = np.copy(position[:,:end_external])
         internal = np.copy(position[:,end_external:])
@@ -299,9 +902,48 @@ class Swarm(object):
 
         return external, internal
 
+    # TO REVERT: the two angle-space converters below (GALLOP_PSO_WRAP)
+    def get_position_from_dof_angles(self, external, internal):
+        """Swarm position in angle space (the GALLOP_PSO_WRAP default).
+
+        One column per degree of freedom: translations in fractional turns
+        (stored in [0,1)), quaternion components (normalised), torsions in
+        radians (stored in [-pi, pi)). Halves the state width of the (sin,cos)
+        representation and lets the velocity update take wrapped differences.
+        """
+        n_pos = self.Structure.total_position_degrees_of_freedom
+        n_rot = self.Structure.total_rotation_degrees_of_freedom
+        blocks = [np.mod(np.copy(external[:, :n_pos]), 1.0)]
+        rotation = np.copy(external[:, n_pos:n_pos+n_rot])
+        for i in range(n_rot // 4):
+            quaternion = rotation[:, (i*4):(i+1)*4]
+            quaternion /= np.sqrt((quaternion**2).sum(axis=1)).reshape(-1,1)
+            blocks.append(quaternion)
+        torsions = np.mod(np.copy(internal) + np.pi, 2*np.pi) - np.pi
+        blocks.append(torsions)
+        return np.hstack(blocks)
+
+    def get_new_external_internal_angles(self, position):
+        """Convert the angle-space swarm state back to external/internal DoF.
+        Inverse of get_position_from_dof_angles."""
+        n_pos = self.Structure.total_position_degrees_of_freedom
+        n_rot = self.Structure.total_rotation_degrees_of_freedom
+        end_tors = (position.shape[1]
+                    - self.Structure.total_internal_degrees_of_freedom)
+        blocks = [np.mod(position[:, :n_pos], 1.0)]
+        rotation = np.copy(position[:, n_pos:end_tors])
+        for i in range(n_rot // 4):
+            quaternion = rotation[:, (i*4):(i+1)*4]
+            quaternion /= np.sqrt((quaternion**2).sum(axis=1)).reshape(-1,1)
+            blocks.append(quaternion)
+        external = np.hstack(blocks)
+        internal = np.mod(position[:, end_tors:] + np.pi, 2*np.pi) - np.pi
+        return external, internal
+
     def PSO_velocity_update(self, previous_velocity, position,
         particle_best_pos, best_chi_2, inertia="random", c1=1.5, c2=1.5,
-        inertia_bounds=(0.4,0.9), use_matrix=True):
+        inertia_bounds=(0.4,0.9), use_matrix=True, col_period=None,
+        quat_slices=None):
         """
         Update the velocity of the particles in the swarm
 
@@ -334,6 +976,16 @@ class Swarm(object):
         global_best_pos = particle_best_pos[best_chi_2 == best_chi_2.min()]
         if global_best_pos.shape[0] > 1:
             global_best_pos = global_best_pos[0]
+        # TO REVERT (GALLOP_PSO_ASU=0 removes this block): compare against the
+        # space-group image of each reference that is closest to the particle.
+        # Nothing is moved, so a particle already sitting on an equivalent
+        # image of the reference feels (almost) no pull, while genuinely
+        # different crystals still pull normally.
+        if self._asu_mode() and position is not None:
+            particle_best_pos = self._minimal_image_dispatch(particle_best_pos,
+                                                             position)
+            global_best_pos = self._minimal_image_dispatch(global_best_pos,
+                                                           position)
         if (not isinstance(inertia, float)
                                     and not isinstance(inertia, np.ndarray)):
             if inertia.lower() == "random":
@@ -363,9 +1015,52 @@ class Swarm(object):
             R1 = np.random.uniform(0,1,size=(position.shape[0], 1))
             R2 = np.random.uniform(0,1,size=(position.shape[0], 1))
 
+        # TO REVERT (GALLOP_PSO_WRAP=0 / GALLOP_PSO_QUAT=0 restores the plain
+        # differences of the original): with col_period/quat_slices supplied,
+        # take minimal-image (wrapped) differences on the angular columns, and
+        # canonicalise the sign of the reference quaternions against the
+        # particle before differencing (dot(ref, q) < 0 -> use -ref, since -q
+        # represents the same rotation and gives the short-way pull).
+        diff_g = global_best_pos - position
+        diff_p = particle_best_pos - position
+        if col_period is not None:
+            cols = col_period > 0
+            if cols.any():
+                p = col_period[cols].reshape(1, -1)
+                d = diff_g[:, cols]
+                diff_g[:, cols] = d - p*np.round(d/p)
+                d = diff_p[:, cols]
+                diff_p[:, cols] = d - p*np.round(d/p)
+        if quat_slices is not None:
+            g2d = global_best_pos.ndim == 2
+            for a, b in quat_slices:
+                q = position[:, a:b]
+                g_slice = global_best_pos[:, a:b] if g2d else global_best_pos[a:b]
+                dot_g = (g_slice * q).sum(axis=1, keepdims=True)
+                s = np.where(dot_g < 0, -1.0, 1.0)
+                diff_g[:, a:b] = s*g_slice - position[:, a:b]
+                dot_p = (particle_best_pos[:, a:b] * q).sum(axis=1,
+                                                            keepdims=True)
+                s = np.where(dot_p < 0, -1.0, 1.0)
+                diff_p[:, a:b] = s*particle_best_pos[:, a:b] \
+                    - position[:, a:b]
+
         new_velocity = (inertia*previous_velocity
-                        + c1*R1*(global_best_pos - position)
-                        + c2*R2*(particle_best_pos - position))
+                        + c1*R1*diff_g
+                        + c2*R2*diff_p)
+
+        # TO REVERT (GALLOP_PSO_QUAT=0 removes this): project the quaternion
+        # velocity onto the tangent space at the current particle quaternion.
+        # Renormalisation would otherwise discard the radial component, wasting
+        # part of the step budget; this makes the quaternion step a (chord-)
+        # geodesic one. Uses the current position's quaternion, which is stored
+        # unit-normalised in both representations.
+        if quat_slices is not None:
+            for a, b in quat_slices:
+                q = position[:, a:b]
+                q = q / np.sqrt((q**2).sum(axis=1, keepdims=True))
+                v = new_velocity[:, a:b]
+                new_velocity[:, a:b] = v - (v*q).sum(axis=1, keepdims=True)*q
 
         return new_velocity
 
@@ -383,6 +1078,10 @@ class Swarm(object):
                 performed. Defaults to True.
         """
         subswarm = self.n_particles // self.n_swarms
+        # TO REVERT (GALLOP_PSO_WRAP=0 / GALLOP_PSO_QUAT=0): layout metadata
+        # for the wrapped-difference and quaternion-canonicalisation options;
+        # (None, None) when both are off, restoring the original arithmetic.
+        col_period, quat_slices = self._swarm_layout()
         use_ranked_all = False
         if isinstance(self.inertia, str):
             if self.inertia.lower() == "ranked_all":
@@ -401,14 +1100,18 @@ class Swarm(object):
                                     self.best_chi_2, inertia=ranked_inertia,
                                     c1=self.c1, c2=self.c2,
                                     inertia_bounds=self.inertia_bounds,
-                                    use_matrix=self.use_matrix)
+                                    use_matrix=self.use_matrix,
+                                    col_period=col_period,
+                                    quat_slices=quat_slices)
             else:
                 self.velocity = self.PSO_velocity_update(self.velocity,
                                     self.position, self.particle_best_position,
                                     self.best_chi_2, inertia=self.inertia,
                                     c1=self.c1, c2=self.c2,
                                     inertia_bounds=self.inertia_bounds,
-                                    use_matrix=self.use_matrix)
+                                    use_matrix=self.use_matrix,
+                            col_period=col_period,
+                            quat_slices=quat_slices)
             for j in range(self.n_swarms):
                 begin = j*subswarm
                 end = (j+1)*subswarm
@@ -430,22 +1133,37 @@ class Swarm(object):
                             inertia=swarm_ranked_inertia,
                             c1=self.c1, c2=self.c2,
                             inertia_bounds=self.inertia_bounds,
-                            use_matrix=self.use_matrix)
+                            use_matrix=self.use_matrix,
+                            col_period=col_period,
+                            quat_slices=quat_slices)
                 else:
                     new_vel = self.PSO_velocity_update(swarm_v, swarm_pos,
                             swarm_best_pos, swarm_chi2, inertia=self.inertia,
                             c1=self.c1, c2=self.c2,
                             inertia_bounds=self.inertia_bounds,
-                            use_matrix=self.use_matrix)
+                            use_matrix=self.use_matrix,
+                            col_period=col_period,
+                            quat_slices=quat_slices)
                 self.velocity[begin:end] = new_vel
                 subswarm_best.append(swarm_chi2.min())
             self.best_subswarm_chi2 = subswarm_best
             self.swarm_progress.append(self.best_subswarm_chi2)
 
         if self.limit_velocity:
-            unlimited = self.velocity
-            self.velocity[unlimited > self.vmax] = self.vmax
-            self.velocity[unlimited < -1*self.vmax] = -1*self.vmax
+            if self._wrap_mode():
+                # TO REVERT (GALLOP_PSO_WRAP=0 restores the original clamp
+                # below): per-DoF limits in native units at a quarter of the
+                # wrap period scaled by vmax - 0.25 turns for translations and
+                # pi/2 radians for torsions at the default vmax=1 - and
+                # 0.5*vmax per component for the quaternion columns.
+                limit = np.where(col_period > 0,
+                                 self.vmax * col_period * 0.25,
+                                 0.5 * self.vmax)
+                np.clip(self.velocity, -limit, limit, out=self.velocity)
+            else:
+                unlimited = self.velocity
+                self.velocity[unlimited > self.vmax] = self.vmax
+                self.velocity[unlimited < -1*self.vmax] = -1*self.vmax
 
     def update_position(self, result=None, external=None, internal=None,
         chi_2=None, run=None, global_update=False, verbose=False, n_swarms=None):
@@ -491,6 +1209,10 @@ class Swarm(object):
             if external is None and internal is None:
                 print("No DoFs supplied!")
                 exit()
+        # GALLOP_PSO_ASU: the space-group orbit is handled in the velocity
+        # update (minimal-image comparison of the references), so the particle
+        # state is left exactly as the local optimiser returned it - no jumps,
+        # and pbest/velocity stay in the same gauge as the positions.
         self.position = self.get_position_from_dof(external, internal)
         if self.n_particles is None:
             self.n_particles = external.shape[0]
