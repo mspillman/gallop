@@ -152,6 +152,67 @@ def _bundle_from_parts(
     )
 
 
+def _geometry_bundle(zm: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
+    """Construct a minimal input bundle carrying geometry fields from a test dict."""
+    n_samples = int(zm["external"].shape[0])
+    return chisqd_inputs.ChisqdInputs(
+        external=zm["external"],
+        internal=zm["internal"],
+        hkl=torch.zeros((3, 1)),
+        prefix_full=torch.ones((1, 1)),
+        prefix_asym=None,
+        affine=torch.eye(4).unsqueeze(0),
+        lattice_inv=zm["lattice_inv_matrix"],
+        observed=torch.zeros(1),
+        inv_cov=torch.eye(1),
+        chisqd_scale_sum_1_1=torch.zeros(1),
+        centrosymmetric=True,
+        space_group_number=1,
+        nsamples_ones=torch.ones((n_samples, 1, 1)),
+        position=tuple(zm["position"]),
+        rotation=tuple(zm["rotation"]),
+        torsion=tuple(zm["torsion"]),
+        initial_D2=tuple(zm["initial_D2"]),
+        zmatrices_degrees_of_freedom=tuple(zm["zmatrices_degrees_of_freedom"]),
+        bond_connection=tuple(zm["bond_connection"]),
+        angle_connection=tuple(zm["angle_connection"]),
+        torsion_connection=tuple(zm["torsion_connection"]),
+        torsion_refinable_indices=tuple(zm["torsion_refinable_indices"]),
+        init_cart_coords=tuple(zm["init_cart_coords"]),
+    )
+
+
+def _intensity_bundle(intt: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
+    """Construct a minimal input bundle carrying intensity fields from a test dict."""
+    hkl = intt["hkl"]
+    n_refl = int(hkl.shape[1])
+    return chisqd_inputs.ChisqdInputs(
+        external=torch.zeros((1, 1)),
+        internal=torch.zeros((1, 1)),
+        hkl=hkl,
+        prefix_full=intt["intensity_calc_prefix_fs"],
+        prefix_asym=intt.get("intensity_calc_prefix_fs_asymmetric"),
+        affine=intt["affine_matrices"],
+        lattice_inv=torch.eye(3),
+        observed=torch.zeros(n_refl),
+        inv_cov=torch.eye(n_refl),
+        chisqd_scale_sum_1_1=torch.zeros(n_refl),
+        centrosymmetric=bool(intt["centrosymmetric"]),
+        space_group_number=int(intt["space_group_number"]),
+        nsamples_ones=intt["nsamples_ones"],
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
+    )
+
+
 def _clone_zm(zm: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of the Z-matrix dictionary with fresh gradient leaves."""
     external = zm["external"].detach().clone().requires_grad_(True)
@@ -317,7 +378,9 @@ def test_intensity_capability_predicate_matrix(
 ) -> None:
     """The intensity capability predicate accepts CUDA float32 layouts and names each refusal."""
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     atom_major = coords.permute(1, 2, 0).contiguous()
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
     assert backends.intensities_capable(
@@ -422,16 +485,25 @@ def test_chain_dispatch_routes_auto_and_explicit_backends(
     )
     monkeypatch.setattr(geometry, "_get_asymmetric_coords_reference", fake_reference)
 
-    assert geometry.asymmetric_coords(**zm) is fused_sentinel
+    assert geometry.asymmetric_coords(_geometry_bundle(zm)) is fused_sentinel
     assert calls[-1] == "fused"
-    assert geometry.asymmetric_coords(**zm, backend="reference") is reference_sentinel
+    assert (
+        geometry.asymmetric_coords(_geometry_bundle(zm), backend="reference")
+        is reference_sentinel
+    )
     assert calls[-1] == "reference"
-    assert geometry.asymmetric_coords(**zm, backend="fused") is fused_sentinel
+    assert (
+        geometry.asymmetric_coords(_geometry_bundle(zm), backend="fused")
+        is fused_sentinel
+    )
     assert calls[-1] == "fused"
-    assert geometry.asymmetric_coords(**zm, backend="reference") is reference_sentinel
+    assert (
+        geometry.asymmetric_coords(_geometry_bundle(zm), backend="reference")
+        is reference_sentinel
+    )
     assert calls[-1] == "reference"
     with pytest.raises(backends.BackendUnavailableError, match="compile"):
-        geometry.asymmetric_coords(**zm, backend="compile")
+        geometry.asymmetric_coords(_geometry_bundle(zm), backend="compile")
 
 
 def test_intensity_dispatch_routes_auto_and_explicit_backends(
@@ -441,7 +513,9 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
     """Intensity dispatch honours fused/reference overrides and never calls fused for reference."""
 
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     calls: list[str] = []
     fused_sentinel = torch.full((1,), 5.0)
     reference_sentinel = torch.full((1,), 6.0)
@@ -458,31 +532,42 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
         _fake_triton_intensities(calls, fused_sentinel),
         raising=False,
     )
-    monkeypatch.setattr(intensities, "_jit_calculate_intensities", fake_reference)
+    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_reference)
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
 
-    assert intensities.calculate_intensities(coords, **intt) is fused_sentinel
-    assert calls[-1] == "fused"
     assert (
-        intensities.calculate_intensities(coords, **intt, backend="reference")
-        is reference_sentinel
-    )
-    assert calls[-1] == "reference"
-    assert (
-        intensities.calculate_intensities(coords, **intt, backend="fused")
+        intensities.calculate_intensities(_intensity_bundle(intt), coords)
         is fused_sentinel
     )
     assert calls[-1] == "fused"
     assert (
-        intensities.calculate_intensities(coords, **intt, backend="reference")
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, backend="reference"
+        )
+        is reference_sentinel
+    )
+    assert calls[-1] == "reference"
+    assert (
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, backend="fused"
+        )
+        is fused_sentinel
+    )
+    assert calls[-1] == "fused"
+    assert (
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, backend="reference"
+        )
         is reference_sentinel
     )
     assert calls[-1] == "reference"
     with pytest.raises(backends.BackendUnavailableError, match="no dedicated branch"):
         intensities.calculate_intensities(
-            coords, **{**intt, "space_group_number": 999}, backend="compile"
+            _intensity_bundle({**intt, "space_group_number": 999}),
+            coords,
+            backend="compile",
         )
 
 
@@ -493,7 +578,9 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
 ) -> None:
     """Automatic selection logs once and disables fused after a runtime kernel failure."""
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     reference_sentinel = torch.full((1,), 4.0)
     calls: list[str] = []
 
@@ -519,7 +606,7 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
     monkeypatch.setattr(intensities, "_triton_unavailable_announced", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_jit_calculate_intensities", fake_reference)
+    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_reference)
     monkeypatch.setattr(
         "gallop.core.backends.zmchain_triton",
         SimpleNamespace(
@@ -534,16 +621,16 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
     )
     monkeypatch.setattr(geometry, "_get_asymmetric_coords_reference", fake_reference)
     caplog.set_level("WARNING", logger="gallop.core.geometry")
-    assert geometry.asymmetric_coords(**zm) is reference_sentinel
+    assert geometry.asymmetric_coords(_geometry_bundle(zm)) is reference_sentinel
     assert geometry._fused_disabled is True
     assert calls.count("fused") == 1
     assert any("failed" in record.getMessage() for record in caplog.records)
-    assert geometry.asymmetric_coords(**zm) is reference_sentinel
+    assert geometry.asymmetric_coords(_geometry_bundle(zm)) is reference_sentinel
     assert calls.count("fused") == 1
     # Explicit fused still surfaces the runtime error.
     monkeypatch.setattr(geometry, "_fused_disabled", False)
     with pytest.raises(RuntimeError, match="launch failure"):
-        geometry.asymmetric_coords(**zm, backend="fused")
+        geometry.asymmetric_coords(_geometry_bundle(zm), backend="fused")
 
     class _RuntimeTritonModule:
         """Fake fused intensity module whose entry point raises at runtime."""
@@ -565,19 +652,25 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
     )
     caplog.clear()
     caplog.set_level("WARNING", logger="gallop.core.intensities")
-    out = intensities.calculate_intensities(coords, **intt, allow_compile=False)
+    out = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, allow_compile=False
+    )
     assert out is reference_sentinel
     assert intensities._fused_disabled is True
     assert calls.count("intensity_fused") == 1
     assert any("failed" in record.getMessage() for record in caplog.records)
     assert (
-        intensities.calculate_intensities(coords, **intt, allow_compile=False)
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, allow_compile=False
+        )
         is reference_sentinel
     )
     assert calls.count("intensity_fused") == 1
     monkeypatch.setattr(intensities, "_fused_disabled", False)
     with pytest.raises(RuntimeError, match="intensity launch failure"):
-        intensities.calculate_intensities(coords, **intt, backend="fused")
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, backend="fused"
+        )
 
 
 def test_explicit_fused_errors_name_the_unmet_conditions(
@@ -587,25 +680,34 @@ def test_explicit_fused_errors_name_the_unmet_conditions(
     """Explicit fused requests fail loudly with the capability reason instead of falling back."""
     _structure, zm, intt = _cpu_problem(data_dir)
     with pytest.raises(backends.BackendUnavailableError, match="not on CUDA"):
-        geometry.asymmetric_coords(**zm, backend="fused")
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+        geometry.asymmetric_coords(_geometry_bundle(zm), backend="fused")
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     with pytest.raises(backends.BackendUnavailableError, match="not on CUDA"):
-        intensities.calculate_intensities(coords, **intt, backend="fused")
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, backend="fused"
+        )
     with pytest.raises(backends.BackendUnavailableError, match="prefix"):
         intensities.calculate_intensities(
-            coords, **{**intt, "intensity_calc_prefix_fs": None}, backend="fused"
+            _intensity_bundle({**intt, "intensity_calc_prefix_fs": None}),
+            coords,
+            backend="fused",
         )
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
     with pytest.raises(backends.BackendUnavailableError, match="float32"):
         geometry.asymmetric_coords(
-            **{**zm, "external": zm["external"].double()}, backend="fused"
+            _geometry_bundle({**zm, "external": zm["external"].double()}),
+            backend="fused",
         )
     widened = torch.cat(
         [zm["internal"], torch.zeros((zm["internal"].shape[0], 1))], dim=1
     )
     with pytest.raises(backends.BackendUnavailableError, match="torsion shadowing"):
-        geometry.asymmetric_coords(**{**zm, "internal": widened}, backend="fused")
+        geometry.asymmetric_coords(
+            _geometry_bundle({**zm, "internal": widened}), backend="fused"
+        )
 
 
 def test_compile_tier_trace_failure_disables_compile_and_falls_back(
@@ -615,7 +717,9 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
 ) -> None:
     """A failing first compile trace disables compilation for the process and uses the script tier."""
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     compile_calls: list[str] = []
     jit_calls: list[str] = []
 
@@ -639,16 +743,16 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_jit_calculate_intensities", fake_jit)
+    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_jit)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     caplog.set_level("WARNING", logger="gallop.core.intensities")
 
-    first = intensities.calculate_intensities(coords, **intt)
+    first = intensities.calculate_intensities(_intensity_bundle(intt), coords)
     assert torch.equal(first, torch.full((1,), 9.0))
     assert intensities._compile_disabled is True
     assert compile_calls == ["compile", "call"]
-    second = intensities.calculate_intensities(coords, **intt)
+    second = intensities.calculate_intensities(_intensity_bundle(intt), coords)
     assert torch.equal(second, torch.full((1,), 9.0))
     assert compile_calls == ["compile", "call"]
     assert any("failed to trace" in record.getMessage() for record in caplog.records)
@@ -660,7 +764,9 @@ def test_compile_tier_skips_space_groups_without_dedicated_branches(
 ) -> None:
     """A space group outside the dedicated-branch table never attempts compilation."""
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     compile_calls: list[str] = []
 
     def fake_compile(fn: Any, *, mode: str = "default", dynamic: bool = False) -> Any:
@@ -676,11 +782,11 @@ def test_compile_tier_skips_space_groups_without_dedicated_branches(
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_jit_calculate_intensities", fake_jit)
+    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_jit)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     out = intensities.calculate_intensities(
-        coords, **{**intt, "space_group_number": 999}
+        _intensity_bundle({**intt, "space_group_number": 999}), coords
     )
     assert torch.equal(out, torch.full((1,), 2.0))
     assert compile_calls == []
@@ -694,7 +800,9 @@ def test_compile_selection_logs_once_without_stdout(
 ) -> None:
     """Successful compile-tier selection logs one INFO record per process and emits no stdout."""
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
 
     def fake_compiled(*args: Any, **kwargs: Any) -> torch.Tensor:
         """Return a compiled-tier sentinel."""
@@ -708,13 +816,12 @@ def test_compile_selection_logs_once_without_stdout(
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_jit_calculate_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     caplog.set_level("INFO", logger="gallop.core.intensities")
 
-    first = intensities.calculate_intensities(coords, **intt)
-    second = intensities.calculate_intensities(coords, **intt)
+    first = intensities.calculate_intensities(_intensity_bundle(intt), coords)
+    second = intensities.calculate_intensities(_intensity_bundle(intt), coords)
     assert torch.equal(first, torch.full((1,), 8.0))
     assert torch.equal(second, torch.full((1,), 8.0))
     messages = [
@@ -733,8 +840,10 @@ def test_reference_dispatch_emits_no_stdout(
     """Reference-tier coordinate and intensity dispatch do not write announcements to stdout."""
     _structure, zm, intt = _cpu_problem(data_dir)
     capsys.readouterr()
-    coords = geometry.asymmetric_coords(**zm, backend="reference")
-    out = intensities.calculate_intensities(coords, **intt, backend="reference")
+    coords = geometry.asymmetric_coords(_geometry_bundle(zm), backend="reference")
+    out = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="reference"
+    )
     assert out.shape[0] == coords.shape[0]
     assert capsys.readouterr().out == ""
 
@@ -744,21 +853,31 @@ def test_coordinate_layout_conversion_is_exact_and_shapes_survive_n1(
 ) -> None:
     """Sample-major and atom-major conversion is an exact permutation, including at one sample."""
     _structure, zm, intt = _cpu_problem(data_dir, n_samples=5)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     atom_major = coords.permute(1, 2, 0).contiguous()
     assert atom_major.shape == (coords.shape[1], 3, coords.shape[0])
     assert torch.equal(atom_major.permute(2, 0, 1).contiguous(), coords)
 
-    sample_out = intensities.calculate_intensities(coords, **intt, backend="reference")
+    sample_out = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="reference"
+    )
     atom_out = intensities.calculate_intensities(
-        atom_major, **intt, backend="reference", coords_sample_major=False
+        _intensity_bundle(intt),
+        atom_major,
+        backend="reference",
+        coords_sample_major=False,
     )
     assert torch.equal(sample_out, atom_out)
 
     coords_one = coords[:1]
     atom_one = coords_one.permute(1, 2, 0).contiguous()
     out_one = intensities.calculate_intensities(
-        atom_one, **intt, backend="reference", coords_sample_major=False
+        _intensity_bundle(intt),
+        atom_one,
+        backend="reference",
+        coords_sample_major=False,
     )
     assert coords_one.shape == (1, coords.shape[1], 3)
     assert atom_one.shape == (coords.shape[1], 3, 1)
@@ -770,15 +889,17 @@ def test_noncontiguous_hkl_matches_contiguous_reference_output(
 ) -> None:
     """Transposed-stride hkl through the reference tier gives identical intensities."""
     _structure, zm, intt = _cpu_problem(data_dir)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     hkl = intt["hkl"]
     hkl_noncontig = hkl.t().contiguous().t()
     assert not hkl_noncontig.is_contiguous()
     contiguous_out = intensities.calculate_intensities(
-        coords, **intt, backend="reference"
+        _intensity_bundle(intt), coords, backend="reference"
     )
     noncontig_out = intensities.calculate_intensities(
-        coords, **{**intt, "hkl": hkl_noncontig}, backend="reference"
+        _intensity_bundle({**intt, "hkl": hkl_noncontig}), coords, backend="reference"
     )
     assert torch.equal(contiguous_out, noncontig_out)
 
@@ -884,8 +1005,10 @@ def test_fused_chain_matches_reference_and_is_selected_on_cuda(
     _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=32)
     fused_zm = _clone_zm(zm)
     reference_zm = _clone_zm(zm)
-    fused = geometry.asymmetric_coords(**fused_zm, backend="fused")
-    reference = geometry.asymmetric_coords(**reference_zm, backend="reference")
+    fused = geometry.asymmetric_coords(_geometry_bundle(fused_zm), backend="fused")
+    reference = geometry.asymmetric_coords(
+        _geometry_bundle(reference_zm), backend="reference"
+    )
     assert _rel_max(fused, reference) <= 1e-5
     weights = _nonuniform_weights(tuple(fused.shape), fused.device)
     (fused * weights).sum().backward()
@@ -897,7 +1020,7 @@ def test_fused_chain_matches_reference_and_is_selected_on_cuda(
     monkeypatch.setattr(module, "_ANNOUNCED", False)
     caplog.set_level(logging.INFO, logger="gallop.core.backends.zmchain_triton")
     caplog.clear()
-    auto_out = geometry.asymmetric_coords(**_clone_zm(zm))
+    auto_out = geometry.asymmetric_coords(_geometry_bundle(_clone_zm(zm)))
     assert auto_out.shape == reference.shape
     messages = [
         record.getMessage()
@@ -916,10 +1039,10 @@ def test_fused_atom_major_layout_is_exact_and_shapes_survive_n1(
     for n_samples in (8, 1):
         _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=n_samples)
         sample = geometry.asymmetric_coords(
-            **_clone_zm(zm), backend="fused", atom_major=False
+            _geometry_bundle(_clone_zm(zm)), backend="fused", atom_major=False
         )
         atom = geometry.asymmetric_coords(
-            **_clone_zm(zm), backend="fused", atom_major=True
+            _geometry_bundle(_clone_zm(zm)), backend="fused", atom_major=True
         )
         assert atom.shape == (sample.shape[1], 3, n_samples)
         assert torch.equal(atom.permute(2, 0, 1).contiguous(), sample)
@@ -932,12 +1055,16 @@ def test_fused_intensities_match_reference_on_allowed_mask_and_weighted_grads(
 ) -> None:
     """Fused intensities match the reference tier on allowed reflections and weighted gradients."""
     _structure, zm, intt, _chit = _gpu_problem(data_dir, n_samples=32)
-    coords = geometry.asymmetric_coords(**_clone_zm(zm), backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(_clone_zm(zm)), backend="reference"
+    ).detach()
     fused_coords = coords.clone().requires_grad_(True)
     reference_coords = coords.clone().requires_grad_(True)
-    fused = intensities.calculate_intensities(fused_coords, **intt, backend="fused")
+    fused = intensities.calculate_intensities(
+        _intensity_bundle(intt), fused_coords, backend="fused"
+    )
     reference = intensities.calculate_intensities(
-        reference_coords, **intt, backend="reference"
+        _intensity_bundle(intt), reference_coords, backend="reference"
     )
     allowed = reference.abs() > 1e-8 * max(float(reference.abs().max().item()), 1e-30)
     assert bool(allowed.any().item())
@@ -1059,7 +1186,9 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
     import gallop.core.backends.intensities_triton as ti
 
     _structure, zm, intt, _chit = _gpu_problem(data_dir, n_samples=32, dataset=dataset)
-    coords = geometry.asymmetric_coords(**_clone_zm(zm), backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(_clone_zm(zm)), backend="reference"
+    ).detach()
     hkl = intt["hkl"]
     prefix = intt["intensity_calc_prefix_fs"]
     affine = intt["affine_matrices"]
@@ -1103,7 +1232,9 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
     )
     threshold = 1e-8 * max(float(ref_centric.max().item()), 1e-30)
     allowed = (ref_centric > threshold).any(dim=0)
-    branch = intensities.calculate_intensities(coords, **intt, backend="reference")
+    branch = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="reference"
+    )
     fused_centric = ti.calculate_fallback_intensities(coords, hkl, prefix, affine, True)
     assert _rel_max(branch[:, allowed], fused_centric[:, allowed]) <= 2e-4
     routed = ti.calculate_intensities(
@@ -1128,7 +1259,9 @@ def test_fast_trig_kernel_matches_accurate_trig(
 ) -> None:
     """Fast trig agrees with accurate trig for forward, weighted grads, N=1 and end-to-end chisqd."""
     _structure, zm, intt, chit = _gpu_problem(data_dir, n_samples=32, dataset=dataset)
-    coords = geometry.asymmetric_coords(**_clone_zm(zm), backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(_clone_zm(zm)), backend="reference"
+    ).detach()
     weights = _nonuniform_weights(
         (coords.shape[0], intt["hkl"].shape[1]), coords.device
     )
@@ -1141,16 +1274,20 @@ def test_fast_trig_kernel_matches_accurate_trig(
     for fast in (False, True):
         ti.configure_kernel_options(fast_trig=fast)
         with torch.no_grad():
-            forward = intensities.calculate_intensities(coords, **intt, backend="fused")
+            forward = intensities.calculate_intensities(
+                _intensity_bundle(intt), coords, backend="fused"
+            )
             forward_one = intensities.calculate_intensities(
-                coords[:1], **intt, backend="fused"
+                _intensity_bundle(intt), coords[:1], backend="fused"
             )
         leaf = coords.detach().clone().requires_grad_(True)
-        grad_out = intensities.calculate_intensities(leaf, **intt, backend="fused")
+        grad_out = intensities.calculate_intensities(
+            _intensity_bundle(intt), leaf, backend="fused"
+        )
         grad = torch.autograd.grad((grad_out * weights).sum(), leaf)[0]
         leaf_one = coords[:1].detach().clone().requires_grad_(True)
         grad_one_out = intensities.calculate_intensities(
-            leaf_one, **intt, backend="fused"
+            _intensity_bundle(intt), leaf_one, backend="fused"
         )
         grad_one = torch.autograd.grad((grad_one_out * weights_one).sum(), leaf_one)[0]
         with torch.no_grad():
@@ -1181,13 +1318,17 @@ def test_fused_noncontiguous_hkl_matches_contiguous(
 ) -> None:
     """Transposed-stride hkl through the fused intensity tier matches contiguous hkl."""
     _structure, zm, intt, _chit = _gpu_problem(data_dir, n_samples=8)
-    coords = geometry.asymmetric_coords(**_clone_zm(zm), backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(_clone_zm(zm)), backend="reference"
+    ).detach()
     hkl = intt["hkl"]
     hkl_noncontig = hkl.t().contiguous().t()
     assert not hkl_noncontig.is_contiguous()
-    contiguous = intensities.calculate_intensities(coords, **intt, backend="fused")
+    contiguous = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="fused"
+    )
     noncontig = intensities.calculate_intensities(
-        coords, **{**intt, "hkl": hkl_noncontig}, backend="fused"
+        _intensity_bundle({**intt, "hkl": hkl_noncontig}), coords, backend="fused"
     )
     assert _rel_max(noncontig, contiguous) <= 1e-6
 
@@ -1202,18 +1343,25 @@ def test_compile_first_call_cost_is_characterised(
     """Record compile first-call overhead on CPU while checking correctness without a timing gate."""
     torch.manual_seed(2)
     _structure, zm, intt = _cpu_problem(data_dir, n_samples=4)
-    coords = geometry.asymmetric_coords(**zm, backend="reference").detach()
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_jit_calculate_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     start = time.perf_counter()
-    first = intensities.calculate_intensities(coords, **intt, backend="compile")
+    first = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="compile"
+    )
     first_elapsed = time.perf_counter() - start
     start = time.perf_counter()
-    second = intensities.calculate_intensities(coords, **intt, backend="compile")
+    second = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="compile"
+    )
     warm_elapsed = time.perf_counter() - start
-    reference = intensities.calculate_intensities(coords, **intt, backend="reference")
+    reference = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="reference"
+    )
     assert torch.allclose(first, reference, rtol=1e-5, atol=1e-5)
     assert torch.allclose(second, reference, rtol=1e-5, atol=1e-5)
     assert first_elapsed >= 0.0 and warm_elapsed >= 0.0
@@ -1228,7 +1376,7 @@ def test_fused_sample_major_output_consumed_by_restraints(
 ) -> None:
     """Fused sample-major coordinates satisfy the sample-major restraint tensor contract."""
     _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=8)
-    coords = geometry.asymmetric_coords(**_clone_zm(zm))
+    coords = geometry.asymmetric_coords(_geometry_bundle(_clone_zm(zm)))
     assert coords.ndim == 3 and coords.shape[2] == 3
     empty_restraints = {
         "lattice_matrix": torch.eye(3, device=coords.device),

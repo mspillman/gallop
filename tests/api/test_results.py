@@ -141,14 +141,17 @@ def test_get_chisqd_honours_per_domain_backend_overrides(
     recorded: dict[str, str | None] = {}
     ones = torch.ones((2, 3), dtype=torch.float32)
 
-    def fake_asym(**kwargs: object) -> torch.Tensor:
+    def fake_asym(inputs: object, **kwargs: object) -> torch.Tensor:
         """Record the geometry backend request and return dummy coordinates."""
+        del inputs
         recorded["geometry"] = kwargs.get("backend")  # type: ignore[assignment]
         return torch.zeros((2, 1, 3), dtype=torch.float32)
 
-    def fake_int(coords: torch.Tensor, **kwargs: object) -> torch.Tensor:
+    def fake_int(
+        inputs: object, coords: torch.Tensor, **kwargs: object
+    ) -> torch.Tensor:
         """Record the intensity backend request and return fixed intensities."""
-        del coords
+        del inputs, coords
         recorded["intensities"] = kwargs.get("backend")  # type: ignore[assignment]
         return ones
 

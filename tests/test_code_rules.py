@@ -235,3 +235,17 @@ def test_package_modules_do_not_call_print() -> None:
         if lines:
             problems.append(f"{relative}:{lines}")
     assert not problems, "print() calls in package modules:\n" + "\n".join(problems)
+
+
+def test_package_modules_do_not_use_torch_jit() -> None:
+    """Package modules use eager PyTorch or Triton kernels, never TorchScript."""
+    problems: list[str] = []
+    for path in sorted((ROOT / "src" / "gallop").rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "torch.jit" in text:
+            problems.append(path.relative_to(ROOT).as_posix())
+    assert not problems, "TorchScript references in package modules:\n" + "\n".join(
+        problems
+    )

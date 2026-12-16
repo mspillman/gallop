@@ -14,13 +14,13 @@ import torch
 from torch import Tensor
 
 import gallop.core.intensities as intensities
+import gallop.core.backends.selector as backends
 import gallop.core.geometry as geometry
 import gallop.core.chisqd_inputs as chisqd_inputs
 
 logger = logging.getLogger(__name__)
 
 
-@torch.jit.script
 def _calc_int_chisqd_reference(
     calculated_intensities: Tensor,
     inverse_covariance_matrix: Tensor,
@@ -197,22 +197,8 @@ def _geometry_from_inputs(
     triton_block_s: int = 128,
 ) -> Tensor:
     """Run the geometry stage from a typed chisqd input bundle."""
-    if inputs.external is None or inputs.internal is None:
-        raise ValueError("geometry requires external and internal coordinates")
     return geometry.asymmetric_coords(
-        external=inputs.external,
-        internal=inputs.internal,
-        position=list(inputs.position),
-        rotation=list(inputs.rotation),
-        torsion=list(inputs.torsion),
-        initial_D2=list(inputs.initial_D2),
-        zmatrices_degrees_of_freedom=list(inputs.zmatrices_degrees_of_freedom),
-        bond_connection=list(inputs.bond_connection),
-        angle_connection=list(inputs.angle_connection),
-        torsion_connection=list(inputs.torsion_connection),
-        torsion_refinable_indices=list(inputs.torsion_refinable_indices),
-        lattice_inv_matrix=inputs.lattice_inv,
-        init_cart_coords=list(inputs.init_cart_coords),
+        inputs,
         atom_major=atom_major,
         backend=backend,
         triton_block_s=triton_block_s,
@@ -230,14 +216,8 @@ def _intensities_from_inputs(
 ) -> Tensor:
     """Run the intensity stage from a typed chisqd input bundle."""
     return intensities.calculate_intensities(
+        inputs,
         asymmetric_frac_coords,
-        hkl=inputs.hkl,
-        intensity_calc_prefix_fs=inputs.prefix_full,
-        intensity_calc_prefix_fs_asymmetric=inputs.prefix_asym,
-        nsamples_ones=inputs.nsamples_ones,
-        affine_matrices=inputs.affine,
-        centrosymmetric=inputs.centrosymmetric,
-        space_group_number=inputs.space_group_number,
         coords_sample_major=coords_sample_major,
         backend=backend,
         allow_compile=allow_compile,
@@ -292,48 +272,42 @@ def get_chisqd(
     intensity_choice = (
         intensities_backend if intensities_backend is not None else backend
     )
-    if profile is None:
-        try:
-            asymmetric_frac_coords = _geometry_from_inputs(
-                inputs,
-                atom_major=True,
-                backend=geometry_choice,
-                triton_block_s=triton_block_s,
-            )
-            calculated_intensities = _intensities_from_inputs(
-                inputs,
-                asymmetric_frac_coords,
-                coords_sample_major=False,
-                backend=intensity_choice,
-                allow_compile=allow_compile,
-                compile_mode=compile_mode,
-            )
-        except NotImplementedError:
-            asymmetric_frac_coords = _geometry_from_inputs(
-                inputs,
-                backend=geometry_choice,
-                triton_block_s=triton_block_s,
-            )
-            calculated_intensities = _intensities_from_inputs(
-                inputs,
-                asymmetric_frac_coords,
-                backend=intensity_choice,
-                allow_compile=allow_compile,
-                compile_mode=compile_mode,
-            )
-    else:
-        asymmetric_frac_coords = _geometry_from_inputs(
-            inputs,
-            backend=geometry_choice,
-            triton_block_s=triton_block_s,
+    use_atom_major = profile is None
+    if use_atom_major:
+        if inputs.external is None or inputs.internal is None:
+            raise ValueError("geometry requires external and internal coordinates")
+        reason = backends.chain_unavailable_reason(
+            inputs.external,
+            inputs.internal,
+            list(inputs.position),
+            list(inputs.rotation),
+            list(inputs.torsion),
+            list(inputs.initial_D2),
+            list(inputs.zmatrices_degrees_of_freedom),
+            list(inputs.bond_connection),
+            list(inputs.angle_connection),
+            list(inputs.torsion_connection),
+            list(inputs.torsion_refinable_indices),
+            inputs.lattice_inv,
+            list(inputs.init_cart_coords),
+            atom_major=True,
         )
-        calculated_intensities = _intensities_from_inputs(
-            inputs,
-            asymmetric_frac_coords,
-            backend=intensity_choice,
-            allow_compile=allow_compile,
-            compile_mode=compile_mode,
-        )
+        resolved_geometry = backends.resolve_chain_backend(geometry_choice, reason)
+        use_atom_major = resolved_geometry is backends.Backend.FUSED
+    asymmetric_frac_coords = _geometry_from_inputs(
+        inputs,
+        atom_major=use_atom_major,
+        backend=geometry_choice,
+        triton_block_s=triton_block_s,
+    )
+    calculated_intensities = _intensities_from_inputs(
+        inputs,
+        asymmetric_frac_coords,
+        coords_sample_major=not use_atom_major,
+        backend=intensity_choice,
+        allow_compile=allow_compile,
+        compile_mode=compile_mode,
+    )
     if profile is not None:
         return calc_prof_chisqd(calculated_intensities, **profile)
     return _intensity_chisqd_from_inputs(inputs, calculated_intensities)
@@ -406,10 +380,9 @@ def get_chisqd_from_cif(
 # obs^T A X; the identity assumes that symmetry, as the covariance matrix in
 # GALLOP is symmetric.
 # ---------------------------------------------------------------------------
-# NOTE: deliberately NOT torch.jit.script'ed. The body is pure cuBLAS GEMM/GEMV
-# plus elementwise ops, which TorchScript does not fuse on CUDA - the wrapper
-# only added dispatch overhead. The TorchScript reference form remains private
-# for numerical-oracle tests.
+# The canonical identity form is the runtime implementation. It is pure
+# cuBLAS GEMM/GEMV plus elementwise ops, so it stays eager; the original
+# formulation remains private as a numerical-oracle test reference.
 def _calc_int_chisqd_identity(
     calculated_intensities: Tensor,
     inverse_covariance_matrix: Tensor,

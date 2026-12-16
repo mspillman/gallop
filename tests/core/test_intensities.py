@@ -17,6 +17,7 @@ from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
 import gallop.core.intensities as I
+import gallop.core.chisqd_inputs as chisqd_inputs
 
 LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
 VERIFIED_EQUAL_SGS = [
@@ -46,9 +47,43 @@ N_SAMPLES = 2
 REL_GATE = 1e-10
 
 
-def _calc_intensities(*args: Any) -> torch.Tensor:
-    """Evaluate the reference intensity-format branch with explicit reference selection."""
-    return I.calculate_intensities(*args, backend="reference")
+def _calc_intensities(
+    coords: torch.Tensor,
+    hkl: torch.Tensor,
+    full_prefix: torch.Tensor,
+    asym_prefix: torch.Tensor | None,
+    ones: torch.Tensor,
+    affine: torch.Tensor,
+    centric: bool,
+    sg: int,
+) -> torch.Tensor:
+    """Evaluate the reference intensity path for explicit tensors."""
+    inputs = chisqd_inputs.ChisqdInputs(
+        external=torch.zeros((1, 1), dtype=coords.dtype),
+        internal=torch.zeros((1, 1), dtype=coords.dtype),
+        hkl=hkl,
+        prefix_full=full_prefix,
+        prefix_asym=asym_prefix,
+        affine=affine,
+        lattice_inv=torch.eye(3, dtype=coords.dtype),
+        observed=torch.zeros(int(hkl.shape[1]), dtype=coords.dtype),
+        inv_cov=torch.eye(int(hkl.shape[1]), dtype=coords.dtype),
+        chisqd_scale_sum_1_1=torch.zeros(int(hkl.shape[1]), dtype=coords.dtype),
+        centrosymmetric=centric,
+        space_group_number=sg,
+        nsamples_ones=ones,
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
+    )
+    return I.calculate_intensities(inputs, coords, backend="reference")
 
 
 def test_dedicated_space_group_table_matches_branch_chain() -> None:

@@ -290,33 +290,8 @@ def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
     )
     direct = chisqd.get_chisqd(inputs, backend="reference")
     assert inputs.external is not None and inputs.internal is not None
-    asym = geometry.asymmetric_coords(
-        external=inputs.external,
-        internal=inputs.internal,
-        position=list(inputs.position),
-        rotation=list(inputs.rotation),
-        torsion=list(inputs.torsion),
-        initial_D2=list(inputs.initial_D2),
-        zmatrices_degrees_of_freedom=list(inputs.zmatrices_degrees_of_freedom),
-        bond_connection=list(inputs.bond_connection),
-        angle_connection=list(inputs.angle_connection),
-        torsion_connection=list(inputs.torsion_connection),
-        torsion_refinable_indices=list(inputs.torsion_refinable_indices),
-        lattice_inv_matrix=inputs.lattice_inv,
-        init_cart_coords=list(inputs.init_cart_coords),  # type: ignore[arg-type]
-        backend="reference",
-    )
-    calculated = intensities.calculate_intensities(
-        asym,
-        hkl=inputs.hkl,
-        intensity_calc_prefix_fs=inputs.prefix_full,
-        intensity_calc_prefix_fs_asymmetric=inputs.prefix_asym,
-        nsamples_ones=inputs.nsamples_ones,
-        affine_matrices=inputs.affine,
-        centrosymmetric=inputs.centrosymmetric,
-        space_group_number=inputs.space_group_number,
-        backend="reference",
-    )
+    asym = geometry.asymmetric_coords(inputs, backend="reference")
+    calculated = intensities.calculate_intensities(inputs, asym, backend="reference")
     manual = chisqd.calc_int_chisqd(
         calculated,
         inverse_covariance_matrix=inputs.inv_cov,
@@ -393,14 +368,16 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
         rng.random((2, s.baseline_peaks.shape[0]), dtype=np.float32) + 0.1
     )
 
-    def fake_asym(**kwargs: Any) -> torch.Tensor:
+    def fake_asym(inputs: object, **kwargs: Any) -> torch.Tensor:
         """Return a dummy asymmetric coordinate tensor without running geometry."""
+        del inputs, kwargs
         return torch.zeros((2, 1, 3), dtype=torch.float32)
 
     def fake_intensities(
-        asymmetric_frac_coords: torch.Tensor, **kwargs: Any
+        inputs: object, asymmetric_frac_coords: torch.Tensor, **kwargs: Any
     ) -> torch.Tensor:
         """Return fixed calculated intensities without running the intensity kernel."""
+        del inputs, asymmetric_frac_coords, kwargs
         return calculated
 
     monkeypatch.setattr(chisqd.geometry, "asymmetric_coords", fake_asym)

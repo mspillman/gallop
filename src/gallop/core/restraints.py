@@ -9,7 +9,6 @@ import torch
 from torch import Tensor
 
 
-@torch.jit.script
 def get_restraint_penalties(
     asymmetric_frac_coords: Tensor,
     lattice_matrix: Tensor,
@@ -28,7 +27,6 @@ def get_restraint_penalties(
     restrain_t: bool,
 ) -> Tensor:
     """
-    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, bool, bool) -> Tensor
     Supply the asymmetric fractional coordinates and atoms associated with
         pre-defined distances, angles and torsions then calculate these values
         for the atom positions in cartesian coordinates. Assign a penalty to

@@ -291,16 +291,19 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     calls: dict[str, Any] = {}
 
     def fake_coords(
+        inputs: object,
         **kwargs: Any,
     ) -> torch.Tensor:
         """Record geometry kwargs and return one fixed coordinate tensor."""
+        del inputs
         calls["coords"] = kwargs
         return torch.zeros((2, 1, 3))
 
     def fake_intensities(
-        asymmetric_frac_coords: torch.Tensor, **kwargs: Any
+        inputs: object, asymmetric_frac_coords: torch.Tensor, **kwargs: Any
     ) -> torch.Tensor:
         """Record intensity kwargs and return fixed intensities."""
+        del inputs
         calls["intensities_args"] = asymmetric_frac_coords
         calls["intensities"] = kwargs
         return torch.ones((2, 3))
@@ -352,24 +355,25 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     assert calls["intensities"]["coords_sample_major"] is False
 
 
-def test_asymmetric_and_intensities_falls_back_when_atom_major_is_unavailable(
+def test_asymmetric_and_intensities_passes_explicit_layout_without_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An explicitly requested fused layout falls back to sample-major if unavailable."""
-    calls: list[dict[str, Any]] = []
+    """The unified stage forwards the chosen layout once and lets the backend handle fallback."""
+    geometry_calls: list[dict[str, Any]] = []
+    intensity_calls: list[dict[str, Any]] = []
 
-    def fake_coords(**kwargs: Any) -> torch.Tensor:
-        """Raise for atom_major requests and return sample-major coordinates otherwise."""
-        calls.append(kwargs)
-        if kwargs.get("atom_major"):
-            raise NotImplementedError("fused path unavailable")
+    def fake_coords(inputs: object, **kwargs: Any) -> torch.Tensor:
+        """Record the geometry call and return dummy coordinates."""
+        del inputs
+        geometry_calls.append(kwargs)
         return torch.zeros((2, 1, 3))
 
     def fake_intensities(
-        asymmetric_frac_coords: torch.Tensor, **kwargs: Any
+        inputs: object, asymmetric_frac_coords: torch.Tensor, **kwargs: Any
     ) -> torch.Tensor:
-        """Return dummy intensities for the fallback call."""
-        del asymmetric_frac_coords, kwargs
+        """Record the intensity call and return dummy intensities."""
+        del inputs, asymmetric_frac_coords
+        intensity_calls.append(kwargs)
         return torch.ones((2, 3))
 
     monkeypatch.setattr(local.geometry, "asymmetric_coords", fake_coords)
@@ -377,9 +381,10 @@ def test_asymmetric_and_intensities_falls_back_when_atom_major_is_unavailable(
     coords, calculated = local._asymmetric_and_intensities(
         _bundle(), _base_config(), prefer_atom_major=True
     )
-    assert len(calls) == 2
-    assert calls[0]["atom_major"] is True
-    assert calls[1]["atom_major"] is False
+    assert len(geometry_calls) == 1
+    assert len(intensity_calls) == 1
+    assert geometry_calls[0]["atom_major"] is True
+    assert intensity_calls[0]["coords_sample_major"] is False
     assert coords.shape == (2, 1, 3)
     assert calculated.shape == (2, 3)
 

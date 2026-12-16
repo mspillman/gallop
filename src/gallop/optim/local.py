@@ -699,22 +699,8 @@ def _geometry_stage(
     atom_major: bool = False,
 ) -> torch.Tensor:
     """Run the geometry stage for one forward pass."""
-    if tensors.external is None or tensors.internal is None:
-        raise ValueError("geometry requires external and internal coordinates")
     return geometry.asymmetric_coords(
-        external=tensors.external,
-        internal=tensors.internal,
-        position=list(tensors.position),
-        rotation=list(tensors.rotation),
-        torsion=list(tensors.torsion),
-        initial_D2=list(tensors.initial_D2),
-        zmatrices_degrees_of_freedom=list(tensors.zmatrices_degrees_of_freedom),
-        bond_connection=list(tensors.bond_connection),
-        angle_connection=list(tensors.angle_connection),
-        torsion_connection=list(tensors.torsion_connection),
-        torsion_refinable_indices=list(tensors.torsion_refinable_indices),
-        lattice_inv_matrix=tensors.lattice_inv,
-        init_cart_coords=list(tensors.init_cart_coords),
+        tensors,
         atom_major=atom_major,
         backend=config.geometry_backend,
         triton_block_s=config.triton_block_s,
@@ -730,14 +716,8 @@ def _intensity_stage(
 ) -> torch.Tensor:
     """Run the intensity stage for one forward pass."""
     return intensities.calculate_intensities(
+        tensors,
         asymmetric_frac_coords,
-        hkl=tensors.hkl,
-        intensity_calc_prefix_fs=tensors.prefix_full,
-        intensity_calc_prefix_fs_asymmetric=tensors.prefix_asym,
-        nsamples_ones=tensors.nsamples_ones,
-        affine_matrices=tensors.affine,
-        centrosymmetric=tensors.centrosymmetric,
-        space_group_number=tensors.space_group_number,
         coords_sample_major=coords_sample_major,
         backend=config.intensity_backend,
         allow_compile=config.allow_compile,
@@ -751,22 +731,15 @@ def _asymmetric_and_intensities(
     prefer_atom_major: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Run the ZM-to-Cart and intensity stages with an explicit coordinate layout."""
-    if prefer_atom_major:
-        try:
-            asymmetric_frac_coords = _geometry_stage(tensors, config, atom_major=True)
-            calculated_intensities = _intensity_stage(
-                tensors,
-                asymmetric_frac_coords,
-                config,
-                coords_sample_major=False,
-            )
-            return asymmetric_frac_coords, calculated_intensities
-        except NotImplementedError:
-            logger.debug(
-                "fused atom-major layout unavailable; using sample-major layout"
-            )
-    asymmetric_frac_coords = _geometry_stage(tensors, config)
-    calculated_intensities = _intensity_stage(tensors, asymmetric_frac_coords, config)
+    asymmetric_frac_coords = _geometry_stage(
+        tensors, config, atom_major=prefer_atom_major
+    )
+    calculated_intensities = _intensity_stage(
+        tensors,
+        asymmetric_frac_coords,
+        config,
+        coords_sample_major=not prefer_atom_major,
+    )
     return asymmetric_frac_coords, calculated_intensities
 
 
@@ -1040,34 +1013,14 @@ def _best_particle_reference(
     Crystal.ignore_H_atoms = ignore_H_setting
 
     with torch.no_grad():
-        if best_inputs.external is None or best_inputs.internal is None:
-            raise ValueError("best-particle calculation requires coordinates")
         best_asym = geometry.asymmetric_coords(
-            external=best_inputs.external,
-            internal=best_inputs.internal,
-            position=list(best_inputs.position),
-            rotation=list(best_inputs.rotation),
-            torsion=list(best_inputs.torsion),
-            initial_D2=list(best_inputs.initial_D2),
-            zmatrices_degrees_of_freedom=list(best_inputs.zmatrices_degrees_of_freedom),
-            bond_connection=list(best_inputs.bond_connection),
-            angle_connection=list(best_inputs.angle_connection),
-            torsion_connection=list(best_inputs.torsion_connection),
-            torsion_refinable_indices=list(best_inputs.torsion_refinable_indices),
-            lattice_inv_matrix=best_inputs.lattice_inv,
-            init_cart_coords=list(best_inputs.init_cart_coords),
+            best_inputs,
             backend="reference",
             triton_block_s=config.triton_block_s,
         )
         best_intensities = intensities.calculate_intensities(
+            best_inputs,
             best_asym,
-            hkl=best_inputs.hkl,
-            intensity_calc_prefix_fs=best_inputs.prefix_full,
-            intensity_calc_prefix_fs_asymmetric=best_inputs.prefix_asym,
-            nsamples_ones=best_inputs.nsamples_ones,
-            affine_matrices=best_inputs.affine,
-            centrosymmetric=best_inputs.centrosymmetric,
-            space_group_number=best_inputs.space_group_number,
             backend="reference",
             allow_compile=config.allow_compile,
             compile_mode=config.compile_mode,

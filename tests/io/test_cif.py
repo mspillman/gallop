@@ -77,14 +77,8 @@ def test_get_chisqd_from_cif_matches_manual_pipeline(
     )
     assert inputs.asymmetric_frac_coords is not None
     calculated = intensities.calculate_intensities(
+        inputs,
         inputs.asymmetric_frac_coords,
-        hkl=inputs.hkl,
-        intensity_calc_prefix_fs=inputs.prefix_full,
-        intensity_calc_prefix_fs_asymmetric=inputs.prefix_asym,
-        nsamples_ones=inputs.nsamples_ones,
-        affine_matrices=inputs.affine,
-        centrosymmetric=inputs.centrosymmetric,
-        space_group_number=inputs.space_group_number,
         backend="reference",
     )
     expected = chisqd.calc_int_chisqd(

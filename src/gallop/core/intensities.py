@@ -10,6 +10,7 @@ import logging
 import torch
 from torch import Tensor
 import gallop.core.backends.selector as backends
+import gallop.core.chisqd_inputs as chisqd_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,6 @@ logger = logging.getLogger(__name__)
 # readable
 
 
-@torch.jit.script
 def get_symmetry_equivalent_points(
     frac_coords: Tensor, nsamples_ones: Tensor, affine_matrices: Tensor
 ) -> Tensor:
@@ -46,7 +46,6 @@ def get_symmetry_equivalent_points(
     return frac_all.permute(1, 0, 2, 3).reshape(n_samples, n_atoms, 3)
 
 
-@torch.jit.script
 def intensities_from_full_cell_contents(
     frac_all: Tensor,
     hkl: Tensor,
@@ -54,7 +53,6 @@ def intensities_from_full_cell_contents(
     centrosymmetric: bool,
 ) -> Tensor:
     """
-    # type: (Tensor, Tensor, Tensor, bool) -> Tensor
     Fall back generic method for intensity calculation if the space group is not
     included in calculate_intensities
 
@@ -98,7 +96,6 @@ def _calculate_intensities_body(
     space_group_number: int,
 ) -> Tensor:
     """
-    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, bool, int) -> Tensor
     Calculate the intensities for a set of Miller indices and atomic fractional
     coordinates. For some space groups, an equation taken from the International
     Tables of Crystallography has been used to allow the structure factors to be
@@ -956,7 +953,6 @@ def _calculate_intensities_body(
     return intensities
 
 
-@torch.jit.script
 def apply_MD_PO_correction(
     calculated_intensities: Tensor,
     cosP: Tensor,
@@ -965,7 +961,6 @@ def apply_MD_PO_correction(
     eps: float = 1e-12,
 ) -> Tensor:
     """
-    # type: (Tensor, Tensor, Tensor, Tensor, float) -> Tensor
     An implementation of March-Dollase preferred orientation correction, adapted
     from the GSAS-II source code.
 
@@ -999,7 +994,7 @@ def apply_MD_PO_correction(
 # ---------------------------------------------------------------------------
 # Fused intensity calculation with torch.compile.
 #
-# The eager/scripted implementation materialises a
+# The eager implementation materialises a
 # (n_samples, n_reflections, n_atoms) tensor and touches it several times, so
 # it already runs near the memory roofline. Inductor fuses away the
 # intermediate (and the backward pass), making it the preferred compiled path
@@ -1017,7 +1012,6 @@ _COMPILED_SGS = DEDICATED_SPACE_GROUPS
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
 
 _compiled_calculate_intensities = None
-_jit_calculate_intensities = None
 _compile_warmed = False
 _compile_disabled = False
 _triton_unavailable_announced = False
@@ -1025,37 +1019,58 @@ _fused_disabled = False
 
 
 def calculate_intensities(
+    inputs: chisqd_inputs.ChisqdInputs,
     asymmetric_frac_coords: Tensor,
-    hkl: Tensor,
-    intensity_calc_prefix_fs: Tensor,
-    intensity_calc_prefix_fs_asymmetric: Tensor | None,
-    nsamples_ones: Tensor | None,
-    affine_matrices: Tensor,
-    centrosymmetric: bool,
-    space_group_number: int,
+    *,
     coords_sample_major: bool = True,
     backend: str | None = None,
     allow_compile: bool = True,
     compile_mode: str = "default",
 ) -> Tensor:
-    """Calculate PXRD intensities from fractional atomic coordinates.
+    """Calculate PXRD intensities for a typed input bundle and coordinates.
 
     Dispatches to the fused Triton kernel when the capability predicate holds,
     then the torch.compile'd implementation for space groups with a dedicated
-    structure-factor equation, and finally the TorchScript implementation.
+    structure-factor equation, and finally the eager PyTorch reference body.
     An explicit backend requests one tier: an incapable explicit request raises
     BackendUnavailableError naming the unmet condition, while automatic
     selection falls back to the next tier.
 
-    coords_sample_major=False means the coordinates arrive as
-    (n_atoms, 3, n_samples), the internal layout of the fused Triton kernels.
-    Only the Triton path can consume that layout directly; the
-    compiled/TorchScript paths get the coordinates permuted back to
-    (n_samples, n_atoms, 3) first.
+    Args:
+        inputs: Frozen chisqd input bundle carrying reflections, prefixes,
+            affine matrices, symmetry flags and the space-group number.
+        asymmetric_frac_coords: Atomic fractional coordinates in either the
+            sample-major (n_samples, n_atoms, 3) layout or, when
+            ``coords_sample_major`` is False, the atom-major
+            (n_atoms, 3, n_samples) layout.
+        coords_sample_major: Declares which coordinate layout is supplied.
+            Non-sample-major coordinates are consumed directly only by the
+            fused Triton path; lower tiers receive a contiguous permuted copy.
+        backend: Explicit backend name or ``None``/"auto" for automatic
+            selection.
+        allow_compile: Whether the compile tier may be used.
+        compile_mode: ``torch.compile`` mode for the compile tier.
+
+    Returns:
+        Tensor of calculated intensities with shape
+        ``(n_samples, n_reflections)``.
+
+    Raises:
+        ValueError: If ``compile_mode`` is not recognised.
+        backends.BackendUnavailableError: If an explicitly requested backend
+            cannot handle the input.
     """
-    global _compiled_calculate_intensities, _jit_calculate_intensities
+    global _compiled_calculate_intensities
     global _compile_warmed, _compile_disabled
     global _triton_unavailable_announced, _fused_disabled
+
+    hkl = inputs.hkl
+    intensity_calc_prefix_fs = inputs.prefix_full
+    intensity_calc_prefix_fs_asymmetric = inputs.prefix_asym
+    nsamples_ones = inputs.nsamples_ones
+    affine_matrices = inputs.affine
+    centrosymmetric = inputs.centrosymmetric
+    space_group_number = inputs.space_group_number
 
     if compile_mode not in _COMPILE_MODES:
         allowed = ", ".join(sorted(_COMPILE_MODES))
@@ -1148,7 +1163,7 @@ def calculate_intensities(
     if coords_sample_major:
         coords = asymmetric_frac_coords
     else:
-        # the compiled / TorchScript implementations expect (n_samples, n_atoms, 3)
+        # the compiled/eager implementations expect (n_samples, n_atoms, 3)
         coords = asymmetric_frac_coords.permute(2, 0, 1).contiguous()
 
     if want_compile and not _compile_disabled:
@@ -1176,7 +1191,7 @@ def calculate_intensities(
             _compile_disabled = True
             logger.warning(
                 "torch.compile for intensities failed to trace (%s: %s); "
-                "using the TorchScript implementation",
+                "using the eager reference implementation",
                 type(exc).__name__,
                 str(exc)[:200],
             )
@@ -1189,9 +1204,7 @@ def calculate_intensities(
             )
             return out
 
-    if _jit_calculate_intensities is None:
-        _jit_calculate_intensities = torch.jit.script(_calculate_intensities_body)
-    return _jit_calculate_intensities(
+    return _calculate_intensities_body(
         coords,
         hkl,
         intensity_calc_prefix_fs,

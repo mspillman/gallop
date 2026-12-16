@@ -503,7 +503,7 @@ def compute_minimise(
     dev = _device(torch, backend)
     s = _load_structure(dataset)
     e, i = _fixed_dofs(s, MIN_N, MIN_SEED)
-    arrays = {"initial_external": e, "initial_internal": i}
+    arrays = {"initial_external": e.copy(), "initial_internal": i.copy()}
     seed_everything(MIN_SEED)
     from gallop.core.backends.selector import Backend
     from gallop.optim.settings import Settings

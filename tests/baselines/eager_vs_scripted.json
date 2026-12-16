@@ -1,0 +1,33 @@
+{
+  "dataset": "Famotidine",
+  "device": "cpu",
+  "dtype": "float32",
+  "eager_ms": {
+    "int_fwd_bwd_ms": 7.8472,
+    "int_fwd_ms": 7.0373,
+    "int_plus_chisqd_bwd_ms": 13.9791,
+    "zm_fwd_bwd_ms": 10.6258,
+    "zm_fwd_ms": 3.655
+  },
+  "eager_over_scripted_ratio": {
+    "int_fwd_bwd_ms": 0.5773,
+    "int_fwd_ms": 1.1732,
+    "int_plus_chisqd_bwd_ms": 1.1919,
+    "zm_fwd_bwd_ms": 0.8985,
+    "zm_fwd_ms": 1.1688
+  },
+  "measurement": "eager_vs_torchscript_reference_cpu",
+  "n_reflections": 64,
+  "n_samples": 1024,
+  "note": "Historical comparison captured in fresh CPU processes before and after removing the TorchScript reference wrappers. Timings are single-run medians and are indicative, not CI gates.",
+  "protocol": "fresh process per variant; 3 warmup calls followed by 15 timed calls; median wall-clock ms per call",
+  "scripted_ms": {
+    "int_fwd_bwd_ms": 13.5931,
+    "int_fwd_ms": 5.9985,
+    "int_plus_chisqd_bwd_ms": 11.7287,
+    "zm_fwd_bwd_ms": 11.8264,
+    "zm_fwd_ms": 3.1271
+  },
+  "seed": 1234,
+  "torch_version": "2.7.1+cu126"
+}

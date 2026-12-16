@@ -722,9 +722,11 @@ def _convert_coordinate_input(
 ) -> Tensor:
     """Convert a NumPy/Torch coordinate array into a normalised tensor."""
     if isinstance(value, Tensor):
-        tensor = value.detach().to(device=device, dtype=dtype).contiguous()
+        tensor = value.detach().to(device=device, dtype=dtype).contiguous().clone()
     elif isinstance(value, np.ndarray):
-        tensor = torch.from_numpy(value).to(device=device, dtype=dtype).contiguous()
+        tensor = (
+            torch.from_numpy(value).to(device=device, dtype=dtype).contiguous().clone()
+        )
     else:
         raise ValueError(
             f"{field}: expected a numpy.ndarray or torch.Tensor, got {type(value).__name__}"

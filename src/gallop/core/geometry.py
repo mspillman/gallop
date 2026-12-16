@@ -17,7 +17,6 @@ import gallop.core.chisqd_inputs as chisqd_inputs
 logger = logging.getLogger(__name__)
 
 
-@torch.jit.script
 def modify_D2(tors: Tensor, D2: Tensor, refinable_torsion_indices: Tensor) -> Tensor:
     """
     Modify a base "D2" matrix for use in the NERF approach for
@@ -44,7 +43,6 @@ def modify_D2(tors: Tensor, D2: Tensor, refinable_torsion_indices: Tensor) -> Te
     return new_D2
 
 
-@torch.jit.script
 def zm_to_cart(
     torsions: Tensor,
     init_D2: Tensor,
@@ -84,7 +82,6 @@ def zm_to_cart(
     cart_list = torch.empty_like(D2)
     cart_list[:, :3, :] = D2[:, :3, :]
     for i in range(3, D2.shape[1]):
-        # i+=3 # torch.jit doesn't work with range(3, atoms)
         C = cart_list[:, bond_connect[i]]
         B = cart_list[:, angle_connect[i]]
         A = cart_list[:, torsion_connect[i]]
@@ -99,7 +96,6 @@ def zm_to_cart(
     return cart_list
 
 
-@torch.jit.script
 def get_rotation_matrices(rot: Tensor) -> Tensor:
     """
     Get rotation matrices from quaternions
@@ -138,7 +134,6 @@ def get_rotation_matrices(rot: Tensor) -> Tensor:
     return R
 
 
-@torch.jit.script
 def rotate_and_translate(
     cart_coords: Tensor, R: Tensor, translation: Tensor, lattice_inv_matrix: Tensor
 ) -> Tensor:
@@ -312,19 +307,7 @@ def get_asymmetric_coords_from_numpy(
     if inputs.external is None or inputs.internal is None:
         raise ValueError("geometry requires external and internal coordinates")
     asymmetric_frac_coords = asymmetric_coords(
-        external=inputs.external,
-        internal=inputs.internal,
-        position=list(inputs.position),
-        rotation=list(inputs.rotation),
-        torsion=list(inputs.torsion),
-        initial_D2=list(inputs.initial_D2),
-        zmatrices_degrees_of_freedom=list(inputs.zmatrices_degrees_of_freedom),
-        bond_connection=list(inputs.bond_connection),
-        angle_connection=list(inputs.angle_connection),
-        torsion_connection=list(inputs.torsion_connection),
-        torsion_refinable_indices=list(inputs.torsion_refinable_indices),
-        lattice_inv_matrix=inputs.lattice_inv,
-        init_cart_coords=list(inputs.init_cart_coords),
+        inputs,
         backend=backend,
         triton_block_s=triton_block_s,
     )
@@ -343,19 +326,8 @@ _fused_disabled = False
 
 
 def asymmetric_coords(
-    external: Tensor,
-    internal: Tensor,
-    position: list[Tensor],
-    rotation: list[Tensor],
-    torsion: list[Tensor],
-    initial_D2: list[Tensor],
-    zmatrices_degrees_of_freedom: list[int],
-    bond_connection: list[Tensor],
-    angle_connection: list[Tensor],
-    torsion_connection: list[Tensor],
-    torsion_refinable_indices: list[Tensor],
-    lattice_inv_matrix: Tensor,
-    init_cart_coords: list[Tensor | None],
+    inputs: chisqd_inputs.ChisqdInputs,
+    *,
     atom_major: bool = False,
     backend: str | backends.Backend | None = None,
     triton_block_s: int = 128,
@@ -363,22 +335,51 @@ def asymmetric_coords(
     """Generate fractional coordinates of the asymmetric unit.
 
     Dispatches to fused Triton kernels when the capability predicate holds and
-    to the original PyTorch implementation otherwise (non-CUDA device,
-    non-float32 dtype, torsion shadowing, or refinable torsions on the first
-    three atoms of a fragment). An explicit backend requests one tier: an
-    incapable explicit fused request raises BackendUnavailableError naming the
-    unmet condition, while automatic selection falls back to the reference.
+    to the eager PyTorch implementation otherwise (non-CUDA device, non-float32
+    dtype, torsion shadowing, or refinable torsions on the first three atoms of a
+    fragment). An explicit backend requests one tier: an incapable explicit
+    fused request raises BackendUnavailableError naming the unmet condition,
+    while automatic selection falls back to the reference.
 
-    atom_major=True returns coordinates as (n_atoms, 3, n_samples) - the
-    internal layout the fused intensity kernels consume directly. Only the
-    Triton path can produce it; the reference implementation raises
-    NotImplementedError, which callers (the fused pipeline in chisqd.get_chisqd)
-    treat as "fall back to the standard sample-major path". The default remains
-    the reference-compatible (n_samples, n_atoms, 3) layout.
+    Args:
+        inputs: Frozen chisqd input bundle containing coordinates and fragment
+            topology tensors.
+        atom_major: When ``True`` returns coordinates in the internal
+            ``(n_atoms, 3, n_samples)`` layout; the reference fallback performs
+            the permutation so the layout contract is uniform across tiers.
+            Defaults to the canonical sample-major
+            ``(n_samples, n_atoms, 3)`` layout.
+        backend: Explicit backend name or ``None``/``"auto"`` for automatic
+            selection.
+        triton_block_s: Positive block size for the fused Triton kernel.
+
+    Returns:
+        Tensor of fractional coordinates in the requested layout.
+
+    Raises:
+        ValueError: If the bundle lacks coordinates or the block size is not
+            positive.
+        backends.BackendUnavailableError: If an explicitly requested backend
+            cannot handle the input.
     """
     global _triton_unavailable_announced, _fused_disabled
+    if inputs.external is None or inputs.internal is None:
+        raise ValueError("geometry requires external and internal coordinates")
     if triton_block_s <= 0:
         raise ValueError("triton_block_s must be positive")
+    external = inputs.external
+    internal = inputs.internal
+    position = list(inputs.position)
+    rotation = list(inputs.rotation)
+    torsion = list(inputs.torsion)
+    initial_D2 = list(inputs.initial_D2)
+    zmatrices_degrees_of_freedom = list(inputs.zmatrices_degrees_of_freedom)
+    bond_connection = list(inputs.bond_connection)
+    angle_connection = list(inputs.angle_connection)
+    torsion_connection = list(inputs.torsion_connection)
+    torsion_refinable_indices = list(inputs.torsion_refinable_indices)
+    lattice_inv_matrix = inputs.lattice_inv
+    init_cart_coords = list(inputs.init_cart_coords)
     reason = backends.chain_unavailable_reason(
         external,
         internal,
@@ -454,11 +455,7 @@ def asymmetric_coords(
                         _exc,
                     )
 
-    if atom_major:
-        raise NotImplementedError(
-            "atom_major coordinates need the fused Triton ZM->Cart path"
-        )
-    return _get_asymmetric_coords_reference(
+    result = _get_asymmetric_coords_reference(
         external,
         internal,
         position,
@@ -473,3 +470,6 @@ def asymmetric_coords(
         lattice_inv_matrix,
         init_cart_coords,
     )
+    if atom_major:
+        return result.permute(1, 2, 0).contiguous()
+    return result

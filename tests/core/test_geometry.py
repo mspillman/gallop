@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-from gallop.core import geometry
+from gallop.core import chisqd_inputs, geometry
 from gallop.core.crystal import Crystal
 from gallop.core.fragments import Fragment
 from gallop.io.zmatrix import read_fragment
@@ -217,10 +217,48 @@ def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
     )
 
 
+def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
+    """Wrap mixed-fragment geometry test tensors in a minimal typed input bundle."""
+    external = tensors["external"]
+    assert isinstance(external, torch.Tensor)
+    n_samples = int(external.shape[0])
+    return chisqd_inputs.ChisqdInputs(
+        external=external,
+        internal=tensors["internal"],  # type: ignore[arg-type]
+        hkl=torch.zeros((3, 1)),
+        prefix_full=torch.ones((1, 1)),
+        prefix_asym=None,
+        affine=torch.eye(4).unsqueeze(0),
+        lattice_inv=tensors["lattice_inv_matrix"],  # type: ignore[arg-type]
+        observed=torch.zeros(1),
+        inv_cov=torch.eye(1),
+        chisqd_scale_sum_1_1=torch.zeros(1),
+        centrosymmetric=True,
+        space_group_number=1,
+        nsamples_ones=torch.ones((n_samples, 1, 1)),
+        position=tuple(
+            torch.tensor(item, dtype=torch.long) for item in tensors["position"]
+        ),  # type: ignore[arg-type]
+        rotation=tuple(
+            torch.tensor(item, dtype=torch.long) for item in tensors["rotation"]
+        ),  # type: ignore[arg-type]
+        torsion=tuple(
+            torch.tensor(item, dtype=torch.long) for item in tensors["torsion"]
+        ),  # type: ignore[arg-type]
+        initial_D2=tuple(tensors["initial_D2"]),  # type: ignore[arg-type]
+        zmatrices_degrees_of_freedom=tuple(tensors["zmatrices_degrees_of_freedom"]),  # type: ignore[arg-type]
+        bond_connection=tuple(tensors["bond_connection"]),  # type: ignore[arg-type]
+        angle_connection=tuple(tensors["angle_connection"]),  # type: ignore[arg-type]
+        torsion_connection=tuple(tensors["torsion_connection"]),  # type: ignore[arg-type]
+        torsion_refinable_indices=tuple(tensors["torsion_refinable_indices"]),  # type: ignore[arg-type]
+        init_cart_coords=tuple(tensors["init_cart_coords"]),  # type: ignore[arg-type]
+    )
+
+
 def test_asymmetric_coords_mixed_fragment_types() -> None:
     """Mixed single-atom, rigid-body and flexible fragments preserve atom order and sizes."""
     tensors = _mixed_fragment_tensors(2)
-    out = geometry.asymmetric_coords(**tensors, backend="reference")
+    out = geometry.asymmetric_coords(_bundle(tensors), backend="reference")
     assert out.shape == (2, 6, 3)
     assert torch.allclose(out[:, 0, :], tensors["external"][:, 0:3], atol=1e-6)
     assert torch.allclose(
@@ -241,18 +279,20 @@ def test_asymmetric_coords_fragment_dof_edges() -> None:
         tensors["rotation"] = [[], [], []]
         tensors["torsion"] = [[], [], []]
         tensors["init_cart_coords"] = [torch.zeros((2, 0, 3))] * 3
-        out = geometry.asymmetric_coords(**tensors, backend="reference")
+        out = geometry.asymmetric_coords(_bundle(tensors), backend="reference")
         assert out.shape == (2, 3, 3)
         assert torch.allclose(out[:, 0], base["external"][:, 0:3], atol=1e-6)
     rigid = _mixed_fragment_tensors(2)
-    out = geometry.asymmetric_coords(**rigid, backend="reference")
+    out = geometry.asymmetric_coords(_bundle(rigid), backend="reference")
     translated_rigid = rigid["init_cart_coords"][1] + rigid["external"][
         :, 3:6
     ].unsqueeze(1)
     assert torch.allclose(out[:, 1:3], translated_rigid, atol=1e-6)
     flexible_changed = dict(rigid)
     flexible_changed["internal"] = rigid["internal"] + 0.5
-    changed_out = geometry.asymmetric_coords(**flexible_changed, backend="reference")
+    changed_out = geometry.asymmetric_coords(
+        _bundle(flexible_changed), backend="reference"
+    )
     assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
 
 

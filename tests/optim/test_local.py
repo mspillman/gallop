@@ -583,6 +583,33 @@ def test_minimise_postprocessing_honours_reflection_and_dw_options(
     )
 
 
+def test_minimise_does_not_mutate_input_degree_arrays(
+    _famotidine: Crystal,
+) -> None:
+    """The minimiser operates on independent tensor storage and leaves caller NumPy arrays unchanged."""
+    external, internal = _fixed_dofs(_famotidine)
+    external_before = external.copy()
+    internal_before = internal.copy()
+    local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert np.array_equal(external, external_before)
+    assert np.array_equal(internal, internal_before)
+
+
 def test_minimise_auto_start_time_is_used_in_cif_filename(
     _famotidine: Crystal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
