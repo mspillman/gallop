@@ -197,7 +197,7 @@ gallop/files/topas.py          →     gallop/io/topas.py
 gallop/files/shelx.py          →     gallop/io/shelx.py
                                      gallop/io/models.py        PxrdData
                                      gallop/io/registry.py      parser registry (F19)
-gallop/files/__init__.py       →     gallop/io/cif.py          CIF read/write (pydantic IO models)
+gallop/files/__init__.py       →     gallop/io/cif.py          CIF read/write via gemmi + pydantic IO models
                                      gallop/io/results.py      result/trajectory writers (typed models)
                                      gallop/io/zmatrix.py      DASH/Gaussian Z-matrix readers
                                      gallop/report/viz.py      py3Dmol (F1/F30) — rendering only
@@ -524,6 +524,14 @@ directly with file/line validation errors and no raw-dictionary loader/adaptor
 layer; other external IO records use pydantic validation where needed.
 `report/` keeps only rendering/visualisation; internal runtime `Settings` /
 `RunResult` state stays pydantic-free and converts once at the IO boundary.
+CIF reading and writing use **gemmi>=0.7.5** (core dependency; PyPI 0.7.5
+verified: Python >=3.9, win_amd64 wheels cp39–cp314 including cp314t, no win32
+wheels, MPL-2.0/LGPLv3; project is Python >=3.11 64-bit Windows). The CIF
+reader parses gemmi blocks/loops into the pydantic IO model (cell, space group,
+atoms, occupancies, displacement factors, ESDs; pymatgen only builds core
+`Lattice`/`SpaceGroup` where needed), replacing manual CIF parsing; the CIF
+writer is a small typed gemmi Document/Block/loop serialiser rather than manual
+string templates. Round-trip/schema tests replace brittle whitespace checks.
 `add_data` raises `UnknownSourceError`; the optimiser's best-result CIF
 writer (`Swarm.get_CIF_of_best`) moves into the IO result writer; `.gpx` pickle trust boundary
 documented in UI text and docstrings (F32). `report/` = moved code only.
@@ -534,6 +542,12 @@ test and otherwise untouched.
 ## 8. Dependencies and import contracts
 
 ```toml
+[project]
+requires-python = ">=3.11"
+dependencies = [
+    "gemmi>=0.7.5",  # CIF read/write; verified win_amd64 wheels cp39-cp314 (no win32), Python >=3.9, MPL-2.0/LGPLv3
+]
+
 [project.optional-dependencies]
 cuda = [
     "triton==3.3.*; sys_platform != 'win32'",
@@ -541,6 +555,17 @@ cuda = [
 ]
 ui = ["streamlit>=1.45.1", "pandas", "matplotlib", "altair<5", "mpld3", "py3dmol"]
 ```
+
+**GEMMI (Phase 5.8).** Use gemmi for CIF reading/writing behind the IO
+boundary only (not core/optim). Dependency spec `gemmi>=0.7.5`; refresh
+`uv.lock`; add a Windows 64-bit install/smoke check in CI. Verified against
+PyPI gemmi 0.7.5: `requires_python >=3.9`, `win_amd64` wheels for cp39, cp310,
+cp311, cp312, cp313, cp314 and cp314t, sdist available, MPL-2.0/LGPLv3; no
+win32 wheels (32-bit Windows is unsupported). Gemmi simplifies CIF
+serialisation/parsing and removes fragile hand-written CIF templates; keep
+GALLOP data names, ESD formatting, symmetry/atom/occupancy/DW/PO/start-time
+fields and filename contracts, tested via gemmi round-trips and content
+assertions rather than whitespace.
 
 Rationale (verified against PyPI, no VM needed): the official `triton` package ships no Windows wheels; Windows coverage comes from the `triton-windows` fork, which publishes final win_amd64 wheels for 3.3.0/3.3.1 across cp39–cp313 — exactly matching torch 2.7.1's `triton==3.3.1`. The `==3.3.*` pin on **both** platforms is deliberate: the 3.3 line is the last supporting Turing (sm_75, the dev RTX 2060); anything newer risks the dev box. `uv.lock` is universal, so `uv lock` on Linux resolves the Windows markers too — commit the lock, then `uv sync --extra cuda` on the Windows box. CPU-only Windows works regardless (lazy Triton imports fall back to reference). Windows validation, on the Windows box with a CUDA GPU: `tests/core/test_backends.py` (`triton`), `tests/optim/test_local.py` (CUDA `triton`), `final_bench.py`, and the §10 bands — kernel execution itself cannot be verified from Linux.
 

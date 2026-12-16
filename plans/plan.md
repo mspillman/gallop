@@ -680,6 +680,31 @@ adapters; keep CIF/result round-trips and all existing format behaviours
 covered by tests. Update valid, boundary and malformed-input regression tests
 and keep the end-to-end loading/writing paths green.
 
+**CIF via GEMMI dependency (verified Windows-compatible).** Add `gemmi>=0.7.5`
+as a core dependency (refresh `uv.lock`; non-GPU dependencies float under the
+lock/CI policy). Checked PyPI release 0.7.5: `requires_python >=3.9`,
+`win_amd64` wheels for CPython 3.9–3.14 (including free-threaded 3.14t), source
+distribution available, license MPL-2.0 or LGPLv3; no `win32` wheels, which is
+out of scope for this 64-bit project. Our `requires-python >=3.11` is covered
+on 64-bit Windows by the cp311–cp314 wheels; add a Windows CI/install smoke
+check. Rewrite CIF reading and writing in `io/cif.py` with gemmi's CIF
+parser/document/block/loop API rather than hand-built string templates or
+manual CIF tokenising. **Reading** should use gemmi to parse CIF blocks/loops
+and extract cell parameters, space-group metadata, atom labels/species,
+fractional coordinates, occupancies, displacement factors and ESDs into the
+typed pydantic IO model, replacing the current scattered/manual CIF parsing
+(`core/chisqd.py`/`report/cif.py` paths); keep pymatgen only where needed to
+construct core `Lattice`/`SpaceGroup` objects after gemmi parsing, and do not
+retain a parallel CIF tokeniser. **Writing:** `DASHCifWriter` and the
+result/trajectory CIF output become a small typed writer that builds a gemmi
+`Document`/`Block` and serialises it, preserving required data names,
+uncertainties/ESD formatting, symmetry, atom sites, occupancies, displacement
+factors, PO/start-time fields and filename/output contracts. Validate both
+directions by gemmi round-trip and schema checks, including existing synthetic
+CIF fixtures and malformed-CIF errors; compare meaningful CIF content in tests
+rather than brittle whitespace. Keep gemmi behind the IO boundary (core/optim
+remain independent of CIF libraries).
+
 **Logging completion:** finish the print-to-logging conversion across active
 package code, including the remaining Streamlit `print` calls (`sidebar.py`,
 `files.py`), using module loggers and reporter/UI feedback; remove the
@@ -689,7 +714,9 @@ may.
 
 *Exit:* active source/tests/docs use `PxrdData` (no `CrystalData` spelling);
 `PxrdData` and other external IO models use pydantic validation; the IO boundary
-owns PXRD, Z-matrix, CIF and result readers/writers; all parsers return
+owns PXRD, Z-matrix, CIF and result readers/writers, with CIF read/write using
+the Windows-verified `gemmi>=0.7.5` dependency and gemmi-based writer round-trip
+tests; all parsers return
 validated typed data with malformed-input error tests; import-linter permits
 pydantic in `io` while core/optim stay pydantic-free; all existing
 loading/writing paths are green; no `print()` calls in `src/gallop` and no
