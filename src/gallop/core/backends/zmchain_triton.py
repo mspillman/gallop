@@ -26,9 +26,9 @@ How it works
   to an earlier atom, iterating atoms last-to-first is a valid reverse-topological
   order, so gradients accumulate in a scratch buffer with no atomics.
 
-Only the chain and the rigid transform are fused. The quaternion -> rotation
-matrix -> L computation, and the corresponding backward, remain in PyTorch (they
-are per-sample, not per-atom).
+The flexible chain and rigid transform are fused; quaternion handling performs
+the rotation and inverse-lattice transform in-register, so no separate Python
+rotation preparation is needed on the fused path.
 
 Falls back to the reference implementation for anything it cannot handle:
 non-CUDA devices, non-float32, torsion shadowing, or refinable torsions defined
@@ -41,6 +41,7 @@ import logging
 import torch
 import triton
 import triton.language as tl
+from gallop.core import geometry
 from gallop.core.backends.cache import active_run_cache
 
 logger = logging.getLogger(__name__)
@@ -1322,9 +1323,13 @@ def get_asymmetric_coords(
                 if not fused_ok:
                     rot_in = external[:, rotation[i]]
                     rot = rot_in.div(rot_in.norm(p=2, dim=-1, keepdim=True))
-                    R = _get_rotation_matrices(rot)
+                    R = geometry.get_rotation_matrices(rot)
                     cart_coords = init_cart_coords[i]
-                    fractional_coords = _rotate_and_translate(
+                    if cart_coords is None:
+                        raise Unsupported(
+                            "rigid fragment is missing Cartesian coordinates"
+                        )
+                    fractional_coords = geometry.rotate_and_translate(
                         cart_coords, R, translation, lattice_inv_matrix
                     )
                     if atom_major:
@@ -1341,25 +1346,3 @@ def get_asymmetric_coords(
                 asymmetric_unit.append(translation)
 
     return torch.cat(asymmetric_unit, dim=0 if atom_major else 1)
-
-
-# imported lazily from the parent module to avoid a circular import at load time
-def _get_rotation_matrices(rot: torch.Tensor) -> torch.Tensor:
-    """Forward to gallop.core.geometry.get_rotation_matrices to avoid a circular import."""
-    from gallop.core import geometry
-
-    return geometry.get_rotation_matrices(rot)
-
-
-def _rotate_and_translate(
-    cart_coords: torch.Tensor,
-    R: torch.Tensor,
-    translation: torch.Tensor,
-    lattice_inv_matrix: torch.Tensor,
-) -> torch.Tensor:
-    """Forward to gallop.core.geometry.rotate_and_translate to avoid a circular import."""
-    from gallop.core import geometry
-
-    return geometry.rotate_and_translate(
-        cart_coords, R, translation, lattice_inv_matrix
-    )
