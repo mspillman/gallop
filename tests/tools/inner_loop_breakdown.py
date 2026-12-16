@@ -12,6 +12,7 @@ loss = chisqd.sum(), backward, best-tracking .item() sync, Adam step) and report
 wall time per iteration, both with the real sync behaviour (check_min=1) and
 without any per-iteration sync.
 """
+
 from collections.abc import Callable
 from typing import Any
 import os
@@ -28,12 +29,19 @@ from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, geometry, intensities, chisqd
 from gallop.core.backends.zmchain_triton import _FusedChain, _get_fragment
 
-DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                    "src", "gallop", "example_data")
+DATA = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "src",
+    "gallop",
+    "example_data",
+)
 
 DATASETS = {
-    "verap": ("Verapamil", "Verap.sdi",
-              ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
+    "verap": (
+        "Verapamil",
+        "Verap.sdi",
+        ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
+    ),
     "fam": ("Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
 }
 
@@ -52,32 +60,43 @@ s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32
 tensors = chisqd_inputs.get_all_required_tensors(
-    s, n_samples=N, device=device, dtype=dtype, verbose=False,
-    requires_grad=True)
+    s, n_samples=N, device=device, dtype=dtype, verbose=False, requires_grad=True
+)
 zm, intt, chit = tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"]
 
-print(f"dataset={dataset} samples={N} n_fragments={len(s.zmatrices)} "
-      f"n_refl={len(s.hkl)} ext_dof={s.total_external_degrees_of_freedom} "
-      f"int_dof={s.total_internal_degrees_of_freedom}")
+print(
+    f"dataset={dataset} samples={N} n_fragments={len(s.zmatrices)} "
+    f"n_refl={len(s.hkl)} ext_dof={s.total_external_degrees_of_freedom} "
+    f"int_dof={s.total_internal_degrees_of_freedom}"
+)
 for i, z in enumerate(s.zmatrices):
-    print(f"  fragment {i}: {z.filename.split('/')[-1]} "
-          f"atoms_no_H={len(z.elements_no_H)} "
-          f"dof={zm['zmatrices_degrees_of_freedom'][i]} "
-          f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}")
+    print(
+        f"  fragment {i}: {z.filename.split('/')[-1]} "
+        f"atoms_no_H={len(z.elements_no_H)} "
+        f"dof={zm['zmatrices_degrees_of_freedom'][i]} "
+        f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}"
+    )
 
 # Pre-build fragment objects for the fused chain (same cache key as the
 # dispatcher uses, so this is exactly what get_asymmetric_coords does).
 FRAGS = {}
 for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]):
     if dof > 7:
-        key = (id(zm["initial_D2"][i]), id(zm["torsion_refinable_indices"][i]),
-               id(zm["bond_connection"][i]), id(zm["angle_connection"][i]),
-               id(zm["torsion_connection"][i]))
-        FRAGS[i] = _get_fragment(key, zm["initial_D2"][i],
-                                 zm["torsion_refinable_indices"][i],
-                                 zm["bond_connection"][i],
-                                 zm["angle_connection"][i],
-                                 zm["torsion_connection"][i])
+        key = (
+            id(zm["initial_D2"][i]),
+            id(zm["torsion_refinable_indices"][i]),
+            id(zm["bond_connection"][i]),
+            id(zm["angle_connection"][i]),
+            id(zm["torsion_connection"][i]),
+        )
+        FRAGS[i] = _get_fragment(
+            key,
+            zm["initial_D2"][i],
+            zm["torsion_refinable_indices"][i],
+            zm["bond_connection"][i],
+            zm["angle_connection"][i],
+            zm["torsion_connection"][i],
+        )
 
 ext = zm["external"].detach().clone().requires_grad_(True)
 intn = zm["internal"].detach().clone().requires_grad_(True)
@@ -129,10 +148,23 @@ def chain_fwd() -> torch.Tensor:
     for q, t_c, i in _prep_cache:
         torsions = intn[:, zm["torsion"][i]].contiguous()
         f = FRAGS[i]
-        outs.append(_FusedChain.apply(
-            torsions, q, t_c, zm["lattice_inv_matrix"],
-            f.D2, f.slot, f.bond, f.angle, f.tors,
-            f.n_atoms, f.n_tors, 128, True))
+        outs.append(
+            _FusedChain.apply(
+                torsions,
+                q,
+                t_c,
+                zm["lattice_inv_matrix"],
+                f.D2,
+                f.slot,
+                f.bond,
+                f.angle,
+                f.tors,
+                f.n_atoms,
+                f.n_tors,
+                128,
+                True,
+            )
+        )
     return torch.cat(outs, dim=0)
 
 
@@ -150,7 +182,8 @@ results["zm chain fused (fwd+bwd)"] = timed(chain_fwd_bwd)
 
 # whole ZM->Cart + rotation/translation stage (atom-major output)
 results["get_asymmetric_coords am (fwd)"] = timed(
-    lambda: geometry.get_asymmetric_coords(**zmg, atom_major=True))
+    lambda: geometry.get_asymmetric_coords(**zmg, atom_major=True)
+)
 
 
 def zm_fwd_bwd() -> None:
@@ -165,7 +198,8 @@ results["get_asymmetric_coords am (fwd+bwd)"] = timed(zm_fwd_bwd)
 # intensities
 asym = geometry.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
 results["intensities (fwd)"] = timed(
-    lambda: intensities.calculate_intensities(asym, **intt))
+    lambda: intensities.calculate_intensities(asym, **intt)
+)
 
 
 def int_fwd_bwd() -> None:
@@ -178,8 +212,7 @@ def int_fwd_bwd() -> None:
 results["intensities (fwd+bwd)"] = timed(int_fwd_bwd)
 
 # chi2
-calc = intensities.calculate_intensities(asym, **intt).detach()\
-    .requires_grad_(True)
+calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
 results["chi2 (fwd)"] = timed(lambda: chisqd.calc_int_chisqd(calc, **chit))
 
 
@@ -224,11 +257,18 @@ for k, v in results.items():
 
 full = results["FULL get_chisqd (fwd+bwd)"]
 print("\n=== share of full fwd+bwd ===")
-for k in ["get_asymmetric_coords am (fwd+bwd)", "intensities (fwd+bwd)",
-          "chi2 (fwd+bwd)"]:
-    print(f"  {k:38s} {results[k]:7.3f} ms  ({results[k]/full*100:5.1f}%)")
-resid = full - results["get_asymmetric_coords am (fwd+bwd)"] \
-    - results["intensities (fwd+bwd)"] - results["chi2 (fwd+bwd)"]
+for k in [
+    "get_asymmetric_coords am (fwd+bwd)",
+    "intensities (fwd+bwd)",
+    "chi2 (fwd+bwd)",
+]:
+    print(f"  {k:38s} {results[k]:7.3f} ms  ({results[k] / full * 100:5.1f}%)")
+resid = (
+    full
+    - results["get_asymmetric_coords am (fwd+bwd)"]
+    - results["intensities (fwd+bwd)"]
+    - results["chi2 (fwd+bwd)"]
+)
 print(f"  {'residual (loss, backward glue)':38s} {resid:7.3f} ms")
 
 
@@ -252,13 +292,17 @@ def run_loop(sync_every: int, iters: int) -> None:
 
 
 run_loop(None, WARMUP)  # warmup
-for label, sync in [("with per-iter .item() sync (check_min=1)", 1),
-                    ("no per-iter sync (compute only)", 0)]:
+for label, sync in [
+    ("with per-iter .item() sync (check_min=1)", 1),
+    ("no per-iter sync (compute only)", 0),
+]:
     run_loop(sync if sync else None, 20)
     torch.cuda.synchronize()
     t0 = time.perf_counter()
     run_loop(sync if sync else None, LOOP_ITERS)
     dt = (time.perf_counter() - t0) / LOOP_ITERS * 1e3
     print(f"\nreal inner loop, {LOOP_ITERS} iters, {label}:")
-    print(f"  {dt:8.3f} ms/iteration  -> "
-          f"{dt/1000*500:.2f} s per 500-iter optimiser run")
+    print(
+        f"  {dt:8.3f} ms/iteration  -> "
+        f"{dt / 1000 * 500:.2f} s per 500-iter optimiser run"
+    )

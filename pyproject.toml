@@ -100,9 +100,8 @@ dev = [
 
 [tool.ruff]
 target-version = "py311"
-# Development and historical benchmark scripts are outside the package lint
-# scope; the post-refactor formatting pass covers active source and tests.
-extend-exclude = ["tests/tools"]
+# Historical archived reproduction scripts are excluded from lint/format.
+extend-exclude = ["tests/tools/repro"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "T20"]
@@ -113,6 +112,9 @@ ignore = ["E702", "E741"]
 "src/gallop/optim/__init__.py" = ["F401"]
 # The Streamlit UI is extracted later; its print calls are converted then.
 "src/gallop/app/streamlit/*.py" = ["T20"]
+# Validation and benchmark scripts are command-line tools: they print results
+# and adjust sys.path before importing the package.
+"tests/tools/*.py" = ["E402", "T20"]
 
 [tool.mypy]
 python_version = "3.11"

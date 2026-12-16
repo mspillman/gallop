@@ -16,8 +16,16 @@ from gallop.core import crystal
 from gallop import optim
 from gallop.report.cif import save_CIF_of_best_result
 
-def multiGPU(GPU: int, start: int, end: int, external: np.ndarray, internal: np.ndarray, structure_files: Any,
-            minimiser_settings: dict[str, Any]) -> dict[str, Any]:
+
+def multiGPU(
+    GPU: int,
+    start: int,
+    end: int,
+    external: np.ndarray,
+    internal: np.ndarray,
+    structure_files: Any,
+    minimiser_settings: dict[str, Any],
+) -> dict[str, Any]:
     """
     Process GALLLOP jobs on multiple GPUs
 
@@ -43,22 +51,30 @@ def multiGPU(GPU: int, start: int, end: int, external: np.ndarray, internal: np.
             the GPU value as the key. This is used to reconstruct the full
             results needed for the particle swarm update step.
     """
-    minimiser_settings["device"] = torch.device("cuda:"+str(GPU))
+    minimiser_settings["device"] = torch.device("cuda:" + str(GPU))
     external = external[start:end]
     internal = internal[start:end]
     temp_struct = crystal.Crystal()
     temp_struct.from_json(structure_files, is_json=False)
-    result = optim.local.minimise(temp_struct, external=external, internal=internal,
-                                **minimiser_settings)
-    result = {GPU : result}
+    result = optim.local.minimise(
+        temp_struct, external=external, internal=internal, **minimiser_settings
+    )
+    result = {GPU: result}
     torch.cuda.empty_cache()
     return result
 
 
-def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
-            internal: np.ndarray, GPU_split: list[list[float]],
-            minimiser_settings: dict[str, Any], pool: Any = None,
-            start_time: float | None = None) -> dict[str, Any]:
+def minimise(
+    iteration: int,
+    struct: Any,
+    swarm: Any,
+    external: np.ndarray,
+    internal: np.ndarray,
+    GPU_split: list[list[float]],
+    minimiser_settings: dict[str, Any],
+    pool: Any = None,
+    start_time: float | None = None,
+) -> dict[str, Any]:
     """Run one local-minimisation batch on a worker process and return its result.
 
     Args:
@@ -99,14 +115,14 @@ def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
     for i, g in enumerate(GPU_split):
         gpuid = int(g[0])
         devices.append(gpuid)
-        percentage = g[1] / 100.
+        percentage = g[1] / 100.0
         if i == 0:
             start = 0
-            end = int(np.ceil(percentage*swarm.n_particles))
+            end = int(np.ceil(percentage * swarm.n_particles))
         else:
             start = end
-            end = start + int(np.ceil(percentage*swarm.n_particles))
-        args.append([gpuid,start,end]+common_args)
+            end = start + int(np.ceil(percentage * swarm.n_particles))
+        args.append([gpuid, start, end] + common_args)
     for i, a in enumerate(args):
         if i == 0:
             a[-1]["use_progress_bar"] = True
@@ -116,7 +132,7 @@ def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
     if start_time is None:
         start_time = time.time()
     if pool is None:
-        pool =  mp.Pool(processes = len(GPU_split))
+        pool = mp.Pool(processes=len(GPU_split))
         close_pool = True
     else:
         close_pool = False
@@ -129,7 +145,7 @@ def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
     for x in results[1:]:
         combined.update(x)
     # Now reconstruct the full results dict
-    result = {"GALLOP Iter" : iteration}
+    result = {"GALLOP Iter": iteration}
     if struct.source.lower() == "dash":
         profiles = []
         prof_chi2s = []
@@ -149,8 +165,9 @@ def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
             if "PO_axis" not in result.keys():
                 result["PO_axis"] = combined[d]["PO_axis"]
             if "MD_factor" in result.keys():
-                result["MD_factor"] = np.vstack([result["MD_factor"],
-                                                    combined[d]["MD_factor"]])
+                result["MD_factor"] = np.vstack(
+                    [result["MD_factor"], combined[d]["MD_factor"]]
+                )
             else:
                 result["MD_factor"] = combined[d]["MD_factor"]
         if struct.source.lower() == "dash":
@@ -162,6 +179,7 @@ def minimise(iteration: int, struct: Any, swarm: Any, external: np.ndarray,
         result["calc_profile"] = profiles[index]
     result["best_chi_2_with_H"] = min(result["best_chi_2_with_H"])
 
-    save_CIF_of_best_result(struct, result, start_time,
-                                    minimiser_settings["n_reflections"])
+    save_CIF_of_best_result(
+        struct, result, start_time, minimiser_settings["n_reflections"]
+    )
     return result

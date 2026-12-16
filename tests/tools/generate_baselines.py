@@ -25,6 +25,7 @@ Usage:
                                                         [--dataset verap|fam|all]
                                                         [--suite chain|intensity|minimise|all]
 """
+
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 import argparse
@@ -144,9 +145,9 @@ def _fixed_dofs(s: Crystal, n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
     pos = rng.random((n, s.total_position_degrees_of_freedom))
     rot = rng.uniform(-1.0, 1.0, (n, s.total_rotation_degrees_of_freedom))
     ext = np.concatenate([pos, rot], axis=1).astype(np.float32)
-    internal = rng.uniform(-np.pi, np.pi,
-                           (n, s.total_internal_degrees_of_freedom)
-                           ).astype(np.float32)
+    internal = rng.uniform(
+        -np.pi, np.pi, (n, s.total_internal_degrees_of_freedom)
+    ).astype(np.float32)
     return ext, internal
 
 
@@ -160,26 +161,46 @@ def _weighted_grad(shape: tuple[int, ...], seed: int) -> np.ndarray:
     return g
 
 
-def _tensors(s: Crystal, ext: np.ndarray, internal: np.ndarray,
-        torch: ModuleType, dev: torch.device,
-        requires_grad: bool) -> dict[str, Any]:
+def _tensors(
+    s: Crystal,
+    ext: np.ndarray,
+    internal: np.ndarray,
+    torch: ModuleType,
+    dev: torch.device,
+    requires_grad: bool,
+) -> dict[str, Any]:
     """Gather tensors required for the fixture suite."""
     from gallop.core import chisqd_inputs
 
     return chisqd_inputs.get_all_required_tensors(
-        s, external=ext, internal=internal, n_samples=len(ext), device=dev,
-        dtype=torch.float32, verbose=False, requires_grad=requires_grad)
+        s,
+        external=ext,
+        internal=internal,
+        n_samples=len(ext),
+        device=dev,
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=requires_grad,
+    )
 
 
-def _metadata(dataset: str, backend: str, suite: str, torch: ModuleType,
-        triton_version: str | None, arrays: dict[str, Any],
-        extra: dict[str, Any] | None = None) -> dict[str, Any]:
+def _metadata(
+    dataset: str,
+    backend: str,
+    suite: str,
+    torch: ModuleType,
+    triton_version: str | None,
+    arrays: dict[str, Any],
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Build fixture metadata including versions and environment."""
+
     def _sha() -> str | None:
         """Return the current git commit SHA."""
         try:
             return subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+                ["git", "rev-parse", "HEAD"], cwd=REPO, text=True
+            ).strip()
         except Exception:
             return None
 
@@ -196,49 +217,59 @@ def _metadata(dataset: str, backend: str, suite: str, torch: ModuleType,
         "python": platform.python_version(),
         "platform": platform.platform(),
         "torch_version": torch.__version__,
-        "triton_version": (
-            triton_version if triton_version is not None else "absent"),
+        "triton_version": (triton_version if triton_version is not None else "absent"),
         "cuda_arch": (
             "sm_{}{}".format(*torch.cuda.get_device_capability())
-            if backend != "reference" and torch.cuda.is_available() else "cpu"
+            if backend != "reference" and torch.cuda.is_available()
+            else "cpu"
         ),
         "resolved_dispatcher": "fused" if backend != "reference" else "reference",
-        "env": {k: os.environ.get(k) for k in sorted(os.environ)
-                if k.startswith("GALLOP_") or k == "CUDA_VISIBLE_DEVICES"},
-        "array_shapes": {k: [int(x) for x in np.asarray(v).shape]
-                         for k, v in sorted(arrays.items())},
-        "array_dtypes": {k: str(np.asarray(v).dtype)
-                         for k, v in sorted(arrays.items())},
+        "env": {
+            k: os.environ.get(k)
+            for k in sorted(os.environ)
+            if k.startswith("GALLOP_") or k == "CUDA_VISIBLE_DEVICES"
+        },
+        "array_shapes": {
+            k: [int(x) for x in np.asarray(v).shape] for k, v in sorted(arrays.items())
+        },
+        "array_dtypes": {
+            k: str(np.asarray(v).dtype) for k, v in sorted(arrays.items())
+        },
         "notes": (
             "Per-backend tolerance fixture. "
             "CUDA is non-deterministic: never compare bitwise across devices/runs. "
-            "Generated from this repository using repo-owned data only."),
+            "Generated from this repository using repo-owned data only."
+        ),
     }
     if extra:
         meta.update(extra)
     return meta
 
 
-def _save(stem: str, arrays: dict[str, Any],
-        meta: dict[str, Any]) -> None:
+def _save(stem: str, arrays: dict[str, Any], meta: dict[str, Any]) -> None:
     """Save fixture arrays and metadata to the baseline directories."""
     FIXTURES.mkdir(parents=True, exist_ok=True)
     BASELINES.mkdir(parents=True, exist_ok=True)
-    np.savez(FIXTURES / f"{stem}.npz",
-             **{k: np.asarray(arrays[k]) for k in sorted(arrays)})
+    np.savez(
+        FIXTURES / f"{stem}.npz", **{k: np.asarray(arrays[k]) for k in sorted(arrays)}
+    )
     with open(BASELINES / f"{stem}.json", "w") as f:
         json.dump(meta, f, indent=2, sort_keys=True)
         f.write("\n")
     print(f"wrote {stem}.npz ({len(arrays)} arrays) + metadata")
 
 
-def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+def compute_chain(
+    dataset: str, backend: str
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Suite A: chain forward/grads, chi2 iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
     from gallop.core import chisqd, intensities, geometry
+
     try:
         import triton
+
         triton_version = triton.__version__
     except Exception:
         triton_version = None
@@ -295,7 +326,8 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
     arrays["chain_grad_internal"] = t["zm"]["internal"].grad.cpu().numpy()
     with torch.no_grad():
         X = intensities.calculate_intensities(
-            coords.detach(), **t["int_tensors"]).detach()
+            coords.detach(), **t["int_tensors"]
+        ).detach()
     arrays["chi2_input_intensities"] = X.cpu().numpy()
     del coords, go, t
 
@@ -308,13 +340,19 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
         os.environ["GALLOP_CHISQD_IDENTITY"] = "1"
         with torch.no_grad():
             id_vals = chisqd.calc_int_chisqd(
-                X_dev, ct["inverse_covariance_matrix"],
-                ct["observed_intensities"], ct["chisqd_scale_sum_1_1"])
+                X_dev,
+                ct["inverse_covariance_matrix"],
+                ct["observed_intensities"],
+                ct["chisqd_scale_sum_1_1"],
+            )
         os.environ["GALLOP_CHISQD_IDENTITY"] = "0"
         with torch.no_grad():
             orig_vals = chisqd.calc_int_chisqd(
-                X_dev, ct["inverse_covariance_matrix"],
-                ct["observed_intensities"], ct["chisqd_scale_sum_1_1"])
+                X_dev,
+                ct["inverse_covariance_matrix"],
+                ct["observed_intensities"],
+                ct["chisqd_scale_sum_1_1"],
+            )
     finally:
         os.environ["GALLOP_CHISQD_IDENTITY"] = prev
     id_np = id_vals.detach().cpu().numpy().astype(np.float64)
@@ -327,32 +365,49 @@ def compute_chain(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict
     e1, i1 = e[:1], i[:1]
     t1 = _tensors(s, e1, i1, torch, dev, requires_grad=False)
     with torch.no_grad():
-        arrays["chi2_n1"] = chisqd.get_chisqd(**t1).detach().cpu().numpy().astype(np.float64)
+        arrays["chi2_n1"] = (
+            chisqd.get_chisqd(**t1).detach().cpu().numpy().astype(np.float64)
+        )
     del t0, t1, X_dev, id_vals, orig_vals
 
     # --- CIF path -----------------------------------------------------------
     s_cif = _load_cif_structure(dataset)
     arrays["cif_frac_coords_no_H"] = np.asarray(
-        s_cif.cif_frac_coords_no_H, dtype=np.float64)
+        s_cif.cif_frac_coords_no_H, dtype=np.float64
+    )
     cif_chi2 = chisqd.get_chisqd_from_cif(s_cif, dtype=torch.float32, device=dev)
     arrays["chi2_cif"] = np.asarray(cif_chi2, dtype=np.float64).reshape(-1)
 
     identity_margin = float(
-        np.max(np.abs(id_np - orig_np)) / max(float(np.max(np.abs(orig_np))), 1e-30))
-    meta = _metadata(dataset, backend, "chain", torch, triton_version, arrays,
-                     {"iteration_steps": ITER_STEPS,
-                      "iteration_basis": "fixed DoF states (no optimiser steps)",
-                      "identity_original_max_rel_error": identity_margin})
+        np.max(np.abs(id_np - orig_np)) / max(float(np.max(np.abs(orig_np))), 1e-30)
+    )
+    meta = _metadata(
+        dataset,
+        backend,
+        "chain",
+        torch,
+        triton_version,
+        arrays,
+        {
+            "iteration_steps": ITER_STEPS,
+            "iteration_basis": "fixed DoF states (no optimiser steps)",
+            "identity_original_max_rel_error": identity_margin,
+        },
+    )
     return f"chain_{dataset}_{backend}", arrays, meta
 
 
-def compute_intensity(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+def compute_intensity(
+    dataset: str, backend: str
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Suite B: intensity forward/grads, non-contiguous hkl, CIF intensities."""
     configure_backend(backend)
     import torch
     from gallop.core import chisqd, intensities, chisqd_inputs, geometry
+
     try:
         import triton
+
         triton_version = triton.__version__
     except Exception:
         triton_version = None
@@ -389,30 +444,48 @@ def compute_intensity(dataset: str, backend: str) -> tuple[str, dict[str, Any], 
     # --- CIF path forward ---------------------------------------------------
     s_cif = _load_cif_structure(dataset)
     arrays["cif_frac_coords_no_H"] = np.asarray(
-        s_cif.cif_frac_coords_no_H, dtype=np.float64)
+        s_cif.cif_frac_coords_no_H, dtype=np.float64
+    )
     t_cif = chisqd_inputs.get_all_required_tensors(
-        s_cif, device=dev, dtype=torch.float32, verbose=False,
-        requires_grad=False, from_CIF=True)
+        s_cif,
+        device=dev,
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+        from_CIF=True,
+    )
     with torch.no_grad():
         I_cif = intensities.calculate_intensities(**t_cif["int_tensors"])
     arrays["cif_intensities"] = I_cif.detach().cpu().numpy()
     arrays["cif_chi2"] = np.asarray(
         chisqd.get_chisqd_from_cif(s_cif, dtype=torch.float32, device=dev),
-        dtype=np.float64).reshape(-1)
+        dtype=np.float64,
+    ).reshape(-1)
 
-    meta = _metadata(dataset, backend, "intensity", torch, triton_version, arrays,
-                     {"noncontiguous_hkl": "Crystal.hkl = np.asfortranarray(hkl)"})
+    meta = _metadata(
+        dataset,
+        backend,
+        "intensity",
+        torch,
+        triton_version,
+        arrays,
+        {"noncontiguous_hkl": "Crystal.hkl = np.asfortranarray(hkl)"},
+    )
     return f"intensity_{dataset}_{backend}", arrays, meta
 
 
-def compute_minimise(dataset: str, backend: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+def compute_minimise(
+    dataset: str, backend: str
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Suite B: short local.minimise run and its final/best outputs."""
     configure_backend(backend)
     import torch
     from gallop.core import intensities, chisqd_inputs, geometry
     from gallop.optim import local, seed_everything
+
     try:
         import triton
+
         triton_version = triton.__version__
     except Exception:
         triton_version = None
@@ -423,16 +496,18 @@ def compute_minimise(dataset: str, backend: str) -> tuple[str, dict[str, Any], d
     arrays = {"initial_external": e, "initial_internal": i}
     seed_everything(MIN_SEED)
     settings = local.get_minimiser_settings(s)
-    settings.update({
-        "n_iterations": MIN_ITERS,
-        "n_cooldown": 3,
-        "save_CIF": False,
-        "use_progress_bar": False,
-        "verbose": False,
-        "print_every": 1000,
-        "device": dev,
-        "dtype": torch.float32,
-    })
+    settings.update(
+        {
+            "n_iterations": MIN_ITERS,
+            "n_cooldown": 3,
+            "save_CIF": False,
+            "use_progress_bar": False,
+            "verbose": False,
+            "print_every": 1000,
+            "device": dev,
+            "dtype": torch.float32,
+        }
+    )
     res = local.minimise(s, external=e, internal=i, **settings)
     chi = np.asarray(res["chi_2"], dtype=np.float64)
     ext_f = np.asarray(res["external"], dtype=np.float32)
@@ -440,40 +515,59 @@ def compute_minimise(dataset: str, backend: str) -> tuple[str, dict[str, Any], d
     best_idx = int(np.argmin(chi))
     best_ext = ext_f[best_idx]
     best_int = int_f[best_idx]
-    arrays.update({
-        "external_final": ext_f,
-        "internal_final": int_f,
-        "chi2_final": chi,
-        "best_index": np.asarray(best_idx, dtype=np.int64),
-        "best_external": best_ext,
-        "best_internal": best_int,
-        "best_chi2_with_H": np.asarray(res["best_chi_2_with_H"], dtype=np.float64),
-        "prof_chi2": np.asarray(res.get("prof_chi_2", np.nan), dtype=np.float64),
-    })
+    arrays.update(
+        {
+            "external_final": ext_f,
+            "internal_final": int_f,
+            "chi2_final": chi,
+            "best_index": np.asarray(best_idx, dtype=np.int64),
+            "best_external": best_ext,
+            "best_internal": best_int,
+            "best_chi2_with_H": np.asarray(res["best_chi_2_with_H"], dtype=np.float64),
+            "prof_chi2": np.asarray(res.get("prof_chi_2", np.nan), dtype=np.float64),
+        }
+    )
     # best coordinates and intensities (no optimiser involved)
     t_best = chisqd_inputs.get_all_required_tensors(
-        s, external=best_ext[None, :], internal=best_int[None, :],
-        n_samples=1, device=dev, dtype=torch.float32, verbose=False,
-        requires_grad=False)
+        s,
+        external=best_ext[None, :],
+        internal=best_int[None, :],
+        n_samples=1,
+        device=dev,
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+    )
     with torch.no_grad():
         coords = geometry.get_asymmetric_coords(**t_best["zm"])
         I_best = intensities.calculate_intensities(coords, **t_best["int_tensors"])
     arrays["best_asymmetric_coords"] = coords[0].detach().cpu().numpy()
     arrays["best_intensities"] = I_best[0].detach().cpu().numpy()
 
-    meta = _metadata(dataset, backend, "minimise", torch, triton_version, arrays, {
-        "n_iterations": MIN_ITERS,
-        "n_cooldown": 3,
-        "optimizer": settings.get("optimizer"),
-        "loss": settings.get("loss"),
-        "learning_rate": settings.get("learning_rate"),
-        "learning_rate_schedule": settings.get("learning_rate_schedule"),
-    })
+    meta = _metadata(
+        dataset,
+        backend,
+        "minimise",
+        torch,
+        triton_version,
+        arrays,
+        {
+            "n_iterations": MIN_ITERS,
+            "n_cooldown": 3,
+            "optimizer": settings.get("optimizer"),
+            "loss": settings.get("loss"),
+            "learning_rate": settings.get("learning_rate"),
+            "learning_rate_schedule": settings.get("learning_rate_schedule"),
+        },
+    )
     return f"minimise_{dataset}_{backend}", arrays, meta
 
 
-SUITES = {"chain": compute_chain, "intensity": compute_intensity,
-          "minimise": compute_minimise}
+SUITES = {
+    "chain": compute_chain,
+    "intensity": compute_intensity,
+    "minimise": compute_minimise,
+}
 
 
 def _run_all(backend: str, dataset: str, suite: str) -> None:
@@ -483,18 +577,24 @@ def _run_all(backend: str, dataset: str, suite: str) -> None:
         datasets = list(CASES) if dataset == "all" else [dataset]
         for ds in datasets:
             env = {k: v for k, v in os.environ.items() if not k.startswith("GALLOP_")}
-            subprocess.run(args + ["--backend", backend, "--dataset", ds,
-                                   "--suite", suite], cwd=str(REPO),
-                           env=env, check=True)
+            subprocess.run(
+                args + ["--backend", backend, "--dataset", ds, "--suite", suite],
+                cwd=str(REPO),
+                env=env,
+                check=True,
+            )
         return
     backends = ["reference", "fused"] if backend == "all" else [backend]
     datasets = list(CASES) if dataset == "all" else [dataset]
     for b in backends:
         for ds in datasets:
             env = {k: v for k, v in os.environ.items() if not k.startswith("GALLOP_")}
-            subprocess.run(args + ["--backend", b, "--dataset", ds,
-                                   "--suite", suite], cwd=str(REPO),
-                           env=env, check=True)
+            subprocess.run(
+                args + ["--backend", b, "--dataset", ds, "--suite", suite],
+                cwd=str(REPO),
+                env=env,
+                check=True,
+            )
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -502,8 +602,9 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")
     ap.add_argument("--dataset", choices=["verap", "fam", "all"], default="all")
-    ap.add_argument("--suite", choices=["chain", "intensity", "minimise", "all"],
-                    default="all")
+    ap.add_argument(
+        "--suite", choices=["chain", "intensity", "minimise", "all"], default="all"
+    )
     args = ap.parse_args(argv)
 
     if args.backend == "all" or args.dataset == "all":

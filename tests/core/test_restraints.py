@@ -1,4 +1,5 @@
 """Restraint-penalty tests for distance, angle and torsion terms."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -44,7 +45,9 @@ def _restraint_args() -> dict[str, torch.Tensor | bool]:
     }
 
 
-def test_distance_penalty_matches_analytic_geometry(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_distance_penalty_matches_analytic_geometry(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """Distance penalties equal weight times squared separation error, summed over restraints."""
     coords = torch.tensor(
         [[[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0]]], dtype=torch.float32
@@ -62,7 +65,9 @@ def test_distance_penalty_matches_analytic_geometry(_restraint_args: dict[str, t
     assert torch.allclose(penalty, torch.tensor([expected]), atol=1e-6)
 
 
-def test_distance_penalty_uses_lattice_matrix(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_distance_penalty_uses_lattice_matrix(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """Distance terms convert fractional coordinates to Cartesian using the lattice matrix."""
     coords = torch.tensor([[[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]]], dtype=torch.float32)
     args = dict(_restraint_args)
@@ -77,7 +82,9 @@ def test_distance_penalty_uses_lattice_matrix(_restraint_args: dict[str, torch.T
     assert torch.allclose(penalty, torch.zeros(1), atol=1e-6)
 
 
-def test_angle_penalty_matches_cosine_error(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_angle_penalty_matches_cosine_error(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """Angle penalties equal weight times squared difference between expected and actual cosines."""
     coords = torch.tensor(
         [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.0, 0.0]]],
@@ -97,7 +104,9 @@ def test_angle_penalty_matches_cosine_error(_restraint_args: dict[str, torch.Ten
     assert torch.allclose(mismatch, torch.tensor([3.0]), atol=1e-6)
 
 
-def test_torsion_penalty_matches_sine_cosine_error(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_torsion_penalty_matches_sine_cosine_error(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """Torsion penalties equal weight times the squared sine/cosine embedding error."""
     coords = torch.tensor(
         [[[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]]],
@@ -117,7 +126,9 @@ def test_torsion_penalty_matches_sine_cosine_error(_restraint_args: dict[str, to
     assert torch.allclose(penalty, expected, atol=1e-5)
 
 
-def test_all_flags_false_returns_zero_per_sample(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_all_flags_false_returns_zero_per_sample(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """With every restraint flag off the result is a zero vector with one entry per sample."""
     coords = torch.zeros((4, 3, 3), dtype=torch.float32)
     penalty = restraints.get_restraint_penalties(coords, **_restraint_args)
@@ -125,10 +136,20 @@ def test_all_flags_false_returns_zero_per_sample(_restraint_args: dict[str, torc
     assert torch.equal(penalty, torch.zeros(4))
 
 
-def test_each_flag_enables_only_its_own_restraint(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_each_flag_enables_only_its_own_restraint(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """Enabling one restraint family does not apply penalties from the inactive families."""
     coords = torch.tensor(
-        [[[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0], [3.0, 0.0, 0.0]]],
+        [
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [3.0, 0.0, 0.0],
+            ]
+        ],
         dtype=torch.float32,
     )
     args = dict(_restraint_args)
@@ -147,15 +168,21 @@ def test_each_flag_enables_only_its_own_restraint(_restraint_args: dict[str, tor
     )
     distance_only = restraints.get_restraint_penalties(coords, **args)
     expected_distance = (10.0 - np.sqrt(10.0)) ** 2
-    assert torch.allclose(distance_only, torch.tensor([expected_distance], dtype=torch.float32), atol=1e-5)
+    assert torch.allclose(
+        distance_only, torch.tensor([expected_distance], dtype=torch.float32), atol=1e-5
+    )
     args["restrain_d"] = False
     args["restrain_a"] = True
     angle_only = restraints.get_restraint_penalties(coords, **args)
     expected_angle = (1.0 + np.sqrt(0.5)) ** 2
-    assert torch.allclose(angle_only, torch.tensor([expected_angle], dtype=torch.float32), atol=1e-5)
+    assert torch.allclose(
+        angle_only, torch.tensor([expected_angle], dtype=torch.float32), atol=1e-5
+    )
 
 
-def test_empty_atom_tensors_with_true_flag_give_zero(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_empty_atom_tensors_with_true_flag_give_zero(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """A True restraint flag with no restraint rows contributes zero without raising."""
     coords = torch.rand((2, 3, 3), generator=torch.Generator().manual_seed(7))
     args = dict(_restraint_args)
@@ -164,7 +191,9 @@ def test_empty_atom_tensors_with_true_flag_give_zero(_restraint_args: dict[str, 
     assert torch.equal(penalty, torch.zeros(2))
 
 
-def test_uniform_lattice_scaling_scales_distance_penalty_only(_restraint_args: dict[str, torch.Tensor | bool]) -> None:
+def test_uniform_lattice_scaling_scales_distance_penalty_only(
+    _restraint_args: dict[str, torch.Tensor | bool],
+) -> None:
     """Angles and torsions are scale-invariant; distance penalties scale with the squared factor."""
     coords = torch.tensor(
         [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],

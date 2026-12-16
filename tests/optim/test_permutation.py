@@ -6,6 +6,7 @@ with different geometry. The no-op and swap-invariance tests use repo-owned
 Famotidine Z-matrices (single and duplicated) so they exercise the real swarm
 layout without any external data.
 """
+
 from __future__ import annotations
 from pathlib import Path
 
@@ -20,16 +21,18 @@ from gallop.core.crystal import Crystal
 
 CASES = [
     ("fam", "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
-    ("verap", "Verapamil", "Verap.sdi",
-     ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
+    (
+        "verap",
+        "Verapamil",
+        "Verap.sdi",
+        ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
+    ),
 ]
 
 
 def _synthetic_fragment() -> SimpleNamespace:
     """Small synthetic 3-atom fragment with every attribute detector reads."""
-    cart = np.array([[0.0, 0.0, 0.0],
-                     [1.50, 0.0, 0.0],
-                     [2.10, 0.90, 0.0]], dtype=float)
+    cart = np.array([[0.0, 0.0, 0.0], [1.50, 0.0, 0.0], [2.10, 0.90, 0.0]], dtype=float)
     zeros = np.zeros((3, 3), dtype=int)
     return SimpleNamespace(
         elements_no_H=np.array(["C", "N", "O"]),
@@ -69,7 +72,9 @@ def test_detect_groups_rejects_element_or_connectivity_mismatch() -> None:
     assert not P.identical(a, other_bond)[0]
 
 
-def _build_structure(data_dir: Path, name: str, sdi: str, zms: list[str], copies: int) -> Crystal:
+def _build_structure(
+    data_dir: Path, name: str, sdi: str, zms: list[str], copies: int
+) -> Crystal:
     """Build a Crystal from repository example data with optional duplicate Z-matrices."""
     s = Crystal(name=name, ignore_H_atoms=True)
     s.add_data(str(data_dir / sdi), source="DASH")
@@ -85,9 +90,10 @@ def _make_swarm(s: Crystal, seed: int = 1234) -> tuple[Swarm, np.ndarray]:
     seed_everything(seed)
     sw = Swarm(s, n_particles=8, n_swarms=1)
     ext, internal = sw.get_initial_positions()
-    vec = np.asarray(sw.get_position_from_dof(np.asarray(ext, float),
-                                              np.asarray(internal, float)),
-                     dtype=float)
+    vec = np.asarray(
+        sw.get_position_from_dof(np.asarray(ext, float), np.asarray(internal, float)),
+        dtype=float,
+    )
     return sw, vec
 
 
@@ -101,8 +107,13 @@ def _perm_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
-def test_permutation_minimal_image_noop_is_bit_identical(data_dir: Path, _perm_env: None,
-                                                         monkeypatch: pytest.MonkeyPatch, wrap: bool, case: tuple[str, str, str, list[str]]) -> None:
+def test_permutation_minimal_image_noop_is_bit_identical(
+    data_dir: Path,
+    _perm_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    wrap: bool,
+    case: tuple[str, str, str, list[str]],
+) -> None:
     """With no identical copies the permutation path returns exactly Swarm._minimal_image."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
@@ -114,7 +125,9 @@ def test_permutation_minimal_image_noop_is_bit_identical(data_dir: Path, _perm_e
     assert np.array_equal(a, b)
 
 
-def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs: list[np.ndarray]) -> list[np.ndarray]:
+def _frag_blocks(
+    st: dict, fi: int, wrap: bool, tcols_abs: list[np.ndarray]
+) -> list[np.ndarray]:
     """Return column indices for one fragment's position, rotation and torsion blocks."""
     out = []
     pos = np.asarray(st["frags"][fi]["pos"])
@@ -131,13 +144,19 @@ def _frag_blocks(st: dict, fi: int, wrap: bool, tcols_abs: list[np.ndarray]) -> 
 
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
-def test_permutation_swap_invariance_identical_copies(data_dir: Path, _perm_env: None,
-                                                       monkeypatch: pytest.MonkeyPatch, wrap: bool) -> None:
+def test_permutation_swap_invariance_identical_copies(
+    data_dir: Path, _perm_env: None, monkeypatch: pytest.MonkeyPatch, wrap: bool
+) -> None:
     """Swapping whole blocks of exact copies is repaired to within 1e-6."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     # Two exact copies of the repo-owned Famotidine fragment (repo-owned data).
-    s = _build_structure(data_dir, "Synthetic duplicate Famotidine",
-                         "Famotidine.sdi", ["FOGVIG03_1.zmatrix"], copies=2)
+    s = _build_structure(
+        data_dir,
+        "Synthetic duplicate Famotidine",
+        "Famotidine.sdi",
+        ["FOGVIG03_1.zmatrix"],
+        copies=2,
+    )
     sw, vec = _make_swarm(s)
     groups = P.groups_for(sw)
     assert groups == [[0, 1]]
@@ -161,15 +180,17 @@ def test_permutation_swap_invariance_identical_copies(data_dir: Path, _perm_env:
 
 
 def test_permutation_dispatch_runs_when_asu_is_disabled(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Enabling permutation triggers the minimal-image dispatcher even with ASU off."""
     monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
     monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
     monkeypatch.setenv("GALLOP_PSO_ASU", "0")
     monkeypatch.setenv("GALLOP_PSO_PERM", "1")
-    s = _build_structure(data_dir, "Famotidine", "Famotidine.sdi",
-                         ["FOGVIG03_1.zmatrix"], copies=2)
+    s = _build_structure(
+        data_dir, "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"], copies=2
+    )
     sw, vec = _make_swarm(s)
     out = sw._minimal_image_dispatch(vec[:1], vec)
     assert out.shape == vec.shape
@@ -177,8 +198,13 @@ def test_permutation_dispatch_runs_when_asu_is_disabled(
     assert np.isfinite(out).all()
     before = sw._perm_stats["calls"]
     update = sw.PSO_velocity_update(
-        np.zeros_like(vec), vec, vec, np.ones(vec.shape[0]),
-        inertia=0.5, c1=1.5, c2=1.5,
+        np.zeros_like(vec),
+        vec,
+        vec,
+        np.ones(vec.shape[0]),
+        inertia=0.5,
+        c1=1.5,
+        c2=1.5,
     )
     assert update.shape == vec.shape
     assert sw._perm_stats["calls"] > before

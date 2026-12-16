@@ -5,13 +5,14 @@ modules such as :mod:`gallop.core` and :mod:`gallop.report` are imported when
 first accessed or explicitly imported. This keeps the numerical core usable
 without optional UI dependencies installed.
 """
+
 from __future__ import annotations
 
 import importlib
 from typing import Any
 
 __version__ = "0.1.13"
-__author__ = 'Mark Spillman'
+__author__ = "Mark Spillman"
 
 __all__ = [
     "api",

@@ -294,22 +294,24 @@ Shipped example data is referenced through a `DATA_DIR` constant resolved from `
 
 ```python
 # registered in pyproject.toml, enforced with --strict-markers
-gpu                # requires a CUDA device (auto-skipped when unavailable)
-slow               # > ~2 s, or large particle/reflection counts
-integration        # spans multiple core modules with real data
-characterisation   # pins current behaviour, incl. known quirks
-regression_baseline# compares against tests/baselines/*
-xfail_bug          # descriptive tag for tests that pin a suspected defect (see §9)
-ui                 # drives the Streamlit app via AppTest or widget stubs
+gpu  # requires a CUDA device (auto-skipped when unavailable)
+slow  # > ~2 s, or large particle/reflection counts
+integration  # spans multiple core modules with real data
+characterisation  # pins current behaviour, incl. known quirks
+regression_baseline  # compares against tests/baselines/*
+xfail_bug  # descriptive tag for tests that pin a suspected defect (see §9)
+ui  # drives the Streamlit app via AppTest or widget stubs
 ```
 
 **xfail mechanics — important.** Registering `xfail_bug` in `markers=[...]` is only a descriptive tag; it does **not** make a test xfail. Every pinning test must *also* carry the built-in marker:
 
 ```python
-@pytest.mark.xfail(reason="D1: n_H_connected misaligned (see testing_plan.md §9)", strict=True)
+@pytest.mark.xfail(
+    reason="D1: n_H_connected misaligned (see testing_plan.md §9)", strict=True
+)
 @pytest.mark.xfail_bug
 def test_zm_n_h_connected_counts():
-    assert zm.n_H_connected.tolist() == [0, 2, 2, 2, ...]   # documented intent
+    assert zm.n_H_connected.tolist() == [0, 2, 2, 2, ...]  # documented intent
 ```
 
 With `strict=True`, a pin flips to "unexpected pass" the moment the defect is fixed — exactly the signal wanted during the update. This applies to ZM-4, ST-16, OL-16 and ZC-10, and to the new D20–D22 pins. `xfail_bug` stays useful purely for selection: `pytest -m xfail_bug`.

@@ -8,6 +8,7 @@ GSAS-II stores ``.gpx`` project files as Python pickle streams. Reading a
 ``.gpx`` file therefore executes pickle instructions and can run arbitrary code;
 only open ``.gpx`` files from a trusted source.
 """
+
 from typing import Any
 import pickle
 import numpy as np
@@ -15,7 +16,9 @@ import pymatgen as pmg
 import pymatgen.core
 
 
-def get_data_from_GSAS_gpx(filename: str, percentage_cutoff_inv_cov: float=20) -> dict[str, Any]:
+def get_data_from_GSAS_gpx(
+    filename: str, percentage_cutoff_inv_cov: float = 20
+) -> dict[str, Any]:
     """
     Read in a GSAS project file (.gpx) to obtain numpy arrays of:
         - hkls
@@ -67,24 +70,30 @@ def get_data_from_GSAS_gpx(filename: str, percentage_cutoff_inv_cov: float=20) -
     names_all = data["Covariance"]["data"]["varyListStart"]
     cov_subset = data["Covariance"]["data"]["covMatrix"]
 
-    intensities, inverse_covariance_matrix = get_GSAS_inv_cov_matrix(cov_subset,
-                            names_all, names_subset, I,
-                            percentage_cutoff_inv_cov=percentage_cutoff_inv_cov)
+    intensities, inverse_covariance_matrix = get_GSAS_inv_cov_matrix(
+        cov_subset,
+        names_all,
+        names_subset,
+        I,
+        percentage_cutoff_inv_cov=percentage_cutoff_inv_cov,
+    )
     data = {}
     data["wavelength"] = wavelength
     data["hkl"] = hkl
     data["intensities"] = intensities
     data["dspacing"] = dspacing
     data["inverse_covariance_matrix"] = inverse_covariance_matrix
-    data["lattice"] = pmg.core.Lattice.from_parameters(cell[0], cell[1], cell[2],
-                                                    cell[3], cell[4], cell[5])
+    data["lattice"] = pmg.core.Lattice.from_parameters(
+        cell[0], cell[1], cell[2], cell[3], cell[4], cell[5]
+    )
     data["space_group"] = pmg.symmetry.groups.SpaceGroup(space_group)
     data["sg_number"] = int(data["space_group"].int_number)
     data["original_sg_number"] = data["sg_number"]
     return data
 
+
 def IndexGPX(GPXfile: str) -> Any:
-    '''
+    """
     Pinched from the GSAS-II source code, and modified to allow it to work
     without needing extra GSAS related imports. See original source here:
     https://gsas-ii.readthedocs.io/en/latest/_modules/GSASIIstrIO.html#IndexGPX
@@ -107,10 +116,10 @@ def IndexGPX(GPXfile: str) -> Any:
     >       'Restraints', etc.), data is dict
     >     * nameList (list) has names of main tree entries & subentries used to
     >       reconstruct project file
-    '''
+    """
     gpxIndex = {}
     gpxNamelist = []
-    fp = open(GPXfile,'rb')
+    fp = open(GPXfile, "rb")
     Project = {}
     try:
         while True:
@@ -118,8 +127,12 @@ def IndexGPX(GPXfile: str) -> Any:
             data = pickle.load(fp)
             datum = data[0]
             gpxIndex[datum[0]] = pos
-            Project[datum[0]] = {'data':datum[1]}
-            gpxNamelist.append([datum[0],])
+            Project[datum[0]] = {"data": datum[1]}
+            gpxNamelist.append(
+                [
+                    datum[0],
+                ]
+            )
             for datus in data[1:]:
                 Project[datum[0]][datus[0]] = datus[1]
                 gpxNamelist[-1].append(datus[0])
@@ -128,8 +141,14 @@ def IndexGPX(GPXfile: str) -> Any:
     fp.close()
     return Project, gpxNamelist
 
-def get_GSAS_inv_cov_matrix(cov_subset: np.ndarray, names_all: list[str], names_subset: list[str], I: np.ndarray,
-                                                percentage_cutoff_inv_cov: float = 20) -> tuple[np.ndarray, np.ndarray]:
+
+def get_GSAS_inv_cov_matrix(
+    cov_subset: np.ndarray,
+    names_all: list[str],
+    names_subset: list[str],
+    I: np.ndarray,
+    percentage_cutoff_inv_cov: float = 20,
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Inverts the covariance matrix from GSAS, and use this to rebuild a full
     inverse covariance matrix that includes the hkls that were excluded in
@@ -165,11 +184,11 @@ def get_GSAS_inv_cov_matrix(cov_subset: np.ndarray, names_all: list[str], names_
     # Invert the covariance matrix and convert to the inverse correlation matrix
     inv_cov_subset = np.linalg.inv(cov_subset)
     # Select only the peak-to-peak inverse covariances
-    inv_cov_subset = inv_cov_subset[peak_indices][:,peak_indices]
+    inv_cov_subset = inv_cov_subset[peak_indices][:, peak_indices]
     inv_sigma_subset = np.sqrt(np.diag(inv_cov_subset))
-    inv_cor_subset = (np.diag(1/inv_sigma_subset)
-                        @ inv_cov_subset
-                        @ np.diag(1/inv_sigma_subset))
+    inv_cor_subset = (
+        np.diag(1 / inv_sigma_subset) @ inv_cov_subset @ np.diag(1 / inv_sigma_subset)
+    )
 
     # Now we have the inverse correlation rather than covariance matrix,
     # we can build it up to include all of the peaks, then rebuild the inverse
@@ -180,59 +199,59 @@ def get_GSAS_inv_cov_matrix(cov_subset: np.ndarray, names_all: list[str], names_
     inv_cor_full = []
     inv_sigma_full = []
     I_mod = np.copy(I)
-    j=0
+    j = 0
     for i, x in enumerate(names_all):
         if x not in missing_peaks:
-            correlations = inv_cor_subset[i-j][i-j+1:]
+            correlations = inv_cor_subset[i - j][i - j + 1 :]
             inv_cor_full.append(np.around(correlations, 2).tolist())
-            inv_sigma_full.append(inv_sigma_subset[i-j])
+            inv_sigma_full.append(inv_sigma_subset[i - j])
         else:
             inv_sigma_full.append(None)
             inv_cor_full.append(None)
-            j+=1
+            j += 1
 
     for i, s in enumerate(inv_sigma_full):
         if s is None:
-            inv_sigma_full[i] = inv_sigma_full[i-1]
+            inv_sigma_full[i] = inv_sigma_full[i - 1]
 
     inv_sigma_mod = np.copy(inv_sigma_full)
     for i, c in enumerate(inv_cor_full):
         if c is not None:
             k = 0
-            if i < (len(inv_cor_full)-1):
-                while inv_cor_full[i+k+1] is None:
+            if i < (len(inv_cor_full) - 1):
+                while inv_cor_full[i + k + 1] is None:
                     if i + k + 2 == len(inv_cor_full):
                         break
-                    k+=1
+                    k += 1
                 if k > 0:
                     base_correlations = inv_cor_full[i]
-                    for j in range(k+1):
-                        inv_cor_full[i+j] = (k-j)*[1.] + base_correlations
+                    for j in range(k + 1):
+                        inv_cor_full[i + j] = (k - j) * [1.0] + base_correlations
                         # Divide the intensity of the overlapped peaks by the
                         # number of peaks that were overlapped
-                        I_mod[i+j] = I_mod[i+j] / (k+1.)
+                        I_mod[i + j] = I_mod[i + j] / (k + 1.0)
                         # Multiply the inverse sigma of the overlapped peaks by
                         # the number of peaks that were overlapped
-                        inv_sigma_mod[i+j] = inv_sigma_mod[i+j] * (k+1.)
+                        inv_sigma_mod[i + j] = inv_sigma_mod[i + j] * (k + 1.0)
 
     # Now reconstruct the full inverse correlation matrix
     inv_cor_matrix = np.zeros((len(inv_cor_full), len(inv_cor_full)))
-    for i in range(0,len(inv_cor_full)):
-        if i != len(inv_cor_full)-1:
-            j = i+1
+    for i in range(0, len(inv_cor_full)):
+        if i != len(inv_cor_full) - 1:
+            j = i + 1
             # Populate diagonals
-            inv_cor_matrix[i][i] = 1.
+            inv_cor_matrix[i][i] = 1.0
             # Populate off diagonal elements
             for corr in inv_cor_full[i]:
-                if np.abs(corr) >= (percentage_cutoff_inv_cov/100.):
+                if np.abs(corr) >= (percentage_cutoff_inv_cov / 100.0):
                     inv_cor_matrix[i][j] = float(corr)
                     inv_cor_matrix[j][i] = inv_cor_matrix[i][j]
-                j+=1
+                j += 1
         else:
-            inv_cor_matrix[i][i] = 1.
+            inv_cor_matrix[i][i] = 1.0
 
     # Finally, get the inverse covariance matrix needed for chi2 calcs.
-    inverse_covariance_matrix = (np.diag(inv_sigma_mod)
-                                @ inv_cor_matrix
-                                @ np.diag(inv_sigma_mod))
+    inverse_covariance_matrix = (
+        np.diag(inv_sigma_mod) @ inv_cor_matrix @ np.diag(inv_sigma_mod)
+    )
     return I_mod, inverse_covariance_matrix

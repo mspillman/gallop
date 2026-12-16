@@ -1,4 +1,5 @@
 """TOPAS output parser tests using a minimal synthetic Pawley file."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -37,7 +38,9 @@ def test_topas_matrix_parses_negative_values() -> None:
     assert matrix[1, 1] == 0.75
 
 
-def test_topas_output_loads_cell_reflections_and_inverse_covariance(tmp_path: Path) -> None:
+def test_topas_output_loads_cell_reflections_and_inverse_covariance(
+    tmp_path: Path,
+) -> None:
     """A synthetic TOPAS output yields lattice, hkl, multiplicity-corrected intensities and inverse covariance."""
     path = tmp_path / "synthetic.out"
     path.write_text(TOPAS_TEXT)

@@ -62,6 +62,7 @@ IDENTICAL_ATOL = 1e-9
 # detection
 # ---------------------------------------------------------------------------
 
+
 def _internal_geometry(zobj: "Fragment") -> tuple[np.ndarray, np.ndarray | None]:
     """Placement-invariant internal geometry: D2 and interatomic distances."""
     d2 = getattr(zobj, "initial_D2_no_H", None)
@@ -80,18 +81,24 @@ def _internal_geometry(zobj: "Fragment") -> tuple[np.ndarray, np.ndarray | None]
 
 def _signature(zobj: "Fragment") -> dict[str, tuple[Any, ...]]:
     """Return the element, connectivity and refinable-torsion signature of a fragment."""
+
     def arr(name: str) -> tuple[Any, ...]:
         """Return a flattened tuple view of a fragment connectivity attribute."""
         return tuple(np.asarray(getattr(zobj, name)).reshape(-1).tolist())
+
     raw_elements = getattr(zobj, "elements_no_H", None)
     return dict(
         elements=() if raw_elements is None else tuple(raw_elements),
         bond=arr("bond_connection_no_H"),
         angle=arr("angle_connection_no_H"),
         torsion=arr("torsion_connection_no_H"),
-        refinable=tuple(sorted(np.asarray(
-            getattr(zobj, "torsion_refinable_indices_no_H", []))
-            .reshape(-1).tolist())),
+        refinable=tuple(
+            sorted(
+                np.asarray(getattr(zobj, "torsion_refinable_indices_no_H", []))
+                .reshape(-1)
+                .tolist()
+            )
+        ),
     )
 
 
@@ -118,17 +125,26 @@ def identical(a: "Fragment", b: "Fragment") -> tuple[bool, str]:
     if d2a.shape != d2b.shape:
         return False, "D2 shape differs"
     if not np.array_equal(d2a, d2b) and not np.allclose(
-            d2a, d2b, atol=IDENTICAL_ATOL, rtol=0.0):
-        return False, ("internal geometry differs (max|dD2| = "
-                       f"{np.abs(d2a - d2b).max():.3e})")
-    if ia is not None and ib is not None and not np.array_equal(ia, ib) \
-            and not np.allclose(ia, ib, atol=IDENTICAL_ATOL, rtol=0.0):
-        return False, ("internal distances differ (max = "
-                       f"{np.abs(ia - ib).max():.3e} A)")
+        d2a, d2b, atol=IDENTICAL_ATOL, rtol=0.0
+    ):
+        return False, (
+            f"internal geometry differs (max|dD2| = {np.abs(d2a - d2b).max():.3e})"
+        )
+    if (
+        ia is not None
+        and ib is not None
+        and not np.array_equal(ia, ib)
+        and not np.allclose(ia, ib, atol=IDENTICAL_ATOL, rtol=0.0)
+    ):
+        return False, (
+            f"internal distances differ (max = {np.abs(ia - ib).max():.3e} A)"
+        )
     return True, "exact"
 
 
-def detect_groups(zmatrices: list["Fragment"], verbose: bool = False) -> list[list[int]]:
+def detect_groups(
+    zmatrices: list["Fragment"], verbose: bool = False
+) -> list[list[int]]:
     """Groups of fragment indices that are exactly interchangeable (size >= 2).
 
     Fragments with the same molecule and connectivity but different refined
@@ -174,12 +190,14 @@ def groups_for(state: "Swarm", verbose: bool = False) -> list[list[int]]:
 # torsion column bookkeeping
 # ---------------------------------------------------------------------------
 
+
 def torsion_slices(zmatrices: list["Fragment"]) -> list[slice]:
     """Column range of each fragment's refinable torsions in the state vector."""
     out, start = [], 0
     for z in zmatrices:
-        k = len(np.asarray(
-            getattr(z, "torsion_refinable_indices_no_H", [])).reshape(-1))
+        k = len(
+            np.asarray(getattr(z, "torsion_refinable_indices_no_H", [])).reshape(-1)
+        )
         out.append(slice(start, start + k))
         start += k
     return out
@@ -190,8 +208,9 @@ def _wrapped_norm(t: np.ndarray) -> np.ndarray:
     return np.linalg.norm(t - np.round(t), axis=-1)
 
 
-def torsion_columns(zmatrices: list["Fragment"], st: dict[str, Any],
-        wrap: bool) -> list[np.ndarray]:
+def torsion_columns(
+    zmatrices: list["Fragment"], st: dict[str, Any], wrap: bool
+) -> list[np.ndarray]:
     """Absolute column indices of each fragment's torsion block.
 
     WRAP=1 stores one column per torsion; WRAP=0 stores ALL sines then ALL
@@ -242,6 +261,7 @@ def _wrapped_torsion_norm(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 # per-particle assignment
 # ---------------------------------------------------------------------------
 
+
 def assign(cost: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
     """Per-particle optimal assignment from ``cost`` of shape (k, k, n).
 
@@ -261,9 +281,11 @@ def assign(cost: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
     logger.warning(
         "permutation group of size %s exceeds the vectorised limit (%s); "
         "using a per-particle Hungarian loop",
-        k, MAX_VECTORISED_K,
+        k,
+        MAX_VECTORISED_K,
     )
     from scipy.optimize import linear_sum_assignment
+
     perm = np.empty((n, k), dtype=np.int64)
     tot = np.empty(n)
     for i in range(n):
@@ -273,9 +295,13 @@ def assign(cost: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
     return perm, tot
 
 
-def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
-        pos_vec: np.ndarray, groups: list[list[int]] | None = None,
-        stats: list[dict[str, Any]] | None = None) -> np.ndarray:
+def permutation_minimal_image(
+    state: "Swarm",
+    ref_vec: np.ndarray,
+    pos_vec: np.ndarray,
+    groups: list[list[int]] | None = None,
+    stats: list[dict[str, Any]] | None = None,
+) -> np.ndarray:
     """``Swarm._minimal_image`` extended with the identical-copy assignment.
 
     Drop-in replacement. It *starts* from the existing space-group result, so
@@ -303,7 +329,7 @@ def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
     if ref_vec.shape[0] == 1 and n > 1:
         ref_vec = np.repeat(ref_vec, n, axis=0)
 
-    out = state._minimal_image(ref_vec, pos_vec)   # space-group pass first
+    out = state._minimal_image(ref_vec, pos_vec)  # space-group pass first
 
     gs = groups_for(state) if groups is None else groups
     if not gs:
@@ -348,17 +374,19 @@ def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
                     d = d.reshape(1, n)
                 if cq is not None and pos_q[bi] is not None:
                     cqn = cq / np.maximum(
-                        np.linalg.norm(cq, axis=2, keepdims=True), 1e-12)
+                        np.linalg.norm(cq, axis=2, keepdims=True), 1e-12
+                    )
                     qpn = pos_q[bi] / np.maximum(
-                        np.linalg.norm(pos_q[bi], axis=1, keepdims=True), 1e-12)
-                    d = d + W_QUAT * (2.0 - 2.0 * np.abs(
-                        np.einsum("mnj,nj->mn", cqn, qpn)))
+                        np.linalg.norm(pos_q[bi], axis=1, keepdims=True), 1e-12
+                    )
+                    d = d + W_QUAT * (
+                        2.0 - 2.0 * np.abs(np.einsum("mnj,nj->mn", cqn, qpn))
+                    )
                 img[ai, bi] = np.argmin(d, axis=0)
                 c = d.min(axis=0)
                 ca, cb = tsl_abs[g[ai]], tsl_abs[g[bi]]
                 if ca.size and cb.size:
-                    c = c + W_TORS * _torsion_norm(
-                        ref_vec[:, ca], pos_vec[:, cb], wrap)
+                    c = c + W_TORS * _torsion_norm(ref_vec[:, ca], pos_vec[:, cb], wrap)
                 cost[ai, bi] = c
 
         perm, tot = assign(cost, k)
@@ -373,19 +401,19 @@ def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
         inv = np.empty_like(perm)
         for a in range(k):
             inv[idx, perm[:, a]] = a
-        CT = np.stack(cand_t, axis=0)                       # (k, m, n, 3)
+        CT = np.stack(cand_t, axis=0)  # (k, m, n, 3)
         CQ = None if cand_q[0] is None else np.stack(cand_q, axis=0)
         for bi, fb in enumerate(g):
-            a = inv[:, bi]                       # (n,) reference copy -> copy bi
-            sel_img = img[a, bi, idx]            # (n,) its best image index
+            a = inv[:, bi]  # (n,) reference copy -> copy bi
+            sel_img = img[a, bi, idx]  # (n,) its best image index
             sel_t = CT[a, sel_img, idx]
             sel_q = None
             if CQ is not None:
                 sel_q = CQ[a, sel_img, idx]
                 if pos_q[bi] is not None:
                     sgn = np.where(
-                        np.einsum("nj,nj->n", sel_q, pos_q[bi]) < 0.0,
-                        -1.0, 1.0)
+                        np.einsum("nj,nj->n", sel_q, pos_q[bi]) < 0.0, -1.0, 1.0
+                    )
                     sel_q = sel_q * sgn[:, None]
             state._write_placement(out, st["frags"][fb], sel_t, sel_q, wrap)
             # Torsions travel with the block. _write_placement only handles
@@ -395,7 +423,7 @@ def permutation_minimal_image(state: "Swarm", ref_vec: np.ndarray,
                 sa, sb = tsl_abs[g[a0]], tsl_abs[g[bi]]
                 if sb.size == 0:
                     continue
-                m = (a == a0)
+                m = a == a0
                 if m.any():
                     out[np.ix_(m, sb)] = ref_vec[np.ix_(m, sa)]
             swapped |= a != bi

@@ -1,4 +1,5 @@
 """SHELX ins/hkl/cif parser tests using synthetic single-crystal files."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,7 +12,9 @@ from gallop.io import shelx
 def test_shelx_hkl_reader_skips_terminators(tmp_path: Path) -> None:
     """HKLF4 reader parses h k l I sigma and drops 0 0 0 / 99 99 99 terminators."""
     hkl_file = tmp_path / "data.hkl"
-    hkl_file.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n0 0 0 0.0 0.0\n99 99 99 0.0 0.0\n")
+    hkl_file.write_text(
+        "1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n0 0 0 0.0 0.0\n99 99 99 0.0 0.0\n"
+    )
     hkl, intensities, sigma = shelx.get_data_from_hkl(str(hkl_file))
     assert hkl.tolist() == [[1, 0, 0], [2, 1, 0]]
     assert intensities.tolist() == [100.0, 50.0]
@@ -48,4 +51,6 @@ def test_shelx_data_combines_ins_and_hkl(tmp_path: Path) -> None:
     assert data["sg_number"] == 1
     assert data["hkl"].shape == (2, 3)
     assert np.all(np.diff(data["dspacing"]) <= 0)
-    assert np.allclose(data["inverse_covariance_matrix"], np.diag([1.0 / 4.0, 1.0 / 16.0]))
+    assert np.allclose(
+        data["inverse_covariance_matrix"], np.diag([1.0 / 4.0, 1.0 / 16.0])
+    )

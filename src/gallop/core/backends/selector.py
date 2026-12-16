@@ -5,6 +5,7 @@ public dispatcher boundary. These predicates are pure checks of tensor
 properties and topology; they do not import Triton and are testable without a
 GPU by replacing `_is_cuda`.
 """
+
 from __future__ import annotations
 
 from enum import StrEnum
@@ -37,9 +38,7 @@ def parse_backend(value: str | None) -> Backend | None:
         return Backend(value)
     except ValueError as exc:
         names = ", ".join(item.value for item in Backend)
-        raise ValueError(
-            f"unknown backend {value!r}; choose {names} or auto"
-        ) from exc
+        raise ValueError(f"unknown backend {value!r}; choose {names} or auto") from exc
 
 
 def chain_unavailable_reason(
@@ -69,12 +68,8 @@ def chain_unavailable_reason(
         return "internal DoF tensor is missing"
     if internal.shape[0] != external.shape[0]:
         return "external/internal sample count mismatch"
-    flexible = [
-        i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7
-    ]
-    total_tors = sum(
-        int(torsion_refinable_indices[i].numel()) for i in flexible
-    )
+    flexible = [i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7]
+    total_tors = sum(int(torsion_refinable_indices[i].numel()) for i in flexible)
     if int(internal.shape[1]) != total_tors:
         return (
             f"internal width {int(internal.shape[1])} != {total_tors} "
@@ -111,12 +106,25 @@ def chain_capable(
     atom_major: bool = False,
 ) -> bool:
     """Return whether the fused ZM->Cart path can handle the supplied input."""
-    return chain_unavailable_reason(
-        external, internal, position, rotation, torsion, initial_D2,
-        zmatrices_degrees_of_freedom, bond_connection, angle_connection,
-        torsion_connection, torsion_refinable_indices, lattice_inv_matrix,
-        init_cart_coords, atom_major=atom_major,
-    ) is None
+    return (
+        chain_unavailable_reason(
+            external,
+            internal,
+            position,
+            rotation,
+            torsion,
+            initial_D2,
+            zmatrices_degrees_of_freedom,
+            bond_connection,
+            angle_connection,
+            torsion_connection,
+            torsion_refinable_indices,
+            lattice_inv_matrix,
+            init_cart_coords,
+            atom_major=atom_major,
+        )
+        is None
+    )
 
 
 def intensities_unavailable_reason(
@@ -128,8 +136,12 @@ def intensities_unavailable_reason(
 ) -> str | None:
     """Return why the fused intensity path cannot handle this input, or None if capable."""
     if intensity_calc_prefix_fs is None or affine_matrices is None:
-        return "the kernel needs the full-cell scattering prefix and the affine matrices"
-    if not torch.is_tensor(asymmetric_frac_coords) or not _is_cuda(asymmetric_frac_coords):
+        return (
+            "the kernel needs the full-cell scattering prefix and the affine matrices"
+        )
+    if not torch.is_tensor(asymmetric_frac_coords) or not _is_cuda(
+        asymmetric_frac_coords
+    ):
         return "coordinates are not on CUDA"
     if asymmetric_frac_coords.dtype != torch.float32:
         return f"dtype {asymmetric_frac_coords.dtype} is not float32"
@@ -147,7 +159,9 @@ def intensities_unavailable_reason(
         return "hkl must be (3, n_refl)"
     if not _is_cuda(hkl):
         return "hkl is not on CUDA"
-    if not torch.is_tensor(intensity_calc_prefix_fs) or not _is_cuda(intensity_calc_prefix_fs):
+    if not torch.is_tensor(intensity_calc_prefix_fs) or not _is_cuda(
+        intensity_calc_prefix_fs
+    ):
         return "full-cell prefix is not on CUDA"
     if intensity_calc_prefix_fs.dtype != torch.float32:
         return f"full-cell prefix dtype {intensity_calc_prefix_fs.dtype} is not float32"
@@ -171,10 +185,16 @@ def intensities_capable(
     coords_sample_major: bool = True,
 ) -> bool:
     """Return whether the fused intensity path can handle the supplied input."""
-    return intensities_unavailable_reason(
-        asymmetric_frac_coords, hkl, intensity_calc_prefix_fs, affine_matrices,
-        coords_sample_major=coords_sample_major,
-    ) is None
+    return (
+        intensities_unavailable_reason(
+            asymmetric_frac_coords,
+            hkl,
+            intensity_calc_prefix_fs,
+            affine_matrices,
+            coords_sample_major=coords_sample_major,
+        )
+        is None
+    )
 
 
 def compile_unavailable_reason(
@@ -196,6 +216,11 @@ def compile_capable(
     allow_compile: bool = True,
 ) -> bool:
     """Return whether the compile intensity tier can handle the supplied request."""
-    return compile_unavailable_reason(
-        space_group_number, compiled_space_groups, allow_compile=allow_compile,
-    ) is None
+    return (
+        compile_unavailable_reason(
+            space_group_number,
+            compiled_space_groups,
+            allow_compile=allow_compile,
+        )
+        is None
+    )

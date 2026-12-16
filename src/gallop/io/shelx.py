@@ -13,6 +13,7 @@ import pymatgen as pmg
 import pymatgen.core
 from pymatgen.symmetry import groups
 
+
 def get_shelx_data(filename: str, hklfile: str | None) -> dict[str, Any]:
     """
     Read in SX files in SHELX hkl & ins format to obtain numpy arrays of:
@@ -31,7 +32,7 @@ def get_shelx_data(filename: str, hklfile: str | None) -> dict[str, Any]:
         dict: A dictionary with the required information
     """
     if hklfile is None:
-        hklfile = filename.rsplit(".", 1)[0]+".hkl"
+        hklfile = filename.rsplit(".", 1)[0] + ".hkl"
     data = {}
     fileformat = filename.rsplit(".", 1)[1]
     if "cif" in fileformat:
@@ -41,28 +42,34 @@ def get_shelx_data(filename: str, hklfile: str | None) -> dict[str, Any]:
         space_group, cell, wavelength = get_data_from_ins(filename)
         data["space_group"] = groups.SpaceGroup(space_group)
     else:
-        raise ValueError("Unknown format file format for",filename,format)
+        raise ValueError("Unknown format file format for", filename, format)
 
     hkl, I, sigma = get_data_from_hkl(hklfile)
 
-    data["lattice"] = pmg.core.Lattice.from_parameters(cell[0], cell[1], cell[2],
-                                                    cell[3], cell[4], cell[5])
+    data["lattice"] = pmg.core.Lattice.from_parameters(
+        cell[0], cell[1], cell[2], cell[3], cell[4], cell[5]
+    )
 
     data["sg_number"] = int(data["space_group"].int_number)
     data["original_sg_number"] = data["sg_number"]
     data["wavelength"] = wavelength
 
-    d_hkl = 1/np.sqrt(np.sum(np.dot(hkl,
-        data["lattice"].reciprocal_lattice_crystallographic.matrix)**2, axis=1))
-    d_hkl_sort = np.argsort(-1*d_hkl) # Get descending order for d-spacing
+    d_hkl = 1 / np.sqrt(
+        np.sum(
+            np.dot(hkl, data["lattice"].reciprocal_lattice_crystallographic.matrix)
+            ** 2,
+            axis=1,
+        )
+    )
+    d_hkl_sort = np.argsort(-1 * d_hkl)  # Get descending order for d-spacing
 
     data["hkl"] = hkl[d_hkl_sort]
     data["intensities"] = I[d_hkl_sort]
     data["dspacing"] = d_hkl[d_hkl_sort]
 
-    #cov = np.diag(sigma) @ np.eye(sigma.shape[0]) @ np.diag(sigma)
-    #inv_cov = np.linalg.inv(cov)
-    inv_cov = np.diag(1/(sigma**2))
+    # cov = np.diag(sigma) @ np.eye(sigma.shape[0]) @ np.diag(sigma)
+    # inv_cov = np.linalg.inv(cov)
+    inv_cov = np.diag(1 / (sigma**2))
     data["inverse_covariance_matrix"] = inv_cov
     return data
 
@@ -72,7 +79,7 @@ def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float | None]:
     wavelength = None
     with open(filename) as insfile:
         for line in insfile:
-            line = list(filter(None,line.strip().split(" ")))
+            line = list(filter(None, line.strip().split(" ")))
             if len(line) > 0:
                 if line[0] == "TITL":
                     space_group = line[-1]
@@ -82,12 +89,13 @@ def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float | None]:
 
     return space_group, cell, wavelength
 
+
 def get_data_from_cif(filename: str) -> tuple[int, np.ndarray, float | None]:
     """Read cell, space-group number and wavelength from a minimal CIF."""
     wavelength = None
     with open(filename) as cif:
         for line in cif:
-            line = list(filter(None,line.strip().split(" ")))
+            line = list(filter(None, line.strip().split(" ")))
             if len(line) > 0:
                 if "length_a" in line[0]:
                     a = float(line[1].split("(")[0])
@@ -101,13 +109,19 @@ def get_data_from_cif(filename: str) -> tuple[int, np.ndarray, float | None]:
                     be = float(line[1].split("(")[0])
                 if "angle_gamma" in line[0]:
                     ga = float(line[1].split("(")[0])
-                if "int_tables_number" in line[0].lower() or "space_group_it_number" in line[0].lower():
+                if (
+                    "int_tables_number" in line[0].lower()
+                    or "space_group_it_number" in line[0].lower()
+                ):
                     space_group_number = int(line[1])
-                if "wavelength.wavelength" in line[0] or "wavelength_wavelength" in line[0]:
+                if (
+                    "wavelength.wavelength" in line[0]
+                    or "wavelength_wavelength" in line[0]
+                ):
                     wavelength = float(line[1])
 
     cif.close()
-    cell = np.array([a,b,c,al,be,ga])
+    cell = np.array([a, b, c, al, be, ga])
     return space_group_number, cell, wavelength
 
 
@@ -118,9 +132,9 @@ def get_data_from_hkl(filename: str) -> tuple[np.ndarray, np.ndarray, np.ndarray
     sigma = []
     with open(filename) as hklfile:
         for line in hklfile:
-            line = list(filter(None,line.strip().split(" ")))
+            line = list(filter(None, line.strip().split(" ")))
             if len(line) > 3:
-                if line[0:3] not in [["0","0","0"],["99","99","99"]]:
+                if line[0:3] not in [["0", "0", "0"], ["99", "99", "99"]]:
                     hkl.append(line[0:3])
                     I.append(line[3])
                     sigma.append(line[4])

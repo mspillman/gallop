@@ -15,7 +15,9 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-def get_zm_related_tensors(Crystal: Any, n_samples: int, dtype: torch.dtype, device: Any) -> dict[str, Any]:
+def get_zm_related_tensors(
+    Crystal: Any, n_samples: int, dtype: torch.dtype, device: Any
+) -> dict[str, Any]:
     """
     Get tensors about the ZMs from the numpy arrays in the Crystal.
 
@@ -94,12 +96,15 @@ def get_zm_related_tensors(Crystal: Any, n_samples: int, dtype: torch.dtype, dev
                 max_tor = np.hstack(torsion_indices).max()
             except ValueError:
                 max_tor = -1
-            position_indices.append(np.arange(zm.position_degrees_of_freedom)
-                                            + max_pos + 1)
-            rotation_indices.append(np.arange(zm.rotation_degrees_of_freedom)
-                                            + max_rot + 1)
-            torsion_indices.append(np.arange(zm.internal_degrees_of_freedom)
-                                            + max_tor + 1)
+            position_indices.append(
+                np.arange(zm.position_degrees_of_freedom) + max_pos + 1
+            )
+            rotation_indices.append(
+                np.arange(zm.rotation_degrees_of_freedom) + max_rot + 1
+            )
+            torsion_indices.append(
+                np.arange(zm.internal_degrees_of_freedom) + max_tor + 1
+            )
         zm_degrees_of_freedom.append(zm.degrees_of_freedom)
 
         # Now get initial D2 matrix and torsion refinable indices for
@@ -107,34 +112,49 @@ def get_zm_related_tensors(Crystal: Any, n_samples: int, dtype: torch.dtype, dev
         # and get initial Cartesian coordinates for rigid bodies. See (S)NeRF
         # paper and gallop.core.fragments for more details.
         if Crystal.ignore_H_atoms:
-            init_D2_stacked = zm.initial_D2_no_H.reshape(1,
-                        zm.initial_D2_no_H.shape[0],
-                        zm.initial_D2_no_H.shape[1]).repeat(n_samples,axis=0)
-            torsion_refinable_indices.append(torch.from_numpy(
-                zm.torsion_refinable_indices_no_H).type(torch.long).to(device))
+            init_D2_stacked = zm.initial_D2_no_H.reshape(
+                1, zm.initial_D2_no_H.shape[0], zm.initial_D2_no_H.shape[1]
+            ).repeat(n_samples, axis=0)
+            torsion_refinable_indices.append(
+                torch.from_numpy(zm.torsion_refinable_indices_no_H)
+                .type(torch.long)
+                .to(device)
+            )
             if zm.degrees_of_freedom == 7:
-                init_cart_coords.append(torch.from_numpy(
-                        zm.initial_cartesian_no_H.reshape(1,
-                        zm.initial_cartesian_no_H.shape[0],
-                        zm.initial_cartesian_no_H.shape[1])
-                        .repeat(n_samples,axis=0)).type(dtype).to(device))
+                init_cart_coords.append(
+                    torch.from_numpy(
+                        zm.initial_cartesian_no_H.reshape(
+                            1,
+                            zm.initial_cartesian_no_H.shape[0],
+                            zm.initial_cartesian_no_H.shape[1],
+                        ).repeat(n_samples, axis=0)
+                    )
+                    .type(dtype)
+                    .to(device)
+                )
             else:
                 init_cart_coords.append([])
         else:
-            init_D2_stacked = zm.initial_D2.reshape(1,
-                                zm.initial_D2.shape[0],
-                                zm.initial_D2.shape[1]).repeat(n_samples,axis=0)
+            init_D2_stacked = zm.initial_D2.reshape(
+                1, zm.initial_D2.shape[0], zm.initial_D2.shape[1]
+            ).repeat(n_samples, axis=0)
             torsion_refinable_indices.append(
-                torch.from_numpy(
-                    zm.torsion_refinable_indices).type(torch.long).to(device)
-                )
+                torch.from_numpy(zm.torsion_refinable_indices)
+                .type(torch.long)
+                .to(device)
+            )
             if zm.degrees_of_freedom == 7:
-                init_cart_coords.append(torch.from_numpy(
-                        zm.initial_cartesian.reshape(1,
+                init_cart_coords.append(
+                    torch.from_numpy(
+                        zm.initial_cartesian.reshape(
+                            1,
                             zm.initial_cartesian.shape[0],
-                            zm.initial_cartesian.shape[1]).repeat(
-                                n_samples,axis=0)).type(dtype).to(device)
-                                )
+                            zm.initial_cartesian.shape[1],
+                        ).repeat(n_samples, axis=0)
+                    )
+                    .type(dtype)
+                    .to(device)
+                )
             else:
                 init_cart_coords.append([])
 
@@ -143,29 +163,24 @@ def get_zm_related_tensors(Crystal: Any, n_samples: int, dtype: torch.dtype, dev
         # Next get the molecular connectivity information
         if Crystal.ignore_H_atoms:
             bond_connection.append(
-                torch.from_numpy(
-                    zm.bond_connection_no_H).type(torch.long).to(device)
-                )
+                torch.from_numpy(zm.bond_connection_no_H).type(torch.long).to(device)
+            )
             angle_connection.append(
-                torch.from_numpy(
-                    zm.angle_connection_no_H).type(torch.long).to(device)
-                )
+                torch.from_numpy(zm.angle_connection_no_H).type(torch.long).to(device)
+            )
             torsion_connection.append(
-                torch.from_numpy(
-                    zm.torsion_connection_no_H).type(torch.long).to(device)
-                )
+                torch.from_numpy(zm.torsion_connection_no_H).type(torch.long).to(device)
+            )
         else:
             bond_connection.append(
                 torch.from_numpy(zm.bond_connection).type(torch.long).to(device)
-                )
+            )
             angle_connection.append(
-                torch.from_numpy(
-                    zm.angle_connection).type(torch.long).to(device)
-                )
+                torch.from_numpy(zm.angle_connection).type(torch.long).to(device)
+            )
             torsion_connection.append(
-                torch.from_numpy(
-                    zm.torsion_connection).type(torch.long).to(device)
-                )
+                torch.from_numpy(zm.torsion_connection).type(torch.long).to(device)
+            )
         if Crystal.ignore_H_atoms:
             n_atoms_asymmetric += zm.coords_no_H.shape[0]
         else:
@@ -178,52 +193,50 @@ def get_zm_related_tensors(Crystal: Any, n_samples: int, dtype: torch.dtype, dev
     # number of positional indexes that are also included.
     for r in rotation_indices:
         try:
-            r+=np.hstack(position_indices).max()+1
+            r += np.hstack(position_indices).max() + 1
         except ValueError:
             pass
 
     # Add this information to the Crystal object for easy access
     Crystal.degrees_of_freedom = zm_degrees_of_freedom
-    Crystal.position_indices   = position_indices
-    Crystal.rotation_indices   = rotation_indices
-    Crystal.torsion_indices    = torsion_indices
+    Crystal.position_indices = position_indices
+    Crystal.rotation_indices = rotation_indices
+    Crystal.torsion_indices = torsion_indices
 
     # Create the lists of PyTorch tensors needed. Tensors used for indexing must
     # be of type torch.long
     zm_position_indices = []
     zm_rotation_indices = []
-    zm_torsion_indices  = []
+    zm_torsion_indices = []
     for p in position_indices:
-        zm_position_indices.append(
-                                torch.from_numpy(p).type(torch.long).to(device))
+        zm_position_indices.append(torch.from_numpy(p).type(torch.long).to(device))
     for r in rotation_indices:
-        zm_rotation_indices.append(
-                                torch.from_numpy(r).type(torch.long).to(device))
+        zm_rotation_indices.append(torch.from_numpy(r).type(torch.long).to(device))
     for t in torsion_indices:
-        zm_torsion_indices.append(
-                                torch.from_numpy(t).type(torch.long).to(device))
+        zm_torsion_indices.append(torch.from_numpy(t).type(torch.long).to(device))
 
     # nsamples_ones needed for fall-back Crystal factor calculation method.
     # It is concatenated with the x,y,z fractional coordinates, which then
     # allows for multiplication with the affine matrices to generate symmetry
     # equivalent positions.
-    nsamples_ones = torch.ones(n_samples,
-                                n_atoms_asymmetric,
-                                1).type(dtype).to(device)
+    nsamples_ones = torch.ones(n_samples, n_atoms_asymmetric, 1).type(dtype).to(device)
 
-    tensors = {"zmatrices_degrees_of_freedom" : zm_degrees_of_freedom,
-                "position" : zm_position_indices,
-                "rotation" : zm_rotation_indices,
-                "torsion" : zm_torsion_indices,
-                "initial_D2" : init_D2,
-                "torsion_refinable_indices" : torsion_refinable_indices,
-                "bond_connection" : bond_connection,
-                "angle_connection" : angle_connection,
-                "torsion_connection" : torsion_connection,
-                "init_cart_coords" : init_cart_coords,
-                "nsamples_ones" : nsamples_ones}
+    tensors = {
+        "zmatrices_degrees_of_freedom": zm_degrees_of_freedom,
+        "position": zm_position_indices,
+        "rotation": zm_rotation_indices,
+        "torsion": zm_torsion_indices,
+        "initial_D2": init_D2,
+        "torsion_refinable_indices": torsion_refinable_indices,
+        "bond_connection": bond_connection,
+        "angle_connection": angle_connection,
+        "torsion_connection": torsion_connection,
+        "init_cart_coords": init_cart_coords,
+        "nsamples_ones": nsamples_ones,
+    }
 
     return tensors
+
 
 def get_dw_factors(Crystal: Any) -> dict[str, float]:
     """
@@ -240,8 +253,14 @@ def get_dw_factors(Crystal: Any) -> dict[str, float]:
         dw_factors.update(zm.dw_factors)
     return dw_factors
 
-def get_data_related_tensors(Crystal: Any, n_reflections: int | None, dtype: torch.dtype, device: Any,
-    verbose: bool=True) -> tuple[dict[str, Any], dict[str, Any]]:
+
+def get_data_related_tensors(
+    Crystal: Any,
+    n_reflections: int | None,
+    dtype: torch.dtype,
+    device: Any,
+    verbose: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     Get tensors about the PXRD data from the numpy arrays in the Crystal
 
@@ -258,17 +277,19 @@ def get_data_related_tensors(Crystal: Any, n_reflections: int | None, dtype: tor
     """
     if n_reflections is not None:
         assert n_reflections > 0, "Cannot optimise with <= 0 reflections"
-        if n_reflections >  len(Crystal.hkl):
+        if n_reflections > len(Crystal.hkl):
             n_reflections = len(Crystal.hkl)
     else:
         n_reflections = len(Crystal.hkl)
     if verbose:
         total_ref = len(Crystal.hkl)
         try:
-            res = Crystal.get_resolution(Crystal.twotheta[n_reflections-1],)
+            res = Crystal.get_resolution(
+                Crystal.twotheta[n_reflections - 1],
+            )
         except IndexError:
             try:
-                res = Crystal.dspacing[n_reflections-1]
+                res = Crystal.dspacing[n_reflections - 1]
             except IndexError:
                 logger.warning("List index out of range!")
 
@@ -277,29 +298,45 @@ def get_data_related_tensors(Crystal: Any, n_reflections: int | None, dtype: tor
 
     intensity_tensors = {}
     chi2_tensors = {}
-    intensity_tensors["affine_matrices"] = torch.from_numpy(
-                        Crystal.affine_matrices).type(dtype).to(device)
-    intensity_tensors["hkl"] = torch.from_numpy(
-                        Crystal.hkl[:n_reflections].T).type(dtype).to(device)
-    intensity_tensors["lattice_inv_matrix"] = torch.from_numpy(
-                np.copy(Crystal.lattice.inv_matrix)).type(dtype).to(device)
-
+    intensity_tensors["affine_matrices"] = (
+        torch.from_numpy(Crystal.affine_matrices).type(dtype).to(device)
+    )
+    intensity_tensors["hkl"] = (
+        torch.from_numpy(Crystal.hkl[:n_reflections].T).type(dtype).to(device)
+    )
+    intensity_tensors["lattice_inv_matrix"] = (
+        torch.from_numpy(np.copy(Crystal.lattice.inv_matrix)).type(dtype).to(device)
+    )
 
     inverse_covariance_matrix = Crystal.inverse_covariance_matrix
-    inverse_covariance_matrix = inverse_covariance_matrix[:n_reflections,
-                                                            :n_reflections]
-    chi2_tensors["inverse_covariance_matrix"] = torch.from_numpy(
-                            inverse_covariance_matrix).type(dtype).to(device)
-    chi2_tensors["observed_intensities"] = torch.from_numpy(
-                Crystal.intensities[:n_reflections]).type(dtype).to(device)
+    inverse_covariance_matrix = inverse_covariance_matrix[
+        :n_reflections, :n_reflections
+    ]
+    chi2_tensors["inverse_covariance_matrix"] = (
+        torch.from_numpy(inverse_covariance_matrix).type(dtype).to(device)
+    )
+    chi2_tensors["observed_intensities"] = (
+        torch.from_numpy(Crystal.intensities[:n_reflections]).type(dtype).to(device)
+    )
     chi2_tensors["chisqd_scale_sum_1_1"] = torch.mv(
-                                chi2_tensors["inverse_covariance_matrix"],
-                                chi2_tensors["observed_intensities"])
+        chi2_tensors["inverse_covariance_matrix"], chi2_tensors["observed_intensities"]
+    )
     return intensity_tensors, chi2_tensors
 
-def get_all_required_tensors(Crystal: Any, external: Any=None, internal: Any=None,
-    n_samples: int = 10000, device: Any = None, dtype: torch.dtype | None = None, n_reflections: int | None = None, verbose: bool = False,
-    include_dw_factors: bool=True, requires_grad: bool=True, from_CIF: bool=False) -> dict[str, Any]:
+
+def get_all_required_tensors(
+    Crystal: Any,
+    external: Any = None,
+    internal: Any = None,
+    n_samples: int = 10000,
+    device: Any = None,
+    dtype: torch.dtype | None = None,
+    n_reflections: int | None = None,
+    verbose: bool = False,
+    include_dw_factors: bool = True,
+    requires_grad: bool = True,
+    from_CIF: bool = False,
+) -> dict[str, Any]:
     """
     Gather all of the information needed to run calculations on the GPU. This
     will differ depending on if the input is a set of external/internal degrees
@@ -341,15 +378,13 @@ def get_all_required_tensors(Crystal: Any, external: Any=None, internal: Any=Non
         Crystal.get_total_degrees_of_freedom()
 
     if device is None:
-        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if dtype is None:
         dtype = torch.float32
 
     if external is None:
-        pos = torch.rand(
-                    (n_samples, Crystal.total_position_degrees_of_freedom))
-        rot = torch.rand(
-                    (n_samples, Crystal.total_rotation_degrees_of_freedom))
+        pos = torch.rand((n_samples, Crystal.total_position_degrees_of_freedom))
+        rot = torch.rand((n_samples, Crystal.total_rotation_degrees_of_freedom))
         rot -= 0.5
         rot *= 2
         external = torch.cat([pos, rot], dim=1)
@@ -366,10 +401,9 @@ def get_all_required_tensors(Crystal: Any, external: Any=None, internal: Any=Non
             logger.error("Can't convert input %s to pytorch tensor", external)
 
     if internal is None:
-        tor = torch.rand((n_samples,
-                        Crystal.total_internal_degrees_of_freedom))
+        tor = torch.rand((n_samples, Crystal.total_internal_degrees_of_freedom))
         tor -= 0.5
-        tor *= 2*np.pi
+        tor *= 2 * np.pi
         internal = tor.type(dtype).to(device)
         if requires_grad:
             internal.requires_grad = True
@@ -391,48 +425,55 @@ def get_all_required_tensors(Crystal: Any, external: Any=None, internal: Any=Non
     else:
         dw_factors = {}
 
-    intensity_tensors, chi2_tensors = get_data_related_tensors(Crystal,
-                                n_reflections, dtype, device, verbose=verbose)
+    intensity_tensors, chi2_tensors = get_data_related_tensors(
+        Crystal, n_reflections, dtype, device, verbose=verbose
+    )
 
     if from_CIF:
         if Crystal.ignore_H_atoms:
             n_atoms_asymmetric = Crystal.cif_frac_coords_no_H.shape[0]
-            asymmetric_frac_coords = Crystal.cif_frac_coords_no_H.reshape(1,
-                                                        n_atoms_asymmetric,3)
+            asymmetric_frac_coords = Crystal.cif_frac_coords_no_H.reshape(
+                1, n_atoms_asymmetric, 3
+            )
         else:
             n_atoms_asymmetric = Crystal.cif_frac_coords.shape[0]
-            asymmetric_frac_coords = Crystal.cif_frac_coords.reshape(1,
-                                                        n_atoms_asymmetric,3)
+            asymmetric_frac_coords = Crystal.cif_frac_coords.reshape(
+                1, n_atoms_asymmetric, 3
+            )
         asymmetric_frac_coords = torch.from_numpy(asymmetric_frac_coords)
         asymmetric_frac_coords = asymmetric_frac_coords.type(dtype).to(device)
-        nsamples_ones = torch.ones(n_samples,
-                                n_atoms_asymmetric,
-                                1).type(dtype).to(device)
+        nsamples_ones = (
+            torch.ones(n_samples, n_atoms_asymmetric, 1).type(dtype).to(device)
+        )
         intensity_tensors["asymmetric_frac_coords"] = asymmetric_frac_coords
         intensity_tensors["nsamples_ones"] = nsamples_ones
     else:
-        zm_tensors = {"external" : external, "internal" : internal,
-                **get_zm_related_tensors(Crystal, n_samples, dtype, device)}
+        zm_tensors = {
+            "external": external,
+            "internal": internal,
+            **get_zm_related_tensors(Crystal, n_samples, dtype, device),
+        }
     # Calculate terms that are used in the intensity calculations, which include
     # the atomic scattering factors etc.
     full_prefix = Crystal.generate_intensity_calculation_prefix(
-                        debye_waller_factors=dw_factors, just_asymmetric=False,
-                        from_cif=from_CIF)[:n_reflections]
+        debye_waller_factors=dw_factors, just_asymmetric=False, from_cif=from_CIF
+    )[:n_reflections]
     asymm_prefix = Crystal.generate_intensity_calculation_prefix(
-                        debye_waller_factors=dw_factors, just_asymmetric=True,
-                        from_cif=from_CIF)[:n_reflections]
+        debye_waller_factors=dw_factors, just_asymmetric=True, from_cif=from_CIF
+    )[:n_reflections]
 
-    intensity_tensors["intensity_calc_prefix_fs"] = torch.from_numpy(
-                                            full_prefix).type(dtype).to(device)
-    intensity_tensors["intensity_calc_prefix_fs_asymmetric"] = torch.from_numpy(
-                                            asymm_prefix).type(dtype).to(device)
+    intensity_tensors["intensity_calc_prefix_fs"] = (
+        torch.from_numpy(full_prefix).type(dtype).to(device)
+    )
+    intensity_tensors["intensity_calc_prefix_fs_asymmetric"] = (
+        torch.from_numpy(asymm_prefix).type(dtype).to(device)
+    )
     intensity_tensors["centrosymmetric"] = Crystal.centrosymmetric
     intensity_tensors["space_group_number"] = Crystal.sg_number
 
     tensors = {}
     if not from_CIF:
-        zm_tensors["lattice_inv_matrix"] = intensity_tensors.pop(
-                                                        "lattice_inv_matrix")
+        zm_tensors["lattice_inv_matrix"] = intensity_tensors.pop("lattice_inv_matrix")
         intensity_tensors["nsamples_ones"] = zm_tensors.pop("nsamples_ones")
         tensors["zm"] = zm_tensors
     else:
@@ -442,7 +483,15 @@ def get_all_required_tensors(Crystal: Any, external: Any=None, internal: Any=Non
     tensors["chisqd_tensors"] = chi2_tensors
     return tensors
 
-def get_PO_tensors(Crystal: Any, PO_axis: tuple[int, int, int], n_reflections: int | None, n_samples: int, device: Any, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+
+def get_PO_tensors(
+    Crystal: Any,
+    PO_axis: tuple[int, int, int],
+    n_reflections: int | None,
+    n_samples: int,
+    device: Any,
+    dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Pre-calculate terms needed for preferred orientation correction. Adapted
     from the GSAS-II source code.
@@ -469,29 +518,40 @@ def get_PO_tensors(Crystal: Any, PO_axis: tuple[int, int, int], n_reflections: i
     """
     if n_reflections is not None:
         assert n_reflections > 0, "Cannot optimise with <= 0 reflections"
-        if n_reflections >  len(Crystal.hkl):
+        if n_reflections > len(Crystal.hkl):
             n_reflections = len(Crystal.hkl)
     else:
         n_reflections = len(Crystal.hkl)
     PO_axis = np.array(PO_axis)
     hkl = Crystal.hkl[:n_reflections]
-    u = hkl / np.sqrt(np.einsum("kj,kj->k", hkl, np.einsum("ij,kj->ki",
-                Crystal.lattice.reciprocal_lattice.metric_tensor,hkl))).reshape(-1,1)
-    cosP = np.einsum("ij,j->i", u, np.inner(
-                    Crystal.lattice.reciprocal_lattice.metric_tensor, PO_axis))
-    one_minus_cosPsqd = 1.0-cosP**2
-    one_minus_cosPsqd[one_minus_cosPsqd < 0.] *= 0.
+    u = hkl / np.sqrt(
+        np.einsum(
+            "kj,kj->k",
+            hkl,
+            np.einsum(
+                "ij,kj->ki", Crystal.lattice.reciprocal_lattice.metric_tensor, hkl
+            ),
+        )
+    ).reshape(-1, 1)
+    cosP = np.einsum(
+        "ij,j->i",
+        u,
+        np.inner(Crystal.lattice.reciprocal_lattice.metric_tensor, PO_axis),
+    )
+    one_minus_cosPsqd = 1.0 - cosP**2
+    one_minus_cosPsqd[one_minus_cosPsqd < 0.0] *= 0.0
     sinP = np.sqrt(one_minus_cosPsqd)
     cosP = torch.from_numpy(cosP).type(dtype).to(device)
     sinP = torch.from_numpy(sinP).type(dtype).to(device)
-    factor = torch.from_numpy(np.ones(n_samples).reshape(-1,1)
-                                ).type(dtype).to(device)
+    factor = torch.from_numpy(np.ones(n_samples).reshape(-1, 1)).type(dtype).to(device)
     factor.requires_grad = True
 
     return cosP, sinP, factor
 
 
-def get_restraint_tensors(Crystal: Any, dtype: torch.dtype, device: Any) -> dict[str, Any]:
+def get_restraint_tensors(
+    Crystal: Any, dtype: torch.dtype, device: Any
+) -> dict[str, Any]:
     """Build tensors for active distance, angle and torsion restraints."""
     if Crystal.ignore_H_atoms:
         distance_restraints = np.array(Crystal.distance_restraints_no_H)
@@ -502,14 +562,15 @@ def get_restraint_tensors(Crystal: Any, dtype: torch.dtype, device: Any) -> dict
         angle_restraints = np.array(Crystal.angle_restraints)
         torsion_restraints = np.array(Crystal.torsion_restraints)
 
-    lattice_matrix = torch.from_numpy(np.copy(
-                            Crystal.lattice.matrix)).type(dtype).to(device)
+    lattice_matrix = (
+        torch.from_numpy(np.copy(Crystal.lattice.matrix)).type(dtype).to(device)
+    )
 
     if len(distance_restraints) != 0:
         restrain_d = True
-        d_atoms = distance_restraints[:,:2]
-        distances = distance_restraints[:,2]
-        d_weights = distance_restraints[:,3]
+        d_atoms = distance_restraints[:, :2]
+        distances = distance_restraints[:, 2]
+        d_weights = distance_restraints[:, 3]
 
     else:
         restrain_d = False
@@ -523,9 +584,9 @@ def get_restraint_tensors(Crystal: Any, dtype: torch.dtype, device: Any) -> dict
 
     if len(angle_restraints) != 0:
         restrain_a = True
-        a_atoms   = angle_restraints[:,:4]
-        cos_angles = np.cos(np.deg2rad(angle_restraints[:,4]))
-        a_weights = angle_restraints[:,5]
+        a_atoms = angle_restraints[:, :4]
+        cos_angles = np.cos(np.deg2rad(angle_restraints[:, 4]))
+        a_weights = angle_restraints[:, 5]
 
     else:
         restrain_a = False
@@ -539,10 +600,10 @@ def get_restraint_tensors(Crystal: Any, dtype: torch.dtype, device: Any) -> dict
 
     if len(torsion_restraints) != 0:
         restrain_t = True
-        t_atoms   = torsion_restraints[:,:4]
-        costorsions = np.cos(np.deg2rad(torsion_restraints[:,4]))
-        sintorsions = np.sin(np.deg2rad(torsion_restraints[:,4]))
-        t_weights = torsion_restraints[:,5]
+        t_atoms = torsion_restraints[:, :4]
+        costorsions = np.cos(np.deg2rad(torsion_restraints[:, 4]))
+        sintorsions = np.sin(np.deg2rad(torsion_restraints[:, 4]))
+        t_weights = torsion_restraints[:, 5]
 
     else:
         restrain_t = False
@@ -578,7 +639,9 @@ def get_restraint_tensors(Crystal: Any, dtype: torch.dtype, device: Any) -> dict
 _PROFILE_TENSOR_CACHE_MAX = 4
 
 
-def get_profile_tensors(Crystal: Any, step: int, dtype: torch.dtype, device: Any) -> dict[str, Any]:
+def get_profile_tensors(
+    Crystal: Any, step: int, dtype: torch.dtype, device: Any
+) -> dict[str, Any]:
     """Build or retrieve cached tensors and algebraic constants for profile chi-squared."""
     # Get the Torch tensors we'll need for calculating the profile chisquared.
     # The identity constants M,b,c,D are the expensive part O(n_refl^2*n_pts) in
@@ -593,29 +656,40 @@ def get_profile_tensors(Crystal: Any, step: int, dtype: torch.dtype, device: Any
     profile_np = Crystal.profile
     baseline_np = Crystal.baseline_peaks
     contributing_np = Crystal.n_contributing_peaks
-    _key = (id(profile_np), id(baseline_np), id(contributing_np), int(step),
-            str(dtype), str(device), bool(identity))
+    _key = (
+        id(profile_np),
+        id(baseline_np),
+        id(contributing_np),
+        int(step),
+        str(dtype),
+        str(device),
+        bool(identity),
+    )
     _cache = getattr(Crystal, "_profile_tensor_cache", None)
     if _cache is None:
         _cache = {}
         Crystal._profile_tensor_cache = _cache
     if _key in _cache:
         _out, _p, _b, _c = _cache.pop(_key)
-        _cache[_key] = (_out, _p, _b, _c)      # move to newest
+        _cache[_key] = (_out, _p, _b, _c)  # move to newest
         return _out
     subset = Crystal.n_contributing_peaks > 0
-    baseline_peaks = torch.from_numpy(
-                            Crystal.baseline_peaks[:,subset][:,::step]
-                        ).type(dtype).to(device)
-    profile = torch.from_numpy(
-                    Crystal.profile[subset][::step]
-                ).type(dtype).to(device)
-    scale_numerator = profile[:,1].sum()
-    weights = profile[:,2]**(-2)
+    baseline_peaks = (
+        torch.from_numpy(Crystal.baseline_peaks[:, subset][:, ::step])
+        .type(dtype)
+        .to(device)
+    )
+    profile = torch.from_numpy(Crystal.profile[subset][::step]).type(dtype).to(device)
+    scale_numerator = profile[:, 1].sum()
+    weights = profile[:, 2] ** (-2)
 
-    out = {"baseline_peaks":baseline_peaks, "profile":profile,
-           "scale_numerator":scale_numerator, "weights":weights,
-           "n_points":profile.shape[0]}
+    out = {
+        "baseline_peaks": baseline_peaks,
+        "profile": profile,
+        "scale_numerator": scale_numerator,
+        "weights": weights,
+        "n_points": profile.shape[0],
+    }
 
     if identity:
         # Identity constants for the profile chi2 (see chisqd.calc_prof_chisqd):
@@ -627,8 +701,9 @@ def get_profile_tensors(Crystal: Any, step: int, dtype: torch.dtype, device: Any
         w64 = weights.to(torch.float64)
         obs64 = profile[:, 1].to(torch.float64)
         out["M"] = (B64 @ (w64[:, None] * B64.T)).to(dtype)
-        out["b"] = (B64 @ torch.ones(B64.shape[1], device=B64.device,
-                                     dtype=torch.float64)).to(dtype)
+        out["b"] = (
+            B64 @ torch.ones(B64.shape[1], device=B64.device, dtype=torch.float64)
+        ).to(dtype)
         out["c"] = (B64 @ (w64 * obs64)).to(dtype)
         out["D"] = (w64 * obs64 * obs64).sum().to(dtype)
 

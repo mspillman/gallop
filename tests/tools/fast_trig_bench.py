@@ -14,6 +14,7 @@ between configs):
 Also reports the stage split (chain / intensities / chi2 / glue) so the share
 being changed is explicit.
 """
+
 from collections.abc import Callable
 from typing import Any
 import os
@@ -37,15 +38,32 @@ REPS = int(sys.argv[3]) if len(sys.argv) > 3 else 15
 WARMUP = 5
 
 CASES = {
-    "verap": ("Verapamil   SG 2 ", "src/gallop/example_data/Verap.sdi",
-        ["src/gallop/example_data/CURHOM_1.zmatrix",
-         "src/gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
-    "fam": ("Famotidine  SG 14", "src/gallop/example_data/Famotidine.sdi",
-        ["src/gallop/example_data/FOGVIG03_1.zmatrix"]),
-    "sorb": ("D-sorbitol  SG 18", "src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-        [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
-    "riton": ("Ritonavir   SG 19", "src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
-        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+    "verap": (
+        "Verapamil   SG 2 ",
+        "src/gallop/example_data/Verap.sdi",
+        [
+            "src/gallop/example_data/CURHOM_1.zmatrix",
+            "src/gallop/example_data/CURHOM_2_13_tors.zmatrix",
+        ],
+    ),
+    "fam": (
+        "Famotidine  SG 14",
+        "src/gallop/example_data/Famotidine.sdi",
+        ["src/gallop/example_data/FOGVIG03_1.zmatrix"],
+    ),
+    "sorb": (
+        "D-sorbitol  SG 18",
+        "src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+        [
+            f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
+            for i in (1, 2, 3)
+        ],
+    ),
+    "riton": (
+        "Ritonavir   SG 19",
+        "src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"],
+    ),
 }
 requested = list(CASES) if target == "all" else [target]
 keys = []
@@ -54,8 +72,10 @@ for _key in requested:
     if case_available(_sdi, _zms):
         keys.append(_key)
     else:
-        print(f"SKIP {_key} ({_label.strip()}): local-only external dataset "
-              "is not present")
+        print(
+            f"SKIP {_key} ({_label.strip()}): local-only external dataset "
+            "is not present"
+        )
 if not keys:
     raise SystemExit("No requested cases are available locally")
 
@@ -70,16 +90,23 @@ def timed(fn: Callable[[], Any]) -> float:
     ts = []
     for _ in range(REPS):
         a, b = torch.cuda.Event(True), torch.cuda.Event(True)
-        a.record(); fn(); b.record(); torch.cuda.synchronize()
+        a.record()
+        fn()
+        b.record()
+        torch.cuda.synchronize()
         ts.append(a.elapsed_time(b))
     return float(np.median(ts))
 
 
-print(f"N={N}, reps={REPS}, FAST_TRIG={'ON' if fast else 'OFF'}, "
-      f"triton={__import__('triton').__version__}, torch={torch.__version__}")
+print(
+    f"N={N}, reps={REPS}, FAST_TRIG={'ON' if fast else 'OFF'}, "
+    f"triton={__import__('triton').__version__}, torch={torch.__version__}"
+)
 print(f"device={torch.cuda.get_device_name(0)}\n")
-print(f"{'case':<20}{'int fwd':>9}{'int fwd+bwd':>13}{'chain':>8}"
-      f"{'chi2':>8}{'e2e':>8}")
+print(f"{'case':<20}{'int fwd':>9}{'int fwd+bwd':>13}{'chain':>8}{'chi2':>8}{'e2e':>8}")
+
+# Names assigned inside the loop and read by the timing callbacks below.
+asym = intt = ext = intn = zmg = calc = None
 
 for key in keys:
     label, sdi, zms = CASES[key]
@@ -90,8 +117,13 @@ for key in keys:
         s.add_zmatrix(z)
     s.get_total_degrees_of_freedom(verbose=False)
     t = chisqd_inputs.get_all_required_tensors(
-        s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
-        requires_grad=True)
+        s,
+        n_samples=N,
+        device=DEV,
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=True,
+    )
     intt, chit, base = t["int_tensors"], t["chisqd_tensors"], t["zm"]
     ext = base["external"].detach().clone().requires_grad_(True)
     intn = base["internal"].detach().clone().requires_grad_(True)
@@ -117,8 +149,7 @@ for key in keys:
 
     chain = timed(chain_fb)
 
-    calc = intensities.calculate_intensities(asym, **intt).detach()\
-        .requires_grad_(True)
+    calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
 
     def chi_fb() -> None:
         """Run chi-squared forward and backward for timing."""
@@ -130,18 +161,31 @@ for key in keys:
     def e2e() -> None:
         """Run the full optimiser-step pipeline for timing."""
         ext.grad = intn.grad = None
-        chisqd.get_chisqd(zm=zmg, int_tensors=intt,
-                       chisqd_tensors=chit).sum().backward()
+        chisqd.get_chisqd(
+            zm=zmg, int_tensors=intt, chisqd_tensors=chit
+        ).sum().backward()
 
     e2e = timed(e2e)
 
-    print(f"{label:<20}{int_f:8.3f}m{int_fb:12.3f}m{chain:7.3f}m"
-          f"{chi:7.3f}m{e2e:7.3f}m")
+    print(f"{label:<20}{int_f:8.3f}m{int_fb:12.3f}m{chain:7.3f}m{chi:7.3f}m{e2e:7.3f}m")
     import json as _json
-    print("JSON " + _json.dumps(dict(
-        case=key, fast_trig=fast, n=N, int_fwd=int_f, int_fwb=int_fb,
-        chain=chain, chi2=chi, e2e=e2e,
-        blocks=os.environ.get("GALLOP_TRITON_INT_BLOCKS", "default"))), flush=True)
 
-    del t, intt, asym, calc, zmg, ext, intn
+    print(
+        "JSON "
+        + _json.dumps(
+            dict(
+                case=key,
+                fast_trig=fast,
+                n=N,
+                int_fwd=int_f,
+                int_fwb=int_fb,
+                chain=chain,
+                chi2=chi,
+                e2e=e2e,
+                blocks=os.environ.get("GALLOP_TRITON_INT_BLOCKS", "default"),
+            )
+        ),
+        flush=True,
+    )
+
     torch.cuda.empty_cache()

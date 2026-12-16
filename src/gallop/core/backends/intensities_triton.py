@@ -89,10 +89,17 @@ def _fast_sin(x: tl.tensor) -> tl.tensor:
     return libdevice.fast_sinf(_reduce_phase(x))
 
 
-def calculate_intensities(asymmetric_frac_coords: torch.Tensor, hkl: torch.Tensor, intensity_calc_prefix_fs: torch.Tensor,
-                          intensity_calc_prefix_fs_asymmetric: torch.Tensor | None, nsamples_ones: torch.Tensor | None,
-                          affine_matrices: torch.Tensor, centrosymmetric: bool, space_group_number: int,
-                          coords_sample_major: bool=True) -> torch.Tensor:
+def calculate_intensities(
+    asymmetric_frac_coords: torch.Tensor,
+    hkl: torch.Tensor,
+    intensity_calc_prefix_fs: torch.Tensor,
+    intensity_calc_prefix_fs_asymmetric: torch.Tensor | None,
+    nsamples_ones: torch.Tensor | None,
+    affine_matrices: torch.Tensor,
+    centrosymmetric: bool,
+    space_group_number: int,
+    coords_sample_major: bool = True,
+) -> torch.Tensor:
     """Reference-compatible entry point, for any space group.
 
     Only the asymmetric coordinates, hkl, the full-cell scattering prefix and
@@ -110,11 +117,17 @@ def calculate_intensities(asymmetric_frac_coords: torch.Tensor, hkl: torch.Tenso
     implementation.
     """
     if intensity_calc_prefix_fs is None or affine_matrices is None:
-        raise Unsupported("the kernel needs the full-cell scattering prefix "
-                          "and the affine matrices")
+        raise Unsupported(
+            "the kernel needs the full-cell scattering prefix and the affine matrices"
+        )
     return calculate_fallback_intensities(
-        asymmetric_frac_coords, hkl, intensity_calc_prefix_fs, affine_matrices,
-        centrosymmetric, coords_sample_major=coords_sample_major)
+        asymmetric_frac_coords,
+        hkl,
+        intensity_calc_prefix_fs,
+        affine_matrices,
+        centrosymmetric,
+        coords_sample_major=coords_sample_major,
+    )
 
 
 # ===========================================================================
@@ -153,11 +166,11 @@ def calculate_intensities(asymmetric_frac_coords: torch.Tensor, hkl: torch.Tenso
 # rather than inheriting the fast-trig tile, so disabling fast trig does not
 # make the accurate path slower than the baseline. See
 # tests/tools/fast_trig_matrix.py for the measurements.
-BLOCK_S_FB = 128     # forward: samples per program (FAST_TRIG=1 set)
-BLOCK_R_FB = 16      # forward: reflections per program
-BLOCK_S_FBB = 128    # backward: samples per program
-BLOCK_A_FB = 8       # backward: atoms per program
-BLOCK_S_FB_ACC = 32      # forward sample block for the accurate-trig path
+BLOCK_S_FB = 128  # forward: samples per program (FAST_TRIG=1 set)
+BLOCK_R_FB = 16  # forward: reflections per program
+BLOCK_S_FBB = 128  # backward: samples per program
+BLOCK_A_FB = 8  # backward: atoms per program
+BLOCK_S_FB_ACC = 32  # forward sample block for the accurate-trig path
 BLOCK_R_FB_ACC = 16
 BLOCK_S_FBB_ACC = 128
 BLOCK_A_FB_ACC = 4
@@ -177,7 +190,8 @@ def _select_blocks(fast_trig: bool) -> tuple[int, int, int, int]:
             return s, r, sb, a
         except Exception:
             logger.warning(
-                "ignoring malformed GALLOP_TRITON_INT_BLOCKS=%r", _BLOCKS_ENV)
+                "ignoring malformed GALLOP_TRITON_INT_BLOCKS=%r", _BLOCKS_ENV
+            )
     if fast_trig:
         return BLOCK_S_FB, BLOCK_R_FB, BLOCK_S_FBB, BLOCK_A_FB
     return BLOCK_S_FB_ACC, BLOCK_R_FB_ACC, BLOCK_S_FBB_ACC, BLOCK_A_FB_ACC
@@ -223,17 +237,36 @@ _STATIC_ORDER = []
 _MAX_STATIC = 4
 
 
-def _static_cache_key(affine: torch.Tensor, hkl: torch.Tensor,
-                      full_prefix: torch.Tensor, centrosymmetric: bool) -> tuple[Any, ...]:
+def _static_cache_key(
+    affine: torch.Tensor,
+    hkl: torch.Tensor,
+    full_prefix: torch.Tensor,
+    centrosymmetric: bool,
+) -> tuple[Any, ...]:
     """Return the cache key for static intensity tensors, including dtypes and devices."""
-    return (affine.data_ptr(), hkl.data_ptr(), full_prefix.data_ptr(),
-            tuple(affine.shape), tuple(hkl.shape), tuple(full_prefix.shape),
-            str(affine.device), str(hkl.device), str(full_prefix.device),
-            str(affine.dtype), str(hkl.dtype), str(full_prefix.dtype),
-            bool(centrosymmetric))
+    return (
+        affine.data_ptr(),
+        hkl.data_ptr(),
+        full_prefix.data_ptr(),
+        tuple(affine.shape),
+        tuple(hkl.shape),
+        tuple(full_prefix.shape),
+        str(affine.device),
+        str(hkl.device),
+        str(full_prefix.device),
+        str(affine.dtype),
+        str(hkl.dtype),
+        str(full_prefix.dtype),
+        bool(centrosymmetric),
+    )
 
 
-def _static_tensors(affine: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.Tensor, centrosymmetric: bool) -> tuple[Any, ...]:
+def _static_tensors(
+    affine: torch.Tensor,
+    hkl: torch.Tensor,
+    full_prefix: torch.Tensor,
+    centrosymmetric: bool,
+) -> tuple[Any, ...]:
     """Cached static tensors for a given operator/reflection set.
 
     Returns (rep, psi, fac, prefix_f, hkl_c, full_prefix_c, affine_c, keepalive):
@@ -299,17 +332,23 @@ def _static_tensors(affine: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.
 
 @triton.jit
 def _fallback_forward_kernel(
-    coords_ptr: tl.tensor,      # (n_atoms_asym, 3, n_samples)
-    affine_ptr: tl.tensor,      # (n_symops, 4, 4)
-    hkl_ptr: tl.tensor,         # (3, n_refl)
-    prefix_ptr: tl.tensor,      # (n_cell, n_refl) full-cell prefix, fac already folded in
-    rep_ptr: tl.tensor,         # (n_used,) operator indices to sum over
-    psi_ptr: tl.tensor,         # (n_refl,) half the inversion phase (zeros when none)
-    A_ptr: tl.tensor, B_ptr: tl.tensor,    # (n_refl, n_samples) each; B only used when acentric
-    I_ptr: tl.tensor,           # (n_samples, n_refl) intensities, written in the epilogue
-    n_atoms_asym: tl.tensor, n_refl: tl.tensor, n_samples: tl.tensor, n_used: tl.tensor,
-    CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
-    BLOCK_S: tl.constexpr, BLOCK_R: tl.constexpr,
+    coords_ptr: tl.tensor,  # (n_atoms_asym, 3, n_samples)
+    affine_ptr: tl.tensor,  # (n_symops, 4, 4)
+    hkl_ptr: tl.tensor,  # (3, n_refl)
+    prefix_ptr: tl.tensor,  # (n_cell, n_refl) full-cell prefix, fac already folded in
+    rep_ptr: tl.tensor,  # (n_used,) operator indices to sum over
+    psi_ptr: tl.tensor,  # (n_refl,) half the inversion phase (zeros when none)
+    A_ptr: tl.tensor,
+    B_ptr: tl.tensor,  # (n_refl, n_samples) each; B only used when acentric
+    I_ptr: tl.tensor,  # (n_samples, n_refl) intensities, written in the epilogue
+    n_atoms_asym: tl.tensor,
+    n_refl: tl.tensor,
+    n_samples: tl.tensor,
+    n_used: tl.tensor,
+    CENTROSYMMETRIC: tl.constexpr,
+    FAST_TRIG: tl.constexpr,
+    BLOCK_S: tl.constexpr,
+    BLOCK_R: tl.constexpr,
 ) -> None:
     """Triton kernel evaluating P1/P-1 intensities over symmetry-expanded cell atoms."""
     pid_s = tl.program_id(0)
@@ -339,21 +378,34 @@ def _fallback_forward_kernel(
         for j in range(0, n_used):
             s = tl.load(rep_ptr + j)
             ab = affine_ptr + s * 16
-            m00 = tl.load(ab + 0);  m01 = tl.load(ab + 1)
-            m02 = tl.load(ab + 2);  m03 = tl.load(ab + 3)
-            m10 = tl.load(ab + 4);  m11 = tl.load(ab + 5)
-            m12 = tl.load(ab + 6);  m13 = tl.load(ab + 7)
-            m20 = tl.load(ab + 8);  m21 = tl.load(ab + 9)
-            m22 = tl.load(ab + 10); m23 = tl.load(ab + 11)
+            m00 = tl.load(ab + 0)
+            m01 = tl.load(ab + 1)
+            m02 = tl.load(ab + 2)
+            m03 = tl.load(ab + 3)
+            m10 = tl.load(ab + 4)
+            m11 = tl.load(ab + 5)
+            m12 = tl.load(ab + 6)
+            m13 = tl.load(ab + 7)
+            m20 = tl.load(ab + 8)
+            m21 = tl.load(ab + 9)
+            m22 = tl.load(ab + 10)
+            m23 = tl.load(ab + 11)
             r0 = m00 * x + m01 * y + m02 * z + m03
             r1 = m10 * x + m11 * y + m12 * z + m13
             r2 = m20 * x + m21 * y + m22 * z + m23
-            th = TWO_PI * (h0[None, :] * r0[:, None]
-                           + h1[None, :] * r1[:, None]
-                           + h2[None, :] * r2[:, None]) - psi[None, :]
+            th = (
+                TWO_PI
+                * (
+                    h0[None, :] * r0[:, None]
+                    + h1[None, :] * r1[:, None]
+                    + h2[None, :] * r2[:, None]
+                )
+                - psi[None, :]
+            )
             # transposed layout: prefix[(s*n_atoms_asym + a), ri], contiguous in ri
-            f = tl.load(prefix_ptr + (s * n_atoms_asym + a) * n_refl + ri,
-                        mask=rm, other=0.0)
+            f = tl.load(
+                prefix_ptr + (s * n_atoms_asym + a) * n_refl + ri, mask=rm, other=0.0
+            )
             if FAST_TRIG:
                 c = _fast_cos(th)
             else:
@@ -377,12 +429,26 @@ def _fallback_forward_kernel(
 
 @triton.jit
 def _fallback_backward_kernel(
-    coords_ptr: tl.tensor, affine_ptr: tl.tensor, hkl_ptr: tl.tensor, prefix_ptr: tl.tensor, rep_ptr: tl.tensor, psi_ptr: tl.tensor, fac_ptr: tl.tensor,
-    A_ptr: tl.tensor, B_ptr: tl.tensor, gt_ptr: tl.tensor,
-    grad_ptr: tl.tensor,        # (n_atoms_asym, 3, n_samples)
-    n_atoms_asym: tl.tensor, n_refl: tl.tensor, n_samples: tl.tensor, n_symops: tl.tensor, n_used: tl.tensor,
-    CENTROSYMMETRIC: tl.constexpr, FAST_TRIG: tl.constexpr,
-    BLOCK_S: tl.constexpr, BLOCK_A: tl.constexpr,
+    coords_ptr: tl.tensor,
+    affine_ptr: tl.tensor,
+    hkl_ptr: tl.tensor,
+    prefix_ptr: tl.tensor,
+    rep_ptr: tl.tensor,
+    psi_ptr: tl.tensor,
+    fac_ptr: tl.tensor,
+    A_ptr: tl.tensor,
+    B_ptr: tl.tensor,
+    gt_ptr: tl.tensor,
+    grad_ptr: tl.tensor,  # (n_atoms_asym, 3, n_samples)
+    n_atoms_asym: tl.tensor,
+    n_refl: tl.tensor,
+    n_samples: tl.tensor,
+    n_symops: tl.tensor,
+    n_used: tl.tensor,
+    CENTROSYMMETRIC: tl.constexpr,
+    FAST_TRIG: tl.constexpr,
+    BLOCK_S: tl.constexpr,
+    BLOCK_A: tl.constexpr,
 ) -> None:
     """Triton kernel computing coordinate gradients of the P1/P-1 intensity calculation."""
     pid_s = tl.program_id(0)
@@ -410,12 +476,18 @@ def _fallback_backward_kernel(
     for j in range(0, n_used):
         s = tl.load(rep_ptr + j)
         ab = affine_ptr + s * 16
-        m00 = tl.load(ab + 0);  m01 = tl.load(ab + 1)
-        m02 = tl.load(ab + 2);  m03 = tl.load(ab + 3)
-        m10 = tl.load(ab + 4);  m11 = tl.load(ab + 5)
-        m12 = tl.load(ab + 6);  m13 = tl.load(ab + 7)
-        m20 = tl.load(ab + 8);  m21 = tl.load(ab + 9)
-        m22 = tl.load(ab + 10); m23 = tl.load(ab + 11)
+        m00 = tl.load(ab + 0)
+        m01 = tl.load(ab + 1)
+        m02 = tl.load(ab + 2)
+        m03 = tl.load(ab + 3)
+        m10 = tl.load(ab + 4)
+        m11 = tl.load(ab + 5)
+        m12 = tl.load(ab + 6)
+        m13 = tl.load(ab + 7)
+        m20 = tl.load(ab + 8)
+        m21 = tl.load(ab + 9)
+        m22 = tl.load(ab + 10)
+        m23 = tl.load(ab + 11)
         rr0 = m00 * rx + m01 * ry + m02 * rz + m03
         rr1 = m10 * rx + m11 * ry + m12 * rz + m13
         rr2 = m20 * rx + m21 * ry + m22 * rz + m23
@@ -434,8 +506,9 @@ def _fallback_backward_kernel(
             # precomputed per reflection on the host.
             A_h = (-2.0 * A_h) * g_h * fac_h
             th = TWO_PI * (h0 * rr0 + h1 * rr1 + h2 * rr2) - psi_shift
-            f = tl.load(prefix_ptr + h * n_cell + s * n_atoms_asym + ai,
-                        mask=am, other=0.0)
+            f = tl.load(
+                prefix_ptr + h * n_cell + s * n_atoms_asym + ai, mask=am, other=0.0
+            )
             if FAST_TRIG:
                 sin_th = _fast_sin(th)
             else:
@@ -465,8 +538,20 @@ def _fallback_backward_kernel(
 
 class _FusedFallback(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, coords: torch.Tensor, hkl: torch.Tensor, full_prefix: torch.Tensor, affine: torch.Tensor, rep: torch.Tensor, psi: torch.Tensor, fac: torch.Tensor, prefixf: torch.Tensor,
-                centric: bool, sample_major: bool, fast_trig: bool) -> torch.Tensor:
+    def forward(
+        ctx: Any,
+        coords: torch.Tensor,
+        hkl: torch.Tensor,
+        full_prefix: torch.Tensor,
+        affine: torch.Tensor,
+        rep: torch.Tensor,
+        psi: torch.Tensor,
+        fac: torch.Tensor,
+        prefixf: torch.Tensor,
+        centric: bool,
+        sample_major: bool,
+        fast_trig: bool,
+    ) -> torch.Tensor:
         """Run the fused fallback forward kernel and save tensors for backward."""
         # coords: (n_samples, n_atoms, 3) when sample_major,
         #         (n_atoms, 3, n_samples) otherwise (already the internal layout)
@@ -479,22 +564,42 @@ class _FusedFallback(torch.autograd.Function):
         n_used = rep.numel()
         centric = bool(centric)
         ctx.fast_trig = bool(fast_trig)
-        A = torch.empty((n_refl, n_samples), dtype=torch.float32,
-                        device=coords_t.device)
-        B = A if centric else torch.empty(
-            (n_refl, n_samples), dtype=torch.float32, device=coords_t.device)
-        I = torch.empty((n_samples, n_refl), dtype=torch.float32,
-                        device=coords_t.device)
+        A = torch.empty(
+            (n_refl, n_samples), dtype=torch.float32, device=coords_t.device
+        )
+        B = (
+            A
+            if centric
+            else torch.empty(
+                (n_refl, n_samples), dtype=torch.float32, device=coords_t.device
+            )
+        )
+        I = torch.empty(
+            (n_samples, n_refl), dtype=torch.float32, device=coords_t.device
+        )
         bs, br, sbb, ba = _select_blocks(ctx.fast_trig)
         ctx.blocks = (sbb, ba)
         grid = (triton.cdiv(n_samples, bs), triton.cdiv(n_refl, br))
         _fallback_forward_kernel[grid](
-            coords_t, affine, hkl, prefixf, rep, psi, A, B, I,
-            n_atoms_asym, n_refl, n_samples, n_used,
-            CENTROSYMMETRIC=centric, FAST_TRIG=ctx.fast_trig,
-            BLOCK_S=bs, BLOCK_R=br)
-        ctx.save_for_backward(coords_t, affine, hkl, full_prefix, rep,
-                              psi, fac, A, B)
+            coords_t,
+            affine,
+            hkl,
+            prefixf,
+            rep,
+            psi,
+            A,
+            B,
+            I,
+            n_atoms_asym,
+            n_refl,
+            n_samples,
+            n_used,
+            CENTROSYMMETRIC=centric,
+            FAST_TRIG=ctx.fast_trig,
+            BLOCK_S=bs,
+            BLOCK_R=br,
+        )
+        ctx.save_for_backward(coords_t, affine, hkl, full_prefix, rep, psi, fac, A, B)
         ctx.centric = centric
         ctx.sample_major = sample_major
         return I
@@ -508,32 +613,56 @@ class _FusedFallback(torch.autograd.Function):
         n_refl = hkl.shape[1]
         n_symops = affine.shape[0]
         gt = grad_out.transpose(0, 1).contiguous()
-        grad_p = torch.empty((n_atoms_asym, 3, n_samples), dtype=torch.float32,
-                             device=coords_t.device)
-        sbb, ba = getattr(ctx, "blocks",
-                          _select_blocks(ctx.fast_trig)[2:])
-        grid = (triton.cdiv(n_samples, sbb),
-                triton.cdiv(n_atoms_asym, ba))
+        grad_p = torch.empty(
+            (n_atoms_asym, 3, n_samples), dtype=torch.float32, device=coords_t.device
+        )
+        sbb, ba = getattr(ctx, "blocks", _select_blocks(ctx.fast_trig)[2:])
+        grid = (triton.cdiv(n_samples, sbb), triton.cdiv(n_atoms_asym, ba))
         _fallback_backward_kernel[grid](
-            coords_t, affine, hkl, fp, rep, psi, fac, A, B, gt, grad_p,
-            n_atoms_asym, n_refl, n_samples, n_symops, rep.numel(),
-            CENTROSYMMETRIC=ctx.centric, FAST_TRIG=ctx.fast_trig,
-            BLOCK_S=sbb, BLOCK_A=ba)
+            coords_t,
+            affine,
+            hkl,
+            fp,
+            rep,
+            psi,
+            fac,
+            A,
+            B,
+            gt,
+            grad_p,
+            n_atoms_asym,
+            n_refl,
+            n_samples,
+            n_symops,
+            rep.numel(),
+            CENTROSYMMETRIC=ctx.centric,
+            FAST_TRIG=ctx.fast_trig,
+            BLOCK_S=sbb,
+            BLOCK_A=ba,
+        )
         if ctx.sample_major:
             return (grad_p.permute(2, 0, 1),) + (None,) * 10
         return (grad_p,) + (None,) * 10
 
 
-def calculate_fallback_intensities(asymmetric_frac_coords: torch.Tensor, hkl: torch.Tensor,
-                                   intensity_calc_prefix_fs: torch.Tensor, affine_matrices: torch.Tensor,
-                                   centrosymmetric: bool, coords_sample_major: bool=True) -> torch.Tensor:
+def calculate_fallback_intensities(
+    asymmetric_frac_coords: torch.Tensor,
+    hkl: torch.Tensor,
+    intensity_calc_prefix_fs: torch.Tensor,
+    affine_matrices: torch.Tensor,
+    centrosymmetric: bool,
+    coords_sample_major: bool = True,
+) -> torch.Tensor:
     """P1/P-1 over the full cell contents, for any space group.
 
     coords_sample_major=False means the coordinates arrive as
     (n_atoms, 3, n_samples) already - the layout the fused ZM->Cart chain can
     emit directly - skipping the permute+contiguous copy.
     """
-    if not torch.is_tensor(asymmetric_frac_coords) or not asymmetric_frac_coords.is_cuda:
+    if (
+        not torch.is_tensor(asymmetric_frac_coords)
+        or not asymmetric_frac_coords.is_cuda
+    ):
         raise Unsupported("not a CUDA tensor")
     if asymmetric_frac_coords.dtype != torch.float32:
         raise Unsupported(f"dtype {asymmetric_frac_coords.dtype}")
@@ -549,7 +678,8 @@ def calculate_fallback_intensities(asymmetric_frac_coords: torch.Tensor, hkl: to
     n_cell = affine_matrices.shape[0] * n_atoms
 
     rep, psi, fac, prefixf, hkl_c, fp_c, affine_c, _keep = _static_tensors(
-        affine_matrices, hkl, intensity_calc_prefix_fs, bool(centrosymmetric))
+        affine_matrices, hkl, intensity_calc_prefix_fs, bool(centrosymmetric)
+    )
     if fp_c.shape[1] != n_cell:
         raise Unsupported("full-cell prefix does not match n_symops * n_atoms")
 
@@ -561,15 +691,28 @@ def calculate_fallback_intensities(asymmetric_frac_coords: torch.Tensor, hkl: to
             "%s; GALLOP_TRITON_INTENSITIES=0 to disable",
             affine_c.shape[0],
             f", centrosymmetric halving -> {rep.numel()} representatives"
-            if halving else ", no halving")
+            if halving
+            else ", no halving",
+        )
     fast_trig = os.environ.get("GALLOP_TRITON_FAST_TRIG", "1") != "0"
     if fast_trig and "fast_trig" not in _ANNOUNCED_FB:
         _ANNOUNCED_FB.add("fast_trig")
         logger.info(
-            "fast-trig intensity kernels (GALLOP_TRITON_FAST_TRIG=0 to disable)")
-    return _FusedFallback.apply(coords, hkl_c, fp_c, affine_c, rep,
-                                psi, fac, prefixf, bool(centrosymmetric),
-                                coords_sample_major, fast_trig)
+            "fast-trig intensity kernels (GALLOP_TRITON_FAST_TRIG=0 to disable)"
+        )
+    return _FusedFallback.apply(
+        coords,
+        hkl_c,
+        fp_c,
+        affine_c,
+        rep,
+        psi,
+        fac,
+        prefixf,
+        bool(centrosymmetric),
+        coords_sample_major,
+        fast_trig,
+    )
 
 
 _ANNOUNCED_FB = set()

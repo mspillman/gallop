@@ -1,4 +1,5 @@
 """Crystal container, data loading, prefix generation and restraint-indexing tests."""
+
 from __future__ import annotations
 
 import json
@@ -55,7 +56,9 @@ def test_dash_data_loading_and_resolution(data_dir: Path) -> None:
     expected = s.wavelength / (2.0 * np.sin(np.deg2rad(s.twotheta / 2.0)))
     assert np.allclose(s.dspacing, np.around(expected, 3))
     bragg = s.wavelength / (2.0 * np.sin(np.deg2rad(10.0 / 2.0)))
-    assert s.get_resolution(10.0, decimal_places=4) == pytest.approx(np.around(bragg, 4))
+    assert s.get_resolution(10.0, decimal_places=4) == pytest.approx(
+        np.around(bragg, 4)
+    )
 
 
 @pytest.mark.parametrize("sg", [1, 2, 3, 14, 19, 62, 88, 148, 167, 194, 225])
@@ -63,7 +66,19 @@ def test_centre_of_symmetry_matches_space_group_point_group(sg: int) -> None:
     """Centrosymmetry is true exactly for the Laue point groups."""
     s = Crystal()
     s.space_group = groups.SpaceGroup.from_int_number(sg)
-    expected = s.space_group.point_group in ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
+    expected = s.space_group.point_group in [
+        "-1",
+        "2/m",
+        "mmm",
+        "4/m",
+        "4/mmm",
+        "-3",
+        "-3m",
+        "6/m",
+        "6/mmm",
+        "m-3",
+        "m-3m",
+    ]
     assert s.check_centre_of_symmetry() is expected
     matrices = s.get_affine_matrices()
     assert matrices.shape == (len(s.space_group.symmetry_ops), 4, 4)
@@ -88,7 +103,9 @@ def test_structure_dict_round_trip_and_derived_space_group(data_dir: Path) -> No
 def test_expansion_prefix_and_degrees_of_freedom(data_dir: Path) -> None:
     """Coordinate expansion, intensity prefixes and degree-of-freedom totals match the loaded structure."""
     s = _famotidine(data_dir)
-    coords, elements, n_h, occus, frac, just_asym = s.get_coords_occus_elements(False, False)
+    coords, elements, n_h, occus, frac, just_asym = s.get_coords_occus_elements(
+        False, False
+    )
     assert coords.shape == (20, 3)
     assert len(elements) == 20
     assert occus.shape == (20,)
@@ -113,18 +130,36 @@ def test_expansion_prefix_and_degrees_of_freedom(data_dir: Path) -> None:
 def test_add_restraint_uses_atom_names_and_no_h_indices(data_dir: Path) -> None:
     """The atom-name path appends distance/angle/torsion restraints in both full and no-H tables."""
     s = _famotidine(data_dir)
-    s.add_restraint({"type": "distance", "atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5})
+    s.add_restraint(
+        {"type": "distance", "atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5}
+    )
     assert len(s.distance_restraints) == 1
     assert len(s.distance_restraints_no_H) == 1
     assert s.distance_restraints[0][2] == pytest.approx(2.0)
     assert s.distance_restraints[0][3] == pytest.approx(0.5)
     s.add_restraint(
-        {"type": "angle", "atom1": "S2", "atom2": "C3", "atom3": "C4", "atom4": "C2", "value": 109.5, "weight": 0.25}
+        {
+            "type": "angle",
+            "atom1": "S2",
+            "atom2": "C3",
+            "atom3": "C4",
+            "atom4": "C2",
+            "value": 109.5,
+            "weight": 0.25,
+        }
     )
     assert len(s.angle_restraints) == 1
     assert len(s.angle_restraints_no_H) == 1
     s.add_restraint(
-        {"type": "torsion", "atom1": "S2", "atom2": "C3", "atom3": "C4", "atom4": "C2", "value": 180.0, "weight": 0.1}
+        {
+            "type": "torsion",
+            "atom1": "S2",
+            "atom2": "C3",
+            "atom3": "C4",
+            "atom4": "C2",
+            "value": 180.0,
+            "weight": 0.1,
+        }
     )
     assert len(s.torsion_restraints) == 1
     assert len(s.torsion_restraints_no_H) == 1
@@ -136,11 +171,15 @@ def test_add_restraint_rejects_missing_type_or_value(data_dir: Path) -> None:
     with pytest.raises(AssertionError, match="restraint type"):
         s.add_restraint({"atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5})
     with pytest.raises(AssertionError, match="restraint value"):
-        s.add_restraint({"type": "distance", "atom1": "S2", "atom2": "C3", "weight": 0.5})
+        s.add_restraint(
+            {"type": "distance", "atom1": "S2", "atom2": "C3", "weight": 0.5}
+        )
 
 
 def _single_atom_prefix_structure(
-    radiation: str, occu: float = 0.5, n_h: int = 0,
+    radiation: str,
+    occu: float = 0.5,
+    n_h: int = 0,
     hkl: np.ndarray | None = None,
 ) -> Crystal:
     """Create a one-carbon P1 structure for independent scattering-prefix checks."""
@@ -149,29 +188,44 @@ def _single_atom_prefix_structure(
     s.space_group = groups.SpaceGroup.from_int_number(1)
     s.sg_number = 1
     s.hkl = np.array([[1, 0, 0], [2, 1, 0]], dtype=float) if hkl is None else hkl
-    s.zmatrices = [SimpleNamespace(
-        initial_cartesian_no_H=np.zeros((1, 3)),
-        elements_no_H=np.array(["C"]),
-        n_H_connected=np.array([n_h]),
-        occus_no_H=np.array([occu]),
-    )]
+    s.zmatrices = [
+        SimpleNamespace(
+            initial_cartesian_no_H=np.zeros((1, 3)),
+            elements_no_H=np.array(["C"]),
+            n_H_connected=np.array([n_h]),
+            occus_no_H=np.array([occu]),
+        )
+    ]
     return s
 
 
-def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas() -> None:
+def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas() -> (
+    None
+):
     """Scattering prefixes reproduce X-ray, electron and neutron formulas from the shipped tables."""
     with open(Path(gallop.__file__).parent / "atomic_scattering_params.json") as handle:
         xray_params = np.array(json.load(handle)["C"])
-    with open(Path(gallop.__file__).parent / "neutron_scattering_length.json") as handle:
+    with open(
+        Path(gallop.__file__).parent / "neutron_scattering_length.json"
+    ) as handle:
         neutron_length = json.load(handle)["C"]
 
     hkl = np.array([[0, 0, 0], [1, 0, 0], [2, 1, 0]], dtype=float)
     structure = _single_atom_prefix_structure("X-ray", occu=0.5, hkl=hkl)
     dw = {"C": 2.0}
     prefix = structure.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw, just_asymmetric=True)
-    g = np.sqrt(np.sum(np.dot(structure.hkl,
-        structure.lattice.reciprocal_lattice_crystallographic.matrix) ** 2, axis=1))
+        debye_waller_factors=dw, just_asymmetric=True
+    )
+    g = np.sqrt(
+        np.sum(
+            np.dot(
+                structure.hkl,
+                structure.lattice.reciprocal_lattice_crystallographic.matrix,
+            )
+            ** 2,
+            axis=1,
+        )
+    )
     s2 = (g / 2.0) ** 2
     fs_xray = 6 - 41.78214 * s2 * np.sum(
         xray_params[None, :, 0] * np.exp(-xray_params[None, :, 1] * s2[:, None]),
@@ -185,10 +239,19 @@ def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas
 
     electron_structure = _single_atom_prefix_structure("electron", occu=0.5)
     electron_prefix = electron_structure.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw, just_asymmetric=True)
+        debye_waller_factors=dw, just_asymmetric=True
+    )
     non_zero = electron_structure.hkl.shape[0]
-    g_e = np.sqrt(np.sum(np.dot(electron_structure.hkl,
-        electron_structure.lattice.reciprocal_lattice_crystallographic.matrix) ** 2, axis=1))
+    g_e = np.sqrt(
+        np.sum(
+            np.dot(
+                electron_structure.hkl,
+                electron_structure.lattice.reciprocal_lattice_crystallographic.matrix,
+            )
+            ** 2,
+            axis=1,
+        )
+    )
     s2_e = (g_e / 2.0) ** 2
     fs_e_base = 6 - 41.78214 * s2_e * np.sum(
         xray_params[None, :, 0] * np.exp(-xray_params[None, :, 1] * s2_e[:, None]),
@@ -202,9 +265,18 @@ def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas
 
     neutron_structure = _single_atom_prefix_structure("neutron", occu=0.5)
     neutron_prefix = neutron_structure.generate_intensity_calculation_prefix(
-        debye_waller_factors=dw, just_asymmetric=True)
-    g_n = np.sqrt(np.sum(np.dot(neutron_structure.hkl,
-        neutron_structure.lattice.reciprocal_lattice_crystallographic.matrix) ** 2, axis=1))
+        debye_waller_factors=dw, just_asymmetric=True
+    )
+    g_n = np.sqrt(
+        np.sum(
+            np.dot(
+                neutron_structure.hkl,
+                neutron_structure.lattice.reciprocal_lattice_crystallographic.matrix,
+            )
+            ** 2,
+            axis=1,
+        )
+    )
     s2_n = (g_n / 2.0) ** 2
     expected_neutron = (neutron_length * 0.5 * np.exp(-2.0 * s2_n)).reshape(-1, 1)
     assert neutron_prefix is not None
@@ -216,10 +288,12 @@ def test_intensity_prefix_absorbs_h_occupancy_and_uses_dw_factors() -> None:
     structure = _single_atom_prefix_structure("X-ray", occu=0.5, n_h=2)
     structure.absorb_H_occu_increase = True
     prefix = structure.generate_intensity_calculation_prefix(
-        debye_waller_factors={"C": 2.0}, just_asymmetric=True)
+        debye_waller_factors={"C": 2.0}, just_asymmetric=True
+    )
     base = _single_atom_prefix_structure("X-ray", occu=0.5)
     base_prefix = base.generate_intensity_calculation_prefix(
-        debye_waller_factors={"C": 2.0}, just_asymmetric=True)
+        debye_waller_factors={"C": 2.0}, just_asymmetric=True
+    )
     assert prefix is not None and base_prefix is not None
     assert np.allclose(prefix, base_prefix * (3.0 / 6.0), atol=1e-12)
 
@@ -230,7 +304,9 @@ def test_prefix_empty_zmatrix_guard_logs_and_returns_none(
     """Calling prefix generation without Z-matrices logs a warning and returns None."""
     caplog.set_level("WARNING", logger="gallop.core.crystal")
     structure = Crystal(ignore_H_atoms=True)
-    assert structure.generate_intensity_calculation_prefix(just_asymmetric=False) is None
+    assert (
+        structure.generate_intensity_calculation_prefix(just_asymmetric=False) is None
+    )
     assert "No Z-matrices have been added" in caplog.text
 
 
@@ -242,10 +318,17 @@ def test_prefix_empty_zmatrix_guard_logs_and_returns_none(
 def test_add_restraint_zm_index_path_documented_behaviour(data_dir: Path) -> None:
     """Supplying ZM indices should append a distance restraint using 1-based atom indices."""
     s = _famotidine(data_dir)
-    s.add_restraint({
-        "type": "distance", "zm1": 1, "atom1": 1, "zm2": 1, "atom2": 2,
-        "value": 2.0, "weight": 0.5,
-    })
+    s.add_restraint(
+        {
+            "type": "distance",
+            "zm1": 1,
+            "atom1": 1,
+            "zm2": 1,
+            "atom2": 2,
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
     assert len(s.distance_restraints) == 1
 
 
@@ -263,7 +346,9 @@ def test_add_data_single_crystal_source_characterisation(
         "intensities": np.zeros(1),
     }
 
-    def fake_dash_loader(filename: str, percentage_cutoff_inv_cov: float = 20) -> dict[str, Any]:
+    def fake_dash_loader(
+        filename: str, percentage_cutoff_inv_cov: float = 20
+    ) -> dict[str, Any]:
         """Return minimal DASH metadata including the single-crystal sentinel."""
         return minimal
 
@@ -279,14 +364,19 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     """Scattering coefficients, occupancies and Debye-Waller factors follow radiation, source and H-absorption rules."""
     with open(Path(gallop.__file__).parent / "atomic_scattering_params.json") as handle:
         xray_params = json.load(handle)
-    with open(Path(gallop.__file__).parent / "neutron_scattering_length.json") as handle:
+    with open(
+        Path(gallop.__file__).parent / "neutron_scattering_length.json"
+    ) as handle:
         neutron_lengths = json.load(handle)
     lattice = Lattice.cubic(10.0)
-    dummy = PmgStructure(lattice=lattice, species=[{"C": 0.75}], coords=[[0.0, 0.0, 0.0]])
+    dummy = PmgStructure(
+        lattice=lattice, species=[{"C": 0.75}], coords=[[0.0, 0.0, 0.0]]
+    )
 
     xray = Crystal(ignore_H_atoms=True, radiation="X-ray")
     zs, coeffs, occus, dwfactors = xray.get_coeffs_dwfactors_occus(
-        dummy, {}, None, from_cif=False, just_asymmetric=False)
+        dummy, {}, None, from_cif=False, just_asymmetric=False
+    )
     assert zs.tolist() == [6]
     assert occus.tolist() == pytest.approx([0.75])
     assert coeffs.shape == (1, 4, 2)
@@ -297,7 +387,8 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     assert xray.cif_dwfactors is None
 
     zs, coeffs, _occus, dwfactors = xray.get_coeffs_dwfactors_occus(
-        dummy, {"C": 2.5}, None, from_cif=False, just_asymmetric=True)
+        dummy, {"C": 2.5}, None, from_cif=False, just_asymmetric=True
+    )
     assert zs.tolist() == [6]
     assert coeffs.shape == (1, 4, 2)
     assert np.allclose(coeffs[0], xray_params["C"])
@@ -306,49 +397,58 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     assert xray.dwfactors.tolist() == pytest.approx([0.0])
 
     zs, coeffs, _occus, dwfactors = xray.get_coeffs_dwfactors_occus(
-        dummy, {"C": 3.5}, None, from_cif=True, just_asymmetric=False)
+        dummy, {"C": 3.5}, None, from_cif=True, just_asymmetric=False
+    )
     assert zs.tolist() == [6]
     assert coeffs.shape == (1, 4, 2)
     assert xray.cif_dwfactors.tolist() == pytest.approx([3.5])
 
     neutron = Crystal(ignore_H_atoms=True, radiation="neutron")
     zs, coeffs, occus, dwfactors = neutron.get_coeffs_dwfactors_occus(
-        dummy, {"C": 1.25}, None, from_cif=False, just_asymmetric=False)
+        dummy, {"C": 1.25}, None, from_cif=False, just_asymmetric=False
+    )
     assert zs.tolist() == [6]
     assert occus.tolist() == pytest.approx([0.75])
     assert coeffs.shape == (1, 1)
     assert coeffs[0, 0] == pytest.approx(neutron_lengths["C"])
     assert dwfactors.tolist() == pytest.approx([1.25])
 
-    absorbing = Crystal(ignore_H_atoms=True, absorb_H_Z_increase=True,
-                          radiation="X-ray")
+    absorbing = Crystal(
+        ignore_H_atoms=True, absorb_H_Z_increase=True, radiation="X-ray"
+    )
     zs, coeffs, occus, _dwfactors = absorbing.get_coeffs_dwfactors_occus(
-        dummy, {"C": 2.0}, np.array([2]), from_cif=False, just_asymmetric=False)
+        dummy, {"C": 2.0}, np.array([2]), from_cif=False, just_asymmetric=False
+    )
     assert zs.tolist() == [8]
     assert occus.tolist() == pytest.approx([0.75])
     assert np.allclose(coeffs[0], xray_params["O"])
 
     unknown = Crystal(ignore_H_atoms=True, radiation="X-ray")
-    unknown_dummy = PmgStructure(lattice=lattice, species=["Og"],
-                                 coords=[[0.0, 0.0, 0.0]])
+    unknown_dummy = PmgStructure(
+        lattice=lattice, species=["Og"], coords=[[0.0, 0.0, 0.0]]
+    )
     with pytest.raises(ValueError, match="Unable to calculate intensity"):
         unknown.get_coeffs_dwfactors_occus(
-            unknown_dummy, {}, None, from_cif=False, just_asymmetric=False)
+            unknown_dummy, {}, None, from_cif=False, just_asymmetric=False
+        )
 
 
 def test_add_restraint_atom_names_span_two_zmatrices_and_map_no_h_indices() -> None:
     """Atom-name restraints use global indices across Z-matrices and the no-H atom table."""
     structure = Crystal(ignore_H_atoms=True)
     structure.zmatrices = [
-        SimpleNamespace(atom_names=["C1", "H1", "N1"],
-                        atom_names_no_H=["C1", "N1"]),
-        SimpleNamespace(atom_names=["O1", "H2"],
-                        atom_names_no_H=["O1"]),
+        SimpleNamespace(atom_names=["C1", "H1", "N1"], atom_names_no_H=["C1", "N1"]),
+        SimpleNamespace(atom_names=["O1", "H2"], atom_names_no_H=["O1"]),
     ]
-    structure.add_restraint({
-        "type": "distance", "atom1": "C1", "atom2": "O1",
-        "value": 2.0, "weight": 0.5,
-    })
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "atom1": "C1",
+            "atom2": "O1",
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
     assert structure.distance_restraints == [[0, 3, 2.0, 0.5]]
     assert structure.distance_restraints_no_H == [[0, 2, 2.0, 0.5]]
 
@@ -361,10 +461,17 @@ def test_add_restraint_atom_names_span_two_zmatrices_and_map_no_h_indices() -> N
 def test_add_restraint_zm_filename_path_documented_behaviour(data_dir: Path) -> None:
     """Supplying Z-matrix filenames should add a distance restraint using 1-based atom indices."""
     structure = _famotidine(data_dir)
-    structure.add_restraint({
-        "type": "distance", "zm1": "FOGVIG03_1.zmatrix", "atom1": 1,
-        "zm2": "FOGVIG03_1.zmatrix", "atom2": 2, "value": 2.0, "weight": 0.5,
-    })
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "zm1": "FOGVIG03_1.zmatrix",
+            "atom1": 1,
+            "zm2": "FOGVIG03_1.zmatrix",
+            "atom2": 2,
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
     assert len(structure.distance_restraints) == 1
 
 
@@ -372,17 +479,31 @@ def test_add_restraint_zm_index_path_current_error(data_dir: Path) -> None:
     """Integer Z-matrix indices currently error in the zip loop over ZM and atom lists."""
     structure = _famotidine(data_dir)
     with pytest.raises(ValueError, match="not enough values to unpack"):
-        structure.add_restraint({
-            "type": "distance", "zm1": 1, "atom1": 1,
-            "zm2": 1, "atom2": 2, "value": 2.0, "weight": 0.5,
-        })
+        structure.add_restraint(
+            {
+                "type": "distance",
+                "zm1": 1,
+                "atom1": 1,
+                "zm2": 1,
+                "atom2": 2,
+                "value": 2.0,
+                "weight": 0.5,
+            }
+        )
 
 
 def test_add_restraint_zm_filename_path_current_error(data_dir: Path) -> None:
     """Z-matrix filenames currently error because a Fragment object is subscripted."""
     structure = _famotidine(data_dir)
     with pytest.raises(TypeError, match="not subscriptable"):
-        structure.add_restraint({
-            "type": "distance", "zm1": "FOGVIG03_1.zmatrix", "atom1": 1,
-            "zm2": "FOGVIG03_1.zmatrix", "atom2": 2, "value": 2.0, "weight": 0.5,
-        })
+        structure.add_restraint(
+            {
+                "type": "distance",
+                "zm1": "FOGVIG03_1.zmatrix",
+                "atom1": 1,
+                "zm2": "FOGVIG03_1.zmatrix",
+                "atom2": 2,
+                "value": 2.0,
+                "weight": 0.5,
+            }
+        )

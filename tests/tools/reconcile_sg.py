@@ -23,7 +23,7 @@ branches agree exactly on allowed reflections and are recorded
 Usage:
     .venv/bin/python tests/tools/reconcile_sg.py [--list]
 """
-from typing import Any
+
 import os
 import sys
 
@@ -87,9 +87,10 @@ def main(argv: list[str]) -> int:
     if problems:
         print(
             "reconcile_sg: FAIL — space-group branches without a resolved "
-            "verdict:\n  " + "\n  ".join(problems)
+            "verdict:\n  "
+            + "\n  ".join(problems)
             + "\nRecord 'verified_equal' or a known-discrepancy verdict per "
-              "branch; see sg_oracle_probe.py and tests/core/test_intensities.py.",
+            "branch; see sg_oracle_probe.py and tests/core/test_intensities.py.",
             file=sys.stderr,
         )
         return 1

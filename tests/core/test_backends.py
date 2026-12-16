@@ -1,4 +1,5 @@
 """Backend capability, routing, layout, compile-tier and cache-contract tests."""
+
 from __future__ import annotations
 
 import ast
@@ -19,27 +20,39 @@ from gallop.core import restraints
 from gallop.core.crystal import Crystal
 
 
-def _cpu_problem(data_dir: Path, n_samples: int = 6) -> tuple[Crystal, dict[str, Any], dict[str, Any]]:
+def _cpu_problem(
+    data_dir: Path, n_samples: int = 6
+) -> tuple[Crystal, dict[str, Any], dict[str, Any]]:
     """Build a small CPU Famotidine problem with Z-matrix and intensity tensor dictionaries."""
     structure = Crystal(name="Famotidine_backends", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = chisqd_inputs.get_all_required_tensors(
-        structure, n_samples=n_samples, device=torch.device("cpu"),
-        dtype=torch.float32, verbose=False, requires_grad=False)
+        structure,
+        n_samples=n_samples,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+    )
     return structure, tensors["zm"], tensors["int_tensors"]
 
 
 _GPU_DATASETS = {
     "fam": ("Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
-    "verap": ("Verapamil", "Verap.sdi",
-              ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
+    "verap": (
+        "Verapamil",
+        "Verap.sdi",
+        ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
+    ),
 }
 
 
 def _gpu_problem(
-    data_dir: Path, n_samples: int = 32, dataset: str = "fam",
+    data_dir: Path,
+    n_samples: int = 32,
+    dataset: str = "fam",
 ) -> tuple[Crystal, dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Build a small CUDA problem for a repository-owned example with all tensor dictionaries."""
     name, sdi, zms = _GPU_DATASETS[dataset]
@@ -49,10 +62,14 @@ def _gpu_problem(
         structure.add_zmatrix(str(data_dir / zmat), verbose=False)
     structure.get_total_degrees_of_freedom(verbose=False)
     tensors = chisqd_inputs.get_all_required_tensors(
-        structure, n_samples=n_samples, device=torch.device("cuda"),
-        dtype=torch.float32, verbose=False, requires_grad=True)
-    return (structure, tensors["zm"], tensors["int_tensors"],
-            tensors["chisqd_tensors"])
+        structure,
+        n_samples=n_samples,
+        device=torch.device("cuda"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=True,
+    )
+    return (structure, tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"])
 
 
 def _clone_zm(zm: dict[str, Any]) -> dict[str, Any]:
@@ -64,8 +81,9 @@ def _clone_zm(zm: dict[str, Any]) -> dict[str, Any]:
 
 def _rel_max(new: torch.Tensor, ref: torch.Tensor) -> float:
     """Return max absolute error relative to the maximum reference magnitude."""
-    return float((new - ref).abs().max().item()
-                 / max(float(ref.abs().max().item()), 1e-30))
+    return float(
+        (new - ref).abs().max().item() / max(float(ref.abs().max().item()), 1e-30)
+    )
 
 
 def _nonuniform_weights(shape: tuple[int, ...], device: torch.device) -> torch.Tensor:
@@ -89,7 +107,8 @@ def _never_cuda(tensor: torch.Tensor) -> bool:
 
 
 def _fake_triton_intensities(
-    calls: list[str], sentinel: torch.Tensor | None = None,
+    calls: list[str],
+    sentinel: torch.Tensor | None = None,
 ) -> SimpleNamespace:
     """Build a fake fused intensity module that records calls and returns a sentinel."""
     result = torch.full((1,), 7.0) if sentinel is None else sentinel
@@ -128,7 +147,8 @@ def test_backend_unavailable_error_is_a_value_error() -> None:
 
 
 def test_chain_capability_predicate_matrix(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The chain capability predicate accepts valid CUDA float32 input and names each refusal."""
     _structure, zm, _intt = _cpu_problem(data_dir)
@@ -147,7 +167,8 @@ def test_chain_capability_predicate_matrix(
     assert "sample count" in str(backends.chain_unavailable_reason(**mismatch_zm))
 
     widened = torch.cat(
-        [zm["internal"], torch.zeros((zm["internal"].shape[0], 1))], dim=1)
+        [zm["internal"], torch.zeros((zm["internal"].shape[0], 1))], dim=1
+    )
     shadow_zm = dict(zm, internal=widened)
     assert "torsion shadowing" in str(backends.chain_unavailable_reason(**shadow_zm))
 
@@ -168,7 +189,8 @@ def test_chain_capability_predicate_matrix(
 
 
 def test_intensity_capability_predicate_matrix(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The intensity capability predicate accepts CUDA float32 layouts and names each refusal."""
     _structure, zm, intt = _cpu_problem(data_dir)
@@ -176,34 +198,67 @@ def test_intensity_capability_predicate_matrix(
     atom_major = coords.permute(1, 2, 0).contiguous()
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
     assert backends.intensities_capable(
-        coords, intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"])
+        coords, intt["hkl"], intt["intensity_calc_prefix_fs"], intt["affine_matrices"]
+    )
     assert backends.intensities_capable(
-        atom_major, intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"], coords_sample_major=False)
+        atom_major,
+        intt["hkl"],
+        intt["intensity_calc_prefix_fs"],
+        intt["affine_matrices"],
+        coords_sample_major=False,
+    )
 
-    assert "prefix" in str(backends.intensities_unavailable_reason(
-        coords, intt["hkl"], None, intt["affine_matrices"]))
-    assert "float32" in str(backends.intensities_unavailable_reason(
-        coords.double(), intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"]))
-    assert "n_samples, n_atoms, 3" in str(backends.intensities_unavailable_reason(
-        coords[..., :2], intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"]))
-    assert "does not match" in str(backends.intensities_unavailable_reason(
-        coords, intt["hkl"], intt["intensity_calc_prefix_fs"][:, :-1],
-        intt["affine_matrices"]))
-    assert "hkl must" in str(backends.intensities_unavailable_reason(
-        coords, intt["hkl"][0], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"]))
+    assert "prefix" in str(
+        backends.intensities_unavailable_reason(
+            coords, intt["hkl"], None, intt["affine_matrices"]
+        )
+    )
+    assert "float32" in str(
+        backends.intensities_unavailable_reason(
+            coords.double(),
+            intt["hkl"],
+            intt["intensity_calc_prefix_fs"],
+            intt["affine_matrices"],
+        )
+    )
+    assert "n_samples, n_atoms, 3" in str(
+        backends.intensities_unavailable_reason(
+            coords[..., :2],
+            intt["hkl"],
+            intt["intensity_calc_prefix_fs"],
+            intt["affine_matrices"],
+        )
+    )
+    assert "does not match" in str(
+        backends.intensities_unavailable_reason(
+            coords,
+            intt["hkl"],
+            intt["intensity_calc_prefix_fs"][:, :-1],
+            intt["affine_matrices"],
+        )
+    )
+    assert "hkl must" in str(
+        backends.intensities_unavailable_reason(
+            coords,
+            intt["hkl"][0],
+            intt["intensity_calc_prefix_fs"],
+            intt["affine_matrices"],
+        )
+    )
     monkeypatch.setattr(backends, "_is_cuda", _never_cuda)
-    assert "CUDA" in str(backends.intensities_unavailable_reason(
-        coords, intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"]))
+    assert "CUDA" in str(
+        backends.intensities_unavailable_reason(
+            coords,
+            intt["hkl"],
+            intt["intensity_calc_prefix_fs"],
+            intt["affine_matrices"],
+        )
+    )
 
 
 def test_chain_dispatch_routes_auto_and_explicit_backends(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Chain dispatch honours environment selection, explicit overrides and compile refusal."""
 
@@ -229,8 +284,11 @@ def test_chain_dispatch_routes_auto_and_explicit_backends(
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
     fake_module = SimpleNamespace(
-        get_asymmetric_coords=fake_fused, Unsupported=FakeUnsupported)
-    monkeypatch.setattr("gallop.core.backends.zmchain_triton", fake_module, raising=False)
+        get_asymmetric_coords=fake_fused, Unsupported=FakeUnsupported
+    )
+    monkeypatch.setattr(
+        "gallop.core.backends.zmchain_triton", fake_module, raising=False
+    )
     monkeypatch.setattr(geometry, "_get_asymmetric_coords_reference", fake_reference)
 
     monkeypatch.setenv("GALLOP_TRITON", "1")
@@ -242,14 +300,17 @@ def test_chain_dispatch_routes_auto_and_explicit_backends(
     assert geometry.get_asymmetric_coords(**zm, backend="fused") is fused_sentinel
     assert calls[-1] == "fused"
     monkeypatch.setenv("GALLOP_TRITON", "1")
-    assert geometry.get_asymmetric_coords(**zm, backend="reference") is reference_sentinel
+    assert (
+        geometry.get_asymmetric_coords(**zm, backend="reference") is reference_sentinel
+    )
     assert calls[-1] == "reference"
     with pytest.raises(backends.BackendUnavailableError, match="compile"):
         geometry.get_asymmetric_coords(**zm, backend="compile")
 
 
 def test_intensity_dispatch_routes_auto_and_explicit_backends(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Intensity dispatch honours fused/reference overrides and never calls fused for reference."""
 
@@ -266,8 +327,11 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
         return reference_sentinel
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
-    monkeypatch.setattr("gallop.core.backends.intensities_triton",
-                        _fake_triton_intensities(calls, fused_sentinel), raising=False)
+    monkeypatch.setattr(
+        "gallop.core.backends.intensities_triton",
+        _fake_triton_intensities(calls, fused_sentinel),
+        raising=False,
+    )
     monkeypatch.setattr(intensities, "_jit_calculate_intensities", fake_reference)
     monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
@@ -280,20 +344,26 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
     assert intensities.calculate_intensities(coords, **intt) is reference_sentinel
     assert calls[-1] == "reference"
-    assert intensities.calculate_intensities(
-        coords, **intt, backend="fused") is fused_sentinel
+    assert (
+        intensities.calculate_intensities(coords, **intt, backend="fused")
+        is fused_sentinel
+    )
     assert calls[-1] == "fused"
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1")
-    assert intensities.calculate_intensities(
-        coords, **intt, backend="reference") is reference_sentinel
+    assert (
+        intensities.calculate_intensities(coords, **intt, backend="reference")
+        is reference_sentinel
+    )
     assert calls[-1] == "reference"
     with pytest.raises(backends.BackendUnavailableError, match="no dedicated branch"):
         intensities.calculate_intensities(
-            coords, **{**intt, "space_group_number": 999}, backend="compile")
+            coords, **{**intt, "space_group_number": 999}, backend="compile"
+        )
 
 
 def test_explicit_fused_errors_name_the_unmet_conditions(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Explicit fused requests fail loudly with the capability reason instead of falling back."""
     _structure, zm, intt = _cpu_problem(data_dir)
@@ -304,22 +374,24 @@ def test_explicit_fused_errors_name_the_unmet_conditions(
         intensities.calculate_intensities(coords, **intt, backend="fused")
     with pytest.raises(backends.BackendUnavailableError, match="prefix"):
         intensities.calculate_intensities(
-            coords, **{**intt, "intensity_calc_prefix_fs": None},
-            backend="fused")
+            coords, **{**intt, "intensity_calc_prefix_fs": None}, backend="fused"
+        )
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
     with pytest.raises(backends.BackendUnavailableError, match="float32"):
         geometry.get_asymmetric_coords(
-            **{**zm, "external": zm["external"].double()}, backend="fused")
+            **{**zm, "external": zm["external"].double()}, backend="fused"
+        )
     widened = torch.cat(
-        [zm["internal"], torch.zeros((zm["internal"].shape[0], 1))], dim=1)
+        [zm["internal"], torch.zeros((zm["internal"].shape[0], 1))], dim=1
+    )
     with pytest.raises(backends.BackendUnavailableError, match="torsion shadowing"):
-        geometry.get_asymmetric_coords(
-            **{**zm, "internal": widened}, backend="fused")
+        geometry.get_asymmetric_coords(**{**zm, "internal": widened}, backend="fused")
 
 
 def test_compile_tier_trace_failure_disables_compile_and_falls_back(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failing first compile trace disables compilation for the process and uses the script tier."""
@@ -334,8 +406,7 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
         compile_calls.append("call")
         raise RuntimeError("trace failure")
 
-    def fake_compile(fn: Any, *, mode: str = "default",
-                     dynamic: bool = False) -> Any:
+    def fake_compile(fn: Any, *, mode: str = "default", dynamic: bool = False) -> Any:
         """Return a fake compiled callable without invoking Inductor."""
         del fn, mode, dynamic
         compile_calls.append("compile")
@@ -363,20 +434,19 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
     second = intensities.calculate_intensities(coords, **intt)
     assert torch.equal(second, torch.full((1,), 9.0))
     assert compile_calls == ["compile", "call"]
-    assert any("failed to trace" in record.getMessage()
-               for record in caplog.records)
+    assert any("failed to trace" in record.getMessage() for record in caplog.records)
 
 
 def test_compile_tier_skips_space_groups_without_dedicated_branches(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A space group outside the dedicated-branch table never attempts compilation."""
     _structure, zm, intt = _cpu_problem(data_dir)
     coords = geometry.get_asymmetric_coords(**zm, backend="reference").detach()
     compile_calls: list[str] = []
 
-    def fake_compile(fn: Any, *, mode: str = "default",
-                     dynamic: bool = False) -> Any:
+    def fake_compile(fn: Any, *, mode: str = "default", dynamic: bool = False) -> Any:
         """Record an unexpected compile request."""
         del fn, mode, dynamic
         compile_calls.append("compile")
@@ -395,14 +465,17 @@ def test_compile_tier_skips_space_groups_without_dedicated_branches(
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     out = intensities.calculate_intensities(
-        coords, **{**intt, "space_group_number": 999})
+        coords, **{**intt, "space_group_number": 999}
+    )
     assert torch.equal(out, torch.full((1,), 2.0))
     assert compile_calls == []
 
 
 def test_compile_selection_logs_once_without_stdout(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str],
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Successful compile-tier selection logs one INFO record per process and emits no stdout."""
     _structure, zm, intt = _cpu_problem(data_dir)
@@ -413,8 +486,7 @@ def test_compile_selection_logs_once_without_stdout(
         del args, kwargs
         return torch.full((1,), 8.0)
 
-    def fake_compile(fn: Any, *, mode: str = "default",
-                     dynamic: bool = False) -> Any:
+    def fake_compile(fn: Any, *, mode: str = "default", dynamic: bool = False) -> Any:
         """Return the fake compiled callable without running Inductor."""
         del fn, mode, dynamic
         return fake_compiled
@@ -433,14 +505,18 @@ def test_compile_selection_logs_once_without_stdout(
     second = intensities.calculate_intensities(coords, **intt)
     assert torch.equal(first, torch.full((1,), 8.0))
     assert torch.equal(second, torch.full((1,), 8.0))
-    messages = [record.getMessage() for record in caplog.records
-                if "using torch.compile" in record.getMessage()]
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "using torch.compile" in record.getMessage()
+    ]
     assert len(messages) == 1
     assert capsys.readouterr().out == ""
 
 
 def test_reference_dispatch_emits_no_stdout(
-    data_dir: Path, capsys: pytest.CaptureFixture[str],
+    data_dir: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Reference-tier coordinate and intensity dispatch do not write announcements to stdout."""
     _structure, zm, intt = _cpu_problem(data_dir)
@@ -461,16 +537,17 @@ def test_coordinate_layout_conversion_is_exact_and_shapes_survive_n1(
     assert atom_major.shape == (coords.shape[1], 3, coords.shape[0])
     assert torch.equal(atom_major.permute(2, 0, 1).contiguous(), coords)
 
-    sample_out = intensities.calculate_intensities(
-        coords, **intt, backend="reference")
+    sample_out = intensities.calculate_intensities(coords, **intt, backend="reference")
     atom_out = intensities.calculate_intensities(
-        atom_major, **intt, backend="reference", coords_sample_major=False)
+        atom_major, **intt, backend="reference", coords_sample_major=False
+    )
     assert torch.equal(sample_out, atom_out)
 
     coords_one = coords[:1]
     atom_one = coords_one.permute(1, 2, 0).contiguous()
     out_one = intensities.calculate_intensities(
-        atom_one, **intt, backend="reference", coords_sample_major=False)
+        atom_one, **intt, backend="reference", coords_sample_major=False
+    )
     assert coords_one.shape == (1, coords.shape[1], 3)
     assert atom_one.shape == (coords.shape[1], 3, 1)
     assert out_one.shape == (1, sample_out.shape[1])
@@ -486,9 +563,11 @@ def test_noncontiguous_hkl_matches_contiguous_reference_output(
     hkl_noncontig = hkl.t().contiguous().t()
     assert not hkl_noncontig.is_contiguous()
     contiguous_out = intensities.calculate_intensities(
-        coords, **intt, backend="reference")
+        coords, **intt, backend="reference"
+    )
     noncontig_out = intensities.calculate_intensities(
-        coords, **{**intt, "hkl": hkl_noncontig}, backend="reference")
+        coords, **{**intt, "hkl": hkl_noncontig}, backend="reference"
+    )
     assert torch.equal(contiguous_out, noncontig_out)
 
 
@@ -525,8 +604,7 @@ def test_static_intensity_cache_reuses_coset_analysis_and_keys_dtype(
     assert keepalive[2] is prefix
 
     key32 = ti._static_cache_key(affine, hkl, prefix, True)
-    key64 = ti._static_cache_key(
-        affine.double(), hkl, prefix.double(), True)
+    key64 = ti._static_cache_key(affine.double(), hkl, prefix.double(), True)
     assert str(torch.float32) in key32
     assert str(torch.float64) in key64
     assert key32 != key64
@@ -548,20 +626,34 @@ def test_fragment_cache_key_includes_shape_dtype_and_device() -> None:
     assert zt._tensor_cache_key(changed_shape)[1] == (5, 3)
     assert zt._tensor_cache_key(changed_dtype)[2] == str(torch.float64)
     assert zt._tensor_cache_key(changed_device)[3] == str(changed_device.device)
-    assert len({base_key, zt._tensor_cache_key(changed_shape),
+    assert (
+        len(
+            {
+                base_key,
+                zt._tensor_cache_key(changed_shape),
                 zt._tensor_cache_key(changed_dtype),
-                zt._tensor_cache_key(changed_device)}) == 4
+                zt._tensor_cache_key(changed_device),
+            }
+        )
+        == 4
+    )
     assert zt._fragment_cache_key((base, changed_shape)) == (
-        base_key, zt._tensor_cache_key(changed_shape))
+        base_key,
+        zt._tensor_cache_key(changed_shape),
+    )
 
 
 def test_backend_selection_reads_only_documented_environment_flags() -> None:
     """Backend predicates are pure and dispatcher environment reads stay within documented flags."""
     assert "os.environ" not in Path(backends.__file__).read_text()
     allowed = {
-        "GALLOP_TRITON", "GALLOP_TRITON_BLOCK", "GALLOP_TRITON_INTENSITIES",
-        "GALLOP_TRITON_FAST_TRIG", "GALLOP_TRITON_INT_BLOCKS",
-        "GALLOP_COMPILE_INTENSITIES", "GALLOP_COMPILE_MODE",
+        "GALLOP_TRITON",
+        "GALLOP_TRITON_BLOCK",
+        "GALLOP_TRITON_INTENSITIES",
+        "GALLOP_TRITON_FAST_TRIG",
+        "GALLOP_TRITON_INT_BLOCKS",
+        "GALLOP_COMPILE_INTENSITIES",
+        "GALLOP_COMPILE_MODE",
     }
     backends_dir = Path(backends.__file__).parent
     core_dir = backends_dir.parent
@@ -575,21 +667,29 @@ def test_backend_selection_reads_only_documented_environment_flags() -> None:
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            if (isinstance(node.func, ast.Attribute)
-                    and node.func.attr in {"get", "pop"}
-                    and isinstance(node.func.value, ast.Attribute)
-                    and node.func.value.attr == "environ"):
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"get", "pop"}
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "environ"
+            ):
                 if node.args and isinstance(node.args[0], ast.Constant):
-                    assert node.args[0].value in allowed, (path.name, node.args[0].value)
-            elif (isinstance(node.func, ast.Attribute)
-                  and isinstance(node.func.value, ast.Attribute)
-                  and node.func.value.attr == "environ"):
+                    assert node.args[0].value in allowed, (
+                        path.name,
+                        node.args[0].value,
+                    )
+            elif (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "environ"
+            ):
                 pass
 
 
 @pytest.mark.triton
 def test_fused_chain_matches_reference_and_is_selected_on_cuda(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Fused ZM->Cart matches reference coordinates and weighted grads and logs its selection."""
@@ -615,45 +715,55 @@ def test_fused_chain_matches_reference_and_is_selected_on_cuda(
     caplog.clear()
     auto_out = geometry.get_asymmetric_coords(**_clone_zm(zm))
     assert auto_out.shape == reference.shape
-    messages = [record.getMessage() for record in caplog.records
-                if "Triton ZM->Cart" in record.getMessage()]
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "Triton ZM->Cart" in record.getMessage()
+    ]
     assert len(messages) == 1
 
 
 @pytest.mark.triton
 def test_fused_atom_major_layout_is_exact_and_shapes_survive_n1(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fused atom-major output is an exact permutation of sample-major output, including at N=1."""
     monkeypatch.setenv("GALLOP_TRITON", "1")
     for n_samples in (8, 1):
         _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=n_samples)
         sample = geometry.get_asymmetric_coords(
-            **_clone_zm(zm), backend="fused", atom_major=False)
+            **_clone_zm(zm), backend="fused", atom_major=False
+        )
         atom = geometry.get_asymmetric_coords(
-            **_clone_zm(zm), backend="fused", atom_major=True)
+            **_clone_zm(zm), backend="fused", atom_major=True
+        )
         assert atom.shape == (sample.shape[1], 3, n_samples)
         assert torch.equal(atom.permute(2, 0, 1).contiguous(), sample)
 
 
 @pytest.mark.triton
 def test_fused_intensities_match_reference_on_allowed_mask_and_weighted_grads(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fused intensities match the reference tier on allowed reflections and weighted gradients."""
     _structure, zm, intt, _chit = _gpu_problem(data_dir, n_samples=32)
     monkeypatch.setenv("GALLOP_TRITON", "1")
     coords = geometry.get_asymmetric_coords(
-        **_clone_zm(zm), backend="reference").detach()
+        **_clone_zm(zm), backend="reference"
+    ).detach()
     fused_coords = coords.clone().requires_grad_(True)
     reference_coords = coords.clone().requires_grad_(True)
-    fused = intensities.calculate_intensities(
-        fused_coords, **intt, backend="fused")
+    fused = intensities.calculate_intensities(fused_coords, **intt, backend="fused")
     reference = intensities.calculate_intensities(
-        reference_coords, **intt, backend="reference")
+        reference_coords, **intt, backend="reference"
+    )
     allowed = reference.abs() > 1e-8 * max(float(reference.abs().max().item()), 1e-30)
     assert bool(allowed.any().item())
-    masked_error = torch.where(allowed, (fused - reference).abs(), torch.zeros_like(fused))
+    masked_error = torch.where(
+        allowed, (fused - reference).abs(), torch.zeros_like(fused)
+    )
     scale = max(float(reference.abs().max().item()), 1e-30)
     assert float(masked_error.max().item()) / scale <= 2e-4
     weights = _nonuniform_weights(tuple(fused.shape), fused.device)
@@ -662,29 +772,39 @@ def test_fused_intensities_match_reference_on_allowed_mask_and_weighted_grads(
     assert _rel_max(fused_coords.grad, reference_coords.grad) <= 1e-5
 
 
-def _top50_ranking_matches(new: np.ndarray, ref: np.ndarray, gate: float = 1e-6) -> bool:
+def _top50_ranking_matches(
+    new: np.ndarray, ref: np.ndarray, gate: float = 1e-6
+) -> bool:
     """Return whether two chi-squared rankings match under the documented near-tie rule."""
     new_order = np.argsort(new, kind="stable")
     ref_order = np.argsort(ref, kind="stable")
     scale = max(float(np.max(np.abs(ref))), 1e-30)
     tol = gate * scale
-    gap = min(float(ref[ref_order[50]] - ref[ref_order[49]]),
-              float(new[new_order[50]] - new[new_order[49]]))
+    gap = min(
+        float(ref[ref_order[50]] - ref[ref_order[49]]),
+        float(new[new_order[50]] - new[new_order[49]]),
+    )
     if gap > tol:
         return bool(np.array_equal(new_order[:50], ref_order[:50]))
-    ref_tied = {int(i) for i in range(len(ref))
-                if abs(float(ref[i]) - float(ref[ref_order[49]])) <= tol}
-    new_tied = {int(i) for i in range(len(new))
-                if abs(float(new[i]) - float(new[new_order[49]])) <= tol}
+    ref_tied = {
+        int(i)
+        for i in range(len(ref))
+        if abs(float(ref[i]) - float(ref[ref_order[49]])) <= tol
+    }
+    new_tied = {
+        int(i)
+        for i in range(len(new))
+        if abs(float(new[i]) - float(new[new_order[49]])) <= tol
+    }
     ref_top = {int(i) for i in ref_order[:50]}
     new_top = {int(i) for i in new_order[:50]}
-    return (ref_tied == new_tied
-            and (ref_top - ref_tied) == (new_top - new_tied))
+    return ref_tied == new_tied and (ref_top - ref_tied) == (new_top - new_tied)
 
 
 @pytest.mark.triton
 def test_fused_end_to_end_chisqd_matches_reference_and_ranking(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The fused chain/intensity pipeline matches reference chi-squared, weighted grads and top-50 ranking."""
     _structure, zm, intt, chit = _gpu_problem(data_dir, n_samples=64)
@@ -698,7 +818,9 @@ def test_fused_end_to_end_chisqd_matches_reference_and_ranking(
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
     reference_zm = _clone_zm(zm)
-    reference = chisqd.get_chisqd(zm=reference_zm, int_tensors=intt, chisqd_tensors=chit)
+    reference = chisqd.get_chisqd(
+        zm=reference_zm, int_tensors=intt, chisqd_tensors=chit
+    )
     assert _rel_max(fused, reference) <= 1e-6
     weights = _nonuniform_weights(tuple(fused.shape), fused.device)
     (fused * weights).sum().backward()
@@ -712,7 +834,9 @@ def test_fused_end_to_end_chisqd_matches_reference_and_ranking(
 
 @pytest.mark.triton
 def test_fused_n1_and_cif_chisqd_match_reference(
-    data_dir: Path, test_data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    test_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The fused path matches reference chi-squared for N=1 and for the CIF coordinate route."""
     _structure, zm, intt, chit = _gpu_problem(data_dir, n_samples=1)
@@ -724,25 +848,35 @@ def test_fused_n1_and_cif_chisqd_match_reference(
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
     reference = chisqd.get_chisqd(
-        zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit)
+        zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit
+    )
     assert _rel_max(fused, reference) <= 1e-6
 
     structure = Crystal(name="Famotidine_cif_backends", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     report_cif.get_CIF_atomic_coords_and_species(
-        structure, str(test_data_dir / "cif" / "synthetic_famotidine.cif"))
+        structure, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
+    )
     monkeypatch.setenv("GALLOP_TRITON", "1")
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1")
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "1")
     fused_cif = chisqd.get_chisqd_from_cif(
-        structure, n_reflections=16, include_dw_factors=True,
-        dtype=torch.float32, device=torch.device("cuda"))
+        structure,
+        n_reflections=16,
+        include_dw_factors=True,
+        dtype=torch.float32,
+        device=torch.device("cuda"),
+    )
     monkeypatch.setenv("GALLOP_TRITON", "0")
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
     reference_cif = chisqd.get_chisqd_from_cif(
-        structure, n_reflections=16, include_dw_factors=True,
-        dtype=torch.float32, device=torch.device("cuda"))
+        structure,
+        n_reflections=16,
+        include_dw_factors=True,
+        dtype=torch.float32,
+        device=torch.device("cuda"),
+    )
     scale = max(float(np.max(np.abs(reference_cif))), 1e-30)
     assert float(np.max(np.abs(fused_cif - reference_cif))) / scale <= 1e-6
 
@@ -750,16 +884,18 @@ def test_fused_n1_and_cif_chisqd_match_reference(
 @pytest.mark.triton
 @pytest.mark.parametrize("dataset", ["verap", "fam"])
 def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
-    data_dir: Path, dataset: str, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    dataset: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The fused fallback kernel matches the generic reference for centric and acentric inputs."""
     import gallop.core.backends.intensities_triton as ti
 
-    _structure, zm, intt, _chit = _gpu_problem(
-        data_dir, n_samples=32, dataset=dataset)
+    _structure, zm, intt, _chit = _gpu_problem(data_dir, n_samples=32, dataset=dataset)
     monkeypatch.setenv("GALLOP_TRITON", "1")
     coords = geometry.get_asymmetric_coords(
-        **_clone_zm(zm), backend="reference").detach()
+        **_clone_zm(zm), backend="reference"
+    ).detach()
     hkl = intt["hkl"]
     prefix = intt["intensity_calc_prefix_fs"]
     affine = intt["affine_matrices"]
@@ -768,79 +904,104 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
     if nsamples_broadcast is None:
         raise AssertionError("missing nsamples_ones tensor")
     frac_all = intensities.get_symmetry_equivalent_points(
-        coords, nsamples_broadcast, affine)
+        coords, nsamples_broadcast, affine
+    )
     weights = _nonuniform_weights((coords.shape[0], hkl.shape[1]), coords.device)
     for centric in (True, False):
         reference = intensities.intensities_from_full_cell_contents(
-            frac_all, hkl, prefix, centric)
+            frac_all, hkl, prefix, centric
+        )
         with torch.no_grad():
             fused = ti.calculate_fallback_intensities(
-                coords, hkl, prefix, affine, centric)
+                coords, hkl, prefix, affine, centric
+            )
         assert _rel_max(fused, reference) <= 2e-4
         fused_leaf = coords.detach().clone().requires_grad_(True)
         reference_leaf = coords.detach().clone().requires_grad_(True)
         fused_out = ti.calculate_fallback_intensities(
-            fused_leaf, hkl, prefix, affine, centric)
+            fused_leaf, hkl, prefix, affine, centric
+        )
         reference_out = intensities.intensities_from_full_cell_contents(
             intensities.get_symmetry_equivalent_points(
-                reference_leaf, nsamples_broadcast, affine),
-            hkl, prefix, centric)
-        fused_grad = torch.autograd.grad(
-            (fused_out * weights).sum(), fused_leaf)[0]
+                reference_leaf, nsamples_broadcast, affine
+            ),
+            hkl,
+            prefix,
+            centric,
+        )
+        fused_grad = torch.autograd.grad((fused_out * weights).sum(), fused_leaf)[0]
         reference_grad = torch.autograd.grad(
-            (reference_out * weights).sum(), reference_leaf)[0]
+            (reference_out * weights).sum(), reference_leaf
+        )[0]
         assert _rel_max(fused_grad, reference_grad) <= 1e-5
     ref_centric = intensities.intensities_from_full_cell_contents(
-        frac_all, hkl, prefix, True)
+        frac_all, hkl, prefix, True
+    )
     threshold = 1e-8 * max(float(ref_centric.max().item()), 1e-30)
     allowed = (ref_centric > threshold).any(dim=0)
     branch = intensities.calculate_intensities(coords, **intt, backend="reference")
-    fused_centric = ti.calculate_fallback_intensities(
-        coords, hkl, prefix, affine, True)
+    fused_centric = ti.calculate_fallback_intensities(coords, hkl, prefix, affine, True)
     assert _rel_max(branch[:, allowed], fused_centric[:, allowed]) <= 2e-4
     routed = ti.calculate_intensities(
-        coords, hkl, prefix, intt["intensity_calc_prefix_fs_asymmetric"],
-        nsamples, affine, True, int(intt["space_group_number"]))
+        coords,
+        hkl,
+        prefix,
+        intt["intensity_calc_prefix_fs_asymmetric"],
+        nsamples,
+        affine,
+        True,
+        int(intt["space_group_number"]),
+    )
     assert _rel_max(routed, fused_centric) <= 2e-4
 
 
 @pytest.mark.triton
 @pytest.mark.parametrize("dataset", ["verap", "fam"])
 def test_fast_trig_kernel_matches_accurate_trig(
-    data_dir: Path, dataset: str, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    dataset: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fast trig agrees with accurate trig for forward, weighted grads, N=1 and end-to-end chisqd."""
-    _structure, zm, intt, chit = _gpu_problem(
-        data_dir, n_samples=32, dataset=dataset)
+    _structure, zm, intt, chit = _gpu_problem(data_dir, n_samples=32, dataset=dataset)
     coords = geometry.get_asymmetric_coords(
-        **_clone_zm(zm), backend="reference").detach()
+        **_clone_zm(zm), backend="reference"
+    ).detach()
     monkeypatch.setenv("GALLOP_TRITON", "1")
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1")
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "1")
-    weights = _nonuniform_weights((coords.shape[0], intt["hkl"].shape[1]), coords.device)
+    weights = _nonuniform_weights(
+        (coords.shape[0], intt["hkl"].shape[1]), coords.device
+    )
     weights_one = weights[:1]
-    outcomes: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+    outcomes: dict[
+        str, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+    ] = {}
     for fast in (False, True):
         monkeypatch.setenv("GALLOP_TRITON_FAST_TRIG", "1" if fast else "0")
         with torch.no_grad():
-            forward = intensities.calculate_intensities(
-                coords, **intt, backend="fused")
+            forward = intensities.calculate_intensities(coords, **intt, backend="fused")
             forward_one = intensities.calculate_intensities(
-                coords[:1], **intt, backend="fused")
+                coords[:1], **intt, backend="fused"
+            )
         leaf = coords.detach().clone().requires_grad_(True)
-        grad_out = intensities.calculate_intensities(
-            leaf, **intt, backend="fused")
+        grad_out = intensities.calculate_intensities(leaf, **intt, backend="fused")
         grad = torch.autograd.grad((grad_out * weights).sum(), leaf)[0]
         leaf_one = coords[:1].detach().clone().requires_grad_(True)
         grad_one_out = intensities.calculate_intensities(
-            leaf_one, **intt, backend="fused")
+            leaf_one, **intt, backend="fused"
+        )
         grad_one = torch.autograd.grad((grad_one_out * weights_one).sum(), leaf_one)[0]
         with torch.no_grad():
             chi2_fast = chisqd.get_chisqd(
-                zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit)
+                zm=_clone_zm(zm), int_tensors=intt, chisqd_tensors=chit
+            )
         outcomes["fast" if fast else "accurate"] = (
-            forward.detach(), grad.detach(), forward_one.detach(),
-            chi2_fast.detach())
+            forward.detach(),
+            grad.detach(),
+            forward_one.detach(),
+            chi2_fast.detach(),
+        )
         assert grad_one.shape == coords[:1].shape
     accurate_forward, accurate_grad, accurate_one, accurate_chi2 = outcomes["accurate"]
     fast_forward, fast_grad, fast_one, fast_chi2 = outcomes["fast"]
@@ -852,27 +1013,30 @@ def test_fast_trig_kernel_matches_accurate_trig(
 
 @pytest.mark.triton
 def test_fused_noncontiguous_hkl_matches_contiguous(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Transposed-stride hkl through the fused intensity tier matches contiguous hkl."""
     _structure, zm, intt, _chit = _gpu_problem(data_dir, n_samples=8)
     monkeypatch.setenv("GALLOP_TRITON", "1")
     coords = geometry.get_asymmetric_coords(
-        **_clone_zm(zm), backend="reference").detach()
+        **_clone_zm(zm), backend="reference"
+    ).detach()
     hkl = intt["hkl"]
     hkl_noncontig = hkl.t().contiguous().t()
     assert not hkl_noncontig.is_contiguous()
-    contiguous = intensities.calculate_intensities(
-        coords, **intt, backend="fused")
+    contiguous = intensities.calculate_intensities(coords, **intt, backend="fused")
     noncontig = intensities.calculate_intensities(
-        coords, **{**intt, "hkl": hkl_noncontig}, backend="fused")
+        coords, **{**intt, "hkl": hkl_noncontig}, backend="fused"
+    )
     assert _rel_max(noncontig, contiguous) <= 1e-6
 
 
 @pytest.mark.slow
 @pytest.mark.characterisation
 def test_compile_first_call_cost_is_characterised(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
     record_property: Callable[[str, object], None],
 ) -> None:
     """Record compile first-call overhead on CPU while checking correctness without a timing gate."""
@@ -884,15 +1048,12 @@ def test_compile_first_call_cost_is_characterised(
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     start = time.perf_counter()
-    first = intensities.calculate_intensities(
-        coords, **intt, backend="compile")
+    first = intensities.calculate_intensities(coords, **intt, backend="compile")
     first_elapsed = time.perf_counter() - start
     start = time.perf_counter()
-    second = intensities.calculate_intensities(
-        coords, **intt, backend="compile")
+    second = intensities.calculate_intensities(coords, **intt, backend="compile")
     warm_elapsed = time.perf_counter() - start
-    reference = intensities.calculate_intensities(
-        coords, **intt, backend="reference")
+    reference = intensities.calculate_intensities(coords, **intt, backend="reference")
     assert torch.allclose(first, reference, rtol=1e-5, atol=1e-5)
     assert torch.allclose(second, reference, rtol=1e-5, atol=1e-5)
     assert first_elapsed >= 0.0 and warm_elapsed >= 0.0
@@ -902,7 +1063,8 @@ def test_compile_first_call_cost_is_characterised(
 
 @pytest.mark.triton
 def test_fused_sample_major_output_consumed_by_restraints(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fused sample-major coordinates satisfy the sample-major restraint tensor contract."""
     _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=8)

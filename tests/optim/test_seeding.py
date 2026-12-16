@@ -1,4 +1,5 @@
 """Reproducibility and backend-flag checks for seed_everything."""
+
 from __future__ import annotations
 
 import os

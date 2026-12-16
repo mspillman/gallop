@@ -163,7 +163,9 @@ From the README (partially stale — F31):
 ```python
 from gallop.structure import Structure
 from gallop.optim import local, Swarm
-mystructure.add_data(...); mystructure.add_zmatrix(...)
+
+mystructure.add_data(...)
+mystructure.add_zmatrix(...)
 swarm = Swarm(mystructure, n_particles=10000, n_swarms=10)
 settings = local.get_minimiser_settings(mystructure)
 settings["n_iterations"] = 500
@@ -565,16 +567,16 @@ would maintain schema + dataclass + converter to obtain validation that a
 # gallop/io/models.py
 @dataclass(frozen=True, slots=True)
 class CrystalData:
-    hkl: NDArray[np.int64]              # (n_refl, 3)
-    intensities: NDArray[np.float64]    # (n_refl,)
-    inverse_covariance_matrix: NDArray[np.float64]   # (n_refl, n_refl)
+    hkl: NDArray[np.int64]  # (n_refl, 3)
+    intensities: NDArray[np.float64]  # (n_refl,)
+    inverse_covariance_matrix: NDArray[np.float64]  # (n_refl, n_refl)
     lattice: Lattice
     space_group: SpaceGroup
     sg_number: int
-    source: DataSource                  # StrEnum
+    source: DataSource  # StrEnum
     wavelength: float | None = None
-    twotheta: NDArray[np.float64] | None = None   # DASH/TOPAS
-    dspacing: NDArray[np.float64] | None = None   # GSAS
+    twotheta: NDArray[np.float64] | None = None  # DASH/TOPAS
+    dspacing: NDArray[np.float64] | None = None  # GSAS
     sigma: NDArray[np.float64] | None = None
     profile: NDArray[np.float64] | None = None
     baseline_peaks: NDArray[np.float64] | None = None

@@ -1,4 +1,5 @@
 """Multi-GPU dispatcher unit tests using fake workers to stay CPU-only."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -14,6 +15,7 @@ def test_multi_gpu_worker_slices_inputs_and_returns_device_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The worker slices particles, restores the structure and returns a device-keyed result."""
+
     class _FakeStructure:
         """Minimal structure stub accepting serialised JSON attributes."""
 
@@ -21,8 +23,9 @@ def test_multi_gpu_worker_slices_inputs_and_returns_device_key(
             """Record the serialised structure attributes passed by the worker."""
             self.attributes = attributes
 
-    def fake_minimise(structure: Any, external: np.ndarray, internal: np.ndarray,
-                      **settings: Any) -> dict[str, Any]:
+    def fake_minimise(
+        structure: Any, external: np.ndarray, internal: np.ndarray, **settings: Any
+    ) -> dict[str, Any]:
         """Return synthetic result arrays for the worker's particle slice."""
         return {"external": external, "internal": internal, "settings": settings}
 
@@ -61,28 +64,45 @@ def test_multi_gpu_minimise_wrapper_splits_work_and_combines_results(
     class _FakePool:
         """Pool stub recording arguments and returning contiguous per-worker results."""
 
-        def starmap(self, func: Any, args: list[list[Any]]) -> list[dict[int, dict[str, Any]]]:
+        def starmap(
+            self, func: Any, args: list[list[Any]]
+        ) -> list[dict[int, dict[str, Any]]]:
             """Capture worker arguments and synthesize one result per worker call."""
             captured["args"] = args
             return [
-                {gpu: {"external": np.zeros((2, 1)), "internal": np.zeros((2, 1)),
-                       "chi_2": np.ones(2), "best_chi_2_with_H": 1.0}}
+                {
+                    gpu: {
+                        "external": np.zeros((2, 1)),
+                        "internal": np.zeros((2, 1)),
+                        "chi_2": np.ones(2),
+                        "best_chi_2_with_H": 1.0,
+                    }
+                }
                 for gpu, *_ in args
             ]
 
     saved: dict[str, Any] = {}
     monkeypatch.setattr(multi_gpu.time, "time", lambda: 123.0)
     monkeypatch.setattr(
-        multi_gpu, "save_CIF_of_best_result",
+        multi_gpu,
+        "save_CIF_of_best_result",
         lambda *args, **kwargs: saved.update({"called": True}),
     )
     minimiser_settings = {
-        "save_CIF": True, "streamlit": True, "use_progress_bar": False,
+        "save_CIF": True,
+        "streamlit": True,
+        "use_progress_bar": False,
         "n_reflections": 2,
     }
     result = multi_gpu.minimise(
-        3, _FakeStructure(), _FakeSwarm(), np.zeros((10, 1)), np.zeros((10, 1)),
-        [[0, 50.0], [1, 50.0]], minimiser_settings, pool=_FakePool(),
+        3,
+        _FakeStructure(),
+        _FakeSwarm(),
+        np.zeros((10, 1)),
+        np.zeros((10, 1)),
+        [[0, 50.0], [1, 50.0]],
+        minimiser_settings,
+        pool=_FakePool(),
         start_time=10.0,
     )
     args = captured["args"]

@@ -1,4 +1,5 @@
 """Local minimiser contract, improvement and side-effect tests on CPU."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -50,12 +51,20 @@ def _fixed_dofs(structure: Crystal) -> tuple[np.ndarray, np.ndarray]:
     return external, internal
 
 
-def _initial_chi2(structure: Crystal, external: np.ndarray, internal: np.ndarray) -> np.ndarray:
+def _initial_chi2(
+    structure: Crystal, external: np.ndarray, internal: np.ndarray
+) -> np.ndarray:
     """Evaluate reference chi-squared values for the supplied degrees of freedom."""
     tensors = chisqd_inputs.get_all_required_tensors(
-        structure, external=external, internal=internal, n_samples=N_SAMPLES,
-        device=torch.device("cpu"), dtype=torch.float32, n_reflections=32,
-        verbose=False, requires_grad=False,
+        structure,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=32,
+        verbose=False,
+        requires_grad=False,
     )
     return chisqd.get_chisqd(**tensors).detach().numpy()
 
@@ -70,10 +79,21 @@ def test_minimise_result_contract_and_profile_outputs(_famotidine: Crystal) -> N
     """A short run returns the documented arrays, H-inclusive chi-squared and profile estimates."""
     external, internal = _fixed_dofs(_famotidine)
     result = local.minimise(
-        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-        n_reflections=32, n_iterations=3, n_cooldown=1, device=torch.device("cpu"),
-        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-        learning_rate_schedule="constant", learning_rate=0.02, run=4,
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=3,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.02,
+        run=4,
     )
     assert result["external"].shape == external.shape
     assert result["internal"].shape == internal.shape
@@ -90,10 +110,20 @@ def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) ->
     external, internal = _fixed_dofs(_famotidine)
     initial = _initial_chi2(_famotidine, external, internal)
     result = local.minimise(
-        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-        n_reflections=32, n_iterations=15, n_cooldown=2, device=torch.device("cpu"),
-        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-        learning_rate_schedule="constant", learning_rate=0.05,
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=15,
+        n_cooldown=2,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.05,
     )
     assert float(result["chi_2"].min()) < float(initial.min())
     assert np.isfinite(result["chi_2"]).all()
@@ -107,28 +137,49 @@ def test_minimise_restores_ignore_H_atoms_and_writes_no_cif_when_disabled(
     monkeypatch.chdir(tmp_path)
     _famotidine.ignore_H_atoms = True
     local.minimise(
-        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-        n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
-        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-        learning_rate_schedule="constant", learning_rate=0.02,
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.02,
     )
     assert _famotidine.ignore_H_atoms is True
     assert list(tmp_path.iterdir()) == []
 
 
-def test_minimise_torsion_shadowing_requires_internal_coordinates(_famotidine: Crystal) -> None:
+def test_minimise_torsion_shadowing_requires_internal_coordinates(
+    _famotidine: Crystal,
+) -> None:
     """Enabling torsion shadowing without explicit internal coordinates raises RuntimeError."""
     with pytest.raises(RuntimeError, match="internal coordinates"):
         local.minimise(
-            _famotidine, n_samples=N_SAMPLES, n_reflections=32, n_iterations=1,
-            n_cooldown=1, device=torch.device("cpu"), dtype=torch.float32,
-            save_CIF=False, use_progress_bar=False, verbose=False,
-            torsion_shadowing=True, internal=None,
+            _famotidine,
+            n_samples=N_SAMPLES,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            torsion_shadowing=True,
+            internal=None,
         )
 
 
 def test_find_learning_rate_requires_settings_and_reports_trials(
-    _famotidine: Crystal, caplog: pytest.LogCaptureFixture,
+    _famotidine: Crystal,
+    caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """find_learning_rate logs an error without settings and computes the adjusted best rate from losses."""
@@ -145,8 +196,13 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
     monkeypatch.setattr(local, "minimise", fake_minimise)
     settings = local.get_minimiser_settings(_famotidine)
     result = local.find_learning_rate(
-        _famotidine, minimiser_settings=settings, min_lr=-3, max_lr=-1,
-        n_trials=5, plot=False, multiplication_factor=0.75,
+        _famotidine,
+        minimiser_settings=settings,
+        min_lr=-3,
+        max_lr=-1,
+        n_trials=5,
+        plot=False,
+        multiplication_factor=0.75,
     )
     assert result is not None
     trials, losses, factor, best = result
@@ -163,12 +219,24 @@ def test_minimise_optional_outputs_and_po_factor(_famotidine: Crystal) -> None:
     """Optional trajectory/loss/gradient/PO flags add the documented result fields."""
     external, internal = _fixed_dofs(_famotidine)
     result = local.minimise(
-        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-        n_iterations=2, n_cooldown=1, device=torch.device("cpu"),
-        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-        learning_rate_schedule="constant", learning_rate=0.02,
-        include_PO=True, PO_axis=(0, 1, 0), save_trajectories=True,
-        save_grad=True, save_loss=True,
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_iterations=2,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.02,
+        include_PO=True,
+        PO_axis=(0, 1, 0),
+        save_trajectories=True,
+        save_grad=True,
+        save_loss=True,
     )
     assert result["PO_axis"] == (0, 1, 0)
     assert result["MD_factor"].shape == (N_SAMPLES, 1)
@@ -182,24 +250,53 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
     external, internal = _fixed_dofs(_famotidine)
     for name in ("adam", "yogi", "diffgrad"):
         result = local.minimise(
-            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-            n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
-            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-            optimizer=name, learning_rate_schedule="constant", learning_rate=0.01,
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=N_SAMPLES,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            optimizer=name,
+            learning_rate_schedule="constant",
+            learning_rate=0.01,
         )
         assert result["chi_2"].shape == (N_SAMPLES,)
     with pytest.raises(SystemExit):
         local.minimise(
-            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-            n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
-            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=N_SAMPLES,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
             optimizer="not-an-optimizer",
         )
     with pytest.raises(SystemExit):
         local.minimise(
-            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-            n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
-            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=N_SAMPLES,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
             optimizer=object(),
         )
 
@@ -209,21 +306,43 @@ def test_minimise_h_inclusive_chi2_contract(_famotidine: Crystal) -> None:
     external, internal = _fixed_dofs(_famotidine)
     _famotidine.ignore_H_atoms = False
     kept = local.minimise(
-        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-        n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
-        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-        learning_rate_schedule="constant", learning_rate=0.01,
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
     )
     assert kept["best_chi_2_with_H"] == pytest.approx(float(kept["chi_2"].min()))
     _famotidine.ignore_H_atoms = True
     ignored = local.minimise(
-        _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-        n_reflections=32, n_iterations=1, n_cooldown=1, device=torch.device("cpu"),
-        dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-        learning_rate_schedule="constant", learning_rate=0.01,
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=N_SAMPLES,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
     )
     assert np.isfinite(ignored["best_chi_2_with_H"])
-    assert ignored["best_chi_2_with_H"] != pytest.approx(float(ignored["chi_2"].min()), rel=1e-6)
+    assert ignored["best_chi_2_with_H"] != pytest.approx(
+        float(ignored["chi_2"].min()), rel=1e-6
+    )
 
 
 @pytest.mark.xfail(
@@ -232,7 +351,8 @@ def test_minimise_h_inclusive_chi2_contract(_famotidine: Crystal) -> None:
 )
 @pytest.mark.xfail_bug
 def test_minimise_restores_ignore_h_after_post_processing_failure(
-    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch,
+    _famotidine: Crystal,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failure during post-loop intensity evaluation still restores ignore_H_atoms."""
     external, internal = _fixed_dofs(_famotidine)
@@ -246,21 +366,34 @@ def test_minimise_restores_ignore_h_after_post_processing_failure(
             raise RuntimeError("post-loop failure")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(local.chisqd_inputs, "get_all_required_tensors", failing_best_tensors)
+    monkeypatch.setattr(
+        local.chisqd_inputs, "get_all_required_tensors", failing_best_tensors
+    )
     _famotidine.ignore_H_atoms = True
     with pytest.raises(RuntimeError, match="post-loop failure"):
         local.minimise(
-            _famotidine, external=external, internal=internal, n_samples=N_SAMPLES,
-            n_reflections=32, n_iterations=2, n_cooldown=1, device=torch.device("cpu"),
-            dtype=torch.float32, save_CIF=False, use_progress_bar=False, verbose=False,
-            learning_rate_schedule="constant", learning_rate=0.01,
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=N_SAMPLES,
+            n_reflections=32,
+            n_iterations=2,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule="constant",
+            learning_rate=0.01,
         )
     assert _famotidine.ignore_H_atoms is True
 
 
 @pytest.mark.triton
 def test_minimise_fused_matches_reference_contract_and_values(
-    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch,
+    _famotidine: Crystal,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A short CUDA minimisation run matches the reference contract and numeric result arrays."""
     external, internal = _fixed_dofs(_famotidine)
@@ -271,18 +404,31 @@ def test_minimise_fused_matches_reference_contract_and_values(
         monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1" if fused else "0")
         monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "1" if fused else "0")
         return local.minimise(
-            _famotidine, external=external.copy(), internal=internal.copy(),
-            n_samples=N_SAMPLES, n_reflections=32, n_iterations=3,
-            n_cooldown=1, device=torch.device("cuda"), dtype=torch.float32,
-            save_CIF=False, use_progress_bar=False, verbose=False,
-            learning_rate_schedule="constant", learning_rate=0.02,
+            _famotidine,
+            external=external.copy(),
+            internal=internal.copy(),
+            n_samples=N_SAMPLES,
+            n_reflections=32,
+            n_iterations=3,
+            n_cooldown=1,
+            device=torch.device("cuda"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule="constant",
+            learning_rate=0.02,
         )
 
     fused = run(True)
     reference = run(False)
     assert set(fused.keys()) >= {
-        "external", "internal", "chi_2", "GALLOP Iter",
-        "best_chi_2_with_H", "prof_chi_2",
+        "external",
+        "internal",
+        "chi_2",
+        "GALLOP Iter",
+        "best_chi_2_with_H",
+        "prof_chi_2",
     }
     for key in ("external", "internal", "chi_2"):
         assert fused[key].shape == reference[key].shape

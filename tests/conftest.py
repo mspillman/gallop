@@ -5,6 +5,7 @@ for either the root layout or a future `src/gallop/` layout so tests keep
 importing the checkout under test rather than an editable install from another
 checkout.
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -60,6 +61,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:
     """Never collect scripts under tests/tools."""
     return Path(collection_path).resolve().is_relative_to(TESTS_TOOLS)
 
+
 _TRITON_PRESENT = importlib.util.find_spec("triton") is not None
 _STREAMLIT_PRESENT = importlib.util.find_spec("streamlit") is not None
 
@@ -76,7 +78,9 @@ def _cuda_available() -> bool:
         return False
 
 
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
     """Normalise marker aliases and auto-skip unavailable optional backends."""
     cuda_available = _cuda_available()
     skip_cuda = pytest.mark.skip(

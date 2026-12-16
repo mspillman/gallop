@@ -1,4 +1,5 @@
 """Repository audit for the standing documentation and type-annotation rules."""
+
 from __future__ import annotations
 
 import ast
@@ -51,14 +52,17 @@ def _missing_rules(path: Path) -> list[str]:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if ast.get_docstring(node) is None:
-            problems.append(f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: missing docstring")
+            problems.append(
+                f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: missing docstring"
+            )
         annotations = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
         if node.args.vararg is not None:
             annotations.append(node.args.vararg)
         if node.args.kwarg is not None:
             annotations.append(node.args.kwarg)
         missing_args = [
-            arg.arg for arg in annotations
+            arg.arg
+            for arg in annotations
             if arg.arg not in ("self", "cls") and arg.annotation is None
         ]
         if missing_args or node.returns is None:
@@ -66,11 +70,19 @@ def _missing_rules(path: Path) -> list[str]:
                 f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: "
                 f"missing annotations ({', '.join(missing_args) or 'return'})"
             )
-        defaults = [None] * (len(node.args.args) - len(node.args.defaults)) + list(node.args.defaults)
+        defaults = [None] * (len(node.args.args) - len(node.args.defaults)) + list(
+            node.args.defaults
+        )
         for arg, default in zip(node.args.args, defaults):
-            if isinstance(default, ast.Constant) and default.value is None and arg.annotation is not None:
+            if (
+                isinstance(default, ast.Constant)
+                and default.value is None
+                and arg.annotation is not None
+            ):
                 annotation = ast.unparse(arg.annotation)
-                if not any(token in annotation for token in ("None", "Any", "Optional")):
+                if not any(
+                    token in annotation for token in ("None", "Any", "Optional")
+                ):
                     problems.append(
                         f"{path.relative_to(ROOT)}:{node.lineno} {node.name}: "
                         f"parameter {arg.arg} defaults to None but annotation is {annotation}"
@@ -94,8 +106,7 @@ def _triton_jit_annotation_problems(path: Path) -> list[str]:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         is_jit = any(
-            "triton.jit" in ast.unparse(decorator)
-            for decorator in node.decorator_list
+            "triton.jit" in ast.unparse(decorator) for decorator in node.decorator_list
         )
         if not is_jit:
             continue
@@ -109,7 +120,9 @@ def _triton_jit_annotation_problems(path: Path) -> list[str]:
         for annotation in annotations:
             if annotation is None:
                 continue
-            if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            if isinstance(annotation, ast.Constant) and isinstance(
+                annotation.value, str
+            ):
                 continue
             text = ast.unparse(annotation)
             if text == "None" or text == "tl.tensor" or text == "tl.constexpr":
@@ -128,6 +141,7 @@ def test_triton_jit_functions_use_triton_scope_annotations() -> None:
         problems.extend(_triton_jit_annotation_problems(path))
     assert not problems, "Triton annotation violations:\n" + "\n".join(problems)
 
+
 def _is_environ_node(node: ast.AST) -> bool:
     """Return whether a syntax node accesses os.environ."""
     return (
@@ -145,8 +159,16 @@ def _environment_accesses(path: Path) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
-            if isinstance(func, ast.Attribute) and func.attr == "get" and _is_environ_node(func.value):
-                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "get"
+                and _is_environ_node(func.value)
+            ):
+                if (
+                    node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
                     names.add(node.args[0].value)
             elif (
                 isinstance(func, ast.Attribute)
@@ -154,10 +176,16 @@ def _environment_accesses(path: Path) -> set[str]:
                 and isinstance(func.value, ast.Name)
                 and func.value.id in {"os", "_os"}
             ):
-                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                if (
+                    node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
                     names.add(node.args[0].value)
         elif isinstance(node, ast.Subscript) and _is_environ_node(node.value):
-            if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            if isinstance(node.slice, ast.Constant) and isinstance(
+                node.slice.value, str
+            ):
                 names.add(node.slice.value)
     return names
 
@@ -175,9 +203,8 @@ def test_environment_access_is_limited_to_documented_switches() -> None:
             problems.append(f"{relative}: {sorted(unexpected)}")
     assert not problems, "Unapproved environment access:\n" + "\n".join(problems)
 
-PRINT_GATE_EXEMPT_PREFIXES = (
-    "src/gallop/app/streamlit/",
-)
+
+PRINT_GATE_EXEMPT_PREFIXES = ("src/gallop/app/streamlit/",)
 
 
 def _print_call_lines(path: Path) -> list[int]:

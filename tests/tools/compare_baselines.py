@@ -11,6 +11,7 @@ Usage:
                                                       [--dataset verap|fam|all]
                                                       [--suite chain|intensity|minimise|all]
 """
+
 import argparse
 import os
 import subprocess
@@ -62,10 +63,18 @@ REL_GATES = {
 }
 
 EXACT_KEYS = {
-    "iteration_external", "iteration_internal", "chi2_grad_out_0",
-    "chain_grad_out", "chi2_identity_rank",
-    "external", "internal", "intensity_grad_out", "cif_frac_coords_no_H",
-    "initial_external", "initial_internal", "best_index",
+    "iteration_external",
+    "iteration_internal",
+    "chi2_grad_out_0",
+    "chain_grad_out",
+    "chi2_identity_rank",
+    "external",
+    "internal",
+    "intensity_grad_out",
+    "cif_frac_coords_no_H",
+    "initial_external",
+    "initial_internal",
+    "best_index",
 }
 
 
@@ -79,8 +88,9 @@ def rel_err(new: np.ndarray, ref: np.ndarray) -> float:
     return float(np.max(np.abs(new - ref)) / max(denom, 1e-30))
 
 
-def _rank_check(old_id: np.ndarray, new_id: np.ndarray, old_rank: np.ndarray,
-        gate: float = 1e-6) -> tuple[bool, str]:
+def _rank_check(
+    old_id: np.ndarray, new_id: np.ndarray, old_rank: np.ndarray, gate: float = 1e-6
+) -> tuple[bool, str]:
     """Best-50 ranking gate with the rank-boundary tie rule."""
     order_old = np.argsort(old_id, kind="stable")
     order_new = np.argsort(new_id, kind="stable")
@@ -94,24 +104,34 @@ def _rank_check(old_id: np.ndarray, new_id: np.ndarray, old_rank: np.ndarray,
     if min(gap_old, gap_new) <= tol:
         old_cut = float(old_id[order_old[49]])
         new_cut = float(new_id[order_new[49]])
-        old_tied = {int(i) for i in range(len(old_id)) if abs(float(old_id[i]) - old_cut) <= tol}
-        new_tied = {int(i) for i in range(len(new_id)) if abs(float(new_id[i]) - new_cut) <= tol}
+        old_tied = {
+            int(i) for i in range(len(old_id)) if abs(float(old_id[i]) - old_cut) <= tol
+        }
+        new_tied = {
+            int(i) for i in range(len(new_id)) if abs(float(new_id[i]) - new_cut) <= tol
+        }
         old_top = set(int(i) for i in order_old[:50])
         new_top = set(int(i) for i in order_new[:50])
-        ties_match = old_tied == new_tied and (old_top - old_tied) == (new_top - new_tied)
+        ties_match = old_tied == new_tied and (old_top - old_tied) == (
+            new_top - new_tied
+        )
         if ties_match and same_fix:
-            return True, (f"near-tie at rank 50 (gaps {gap_old:.3e}/{gap_new:.3e} "
-                          f"<= {tol:.3e}); tied index set matched")
-        return False, (f"ranking mismatch on near-tie at rank 50: tied sets match="
-                       f"{old_tied == new_tied}, fixture rank equal={same_fix}")
+            return True, (
+                f"near-tie at rank 50 (gaps {gap_old:.3e}/{gap_new:.3e} "
+                f"<= {tol:.3e}); tied index set matched"
+            )
+        return False, (
+            f"ranking mismatch on near-tie at rank 50: tied sets match="
+            f"{old_tied == new_tied}, fixture rank equal={same_fix}"
+        )
     if same and same_fix:
         return True, f"top-50 identical (boundary gap {min(gap_old, gap_new):.3e})"
-    return False, (f"ranking mismatch: old/new top50 equal={same}, "
-                   f"fixture rank equal={same_fix}")
+    return False, (
+        f"ranking mismatch: old/new top50 equal={same}, fixture rank equal={same_fix}"
+    )
 
 
-def compare_suite(stem: str, new_arrays: dict[str, np.ndarray],
-        backend: str) -> bool:
+def compare_suite(stem: str, new_arrays: dict[str, np.ndarray], backend: str) -> bool:
     """Compare one recomputed suite against stored fixtures."""
     path = G.FIXTURES / f"{stem}.npz"
     if not path.exists():
@@ -136,7 +156,9 @@ def compare_suite(stem: str, new_arrays: dict[str, np.ndarray],
             continue
         err = rel_err(new_v, old_v)
         ok = err <= gate
-        lines.append(f"  {'PASS' if ok else 'FAIL'} {key:32s} rel={err:.3e} gate={gate:.1e}")
+        lines.append(
+            f"  {'PASS' if ok else 'FAIL'} {key:32s} rel={err:.3e} gate={gate:.1e}"
+        )
         if not ok:
             failures.append(f"{key}: rel={err:.3e} > gate={gate:.1e}")
     # special ranking check
@@ -144,7 +166,8 @@ def compare_suite(stem: str, new_arrays: dict[str, np.ndarray],
         ok, msg = _rank_check(
             np.asarray(ref["chi2_identity_values"], dtype=np.float64),
             np.asarray(new_arrays["chi2_identity_values"], dtype=np.float64),
-            np.asarray(ref["chi2_identity_rank"]))
+            np.asarray(ref["chi2_identity_rank"]),
+        )
         lines.append(f"  {'PASS' if ok else 'FAIL'} chi2_identity_rank: {msg}")
         if not ok:
             failures.append(f"chi2_identity_rank: {msg}")
@@ -153,7 +176,9 @@ def compare_suite(stem: str, new_arrays: dict[str, np.ndarray],
         orig_v = np.asarray(new_arrays["chi2_original_values"], dtype=np.float64)
         err = rel_err(id_v, orig_v)
         ok2 = err <= 1e-6
-        lines.append(f"  {'PASS' if ok2 else 'FAIL'} identity-vs-original rel={err:.3e} gate=1.0e-06")
+        lines.append(
+            f"  {'PASS' if ok2 else 'FAIL'} identity-vs-original rel={err:.3e} gate=1.0e-06"
+        )
         if not ok2:
             failures.append(f"identity-vs-original rel={err:.3e} > 1e-6")
 
@@ -189,8 +214,11 @@ def _run_all(backend: str, dataset: str, suite: str) -> bool:
     for b in backends:
         for ds in datasets:
             env = {k: v for k, v in os.environ.items() if not k.startswith("GALLOP_")}
-            rc = subprocess.run(args + ["--backend", b, "--dataset", ds,
-                                        "--suite", suite], cwd=str(REPO), env=env)
+            rc = subprocess.run(
+                args + ["--backend", b, "--dataset", ds, "--suite", suite],
+                cwd=str(REPO),
+                env=env,
+            )
             ok = ok and (rc.returncode == 0)
     return ok
 
@@ -200,8 +228,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["reference", "fused", "all"], default="all")
     ap.add_argument("--dataset", choices=["verap", "fam", "all"], default="all")
-    ap.add_argument("--suite", choices=["chain", "intensity", "minimise", "all"],
-                    default="all")
+    ap.add_argument(
+        "--suite", choices=["chain", "intensity", "minimise", "all"], default="all"
+    )
     args = ap.parse_args(argv)
     if args.backend == "all" or args.dataset == "all":
         return 0 if _run_all(args.backend, args.dataset, args.suite) else 1

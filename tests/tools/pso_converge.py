@@ -37,6 +37,7 @@ and library versions, initial-state digest, and whether the arm is paired with
 others (HAAR=0 uses an unseeded LHC, so orig/HAAR-off arms are unpaired with
 HAAR-on arms for seed-matched comparisons).
 """
+
 from __future__ import annotations
 from typing import Any
 
@@ -62,8 +63,11 @@ if str(REPO / "src") not in sys.path:
     sys.path.insert(0, str(REPO / "src"))
 
 DATASETS = {
-    "verap": ("Verapamil", "Verap.sdi",
-              ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
+    "verap": (
+        "Verapamil",
+        "Verap.sdi",
+        ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
+    ),
     "fam": ("Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
 }
 
@@ -76,38 +80,107 @@ DATASETS = {
 _ORIG = {"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "0"}
 _NEW = {"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "1"}
 VARIANTS = {
-    "orig": dict(env={**_ORIG, "GALLOP_PSO_HAAR": "0",
-                      "GALLOP_PSO_ASU": "0", "GALLOP_PSO_PERM": "0"}, vmax=1.0),
-    "new_q25": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=2.5),
-    "new_q15": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=1.5),
-    "new_q10": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=1.0),
-    "new_q05": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                         "GALLOP_PSO_ASU": "1", "GALLOP_PSO_PERM": "0"}, vmax=0.5),
-    "new_q10_perm": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                              "GALLOP_PSO_ASU": "1",
-                              "GALLOP_PSO_PERM": "1"}, vmax=1.0),
-    "new_q25_perm": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                              "GALLOP_PSO_ASU": "1",
-                              "GALLOP_PSO_PERM": "1"}, vmax=2.5),
-    "new_q10_noasu": dict(env={**_NEW, "GALLOP_PSO_HAAR": "1",
-                               "GALLOP_PSO_ASU": "0",
-                               "GALLOP_PSO_PERM": "0"}, vmax=1.0),
-    "new_q10_nohaar": dict(env={**_NEW, "GALLOP_PSO_HAAR": "0",
-                                "GALLOP_PSO_ASU": "1",
-                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
-    "new_q10_noquat": dict(env={"GALLOP_PSO_WRAP": "1",
-                                "GALLOP_PSO_QUAT": "0",
-                                "GALLOP_PSO_HAAR": "1",
-                                "GALLOP_PSO_ASU": "1",
-                                "GALLOP_PSO_PERM": "0"}, vmax=1.0),
-    "new_q10_min": dict(env={"GALLOP_PSO_WRAP": "1",
-                             "GALLOP_PSO_QUAT": "0",
-                             "GALLOP_PSO_HAAR": "1",
-                             "GALLOP_PSO_ASU": "0",
-                             "GALLOP_PSO_PERM": "0"}, vmax=1.0),
+    "orig": dict(
+        env={
+            **_ORIG,
+            "GALLOP_PSO_HAAR": "0",
+            "GALLOP_PSO_ASU": "0",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.0,
+    ),
+    "new_q25": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=2.5,
+    ),
+    "new_q15": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.5,
+    ),
+    "new_q10": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.0,
+    ),
+    "new_q05": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=0.5,
+    ),
+    "new_q10_perm": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "1",
+        },
+        vmax=1.0,
+    ),
+    "new_q25_perm": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "1",
+        },
+        vmax=2.5,
+    ),
+    "new_q10_noasu": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "0",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.0,
+    ),
+    "new_q10_nohaar": dict(
+        env={
+            **_NEW,
+            "GALLOP_PSO_HAAR": "0",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.0,
+    ),
+    "new_q10_noquat": dict(
+        env={
+            "GALLOP_PSO_WRAP": "1",
+            "GALLOP_PSO_QUAT": "0",
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "1",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.0,
+    ),
+    "new_q10_min": dict(
+        env={
+            "GALLOP_PSO_WRAP": "1",
+            "GALLOP_PSO_QUAT": "0",
+            "GALLOP_PSO_HAAR": "1",
+            "GALLOP_PSO_ASU": "0",
+            "GALLOP_PSO_PERM": "0",
+        },
+        vmax=1.0,
+    ),
 }
 
 _PERF_ENV_REAL = {
@@ -133,9 +206,13 @@ _PERF_ENV_SMOKE = {
 def _git_sha() -> str | None:
     """Return the current git commit SHA."""
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=REPO,
-            stderr=subprocess.DEVNULL).decode().strip()
+        return (
+            subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=REPO, stderr=subprocess.DEVNULL
+            )
+            .decode()
+            .strip()
+        )
     except Exception:
         return None
 
@@ -143,9 +220,14 @@ def _git_sha() -> str | None:
 def _code_digest() -> str:
     """Return a short digest of files the result depends on."""
     h = hashlib.sha256()
-    for rel in ("src/gallop/optim/swarm.py", "src/gallop/optim/permutation.py",
-                "src/gallop/core/backends/intensities_triton.py", "src/gallop/core/chisqd.py",
-                "src/gallop/core/chisqd_inputs.py", "tests/tools/pso_converge.py"):
+    for rel in (
+        "src/gallop/optim/swarm.py",
+        "src/gallop/optim/permutation.py",
+        "src/gallop/core/backends/intensities_triton.py",
+        "src/gallop/core/chisqd.py",
+        "src/gallop/core/chisqd_inputs.py",
+        "tests/tools/pso_converge.py",
+    ):
         try:
             h.update((REPO / rel).read_bytes())
         except Exception:
@@ -156,20 +238,20 @@ def _code_digest() -> str:
 def _provenance() -> dict[str, Any]:
     """Return a dictionary of run environment and code provenance."""
     import torch
+
     try:
         triton_version = __import__("triton").__version__
     except Exception:
         triton_version = None
     import gallop
+
     return dict(
-        env={k: v for k, v in sorted(os.environ.items())
-             if k.startswith("GALLOP_")},
+        env={k: v for k, v in sorted(os.environ.items()) if k.startswith("GALLOP_")},
         git_sha=_git_sha(),
         gallop_version=getattr(gallop, "__version__", None),
         torch_version=torch.__version__,
         triton_version=triton_version,
-        device=(torch.cuda.get_device_name(0)
-                if torch.cuda.is_available() else "cpu"),
+        device=(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"),
         platform=platform.platform(),
         python=platform.python_version(),
         utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -177,11 +259,19 @@ def _provenance() -> dict[str, Any]:
     )
 
 
-def _cell_path(outdir: Path, dataset: str, arm: str, seed: int,
-               n_particles: int, n_swarms: int, n_iters: int) -> Path:
+def _cell_path(
+    outdir: Path,
+    dataset: str,
+    arm: str,
+    seed: int,
+    n_particles: int,
+    n_swarms: int,
+    n_iters: int,
+) -> Path:
     """Return the result JSON path for one protocol cell."""
-    return outdir / (f"{dataset}_{arm}_n{n_particles}_sw{n_swarms}"
-                     f"_i{n_iters}_seed{seed}.json")
+    return outdir / (
+        f"{dataset}_{arm}_n{n_particles}_sw{n_swarms}_i{n_iters}_seed{seed}.json"
+    )
 
 
 def _first_crossing(values: list[float], threshold: float) -> int | None:
@@ -239,8 +329,9 @@ def run_cell(args: argparse.Namespace) -> int:
 
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    out_path = _cell_path(outdir, dataset, arm, args.seed,
-                          n_particles, n_swarms, n_iters)
+    out_path = _cell_path(
+        outdir, dataset, arm, args.seed, n_particles, n_swarms, n_iters
+    )
 
     if device_name == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -257,18 +348,35 @@ def run_cell(args: argparse.Namespace) -> int:
         s.add_zmatrix(str(data_dir / z))
     s.get_total_degrees_of_freedom(verbose=False)
 
-    swarm = Swarm(s, n_particles=n_particles, n_swarms=n_swarms,
-                  global_update=False, global_update_freq=100,
-                  inertia="ranked", inertia_bounds=(0.4, 0.9),
-                  c1=1.5, c2=1.5, limit_velocity=True, vmax=cfg["vmax"])
+    swarm = Swarm(
+        s,
+        n_particles=n_particles,
+        n_swarms=n_swarms,
+        global_update=False,
+        global_update_freq=100,
+        inertia="ranked",
+        inertia_bounds=(0.4, 0.9),
+        c1=1.5,
+        c2=1.5,
+        limit_velocity=True,
+        vmax=cfg["vmax"],
+    )
     external, internal = swarm.get_initial_positions()
     initial_digest = hashlib.sha256(
         np.ascontiguousarray(external, dtype=np.float64).tobytes()
-        + np.ascontiguousarray(internal, dtype=np.float64).tobytes()).hexdigest()
+        + np.ascontiguousarray(internal, dtype=np.float64).tobytes()
+    ).hexdigest()
 
     settings = local.get_minimiser_settings(s)
-    settings.update(dict(save_CIF=False, use_progress_bar=False, verbose=False,
-                         profile=False, device=device))
+    settings.update(
+        dict(
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            profile=False,
+            device=device,
+        )
+    )
     if local_iters is not None:
         settings["n_iterations"] = int(local_iters)
         if int(local_iters) <= 5:
@@ -276,32 +384,40 @@ def run_cell(args: argparse.Namespace) -> int:
             # 1-cycle schedules for very short minimiser runs.
             settings["learning_rate_schedule"] = "constant"
         else:
-            settings["n_cooldown"] = min(settings.get("n_cooldown", 100),
-                                         max(1, int(local_iters) // 5))
+            settings["n_cooldown"] = min(
+                settings.get("n_cooldown", 100), max(1, int(local_iters) // 5)
+            )
 
     first_global: dict[str, int | None] = {str(t): None for t in thresholds}
     first_subswarm: dict[str, list[int | None]] = {
-        str(t): [None] * n_swarms for t in thresholds}
+        str(t): [None] * n_swarms for t in thresholds
+    }
     first_solved_solve_threshold: list[int | None] = [None] * n_swarms
     per_iter = []
 
     def _subswarm_chi2() -> list[float]:
         """Return the current best chi-squared value per subswarm."""
         chi = swarm.best_chi_2
-        return [float(chi[j * subswarm:(j + 1) * subswarm].min())
-                for j in range(n_swarms)]
+        return [
+            float(chi[j * subswarm : (j + 1) * subswarm].min()) for j in range(n_swarms)
+        ]
 
     def _payload(complete: bool) -> dict:
         """Build the result payload for the current cell state."""
         subs = _subswarm_chi2()
         return dict(
             protocol="pso_converge",
-            dataset=dataset, arm=arm, variant=arm, seed=args.seed,
+            dataset=dataset,
+            arm=arm,
+            variant=arm,
+            seed=args.seed,
             vmax=cfg["vmax"],
             flags={k: cfg["env"][k] for k in sorted(cfg["env"])},
             paired_by_seed=cfg["env"].get("GALLOP_PSO_HAAR") == "1",
             initial_state_digest=initial_digest,
-            n_particles=n_particles, n_swarms=n_swarms, n_iters=n_iters,
+            n_particles=n_particles,
+            n_swarms=n_swarms,
+            n_iters=n_iters,
             local_iters=settings["n_iterations"],
             device=str(device),
             solve_threshold=solve_threshold,
@@ -328,9 +444,14 @@ def run_cell(args: argparse.Namespace) -> int:
 
     for i in range(n_iters):
         t0 = time.perf_counter()
-        result = local.minimise(s, external=np.asarray(external),
-                                internal=np.asarray(internal),
-                                run=i, start_time=t_start, **settings)
+        result = local.minimise(
+            s,
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            run=i,
+            start_time=t_start,
+            **settings,
+        )
         t_min = time.perf_counter() - t0
         external, internal = swarm.update_position(result=result, verbose=False)
         subs = _subswarm_chi2()
@@ -347,20 +468,31 @@ def run_cell(args: argparse.Namespace) -> int:
                 first_solved_solve_threshold[j] = i
         solved = int(sum(c < solve_threshold for c in subs))
         counts = {str(t): int(sum(c < t for c in subs)) for t in thresholds}
-        per_iter.append(dict(iter=i, best_chi2=global_best,
-                             n_solved=solved, counts_below=counts,
-                             t_minimise_s=t_min))
+        per_iter.append(
+            dict(
+                iter=i,
+                best_chi2=global_best,
+                n_solved=solved,
+                counts_below=counts,
+                t_minimise_s=t_min,
+            )
+        )
         _write(complete=False)
-        print(f"  [{dataset} {arm} seed={args.seed}] iter {i}: best {global_best:9.2f}"
-              f" | solved {solved:3d}/{n_swarms} | minimise {t_min:5.2f} s",
-              flush=True)
+        print(
+            f"  [{dataset} {arm} seed={args.seed}] iter {i}: best {global_best:9.2f}"
+            f" | solved {solved:3d}/{n_swarms} | minimise {t_min:5.2f} s",
+            flush=True,
+        )
 
     _write(complete=True)
     final = _payload(True)
-    print(f"RESULT {dataset} {arm} seed={args.seed}: solved "
-          f"{final['n_solved']}/{n_swarms} | final best {final['final_best_chi2']:.2f} | "
-          f"first_global_iter_below={final['first_global_iter_below']} | "
-          f"wall {final['wall_s']:.1f} s", flush=True)
+    print(
+        f"RESULT {dataset} {arm} seed={args.seed}: solved "
+        f"{final['n_solved']}/{n_swarms} | final best {final['final_best_chi2']:.2f} | "
+        f"first_global_iter_below={final['first_global_iter_below']} | "
+        f"wall {final['wall_s']:.1f} s",
+        flush=True,
+    )
     return 0
 
 
@@ -376,11 +508,19 @@ def _parse_csv(text: str, valid: list[str] | None = None) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI options and run the convergence protocol driver or one cell."""
-    parser = argparse.ArgumentParser(description="PSO convergence protocol driver/cell.")
-    parser.add_argument("--datasets", default="verap,fam",
-                        help="comma-separated: verap,fam (repo-owned examples only)")
-    parser.add_argument("--arms", default="orig,new_q10",
-                        help=f"comma-separated variants: {','.join(sorted(VARIANTS))}")
+    parser = argparse.ArgumentParser(
+        description="PSO convergence protocol driver/cell."
+    )
+    parser.add_argument(
+        "--datasets",
+        default="verap,fam",
+        help="comma-separated: verap,fam (repo-owned examples only)",
+    )
+    parser.add_argument(
+        "--arms",
+        default="orig,new_q10",
+        help=f"comma-separated variants: {','.join(sorted(VARIANTS))}",
+    )
     parser.add_argument("--seeds", default="1234,2345,3456")
     parser.add_argument("--particles", type=int, default=100000)
     parser.add_argument("--swarms", type=int, default=100)
@@ -388,13 +528,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--solve-threshold", type=float, default=100.0)
     parser.add_argument("--thresholds", default="150,100,80")
     parser.add_argument("--outdir", default=str(DEFAULT_OUTDIR))
-    parser.add_argument("--force", action="store_true",
-                        help="re-run cells even if a complete result exists")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="re-run cells even if a complete result exists",
+    )
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
-    parser.add_argument("--local-iters", type=int, default=None,
-                        help="override minimiser n_iterations (default: settings default 500)")
-    parser.add_argument("--smoke", action="store_true",
-                        help="tiny CPU smoke run (verap, orig+new_q10, 256 particles, 1 swarm, 1 iter)")
+    parser.add_argument(
+        "--local-iters",
+        type=int,
+        default=None,
+        help="override minimiser n_iterations (default: settings default 500)",
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="tiny CPU smoke run (verap, orig+new_q10, 256 particles, 1 swarm, 1 iter)",
+    )
     parser.add_argument("--cell", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--dataset", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--arm", default=None, help=argparse.SUPPRESS)
@@ -427,8 +577,9 @@ def main(argv: list[str] | None = None) -> int:
     for dataset in datasets:
         for arm in arms:
             for seed in seeds:
-                path = _cell_path(outdir, dataset, arm, seed,
-                                  particles, swarms, iterations)
+                path = _cell_path(
+                    outdir, dataset, arm, seed, particles, swarms, iterations
+                )
                 if path.exists() and not args.force and not args.smoke:
                     try:
                         if json.loads(path.read_text()).get("complete"):
@@ -437,25 +588,47 @@ def main(argv: list[str] | None = None) -> int:
                             continue
                     except Exception:
                         pass
-                cmd = [sys.executable, str(Path(__file__).resolve()),
-                       "--cell", "--dataset", dataset, "--arm", arm,
-                       "--seed", str(seed), "--particles", str(particles),
-                       "--swarms", str(swarms), "--iterations", str(iterations),
-                       "--outdir", str(outdir),
-                       "--solve-threshold", str(args.solve_threshold),
-                       "--thresholds", args.thresholds,
-                       "--device", "cpu" if args.smoke else args.device]
+                cmd = [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--cell",
+                    "--dataset",
+                    dataset,
+                    "--arm",
+                    arm,
+                    "--seed",
+                    str(seed),
+                    "--particles",
+                    str(particles),
+                    "--swarms",
+                    str(swarms),
+                    "--iterations",
+                    str(iterations),
+                    "--outdir",
+                    str(outdir),
+                    "--solve-threshold",
+                    str(args.solve_threshold),
+                    "--thresholds",
+                    args.thresholds,
+                    "--device",
+                    "cpu" if args.smoke else args.device,
+                ]
                 if args.local_iters is not None:
                     cmd += ["--local-iters", str(args.local_iters)]
                 if args.smoke:
                     cmd += ["--smoke"]
-                print(f"\n=== {dataset} {arm} seed={seed} "
-                      f"({swarms}x{particles // swarms}, {iterations} it) ===",
-                      flush=True)
+                print(
+                    f"\n=== {dataset} {arm} seed={seed} "
+                    f"({swarms}x{particles // swarms}, {iterations} it) ===",
+                    flush=True,
+                )
                 subprocess.run(cmd, cwd=REPO, check=True)
                 ran += 1
-    print(f"\nPSO_CONVERGE COMPLETE: ran {ran}, skipped {skipped}, "
-          f"elapsed {time.time() - t_all:.1f} s, outdir {outdir}", flush=True)
+    print(
+        f"\nPSO_CONVERGE COMPLETE: ran {ran}, skipped {skipped}, "
+        f"elapsed {time.time() - t_all:.1f} s, outdir {outdir}",
+        flush=True,
+    )
     return 0
 
 

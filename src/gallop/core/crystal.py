@@ -21,35 +21,126 @@ logger = logging.getLogger(__name__)
 
 
 atomic_numbers = {
-    1 : "H", 2 : "He", 3 : "Li", 4 : "Be", 5 : "B",
-    6 : "C", 7 : "N", 8 : "O", 9 : "F", 10 : "Ne",
-    11 : "Na", 12 : "Mg", 13 : "Al", 14 : "Si", 15 : "P",
-    16 : "S", 17 : "Cl", 18 : "Ar", 19 : "K", 20 : "Ca",
-    21 : "Sc", 22 : "Ti", 23 : "V", 24 : "Cr", 25 : "Mn",
-    26 : "Fe", 27 : "Co", 28 : "Ni", 29 : "Cu",
-    30 : "Zn", 31 : "Ga", 32 : "Ge", 33 : "As",
-    34 : "Se", 35 : "Br", 36 : "Kr", 37 : "Rb",
-    38 : "Sr", 39 : "Y", 40 : "Zr", 41 : "Nb", 42 : "Mo",
-    43 : "Tc", 44 : "Ru", 45 : "Rh", 46 : "Pd",
-    47 : "Ag", 48 : "Cd", 49 : "In", 50 : "Sn",
-    51 : "Sb", 52 : "Te", 53 : "I", 54 : "Xe", 55 : "Cs",
-    56 : "Ba", 57 : "La", 58 : "Ce", 59 : "Pr",
-    60 : "Nd", 61 : "Pm", 62 : "Sm", 63 : "Eu",
-    64 : "Gd", 65 : "Tb", 66 : "Dy", 67 : "Ho",
-    68 : "Er", 69 : "Tm", 70 : "Yb", 71 : "Lu",
-    72 : "Hf", 73 : "Ta", 74 : "W", 75 : "Re", 76 : "Os",
-    77 : "Ir", 78 : "Pt", 79 : "Au", 80 : "Hg",
-    81 : "Tl", 82 : "Pb", 83 : "Bi", 84 : "Po",
-    85 : "At", 86 : "Rn", 87 : "Fr", 88 : "Ra",
-    89 : "Ac", 90 : "Th", 91 : "Pa", 92 : "U", 93 : "Np",
-    94 : "Pu", 95 : "Am", 96 : "Cm", 97 : "Bk",
-    98 : "Cf", 99 : "Es", 100 : "Fm", 101 : "Md",
-    102 : "No", 103 : "Lr", 104 : "Rf", 105 : "Db",
-    106 : "Sg", 107 : "Bh", 108 : "Hs", 109 : "Mt",
-    110 : "Ds", 111 : "Rg", 112 : "Cn", 113 : "Nh",
-    114 : "Fl", 115 : "Mc", 116 : "Lv", 117 : "Ts",
-    118 : "Og"
-    }
+    1: "H",
+    2: "He",
+    3: "Li",
+    4: "Be",
+    5: "B",
+    6: "C",
+    7: "N",
+    8: "O",
+    9: "F",
+    10: "Ne",
+    11: "Na",
+    12: "Mg",
+    13: "Al",
+    14: "Si",
+    15: "P",
+    16: "S",
+    17: "Cl",
+    18: "Ar",
+    19: "K",
+    20: "Ca",
+    21: "Sc",
+    22: "Ti",
+    23: "V",
+    24: "Cr",
+    25: "Mn",
+    26: "Fe",
+    27: "Co",
+    28: "Ni",
+    29: "Cu",
+    30: "Zn",
+    31: "Ga",
+    32: "Ge",
+    33: "As",
+    34: "Se",
+    35: "Br",
+    36: "Kr",
+    37: "Rb",
+    38: "Sr",
+    39: "Y",
+    40: "Zr",
+    41: "Nb",
+    42: "Mo",
+    43: "Tc",
+    44: "Ru",
+    45: "Rh",
+    46: "Pd",
+    47: "Ag",
+    48: "Cd",
+    49: "In",
+    50: "Sn",
+    51: "Sb",
+    52: "Te",
+    53: "I",
+    54: "Xe",
+    55: "Cs",
+    56: "Ba",
+    57: "La",
+    58: "Ce",
+    59: "Pr",
+    60: "Nd",
+    61: "Pm",
+    62: "Sm",
+    63: "Eu",
+    64: "Gd",
+    65: "Tb",
+    66: "Dy",
+    67: "Ho",
+    68: "Er",
+    69: "Tm",
+    70: "Yb",
+    71: "Lu",
+    72: "Hf",
+    73: "Ta",
+    74: "W",
+    75: "Re",
+    76: "Os",
+    77: "Ir",
+    78: "Pt",
+    79: "Au",
+    80: "Hg",
+    81: "Tl",
+    82: "Pb",
+    83: "Bi",
+    84: "Po",
+    85: "At",
+    86: "Rn",
+    87: "Fr",
+    88: "Ra",
+    89: "Ac",
+    90: "Th",
+    91: "Pa",
+    92: "U",
+    93: "Np",
+    94: "Pu",
+    95: "Am",
+    96: "Cm",
+    97: "Bk",
+    98: "Cf",
+    99: "Es",
+    100: "Fm",
+    101: "Md",
+    102: "No",
+    103: "Lr",
+    104: "Rf",
+    105: "Db",
+    106: "Sg",
+    107: "Bh",
+    108: "Hs",
+    109: "Mt",
+    110: "Ds",
+    111: "Rg",
+    112: "Cn",
+    113: "Nh",
+    114: "Fl",
+    115: "Mc",
+    116: "Lv",
+    117: "Ts",
+    118: "Og",
+}
+
 
 class Crystal(object):
     """
@@ -75,9 +166,15 @@ class Crystal(object):
     the required arrays and parameters.
 
     """
-    def __init__(self, name: str="Gallop_structure", ignore_H_atoms: bool=True,
-                    absorb_H_Z_increase: bool=False, absorb_H_occu_increase: bool=False,
-                    radiation: str="X-ray") -> None:
+
+    def __init__(
+        self,
+        name: str = "Gallop_structure",
+        ignore_H_atoms: bool = True,
+        absorb_H_Z_increase: bool = False,
+        absorb_H_occu_increase: bool = False,
+        radiation: str = "X-ray",
+    ) -> None:
         """
         Args:
             name (str, optional): The root name to be used for
@@ -153,7 +250,7 @@ class Crystal(object):
         """Return the structure name for display."""
         return self.name
 
-    def to_json(self, return_json: bool=True) -> str | dict[str, Any]:
+    def to_json(self, return_json: bool = True) -> str | dict[str, Any]:
         """
         Save a structure object to a JSON formatted string. Can then be used to
         instantiate a structure object from a string (or file)
@@ -184,7 +281,7 @@ class Crystal(object):
         else:
             return dumpable
 
-    def from_json(self, attributes: str | dict[str, Any], is_json: bool=True) -> None:
+    def from_json(self, attributes: str | dict[str, Any], is_json: bool = True) -> None:
         """
         Load a structure object from JSON formatted string
 
@@ -207,16 +304,15 @@ class Crystal(object):
                     setattr(self, k, zmatrices)
                 elif k == "lattice":
                     lattice = pmg.core.Lattice.from_dict(v)
-                    setattr(self,k,lattice)
+                    setattr(self, k, lattice)
             else:
                 if v[1]:
                     setattr(self, k, np.array(v[0]))
                 else:
                     setattr(self, k, v[0])
-        setattr(self, "space_group",
-                        groups.SpaceGroup.from_int_number(self.sg_number))
+        setattr(self, "space_group", groups.SpaceGroup.from_int_number(self.sg_number))
 
-    def add_zmatrix(self, filename: str, verbose: bool=True) -> None:
+    def add_zmatrix(self, filename: str, verbose: bool = True) -> None:
         """
         Create and add a z-matrix object to the Crystal
 
@@ -228,7 +324,7 @@ class Crystal(object):
         if verbose:
             logger.info("Added Z-matrix with %s", self.zmatrices[-1])
 
-    def get_resolution(self, twotheta: Any, decimal_places: int=3) -> Any:
+    def get_resolution(self, twotheta: Any, decimal_places: int = 3) -> Any:
         """
         Calculate the d-spacing of a given twotheta value using Bragg's law
 
@@ -240,11 +336,16 @@ class Crystal(object):
         Returns:
             float: the d-spacing of a twotheta value
         """
-        d = self.wavelength / (2*np.sin(np.deg2rad(twotheta/2)))
-        return (np.around(d, decimal_places))
+        d = self.wavelength / (2 * np.sin(np.deg2rad(twotheta / 2)))
+        return np.around(d, decimal_places)
 
-    def add_data(self, filename: str, hklfile: str | None=None, source: str="DASH",
-                percentage_cutoff: float=20) -> None:
+    def add_data(
+        self,
+        filename: str,
+        hklfile: str | None = None,
+        source: str = "DASH",
+        percentage_cutoff: float = 20,
+    ) -> None:
         """
         Add PXRD data to the Crystal object
 
@@ -264,8 +365,9 @@ class Crystal(object):
         """
         self.data_file = filename
         if source.lower() == "dash":
-            data = dash.get_data_from_DASH_sdi(filename,
-                        percentage_cutoff_inv_cov=percentage_cutoff)
+            data = dash.get_data_from_DASH_sdi(
+                filename, percentage_cutoff_inv_cov=percentage_cutoff
+            )
             for k, v in data.items():
                 setattr(self, k, v)
             self.dspacing = self.get_resolution(self.twotheta)
@@ -275,15 +377,17 @@ class Crystal(object):
             else:
                 self.source = "dash"
         elif "gsas" in source.lower():
-            data = gsas.get_data_from_GSAS_gpx(filename,
-                            percentage_cutoff_inv_cov=percentage_cutoff)
+            data = gsas.get_data_from_GSAS_gpx(
+                filename, percentage_cutoff_inv_cov=percentage_cutoff
+            )
             for k, v in data.items():
                 setattr(self, k, v)
             self.data_resolution = self.dspacing[-1]
             self.source = "gsas"
         elif "topas" == source.lower():
-            data = topas.get_data_from_TOPAS_output(filename,
-                            percentage_cutoff_inv_cov=percentage_cutoff)
+            data = topas.get_data_from_TOPAS_output(
+                filename, percentage_cutoff_inv_cov=percentage_cutoff
+            )
             for k, v in data.items():
                 setattr(self, k, v)
             self.source = "topas"
@@ -307,8 +411,19 @@ class Crystal(object):
         Returns:
             bool: True if centrosymmetric
         """
-        laue = ["-1", "2/m", "mmm", "4/m", "4/mmm",
-                    "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
+        laue = [
+            "-1",
+            "2/m",
+            "mmm",
+            "4/m",
+            "4/mmm",
+            "-3",
+            "-3m",
+            "6/m",
+            "6/mmm",
+            "m-3",
+            "m-3m",
+        ]
         return self.space_group.point_group in laue
 
     def get_affine_matrices(self) -> np.ndarray:
@@ -330,10 +445,15 @@ class Crystal(object):
             affine_matrices.append(op.affine_matrix)
         return np.array(affine_matrices)
 
-    def get_expanded(self, just_asymmetric: bool, fractional_coords: np.ndarray,
-                    all_atoms_elements: list[str] | np.ndarray,
-                    all_occus: np.ndarray, all_atoms_n_H_connected: np.ndarray | None,
-                    from_cif: bool) -> tuple[np.ndarray, np.ndarray | None, list[dict[str, float]]]:
+    def get_expanded(
+        self,
+        just_asymmetric: bool,
+        fractional_coords: np.ndarray,
+        all_atoms_elements: list[str] | np.ndarray,
+        all_occus: np.ndarray,
+        all_atoms_n_H_connected: np.ndarray | None,
+        from_cif: bool,
+    ) -> tuple[np.ndarray, np.ndarray | None, list[dict[str, float]]]:
         """
         Take the coordinates etc, and expand out for all atoms in the unit cell,
         assuming that only the asymmetric unit information has been provided.
@@ -349,11 +469,12 @@ class Crystal(object):
             fractional_expanded = []
             n_H_connected_expanded = []
             occus_expanded = []
-            xyzw = np.vstack((fractional_coords.T, np.ones((1,
-                                fractional_coords.shape[0]))))
+            xyzw = np.vstack(
+                (fractional_coords.T, np.ones((1, fractional_coords.shape[0])))
+            )
             for am in self.affine_matrices:
                 expanded = np.array(np.dot(am, xyzw).T)
-                fractional_expanded.append(expanded[:,:3])
+                fractional_expanded.append(expanded[:, :3])
                 species_expanded.append(all_atoms_elements)
                 occus_expanded.append(all_occus)
                 n_H_connected_expanded.append(all_atoms_n_H_connected)
@@ -372,11 +493,20 @@ class Crystal(object):
 
         species_occus_expanded = []
         for sp_oc in zip(species_expanded, occus_expanded):
-            species_occus_expanded.append({sp_oc[0] : sp_oc[1]})
+            species_occus_expanded.append({sp_oc[0]: sp_oc[1]})
 
         return fractional_expanded, n_H_connected_expanded, species_occus_expanded
 
-    def get_coords_occus_elements(self, from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, list[str] | np.ndarray, np.ndarray | None, np.ndarray, np.ndarray, bool]:
+    def get_coords_occus_elements(
+        self, from_cif: bool, just_asymmetric: bool
+    ) -> tuple[
+        np.ndarray,
+        list[str] | np.ndarray,
+        np.ndarray | None,
+        np.ndarray,
+        np.ndarray,
+        bool,
+    ]:
         """
         Get the atoms from each of the Z-matrices or CIF for use in the intensity
         prefix function.
@@ -388,12 +518,9 @@ class Crystal(object):
             all_occus = []
             for zmat in self.zmatrices:
                 if self.ignore_H_atoms:
-                    all_atoms_coords.append(
-                        zmat.initial_cartesian_no_H)
-                    all_atoms_elements.append(
-                        zmat.elements_no_H)
-                    all_atoms_n_H_connected.append(
-                        zmat.n_H_connected)
+                    all_atoms_coords.append(zmat.initial_cartesian_no_H)
+                    all_atoms_elements.append(zmat.elements_no_H)
+                    all_atoms_n_H_connected.append(zmat.n_H_connected)
                     all_occus.append(zmat.occus_no_H)
                 else:
                     all_atoms_coords.append(zmat.initial_cartesian)
@@ -406,8 +533,7 @@ class Crystal(object):
                 all_atoms_n_H_connected = np.hstack(all_atoms_n_H_connected)
             else:
                 all_atoms_n_H_connected = np.array(all_atoms_n_H_connected)
-            fractional_coords = np.dot(all_atoms_coords,
-                                                    self.lattice.inv_matrix)
+            fractional_coords = np.dot(all_atoms_coords, self.lattice.inv_matrix)
         else:
             if self.ignore_H_atoms:
                 fractional_coords = self.cif_frac_coords_no_H
@@ -419,13 +545,23 @@ class Crystal(object):
             all_atoms_coords = fractional_coords
             all_atoms_n_H_connected = None
             all_occus = np.ones(all_atoms_coords.shape[0])
-        return all_atoms_coords, all_atoms_elements, all_atoms_n_H_connected, \
-            all_occus, fractional_coords, just_asymmetric
+        return (
+            all_atoms_coords,
+            all_atoms_elements,
+            all_atoms_n_H_connected,
+            all_occus,
+            fractional_coords,
+            just_asymmetric,
+        )
 
-    def get_coeffs_dwfactors_occus(self, dummy_structure: Any,
-                debye_waller_factors: dict[str, float],
-                n_H_connected_expanded: np.ndarray | None,
-                from_cif: bool, just_asymmetric: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    def get_coeffs_dwfactors_occus(
+        self,
+        dummy_structure: Any,
+        debye_waller_factors: dict[str, float],
+        n_H_connected_expanded: np.ndarray | None,
+        from_cif: bool,
+        just_asymmetric: bool,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Look up atomic scattering coefficients, occupancies and Debye-Waller factors for the expanded structure.
 
         Args:
@@ -443,13 +579,15 @@ class Crystal(object):
         """
         package_dir = os.path.dirname(os.path.dirname(__file__))
         if "neutron" in self.radiation:
-            scattering_factor_file = os.path.join(package_dir,
-                                    "neutron_scattering_length.json")
+            scattering_factor_file = os.path.join(
+                package_dir, "neutron_scattering_length.json"
+            )
         else:
-            scattering_factor_file = os.path.join(package_dir,
-                                    "atomic_scattering_params.json")
+            scattering_factor_file = os.path.join(
+                package_dir, "atomic_scattering_params.json"
+            )
         with open(scattering_factor_file) as f:
-                    ATOMIC_SCATTERING_PARAMS = json.load(f)
+            ATOMIC_SCATTERING_PARAMS = json.load(f)
         f.close()
 
         zs = []
@@ -459,26 +597,34 @@ class Crystal(object):
 
         for i, site in enumerate(dummy_structure):
             for sp in site.species:
-                if ((not from_cif) and self.ignore_H_atoms \
-                        and self.absorb_H_Z_increase
-                        and "neutron" not in self.radiation):
-                    zs.append(sp.Z+n_H_connected_expanded[i])
+                if (
+                    (not from_cif)
+                    and self.ignore_H_atoms
+                    and self.absorb_H_Z_increase
+                    and "neutron" not in self.radiation
+                ):
+                    zs.append(sp.Z + n_H_connected_expanded[i])
                 else:
                     zs.append(sp.Z)
                 try:
-                    if ((not from_cif)
+                    if (
+                        (not from_cif)
                         and self.ignore_H_atoms
                         and self.absorb_H_Z_increase
-                        and "neutron" not in self.radiation):
-                        new_Z = sp.Z+n_H_connected_expanded[i]
+                        and "neutron" not in self.radiation
+                    ):
+                        new_Z = sp.Z + n_H_connected_expanded[i]
                         c = ATOMIC_SCATTERING_PARAMS[atomic_numbers[new_Z]]
                     else:
                         c = ATOMIC_SCATTERING_PARAMS[sp.symbol]
                 except KeyError as no_key:
-                    raise ValueError("Unable to calculate intensity \
+                    raise ValueError(
+                        "Unable to calculate intensity \
                                     calculation prefix arrays"
-                                    "there are no scattering coefficients\
-                                    for:" " %s." % sp.symbol) from no_key
+                        "there are no scattering coefficients\
+                                    for:"
+                        " %s." % sp.symbol
+                    ) from no_key
                 if "neutron" in self.radiation:
                     coeffs.append([c])
                 else:
@@ -498,10 +644,12 @@ class Crystal(object):
                 self.dwfactors = dwfactors
         return zs, coeffs, occus, dwfactors
 
-    def generate_intensity_calculation_prefix(self,
-                                            debye_waller_factors: dict[str, float] | None=None,
-                                            just_asymmetric: bool=False,
-                                            from_cif: bool=False) -> np.ndarray | None:
+    def generate_intensity_calculation_prefix(
+        self,
+        debye_waller_factors: dict[str, float] | None = None,
+        just_asymmetric: bool = False,
+        from_cif: bool = False,
+    ) -> np.ndarray | None:
         """
         Much of this code is adapted from the PyMatGen code for PXRD pattern
         generation, which can be found here:
@@ -522,49 +670,75 @@ class Crystal(object):
         if len(self.zmatrices) == 0 and not from_cif:
             logger.warning("No Z-matrices have been added!")
         else:
-            all_atoms_coords, all_atoms_elements, all_atoms_n_H_connected, \
-            all_occus, fractional_coords, just_asymmetric \
-                = self.get_coords_occus_elements(from_cif, just_asymmetric)
+            (
+                all_atoms_coords,
+                all_atoms_elements,
+                all_atoms_n_H_connected,
+                all_occus,
+                fractional_coords,
+                just_asymmetric,
+            ) = self.get_coords_occus_elements(from_cif, just_asymmetric)
 
-
-            fractional_expanded, n_H_connected_expanded, species_occus_expanded \
-                = self.get_expanded(just_asymmetric, fractional_coords,
-                                    all_atoms_elements, all_occus,
-                                    all_atoms_n_H_connected, from_cif)
-
+            fractional_expanded, n_H_connected_expanded, species_occus_expanded = (
+                self.get_expanded(
+                    just_asymmetric,
+                    fractional_coords,
+                    all_atoms_elements,
+                    all_occus,
+                    all_atoms_n_H_connected,
+                    from_cif,
+                )
+            )
 
             # Create a pymatgen Structure object using the atom positions
             # created earlier. This is just a dummy structure, not used in any
             # other GALLOP functions or calculations.
-            dummy_structure = pmg.core.Structure(lattice=self.lattice,
-                                species=species_occus_expanded,
-                                coords=fractional_expanded)
+            dummy_structure = pmg.core.Structure(
+                lattice=self.lattice,
+                species=species_occus_expanded,
+                coords=fractional_expanded,
+            )
 
             zs, coeffs, occus, dwfactors = self.get_coeffs_dwfactors_occus(
-                dummy_structure, debye_waller_factors, n_H_connected_expanded,
-                from_cif, just_asymmetric)
+                dummy_structure,
+                debye_waller_factors,
+                n_H_connected_expanded,
+                from_cif,
+                just_asymmetric,
+            )
 
-            g_hkl = np.sqrt(np.sum(np.dot(self.hkl,
-                self.lattice.reciprocal_lattice_crystallographic.matrix)**2,
-                axis=1))
+            g_hkl = np.sqrt(
+                np.sum(
+                    np.dot(
+                        self.hkl,
+                        self.lattice.reciprocal_lattice_crystallographic.matrix,
+                    )
+                    ** 2,
+                    axis=1,
+                )
+            )
             # Note that:
             # d_hkl = 1/g_hkl
             # tt = np.rad2deg(2 * np.arcsin(wavelength / (2*d_hkl)))
             # s = sin(theta) / wavelength = 1 / 2d = |ghkl| / 2 (d = 1/|ghkl|)
             # s = g_hkl / 2
-            s2 = (g_hkl / 2)**2
+            s2 = (g_hkl / 2) ** 2
 
             dw_correction = []
             for x in s2:
-                dw_correction.append(np.exp(-1*dwfactors * x))
+                dw_correction.append(np.exp(-1 * dwfactors * x))
             if "neutron" in self.radiation:
-                fs = np.tile(coeffs, (1,s2.shape[0])).T
+                fs = np.tile(coeffs, (1, s2.shape[0])).T
             else:
                 # First get the X-ray scattering factors
                 fs = []
                 for x in s2:
-                    fs.append(zs - 41.78214 * x * np.sum(coeffs[:, :, 0] * \
-                                        np.exp(-coeffs[:, :, 1] * x), axis=1))
+                    fs.append(
+                        zs
+                        - 41.78214
+                        * x
+                        * np.sum(coeffs[:, :, 0] * np.exp(-coeffs[:, :, 1] * x), axis=1)
+                    )
                 fs = np.array(fs)
                 if "electron" in self.radiation:
                     # Now convert the X-ray scattering factors into electron
@@ -573,7 +747,9 @@ class Crystal(object):
                     # inspired this:
                     # https://pymatgen.org/pymatgen.analysis.diffraction.tem.html
                     prefactor = 0.023934
-                    electron_fs = prefactor * (zs.reshape(1,-1) - fs) / s2.reshape(-1,1)
+                    electron_fs = (
+                        prefactor * (zs.reshape(1, -1) - fs) / s2.reshape(-1, 1)
+                    )
                     fs = electron_fs
             dw_correction = np.array(dw_correction).astype(float)
             self.fs = fs
@@ -581,16 +757,16 @@ class Crystal(object):
             for i in range(fs.shape[0]):
                 for j in range(fs.shape[1]):
                     if self.ignore_H_atoms and self.absorb_H_occu_increase:
-                        new_occu = ((1 + n_H_connected_expanded[j]) / zs[j])
-                        prefix[i][j] = (fs[i][j] * occus[j]
-                                                * dw_correction[i][j]
-                                                * new_occu)
+                        new_occu = (1 + n_H_connected_expanded[j]) / zs[j]
+                        prefix[i][j] = (
+                            fs[i][j] * occus[j] * dw_correction[i][j] * new_occu
+                        )
                     else:
                         prefix[i][j] = fs[i][j] * occus[j] * dw_correction[i][j]
             self.prefix = prefix
             return prefix
 
-    def get_total_degrees_of_freedom(self, verbose: bool=True) -> None:
+    def get_total_degrees_of_freedom(self, verbose: bool = True) -> None:
         """
         Once all ZMs have been added to the structure object, interrogate them
         to determine the total number of degrees of freedom.
@@ -621,28 +797,28 @@ class Crystal(object):
             logger.info("Total degrees of freedom: %s", total_dof)
             logger.info(
                 "Total external degrees of freedom: %s (pos: %s rot: %s)",
-                total_external, total_position, total_rotation,
+                total_external,
+                total_position,
+                total_rotation,
             )
-            logger.info(
-                "Total internal degrees of freedom: %s", total_internal
-            )
+            logger.info("Total internal degrees of freedom: %s", total_internal)
         zm_torsions = []
         for zmat in self.zmatrices:
             if self.ignore_H_atoms:
                 if zmat.internal_degrees_of_freedom > 0:
                     idx = zmat.torsion_refinable_indices_no_H
-                    zm_torsions.append(zmat.coords_radians_no_H[:,2][idx])
+                    zm_torsions.append(zmat.coords_radians_no_H[:, 2][idx])
             else:
                 if zmat.internal_degrees_of_freedom > 0:
                     idx = zmat.torsion_refinable_indices
-                    zm_torsions.append(zmat.coords_radians[:,2][idx])
+                    zm_torsions.append(zmat.coords_radians[:, 2][idx])
         if len(zm_torsions) > 0:
             self.zm_torsions = np.hstack(zm_torsions)
         else:
             self.zm_torsions = np.array([])
         self.total_dof_calculated = True
 
-    def add_restraint(self, restraint: dict[str, Any], indexing: int=1) -> None:
+    def add_restraint(self, restraint: dict[str, Any], indexing: int = 1) -> None:
         """
         Add a restraint to use during the local optimisation that adds a penalty
         when distances, angles or torsions deviate from a specified value.
@@ -700,14 +876,14 @@ class Crystal(object):
 
         """
         assert "type" in restraint.keys(), "You must supply a restraint type"
-        assert restraint["type"] in ["distance", "angle", "torsion"],(
-            "Restraint type must be \"distance\", \"angle\" or \"torsion\"")
+        assert restraint["type"] in ["distance", "angle", "torsion"], (
+            'Restraint type must be "distance", "angle" or "torsion"'
+        )
         assert "value" in restraint.keys(), "You must supply a restraint value"
         restraint_type = restraint["type"]
         restraint_value = restraint["value"]
         restraint_weight = restraint["weight"]
-        n_atoms = {"distance" : 2, "angle" : 4,
-                    "torsion" : 4}[restraint_type.lower()]
+        n_atoms = {"distance": 2, "angle": 4, "torsion": 4}[restraint_type.lower()]
         # Now check to see if the ZMs have been specified or if we should use
         # the atom labels to work out which atoms the restraint should be
         # applied to. If no ZM names are specified, then append True to zm_check
@@ -717,8 +893,8 @@ class Crystal(object):
         zms = []
         for i in range(n_atoms):
             value = False
-            if "zm"+str(i+1) in restraint.keys():
-                zm = restraint["zm"+str(i+1)]
+            if "zm" + str(i + 1) in restraint.keys():
+                zm = restraint["zm" + str(i + 1)]
                 if not isinstance(zm, int):
                     assert isinstance(zm, str), "zm1 must be integer or string"
                     if len(zm) != 0:
@@ -732,22 +908,24 @@ class Crystal(object):
             else:
                 value = True
             zm_check.append(value)
-        assert (all(zm_check) or not(any(zm_check))), ("You must either specify"
-                                                    " a Z-matrix for all atoms"
-                                                    " or no atoms.")
+        assert all(zm_check) or not (any(zm_check)), (
+            "You must either specify a Z-matrix for all atoms or no atoms."
+        )
         if all(zm_check):
             all_atom_names = []
             all_atom_names_no_H = []
             for zmat in self.zmatrices:
                 all_atom_names += zmat.atom_names
                 all_atom_names_no_H += zmat.atom_names_no_H
-            assert len(set(all_atom_names)) == len(all_atom_names), ("Not all "
+            assert len(set(all_atom_names)) == len(all_atom_names), (
+                "Not all "
                 "atoms have unique names! Rename atom labels in Z-matrices to "
-                "use atom-name-only indexing")
+                "use atom-name-only indexing"
+            )
             atom_idx = []
             atom_idx_no_H = []
             for i in range(n_atoms):
-                atom = restraint["atom"+str(i+1)]
+                atom = restraint["atom" + str(i + 1)]
                 atom_idx.append(all_atom_names.index(atom))
                 atom_idx_no_H.append(all_atom_names_no_H.index(atom))
         else:
@@ -755,9 +933,10 @@ class Crystal(object):
             zms = [x - indexing for x in zms]
             atoms = []
             for i, zm in enumerate(zms):
-                assert isinstance(self.zmatrices[i][restraint["atom"+str(i+1)]],
-                        int), "If ZM is supplied, atoms must be integer indices"
-                atoms.append(restraint["atom"+str(i+1)] - indexing)
+                assert isinstance(
+                    self.zmatrices[i][restraint["atom" + str(i + 1)]], int
+                ), "If ZM is supplied, atoms must be integer indices"
+                atoms.append(restraint["atom" + str(i + 1)] - indexing)
 
             elements = {}
             elements_no_H = {}

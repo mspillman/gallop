@@ -6,6 +6,7 @@ fallback over three random coordinate sets (hand-written parity rules are
 incomplete). The 19 branches that agree exactly are tested for equality; SG 5,
 SG 88 and SG 148 are pinned as characterisation/known-discrepancy tests.
 """
+
 from __future__ import annotations
 from typing import Any
 
@@ -17,10 +18,28 @@ from pymatgen.symmetry import groups
 
 import gallop.core.intensities as I
 
-LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm",
-        "m-3", "m-3m"]
-VERIFIED_EQUAL_SGS = [1, 2, 3, 4, 7, 9, 11, 12, 13, 14, 15, 18, 19, 29, 33,
-                      60, 61, 62, 92]
+LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
+VERIFIED_EQUAL_SGS = [
+    1,
+    2,
+    3,
+    4,
+    7,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    18,
+    19,
+    29,
+    33,
+    60,
+    61,
+    62,
+    92,
+]
 FALLBACK_ONLY_SGS = [167, 194, 225]
 N_ATOMS = 3
 N_SAMPLES = 2
@@ -55,12 +74,12 @@ def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group: Any) -> np.ndarr
         factors = rng.random(N_ATOMS) + 0.5
         full_prefix = np.tile(np.tile(factors, n_ops), (len(hkl), 1))
         frac_all = I.get_symmetry_equivalent_points(
-            torch.from_numpy(coords[None]), ones, affine_t)
+            torch.from_numpy(coords[None]), ones, affine_t
+        )
         vals = I.intensities_from_full_cell_contents(
-            frac_all, hkl_t, torch.from_numpy(full_prefix.astype(np.float64)),
-            centric)
-        strengths = np.maximum(strengths,
-                               vals.detach().numpy().reshape(-1)[:len(hkl)])
+            frac_all, hkl_t, torch.from_numpy(full_prefix.astype(np.float64)), centric
+        )
+        strengths = np.maximum(strengths, vals.detach().numpy().reshape(-1)[: len(hkl)])
     return strengths > 1e-8 * (strengths.max() or 1.0)
 
 
@@ -81,6 +100,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     lattice = Lattice.from_parameters(9.1, 10.3, 11.7, 86.0, 97.0, 104.0)
     # Use the real Crystal methods that generate the prefixes.
     from gallop.core.crystal import Crystal
+
     st = Crystal(name=f"Synthetic SG{sg_number}", ignore_H_atoms=True)
     st.lattice = lattice
     st.space_group = space_group
@@ -100,12 +120,13 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     st.zmatrices = [_SyntheticZM(frac @ lattice.matrix, elements)]
     full_prefix = np.asarray(
         st.generate_intensity_calculation_prefix(just_asymmetric=False),
-        dtype=np.float64)
+        dtype=np.float64,
+    )
     asym_prefix = np.asarray(
-        st.generate_intensity_calculation_prefix(just_asymmetric=True),
-        dtype=np.float64)
+        st.generate_intensity_calculation_prefix(just_asymmetric=True), dtype=np.float64
+    )
 
-    def tensor(np_arr: Any, dtype: torch.dtype=torch.float64) -> torch.Tensor:
+    def tensor(np_arr: Any, dtype: torch.dtype = torch.float64) -> torch.Tensor:
         """Wrap an array as a torch tensor with the requested dtype."""
         return torch.as_tensor(np.asarray(np_arr), dtype=dtype)
 
@@ -114,12 +135,26 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     ones = np.ones((N_SAMPLES, N_ATOMS, 1), dtype=np.float64)
     allowed = _allowed_mask(sg_number, hkl_pool, space_group)
     return dict(
-        sg=sg_number, symbol=space_group.symbol, structure=st,
-        hkl=hkl_pool, coords=coords, n_ops=n_ops, allowed=allowed,
-        args=(tensor(coords), tensor(hkl_pool.T), tensor(full_prefix),
-              tensor(asym_prefix), tensor(ones), tensor(st.affine_matrices),
-              st.centrosymmetric, sg_number),
-        full_prefix=full_prefix, asym_prefix=asym_prefix, frac=frac,
+        sg=sg_number,
+        symbol=space_group.symbol,
+        structure=st,
+        hkl=hkl_pool,
+        coords=coords,
+        n_ops=n_ops,
+        allowed=allowed,
+        args=(
+            tensor(coords),
+            tensor(hkl_pool.T),
+            tensor(full_prefix),
+            tensor(asym_prefix),
+            tensor(ones),
+            tensor(st.affine_matrices),
+            st.centrosymmetric,
+            sg_number,
+        ),
+        full_prefix=full_prefix,
+        asym_prefix=asym_prefix,
+        frac=frac,
     )
 
 
@@ -128,8 +163,12 @@ def _branch_and_fallback(case: dict) -> tuple[Any, Any]:
     branch = I.calculate_intensities(*case["args"])
     fallback = I.intensities_from_full_cell_contents(
         I.get_symmetry_equivalent_points(
-            case["args"][0], case["args"][4], case["args"][5]),
-        case["args"][1], case["args"][2], case["args"][6])
+            case["args"][0], case["args"][4], case["args"][5]
+        ),
+        case["args"][1],
+        case["args"][2],
+        case["args"][6],
+    )
     return branch, fallback
 
 
@@ -159,8 +198,12 @@ def test_intensity_sg5_allowed_reflections_match_fallback() -> None:
     mask = case["allowed"]
     assert mask.any()
     branch, fallback = _branch_and_fallback(case)
-    assert _relative_max_error(branch[:, torch.from_numpy(mask)],
-                               fallback[:, torch.from_numpy(mask)]) <= REL_GATE
+    assert (
+        _relative_max_error(
+            branch[:, torch.from_numpy(mask)], fallback[:, torch.from_numpy(mask)]
+        )
+        <= REL_GATE
+    )
 
 
 @pytest.mark.xfail(
@@ -201,7 +244,7 @@ def test_intensity_sg88_characterises_disagreement_on_allowed_reflections() -> N
     f = fallback[:, torch.from_numpy(mask)]
     max_abs = float((b - f).abs().max().item())
     scale = float(f.abs().max().item())
-    assert scale > 0.0 and max_abs > 0.5 * scale   # rel. dev ~1, not a typo
+    assert scale > 0.0 and max_abs > 0.5 * scale  # rel. dev ~1, not a typo
     assert _relative_max_error(b, f) > 0.5
 
 
@@ -262,15 +305,19 @@ def test_symmetry_equivalent_points_match_pymatgen_operations(sg: int) -> None:
 
 
 @pytest.mark.parametrize("centrosymmetric", [False, True])
-def test_full_cell_intensities_match_numpy_structure_factor(centrosymmetric: bool) -> None:
+def test_full_cell_intensities_match_numpy_structure_factor(
+    centrosymmetric: bool,
+) -> None:
     """Full-cell intensities equal an independent NumPy structure-factor calculation."""
     rng = np.random.default_rng(31)
     frac_all = rng.random((2, 3, 3))
     hkl = rng.integers(-4, 5, size=(3, 7)).astype(float)
     prefix = rng.random((7, 3)) + 0.5
     out = I.intensities_from_full_cell_contents(
-        torch.from_numpy(frac_all), torch.from_numpy(hkl),
-        torch.from_numpy(prefix), centrosymmetric,
+        torch.from_numpy(frac_all),
+        torch.from_numpy(hkl),
+        torch.from_numpy(prefix),
+        centrosymmetric,
     ).numpy()
     phase = 2.0 * np.pi * np.einsum("jr,kaj->kra", hkl, frac_all)
     real_part = np.einsum("ra,kra->kr", prefix, np.cos(phase)) ** 2
@@ -297,7 +344,8 @@ def test_calculate_intensities_physical_invariances() -> None:
         I.calculate_intensities(
             translated, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
         ),
-        reference, atol=1e-10,
+        reference,
+        atol=1e-10,
     )
     permutation = torch.tensor([2, 0, 1])
     permuted_coords = coords[:, permutation, :]
@@ -306,7 +354,8 @@ def test_calculate_intensities_physical_invariances() -> None:
         I.calculate_intensities(
             permuted_coords, hkl, full_prefix, permuted_asym, ones, affine, centric, sg
         ),
-        reference, atol=1e-10,
+        reference,
+        atol=1e-10,
     )
     doubled = I.calculate_intensities(
         coords, hkl, 2.0 * full_prefix, 2.0 * asym_prefix, ones, affine, centric, sg
@@ -337,10 +386,14 @@ def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -
     intensities = torch.tensor([[1.0, 2.0, 4.0]], dtype=torch.float64)
     theta = torch.tensor([0.2, 0.7, 1.3], dtype=torch.float64)
     cos_p, sin_p = torch.cos(theta), torch.sin(theta)
-    unchanged = I.apply_MD_PO_correction(intensities, cos_p, sin_p, torch.ones_like(cos_p))
+    unchanged = I.apply_MD_PO_correction(
+        intensities, cos_p, sin_p, torch.ones_like(cos_p)
+    )
     assert unchanged.shape == intensities.shape
     assert torch.allclose(unchanged, intensities, atol=1e-10)
-    zero_factor = I.apply_MD_PO_correction(intensities, cos_p, sin_p, torch.zeros_like(cos_p))
+    zero_factor = I.apply_MD_PO_correction(
+        intensities, cos_p, sin_p, torch.zeros_like(cos_p)
+    )
     assert torch.isfinite(zero_factor).all()
     assert (zero_factor > 0).all()
 
@@ -351,6 +404,13 @@ def test_calculate_intensities_zero_scattering_prefix_is_zero() -> None:
     coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg = case["args"]
     zero_prefix = torch.zeros_like(asym_prefix)
     out = I.calculate_intensities(
-        coords, hkl, torch.zeros_like(full_prefix), zero_prefix, ones, affine, centric, sg
+        coords,
+        hkl,
+        torch.zeros_like(full_prefix),
+        zero_prefix,
+        ones,
+        affine,
+        centric,
+        sg,
     )
     assert torch.equal(out, torch.zeros_like(out))

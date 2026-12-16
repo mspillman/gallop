@@ -1,4 +1,5 @@
 """Geometry-kernel tests for D2 modification, NeRF conversion, rotations and rigid transforms."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -37,12 +38,17 @@ def test_torch_zm_to_cart_matches_numpy_reference(data_dir: Path) -> None:
     refinable = torch.tensor(z.torsion_refinable_indices_no_H, dtype=torch.long)
     initial_d2 = torch.tensor(z.initial_D2_no_H, dtype=torch.float32)
     d2_batch = initial_d2.unsqueeze(0).repeat(2, 1, 1)
-    torsions = torch.tensor(
-        z.coords_radians_no_H[:, 2][z.torsion_refinable_indices_no_H],
-        dtype=torch.float32,
-    ).reshape(1, -1).repeat(2, 1)
+    torsions = (
+        torch.tensor(
+            z.coords_radians_no_H[:, 2][z.torsion_refinable_indices_no_H],
+            dtype=torch.float32,
+        )
+        .reshape(1, -1)
+        .repeat(2, 1)
+    )
     out = geometry.zm_to_cart(
-        torsions, d2_batch,
+        torsions,
+        d2_batch,
         torch.tensor(z.bond_connection_no_H, dtype=torch.long),
         torch.tensor(z.angle_connection_no_H, dtype=torch.long),
         torch.tensor(z.torsion_connection_no_H, dtype=torch.long),
@@ -75,7 +81,11 @@ def test_changing_one_torsion_changes_only_dependent_atoms(data_dir: Path) -> No
     """Changing one refinable torsion leaves atoms outside its dependency chain unchanged."""
     z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     refinable = torch.tensor(z.torsion_refinable_indices_no_H, dtype=torch.long)
-    d2 = torch.tensor(z.initial_D2_no_H, dtype=torch.float32).unsqueeze(0).repeat(2, 1, 1)
+    d2 = (
+        torch.tensor(z.initial_D2_no_H, dtype=torch.float32)
+        .unsqueeze(0)
+        .repeat(2, 1, 1)
+    )
     base_tors = torch.tensor(
         z.coords_radians_no_H[:, 2][z.torsion_refinable_indices_no_H],
         dtype=torch.float32,
@@ -83,7 +93,8 @@ def test_changing_one_torsion_changes_only_dependent_atoms(data_dir: Path) -> No
     torsions = base_tors.unsqueeze(0).repeat(2, 1)
     torsions[1, 0] += 0.5
     out = geometry.zm_to_cart(
-        torsions, d2,
+        torsions,
+        d2,
         torch.tensor(z.bond_connection_no_H, dtype=torch.long),
         torch.tensor(z.angle_connection_no_H, dtype=torch.long),
         torch.tensor(z.torsion_connection_no_H, dtype=torch.long),
@@ -115,8 +126,12 @@ def test_rotation_matrices_are_proper_orthogonal_and_match_scipy_transposed() ->
     )
     for batch_index in range(8):
         values = q[batch_index].numpy()
-        scipy_matrix = Rotation.from_quat([values[1], values[2], values[3], values[0]]).as_matrix()
-        assert np.allclose(rotations[batch_index].detach().numpy(), scipy_matrix.T, atol=1e-5)
+        scipy_matrix = Rotation.from_quat(
+            [values[1], values[2], values[3], values[0]]
+        ).as_matrix()
+        assert np.allclose(
+            rotations[batch_index].detach().numpy(), scipy_matrix.T, atol=1e-5
+        )
 
 
 def test_rotate_and_translate_applies_rotation_then_lattice_and_translation() -> None:
@@ -151,8 +166,13 @@ def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
     external[:, 10:13] = torch.tensor([[0.05, 0.0, 0.0], [0.1, 0.05, 0.0]])[:n_samples]
     external[:, 13:17] = torch.tensor([[1.0, 0.0, 0.0, 0.0]] * n_samples)
     internal = torch.tensor([[0.2], [0.4]][:n_samples], dtype=torch.float32)
-    d2 = torch.tensor([[1.0, 0.5, 0.5], [1.0, 0.5, 0.5], [1.0, 0.5, 0.5]],
-                      dtype=torch.float32).unsqueeze(0).repeat(n_samples, 1, 1)
+    d2 = (
+        torch.tensor(
+            [[1.0, 0.5, 0.5], [1.0, 0.5, 0.5], [1.0, 0.5, 0.5]], dtype=torch.float32
+        )
+        .unsqueeze(0)
+        .repeat(n_samples, 1, 1)
+    )
     return dict(
         external=external,
         internal=internal,
@@ -161,37 +181,61 @@ def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
         torsion=[[], [], [0]],
         initial_D2=[torch.zeros((n_samples, 0, 3)), torch.zeros((n_samples, 0, 3)), d2],
         zmatrices_degrees_of_freedom=[3, 7, 8],
-        bond_connection=[torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long),
-                         torch.tensor([-1, 0, 0], dtype=torch.long)],
-        angle_connection=[torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long),
-                          torch.tensor([-1, -1, 1], dtype=torch.long)],
-        torsion_connection=[torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long),
-                            torch.tensor([-1, -1, -1], dtype=torch.long)],
-        torsion_refinable_indices=[torch.empty(0, dtype=torch.long),
-                                   torch.empty(0, dtype=torch.long),
-                                   torch.tensor([2], dtype=torch.long)],
+        bond_connection=[
+            torch.empty(0, dtype=torch.long),
+            torch.empty(0, dtype=torch.long),
+            torch.tensor([-1, 0, 0], dtype=torch.long),
+        ],
+        angle_connection=[
+            torch.empty(0, dtype=torch.long),
+            torch.empty(0, dtype=torch.long),
+            torch.tensor([-1, -1, 1], dtype=torch.long),
+        ],
+        torsion_connection=[
+            torch.empty(0, dtype=torch.long),
+            torch.empty(0, dtype=torch.long),
+            torch.tensor([-1, -1, -1], dtype=torch.long),
+        ],
+        torsion_refinable_indices=[
+            torch.empty(0, dtype=torch.long),
+            torch.empty(0, dtype=torch.long),
+            torch.tensor([2], dtype=torch.long),
+        ],
         lattice_inv_matrix=torch.eye(3, dtype=torch.float32),
         init_cart_coords=[
             torch.zeros((n_samples, 0, 3)),
-            torch.tensor([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-                          [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]], dtype=torch.float32)[:n_samples],
+            torch.tensor(
+                [
+                    [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                    [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                ],
+                dtype=torch.float32,
+            )[:n_samples],
             torch.zeros((n_samples, 0, 3)),
         ],
     )
 
 
-def test_get_asymmetric_coords_mixed_fragment_types(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_asymmetric_coords_mixed_fragment_types(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Mixed single-atom, rigid-body and flexible fragments preserve atom order and sizes."""
     monkeypatch.setenv("GALLOP_TRITON", "0")
     tensors = _mixed_fragment_tensors(2)
     out = geometry.get_asymmetric_coords(**tensors)
     assert out.shape == (2, 6, 3)
     assert torch.allclose(out[:, 0, :], tensors["external"][:, 0:3], atol=1e-6)
-    assert torch.allclose(out[:, 1:3, :], tensors["init_cart_coords"][1] + tensors["external"][:, 3:6].unsqueeze(1), atol=1e-6)
+    assert torch.allclose(
+        out[:, 1:3, :],
+        tensors["init_cart_coords"][1] + tensors["external"][:, 3:6].unsqueeze(1),
+        atol=1e-6,
+    )
     assert torch.isfinite(out[:, 3:, :]).all()
 
 
-def test_get_asymmetric_coords_fragment_dof_edges(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_asymmetric_coords_fragment_dof_edges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Degree-of-freedom tags route to translation, rigid-body and flexible paths; invalid tags translate."""
     monkeypatch.setenv("GALLOP_TRITON", "0")
     base = _mixed_fragment_tensors(2)
@@ -207,7 +251,9 @@ def test_get_asymmetric_coords_fragment_dof_edges(monkeypatch: pytest.MonkeyPatc
         assert torch.allclose(out[:, 0], base["external"][:, 0:3], atol=1e-6)
     rigid = _mixed_fragment_tensors(2)
     out = geometry.get_asymmetric_coords(**rigid)
-    translated_rigid = rigid["init_cart_coords"][1] + rigid["external"][:, 3:6].unsqueeze(1)
+    translated_rigid = rigid["init_cart_coords"][1] + rigid["external"][
+        :, 3:6
+    ].unsqueeze(1)
     assert torch.allclose(out[:, 1:3], translated_rigid, atol=1e-6)
     flexible_changed = dict(rigid)
     flexible_changed["internal"] = rigid["internal"] + 0.5
@@ -215,7 +261,9 @@ def test_get_asymmetric_coords_fragment_dof_edges(monkeypatch: pytest.MonkeyPatc
     assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
 
 
-def test_get_asymmetric_coords_from_numpy_round_trip(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_asymmetric_coords_from_numpy_round_trip(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
     monkeypatch.setenv("GALLOP_TRITON", "0")
     s = Crystal(name="Fam", ignore_H_atoms=True)
@@ -226,12 +274,19 @@ def test_get_asymmetric_coords_from_numpy_round_trip(data_dir: Path, monkeypatch
     external[:, 3:7] = [1.0, 0.0, 0.0, 0.0]
     internal = np.zeros((2, 7), dtype=float)
     out = geometry.get_asymmetric_coords_from_numpy(
-        s, external, internal, device=torch.device("cpu"), verbose=False)
+        s, external, internal, device=torch.device("cpu"), verbose=False
+    )
     assert isinstance(out, np.ndarray)
     assert out.shape == (2, 20, 3)
     assert np.isfinite(out).all()
     external_one = external[:1]
     internal_one = internal[:1]
     single = geometry.get_asymmetric_coords_from_numpy(
-        s, external_one, internal_one, n_samples=1, device=torch.device("cpu"), verbose=False)
+        s,
+        external_one,
+        internal_one,
+        n_samples=1,
+        device=torch.device("cpu"),
+        verbose=False,
+    )
     assert single.shape == (1, 20, 3)

@@ -10,6 +10,7 @@ import numpy as np
 import pymatgen as pmg
 import pymatgen.core
 
+
 def get_TOPAS_matrix(lines: list[str]) -> np.ndarray:
     """
     Read some lines from a TOPAS output file that correspond to
@@ -32,15 +33,18 @@ def get_TOPAS_matrix(lines: list[str]) -> np.ndarray:
                     minus_idx = [i for i, ltr in enumerate(item) if ltr == "-"]
                     split = item.split("-")
                     if len(minus_idx) > 1:
-                        temp.append(-1*float(split[1]))
-                        temp.append(-1*float(split[2]))
+                        temp.append(-1 * float(split[1]))
+                        temp.append(-1 * float(split[2]))
                     else:
                         temp.append(float(split[0]))
-                        temp.append(-1*float(split[1]))
+                        temp.append(-1 * float(split[1]))
         matrix.append(temp)
     return np.array(matrix)
 
-def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=20) -> dict[str, Any]:
+
+def get_data_from_TOPAS_output(
+    filename: str, percentage_cutoff_inv_cov: float = 20
+) -> dict[str, Any]:
     """
     Read a TOPAS Pawley output file into hkl, intensity, inverse-covariance and cell data.
 
@@ -59,7 +63,7 @@ def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=2
     lines = []
     with open(filename, "r") as in_file:
         for line in in_file:
-            line = list(filter(None,line.strip().split(" ")))
+            line = list(filter(None, line.strip().split(" ")))
             if len(line) > 0:
                 lines.append(line)
     in_file.close()
@@ -70,7 +74,7 @@ def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=2
     dspacing = []
     twotheta = []
     I = []
-    #sigma = []
+    # sigma = []
     C_matrix = []
     gof = 1
     for i, line in enumerate(lines):
@@ -90,7 +94,7 @@ def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=2
             if "ga" in line:
                 cell["ga"] = float(line[1].split("_")[0].strip("`"))
         if "space_group" in line:
-            cell["space_group"] = " ".join(line[1:]).strip("\"")
+            cell["space_group"] = " ".join(line[1:]).strip('"')
         if "gof" in line:
             gof *= float(line[1])
         if len(line) == 8 and "@" in line:
@@ -100,25 +104,25 @@ def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=2
             twotheta.append(line[5])
             I_sig = line[-1].split("`_")
             I.append(float(I_sig[0]))
-            #sigma.append(float(I_sig[1]))
+            # sigma.append(float(I_sig[1]))
         else:
             if "C_matrix" in line:
-                n_peaks = int(lines[i+2][-1])
-                C_matrix = get_TOPAS_matrix(lines[i+3:i+2+n_peaks+1])
+                n_peaks = int(lines[i + 2][-1])
+                C_matrix = get_TOPAS_matrix(lines[i + 3 : i + 2 + n_peaks + 1])
 
     hkl = np.array(hkl)
     m = np.array(m)
     dspacing = np.array(dspacing)
     twotheta = np.array(twotheta)
     I = np.array(I)
-    I_mult_corrected = I/m
-    C_matrix_mult_corrected = np.diag(1/m) @ C_matrix @ np.diag(1/m)
-    #npeaks = len(hkl)
-    #while not np.all(
+    I_mult_corrected = I / m
+    C_matrix_mult_corrected = np.diag(1 / m) @ C_matrix @ np.diag(1 / m)
+    # npeaks = len(hkl)
+    # while not np.all(
     #    np.linalg.eigvals(
     #    np.linalg.inv(C_matrix_mult_corrected[:npeaks][:,:npeaks])) > 0):
     #    npeaks -= 1
-    #if npeaks < len(hkl):
+    # if npeaks < len(hkl):
     #    print("WARNING - inverse covariance matrix is not positive definite.")
     #    print("Recommend reducing peak count to",npeaks)
     #    print("This is",round(100*float(npeaks)/len(hkl),2),"% of the peaks "
@@ -135,12 +139,9 @@ def get_data_from_TOPAS_output(filename: str, percentage_cutoff_inv_cov: float=2
     data["hkl"] = hkl.astype(int)
     data["intensities"] = I_mult_corrected
     data["inverse_covariance_matrix"] = np.linalg.inv(C_matrix_mult_corrected)
-    data["lattice"] = pmg.core.Lattice.from_parameters(cell["a"],
-                                                    cell["b"],
-                                                    cell["c"],
-                                                    cell["al"],
-                                                    cell["be"],
-                                                    cell["ga"])
+    data["lattice"] = pmg.core.Lattice.from_parameters(
+        cell["a"], cell["b"], cell["c"], cell["al"], cell["be"], cell["ga"]
+    )
     space_group = pmg.symmetry.groups.SpaceGroup(cell["space_group"])
 
     data["sg_number"] = int(space_group.int_number)

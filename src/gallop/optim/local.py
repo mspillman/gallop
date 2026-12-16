@@ -44,7 +44,7 @@ def get_minimiser_settings(Crystal: Any) -> dict[str, Any]:
     settings["include_dw_factors"] = True
     settings["chi2_solved"] = None
     settings["n_iterations"] = 500
-    settings["n_cooldown"]   = 100
+    settings["n_cooldown"] = 100
     settings["learning_rate"] = 5e-2
     settings["learning_rate_schedule"] = "1cycle"
     settings["verbose"] = False
@@ -66,7 +66,9 @@ def get_minimiser_settings(Crystal: Any) -> dict[str, Any]:
     return settings
 
 
-def adjust_lr_1_over_sqrt(optimizer: Any, iteration: int, learning_rate: float) -> float:
+def adjust_lr_1_over_sqrt(
+    optimizer: Any, iteration: int, learning_rate: float
+) -> float:
     """
     Decay the learning_rate used in the local optimizer by 1/sqrt(iteration+1)
     Called by the minimise function
@@ -79,14 +81,25 @@ def adjust_lr_1_over_sqrt(optimizer: Any, iteration: int, learning_rate: float) 
     Returns:
         float: the new learning rate
     """
-    lr = learning_rate * 1/np.sqrt((iteration)+1.)
-    #lr = learning_rate * 1/np.sqrt((iteration/2.)+1.)
+    lr = learning_rate * 1 / np.sqrt((iteration) + 1.0)
+    # lr = learning_rate * 1/np.sqrt((iteration/2.)+1.)
     for param_group in optimizer.param_groups:
-        param_group['lr'] = lr
+        param_group["lr"] = lr
     return lr
 
-def adjust_lr_1_cycle(optimizer: Any, iteration: int, low: float, high: float, final: int, num_iterations: int,
-                        upperb1: float=0.95, lowb1: float=0.85, upperb2: float=0.9, lowb2: float=0.9) -> float:
+
+def adjust_lr_1_cycle(
+    optimizer: Any,
+    iteration: int,
+    low: float,
+    high: float,
+    final: int,
+    num_iterations: int,
+    upperb1: float = 0.95,
+    lowb1: float = 0.85,
+    upperb2: float = 0.9,
+    lowb2: float = 0.9,
+) -> float:
     """
     See here: https://sgugger.github.io/the-1cycle-policy.html
 
@@ -105,42 +118,47 @@ def adjust_lr_1_cycle(optimizer: Any, iteration: int, low: float, high: float, f
     Returns:
         float: the learning rate
     """
-    increment = (high-low)/(final//2)
-    b1_increment = (upperb1 - lowb1) / (final//2)
-    b2_increment = (upperb2 - lowb2) / (final//2)
-    final_increment = low/(num_iterations-final)
+    increment = (high - low) / (final // 2)
+    b1_increment = (upperb1 - lowb1) / (final // 2)
+    b2_increment = (upperb2 - lowb2) / (final // 2)
+    final_increment = low / (num_iterations - final)
     lr, b1, b2 = 0, 0, 0
-    if iteration < final//2:
-        lr = increment*(iteration)+low
-        b1 = upperb1 - b1_increment*iteration
-        b2 = lowb2 + b2_increment*iteration
+    if iteration < final // 2:
+        lr = increment * (iteration) + low
+        b1 = upperb1 - b1_increment * iteration
+        b2 = lowb2 + b2_increment * iteration
     elif iteration <= final:
-        lr = ((increment*(final//2))+low) - (increment*((iteration)-(final//2)))
-        b1 = lowb1 + b1_increment*(iteration-(final//2))
-        b2 = upperb2 - b2_increment*(iteration-(final//2))
+        lr = ((increment * (final // 2)) + low) - (
+            increment * ((iteration) - (final // 2))
+        )
+        b1 = lowb1 + b1_increment * (iteration - (final // 2))
+        b2 = upperb2 - b2_increment * (iteration - (final // 2))
     else:
-        lr = low - (final_increment*(iteration-final))
+        lr = low - (final_increment * (iteration - final))
         b1 = upperb1
         b2 = lowb2
     for i, param_group in enumerate(optimizer.param_groups):
         if i == 0:
-            param_group['lr'] = lr
+            param_group["lr"] = lr
         else:
             # Slower updates for second parameter group, i.e. PO factor
-            param_group['lr'] = lr/10
-        if 'betas' in param_group.keys():
-            if len(param_group['betas']) <= 2:
-                param_group['betas'] = [b1, b2]
+            param_group["lr"] = lr / 10
+        if "betas" in param_group.keys():
+            if len(param_group["betas"]) <= 2:
+                param_group["betas"] = [b1, b2]
             else:
-                param_group['betas'][0] = b1
-                param_group['betas'][0] = b2
+                param_group["betas"][0] = b1
+                param_group["betas"][0] = b2
         param_group["momentum"] = b1
     return lr
 
 
-def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
-        loss: str | Callable[..., torch.Tensor] | None,
-        restraint_weight_type: str) -> torch.Tensor:
+def get_loss(
+    chi_2: torch.Tensor,
+    restraint_penalty: torch.Tensor,
+    loss: str | Callable[..., torch.Tensor] | None,
+    restraint_weight_type: str,
+) -> torch.Tensor:
     """Calculate the loss function - what is actually optimised by pytorch
 
     Args:
@@ -165,19 +183,21 @@ def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
     if isinstance(loss, str):
         if loss.lower() == "sse":
             if restraint_weight_type == "constant":
-                L = ((chi_2 + restraint_penalty)**2).sum()
+                L = ((chi_2 + restraint_penalty) ** 2).sum()
             else:
-                L = ((chi_2 + chi2_no_grad*restraint_penalty)**2).sum()
+                L = ((chi_2 + chi2_no_grad * restraint_penalty) ** 2).sum()
         elif loss.lower() == "sum":
             if restraint_weight_type == "constant":
                 L = (chi_2 + restraint_penalty).sum()
             else:
-                L = (chi_2 + chi2_no_grad*restraint_penalty).sum()
+                L = (chi_2 + chi2_no_grad * restraint_penalty).sum()
         elif loss.lower() == "xlogx":
             if restraint_weight_type == "constant":
-                L = ((torch.log(chi_2)*chi_2) + restraint_penalty).sum()
+                L = ((torch.log(chi_2) * chi_2) + restraint_penalty).sum()
             else:
-                L = ((torch.log(chi_2)*chi_2) + chi2_no_grad*restraint_penalty).sum()
+                L = (
+                    (torch.log(chi_2) * chi_2) + chi2_no_grad * restraint_penalty
+                ).sum()
 
     else:
         if loss is None:
@@ -185,7 +205,7 @@ def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
             if restraint_weight_type == "constant":
                 L = (chi_2 + restraint_penalty).sum()
             else:
-                L = (chi_2 + chi2_no_grad*restraint_penalty).sum()
+                L = (chi_2 + chi2_no_grad * restraint_penalty).sum()
         else:
             try:
                 L = loss(chi_2, restraint_penalty)
@@ -196,9 +216,20 @@ def get_loss(chi_2: torch.Tensor, restraint_penalty: torch.Tensor,
                     logger.error("Unknown / incompatible loss function %s", loss)
     return L
 
-def find_learning_rate(Crystal: Any, external: Any=None, internal: Any=None,
-    min_lr: float=-4, max_lr: float=np.log10(0.15), n_trials: int=200, minimiser_settings: dict[str, Any] | None=None,
-    plot: bool=False, multiplication_factor: float | None=0.75, logplot: bool=True, figsize: tuple[float, float]=(10,6)) -> tuple[np.ndarray, np.ndarray, float, float] | None:
+
+def find_learning_rate(
+    Crystal: Any,
+    external: Any = None,
+    internal: Any = None,
+    min_lr: float = -4,
+    max_lr: float = np.log10(0.15),
+    n_trials: int = 200,
+    minimiser_settings: dict[str, Any] | None = None,
+    plot: bool = False,
+    multiplication_factor: float | None = 0.75,
+    logplot: bool = True,
+    figsize: tuple[float, float] = (10, 6),
+) -> tuple[np.ndarray, np.ndarray, float, float] | None:
     """Sweep a log-spaced range of learning rates and return the best trial.
 
     Runs the local minimiser once per trial rate and chooses the rate at the
@@ -238,24 +269,22 @@ def find_learning_rate(Crystal: Any, external: Any=None, internal: Any=None,
         lr_minimiser_settings["save_CIF"] = False
         lr_minimiser_settings["save_loss"] = True
 
-
         # Get the losses at each learning rate
         result = minimise(**lr_minimiser_settings)
 
         losses = result["losses"]
 
-
         if plot:
             import matplotlib.pyplot as plt
+
             plt.figure(figsize=figsize)
             plt.plot(trial_values, losses)
             if logplot:
-                plt.xscale('log')
+                plt.xscale("log")
             plt.show()
         if multiplication_factor is None:
             minpoint = np.argmin(losses)
-            final_1 = (trial_values[minpoint:]
-                        - trial_values[minpoint:].min())
+            final_1 = trial_values[minpoint:] - trial_values[minpoint:].min()
             final_1 /= final_1.max()
             final_1 = final_1[-1]
             final_0pt5 = 0.5 * final_1
@@ -269,19 +298,37 @@ def find_learning_rate(Crystal: Any, external: Any=None, internal: Any=None,
         if minimiser_settings["learning_rate_schedule"] == "constant":
             multiplication_factor *= 0.5
         minimum_point = trial_values[losses == losses.min()][0]
-        return trial_values, losses, multiplication_factor, multiplication_factor * minimum_point
+        return (
+            trial_values,
+            losses,
+            multiplication_factor,
+            multiplication_factor * minimum_point,
+        )
     else:
         logger.error("ERROR! Minimiser Settings are needed!")
         return None
 
-def update_learning_rate(i: int, optimizer: Any,
-                learning_rate: float | np.ndarray, learning_rate_schedule: str,
-                n_iterations: int,n_cooldown: int,b_bounds_1_cycle: Any) -> float:
+
+def update_learning_rate(
+    i: int,
+    optimizer: Any,
+    learning_rate: float | np.ndarray,
+    learning_rate_schedule: str,
+    n_iterations: int,
+    n_cooldown: int,
+    b_bounds_1_cycle: Any,
+) -> float:
     """Apply the selected learning-rate schedule for iteration i and return the current rate."""
     if learning_rate_schedule.lower() == "1cycle":
-        lr = adjust_lr_1_cycle(optimizer, i, learning_rate/10,
-                learning_rate, n_iterations-n_cooldown, n_iterations,
-                **b_bounds_1_cycle)
+        lr = adjust_lr_1_cycle(
+            optimizer,
+            i,
+            learning_rate / 10,
+            learning_rate,
+            n_iterations - n_cooldown,
+            n_iterations,
+            **b_bounds_1_cycle,
+        )
     elif learning_rate_schedule.lower() == "sqrt":
         lr = adjust_lr_1_over_sqrt(optimizer, i, learning_rate)
     elif learning_rate_schedule.lower() == "constant":
@@ -290,7 +337,7 @@ def update_learning_rate(i: int, optimizer: Any,
         try:
             lr = learning_rate[i]
             for param_group in optimizer.param_groups:
-                param_group['lr'] = lr
+                param_group["lr"] = lr
         except IndexError:
             logger.error("Error in learning rate array")
             if len(learning_rate) < i:
@@ -302,24 +349,61 @@ def update_learning_rate(i: int, optimizer: Any,
     else:
         if i == 0:
             logger.warning("Learning rate scheduler unknown, using 1cycle")
-            learning_rate_schedule="1cycle"
-            lr = adjust_lr_1_cycle(optimizer, i, learning_rate/10,
-                    learning_rate, n_iterations-n_cooldown, n_iterations)
+            learning_rate_schedule = "1cycle"
+            lr = adjust_lr_1_cycle(
+                optimizer,
+                i,
+                learning_rate / 10,
+                learning_rate,
+                n_iterations - n_cooldown,
+                n_iterations,
+            )
         else:
             logger.error("An error has occurred with lr scheduling")
     return lr
 
-def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: int=10000,
-    n_iterations: int=500, n_cooldown: int=100, device: Any=None, dtype: Any=torch.float32,
-    n_reflections: int | None=None, learning_rate_schedule: str="1cycle",
-    b_bounds_1_cycle: Any=None, check_min: int=1, optimizer: str="Adam", verbose: bool=False,
-    print_every: int = 10, learning_rate: float | np.ndarray = 3e-2, betas: tuple[float, float] | None = None, eps: float = 1e-8, loss: str | Callable[..., torch.Tensor] | None = "sum",
-    start_time: float | None=None, run: int=1, torsion_shadowing: bool=False, Z_prime: int=1, mapping: bool=False,
-    save_trajectories: bool=False, save_grad: bool=False, save_loss: bool=False,
-    include_dw_factors: bool=True, chi2_solved: float | None=None, use_progress_bar: bool=True,
-    save_CIF: bool=True, streamlit: bool=False, use_restraints: bool=False,
-    restraint_weight_type: str="min_chi2", include_PO: bool=False, PO_axis: tuple[int, int, int]=(0, 0, 1),
-    notebook: bool=False, profile: bool=False, step: int=1) -> dict[str, Any]:
+
+def minimise(
+    Crystal: Any,
+    external: Any = None,
+    internal: Any = None,
+    n_samples: int = 10000,
+    n_iterations: int = 500,
+    n_cooldown: int = 100,
+    device: Any = None,
+    dtype: Any = torch.float32,
+    n_reflections: int | None = None,
+    learning_rate_schedule: str = "1cycle",
+    b_bounds_1_cycle: Any = None,
+    check_min: int = 1,
+    optimizer: str = "Adam",
+    verbose: bool = False,
+    print_every: int = 10,
+    learning_rate: float | np.ndarray = 3e-2,
+    betas: tuple[float, float] | None = None,
+    eps: float = 1e-8,
+    loss: str | Callable[..., torch.Tensor] | None = "sum",
+    start_time: float | None = None,
+    run: int = 1,
+    torsion_shadowing: bool = False,
+    Z_prime: int = 1,
+    mapping: bool = False,
+    save_trajectories: bool = False,
+    save_grad: bool = False,
+    save_loss: bool = False,
+    include_dw_factors: bool = True,
+    chi2_solved: float | None = None,
+    use_progress_bar: bool = True,
+    save_CIF: bool = True,
+    streamlit: bool = False,
+    use_restraints: bool = False,
+    restraint_weight_type: str = "min_chi2",
+    include_PO: bool = False,
+    PO_axis: tuple[int, int, int] = (0, 0, 1),
+    notebook: bool = False,
+    profile: bool = False,
+    step: int = 1,
+) -> dict[str, Any]:
     """
     Main minimiser function used by GALLOP. Take a set of input external and
     internal degrees of freedom (as numpy arrays) together with the observed
@@ -474,14 +558,18 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
             at each iteration.
     """
     if device is None:
-        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if dtype is None:
         dtype = torch.float32
     if b_bounds_1_cycle is None:
-        b_bounds_1_cycle = {"upperb1":0.95, "lowb1":0.85, "upperb2":0.9,
-                            "lowb2":0.9}
+        b_bounds_1_cycle = {
+            "upperb1": 0.95,
+            "lowb1": 0.85,
+            "upperb2": 0.9,
+            "lowb2": 0.9,
+        }
     if betas is None:
-        betas = [0.9,0.9]
+        betas = [0.9, 0.9]
     if streamlit:
         import streamlit as st
     trajectories = []
@@ -500,34 +588,46 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
         # This is different to the way DASH converts ZMs by default, where ions
         # tend to come as zm1 and zm2, then the flex fragments as zm3 and zm4.
         if internal is not None:
-            t_permutations = np.ones((internal.shape[0],Z_prime))
+            t_permutations = np.ones((internal.shape[0], Z_prime))
         else:
-            raise RuntimeError ("You must supply the internal coordinates if "
-                                "using torsion shadowing")
+            raise RuntimeError(
+                "You must supply the internal coordinates if using torsion shadowing"
+            )
         if not Crystal.centrosymmetric or mapping:
-            for i in range(Z_prime-1):
+            for i in range(Z_prime - 1):
                 for j in range(2**i):
-                    t_permutations[j+(2**i)::2**(i+1),-i-1] *= -1
+                    t_permutations[j + (2**i) :: 2 ** (i + 1), -i - 1] *= -1
         t_permutations = torch.from_numpy(t_permutations).type(dtype).to(device)
-        internal = internal[:,:int(internal.shape[1] / Z_prime)]
+        internal = internal[:, : int(internal.shape[1] / Z_prime)]
 
     if use_restraints:
-        restraint_tensors = chisqd_inputs.get_restraint_tensors(Crystal,
-                                                            dtype, device)
+        restraint_tensors = chisqd_inputs.get_restraint_tensors(Crystal, dtype, device)
 
     if profile:
-        profile_tensors = chisqd_inputs.get_profile_tensors(Crystal, step,
-                                                            dtype, device)
+        profile_tensors = chisqd_inputs.get_profile_tensors(
+            Crystal, step, dtype, device
+        )
     # Load the tensors and other parameters needed
     tensors = chisqd_inputs.get_all_required_tensors(
-                                Crystal, external=external, internal=internal,
-                                n_samples=n_samples, device=device, dtype=dtype,
-                                n_reflections=n_reflections, verbose=verbose,
-                                include_dw_factors=include_dw_factors)
+        Crystal,
+        external=external,
+        internal=internal,
+        n_samples=n_samples,
+        device=device,
+        dtype=dtype,
+        n_reflections=n_reflections,
+        verbose=verbose,
+        include_dw_factors=include_dw_factors,
+    )
     if include_PO:
-        cosP, sinP, factor = chisqd_inputs.get_PO_tensors(Crystal, PO_axis,
-                            n_reflections, tensors["zm"]["external"].shape[0],
-                            device, dtype)
+        cosP, sinP, factor = chisqd_inputs.get_PO_tensors(
+            Crystal,
+            PO_axis,
+            n_reflections,
+            tensors["zm"]["external"].shape[0],
+            device,
+            dtype,
+        )
     # Initialize the optimizer
     if isinstance(optimizer, str):
         if learning_rate_schedule.lower() == "array":
@@ -535,21 +635,28 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
         else:
             init_lr = learning_rate
         if optimizer.lower() == "adam":
-            optimizer = torch.optim.Adam([tensors["zm"]["external"],
-                                    tensors["zm"]["internal"]],
-                                    lr=init_lr, betas=betas, eps=eps)
-        elif optimizer.lower() == "yogi":
-            optimizer = t_optim.Yogi([tensors["zm"]["external"],
-                                        tensors["zm"]["internal"]],
-                                        lr=init_lr, betas=betas, eps=eps)
-        elif optimizer.lower() == "diffgrad":
-            optimizer = t_optim.DiffGrad([tensors["zm"]["external"],
-                                        tensors["zm"]["internal"]],
-                                        lr=init_lr, betas=betas, eps=eps)
-        else:
-            logger.error(
-                "Only supported optimizers are \"Adam\", \"DiffGrad\" or \"Yogi\"."
+            optimizer = torch.optim.Adam(
+                [tensors["zm"]["external"], tensors["zm"]["internal"]],
+                lr=init_lr,
+                betas=betas,
+                eps=eps,
             )
+        elif optimizer.lower() == "yogi":
+            optimizer = t_optim.Yogi(
+                [tensors["zm"]["external"], tensors["zm"]["internal"]],
+                lr=init_lr,
+                betas=betas,
+                eps=eps,
+            )
+        elif optimizer.lower() == "diffgrad":
+            optimizer = t_optim.DiffGrad(
+                [tensors["zm"]["external"], tensors["zm"]["internal"]],
+                lr=init_lr,
+                betas=betas,
+                eps=eps,
+            )
+        else:
+            logger.error('Only supported optimizers are "Adam", "DiffGrad" or "Yogi".')
             exit()
     else:
         # Ensure that the optimizer is a torch compatible optimizer that
@@ -558,16 +665,18 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
             logger.error("Optimizer not compatible")
             exit()
         else:
-            optimizer.param_groups[0]["params"] = [tensors["zm"]["external"],
-                                                    tensors["zm"]["internal"]]
+            optimizer.param_groups[0]["params"] = [
+                tensors["zm"]["external"],
+                tensors["zm"]["internal"],
+            ]
             for param_group in optimizer.param_groups:
                 if learning_rate_schedule.lower() == "array":
-                    param_group['lr'] = learning_rate[0]
+                    param_group["lr"] = learning_rate[0]
                 else:
-                    param_group['lr'] = learning_rate
+                    param_group["lr"] = learning_rate
 
     if include_PO:
-        optimizer.add_param_group({"params" : [factor]})
+        optimizer.add_param_group({"params": [factor]})
 
     if start_time is None:
         t1 = time.time()
@@ -584,7 +693,7 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
     else:
         iters = range(n_iterations)
         if streamlit:
-            col1, col2, col3 = st.columns([10,1,1])
+            col1, col2, col3 = st.columns([10, 1, 1])
             with col1:
                 prog_bar = st.progress(0.0)
             with col2:
@@ -597,37 +706,45 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
         # Zero out gradient, else they will accumulate between iterations
         optimizer.zero_grad()
 
-        lr = update_learning_rate(i,optimizer,learning_rate,learning_rate_schedule,
-                n_iterations,n_cooldown,b_bounds_1_cycle)
+        lr = update_learning_rate(
+            i,
+            optimizer,
+            learning_rate,
+            learning_rate_schedule,
+            n_iterations,
+            n_cooldown,
+            b_bounds_1_cycle,
+        )
 
         # Forward pass - this gets a tensor of shape (n_samples, 1) with a
         # chi_2 value for each set of external/internal DoFs.
         if use_restraints or include_PO or torsion_shadowing:
             if torsion_shadowing:
                 internal = tensors["zm"]["internal"]
-                all_tors = torch.einsum("ij,ik->ikj",internal,t_permutations
-                        ).reshape(internal.shape[0], internal.shape[1]*Z_prime)
+                all_tors = torch.einsum("ij,ik->ikj", internal, t_permutations).reshape(
+                    internal.shape[0], internal.shape[1] * Z_prime
+                )
                 zm_tensors = {}
                 zm_tensors.update(tensors["zm"])
                 zm_tensors["internal"] = all_tors
-                asymmetric_frac_coords = geometry.get_asymmetric_coords(
-                                                                **zm_tensors)
+                asymmetric_frac_coords = geometry.get_asymmetric_coords(**zm_tensors)
             else:
-                asymmetric_frac_coords = geometry.get_asymmetric_coords(
-                                                            **tensors["zm"])
+                asymmetric_frac_coords = geometry.get_asymmetric_coords(**tensors["zm"])
 
             calculated_intensities = intensities.calculate_intensities(
-                        asymmetric_frac_coords, **tensors["int_tensors"])
+                asymmetric_frac_coords, **tensors["int_tensors"]
+            )
             chi2_intensities = calculated_intensities
             if include_PO:
                 chi2_intensities = intensities.apply_MD_PO_correction(
-                                                calculated_intensities,
-                                                cosP, sinP, factor)
+                    calculated_intensities, cosP, sinP, factor
+                )
             if profile:
                 chi_2 = chisqd.calc_prof_chisqd(chi2_intensities, **profile_tensors)
             else:
-                chi_2 = chisqd.calc_int_chisqd(chi2_intensities,
-                                    **tensors["chisqd_tensors"])
+                chi_2 = chisqd.calc_int_chisqd(
+                    chi2_intensities, **tensors["chisqd_tensors"]
+                )
         else:
             if profile:
                 chi_2 = chisqd.get_chisqd(**tensors, profile=profile_tensors)
@@ -636,7 +753,8 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
 
         if use_restraints:
             restraint_penalty = restraints.get_restraint_penalties(
-                                asymmetric_frac_coords, **restraint_tensors)
+                asymmetric_frac_coords, **restraint_tensors
+            )
         else:
             restraint_penalty = 0
 
@@ -654,7 +772,7 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
                 if torch.min(chi_2).item() < best:
                     best = torch.min(chi_2).item()
                     best_iteration = i
-        i+=1
+        i += 1
         if verbose:
             if i % print_every == 0 or i == 1:
                 detached_chi2 = chi_2.detach().cpu().numpy()
@@ -664,64 +782,92 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
                         "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||",
                         "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
                         "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}",
-                        "in iter {:04d} || n<{:.1f}: {:05d}")
-                    logger.info("%s", "".join(printstring).format(
-                            run+1, i, lr,
-                            chi_2.max().item(), chi_2.mean().item(),
-                            chi_2.min().item(), time.time() - t1,
-                            (time.time() - t1)/60, best, best_iteration,
-                            chi2_solved, n_solved.shape[0]))
+                        "in iter {:04d} || n<{:.1f}: {:05d}",
+                    )
+                    logger.info(
+                        "%s",
+                        "".join(printstring).format(
+                            run + 1,
+                            i,
+                            lr,
+                            chi_2.max().item(),
+                            chi_2.mean().item(),
+                            chi_2.min().item(),
+                            time.time() - t1,
+                            (time.time() - t1) / 60,
+                            best,
+                            best_iteration,
+                            chi2_solved,
+                            n_solved.shape[0],
+                        ),
+                    )
                 else:
                     printstring = (
                         "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||",
                         "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||",
-                        "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}"
-                        "in iter {:04d}")
-                    logger.info("%s", "".join(printstring).format(
-                            run+1, i, lr,
-                            chi_2.max().item(), chi_2.mean().item(),
-                            chi_2.min().item(), time.time() - t1,
-                            (time.time() - t1)/60, best,
-                            best_iteration))
+                        "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}in iter {:04d}",
+                    )
+                    logger.info(
+                        "%s",
+                        "".join(printstring).format(
+                            run + 1,
+                            i,
+                            lr,
+                            chi_2.max().item(),
+                            chi_2.mean().item(),
+                            chi_2.min().item(),
+                            time.time() - t1,
+                            (time.time() - t1) / 60,
+                            best,
+                            best_iteration,
+                        ),
+                    )
         elif use_progress_bar and not streamlit:
             if i % print_every == 0 or i == 1:
                 iters.set_description(
                     "GALLOP iter {:04d} LO iter {:04d} min chi2 {:.1f}".format(
-                        run+1, i, chi_2.min().item()))
+                        run + 1, i, chi_2.min().item()
+                    )
+                )
         if save_trajectories:
             trajectories.append(
-                    [tensors["zm"]["external"].detach().cpu().numpy(),
+                [
+                    tensors["zm"]["external"].detach().cpu().numpy(),
                     tensors["zm"]["internal"].detach().cpu().numpy(),
                     chi_2.detach().cpu().numpy(),
-                    L.detach().cpu().numpy()])
+                    L.detach().cpu().numpy(),
+                ]
+            )
         if save_grad:
             gradients.append(
-                [tensors["zm"]["external"].grad.detach().cpu().numpy(),
-                tensors["zm"]["internal"].grad.detach().cpu().numpy()])
+                [
+                    tensors["zm"]["external"].grad.detach().cpu().numpy(),
+                    tensors["zm"]["internal"].grad.detach().cpu().numpy(),
+                ]
+            )
         if i != n_iterations:
             optimizer.step()
         if streamlit:
-            #prog_bar.progress(i/n_iterations)
-            #with col1:
-            prog_bar.progress(i/n_iterations)
-            #with col2:
+            # prog_bar.progress(i/n_iterations)
+            # with col1:
+            prog_bar.progress(i / n_iterations)
+            # with col2:
             if i % print_every == 0 or i == 1:
                 with chi2_result:
                     st.write(str(chi_2.min().item())[:6])
     result = {
-            "external"     : tensors["zm"]["external"].detach().cpu().numpy(),
-            "internal"     : tensors["zm"]["internal"].detach().cpu().numpy(),
-            "chi_2"        : chi_2.detach().cpu().numpy(),
-            "GALLOP Iter"  : run
-            }
+        "external": tensors["zm"]["external"].detach().cpu().numpy(),
+        "internal": tensors["zm"]["internal"].detach().cpu().numpy(),
+        "chi_2": chi_2.detach().cpu().numpy(),
+        "GALLOP Iter": run,
+    }
 
     if torsion_shadowing:
         ##torsions = result["internal"]
-        #torsions = torsions[:,:int(torsions.shape[1] / Z_prime)]
-        #torsions = np.tile(torsions, (1,Z_prime))
-        #result["internal"] = torsions
+        # torsions = torsions[:,:int(torsions.shape[1] / Z_prime)]
+        # torsions = np.tile(torsions, (1,Z_prime))
+        # result["internal"] = torsions
         result["internal"] = all_tors.detach().cpu().numpy()
-
 
     # Now calculate the intensities with H-atoms included and use them to get a
     # profile chi2 estimate. If Crystal.ignore_H_atoms is True, also calculate
@@ -733,31 +879,44 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
     best = result["chi_2"] == result["chi_2"].min()
     # Create tensors on CPU as it will be faster for a single data point.
     if best.sum() > 1:
-        best_tensors = chisqd_inputs.get_all_required_tensors(Crystal,
-            external=result["external"][best][0].reshape(1,-1),
-            internal=result["internal"][best][0].reshape(1,-1),
-            requires_grad=False, device=torch.device("cpu"), verbose=False)
+        best_tensors = chisqd_inputs.get_all_required_tensors(
+            Crystal,
+            external=result["external"][best][0].reshape(1, -1),
+            internal=result["internal"][best][0].reshape(1, -1),
+            requires_grad=False,
+            device=torch.device("cpu"),
+            verbose=False,
+        )
     else:
-        best_tensors = chisqd_inputs.get_all_required_tensors(Crystal,
-            external=result["external"][best].reshape(1,-1),
-            internal=result["internal"][best].reshape(1,-1),
-            requires_grad=False, device=torch.device("cpu"), verbose=False)
+        best_tensors = chisqd_inputs.get_all_required_tensors(
+            Crystal,
+            external=result["external"][best].reshape(1, -1),
+            internal=result["internal"][best].reshape(1, -1),
+            requires_grad=False,
+            device=torch.device("cpu"),
+            verbose=False,
+        )
     # Restore the Crystal.ignore_H_atoms setting
     Crystal.ignore_H_atoms = ignore_H_setting
 
     with torch.no_grad():
         best_asym = geometry.get_asymmetric_coords(**best_tensors["zm"])
 
-        best_intensities = intensities.calculate_intensities(best_asym,
-                                                **best_tensors["int_tensors"])
+        best_intensities = intensities.calculate_intensities(
+            best_asym, **best_tensors["int_tensors"]
+        )
         if include_PO:
             best_intensities = intensities.apply_MD_PO_correction(
-                best_intensities, cosP.cpu(), sinP.cpu(),
-                factor[best][0].cpu().reshape(1,1))
+                best_intensities,
+                cosP.cpu(),
+                sinP.cpu(),
+                factor[best][0].cpu().reshape(1, 1),
+            )
 
     if ignore_H_setting:
-        chi_2_H = chisqd.calc_int_chisqd(best_intensities,
-                                            **best_tensors["chisqd_tensors"])
+        chi_2_H = chisqd.calc_int_chisqd(
+            best_intensities, **best_tensors["chisqd_tensors"]
+        )
 
         result["best_chi_2_with_H"] = chi_2_H.detach().cpu().numpy()[0]
     else:
@@ -765,18 +924,23 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
 
     # Now get the profile chi2 if using DASH data
     if Crystal.source.lower() == "dash":
-        calc_profile = (best_intensities.detach().cpu().numpy().reshape(
-                        max(best_intensities.shape),1)
-                    * Crystal.baseline_peaks[:max(best.shape)]).sum(axis=0)
+        calc_profile = (
+            best_intensities.detach()
+            .cpu()
+            .numpy()
+            .reshape(max(best_intensities.shape), 1)
+            * Crystal.baseline_peaks[: max(best.shape)]
+        ).sum(axis=0)
         sum1 = calc_profile[Crystal.n_contributing_peaks != 0].sum()
-        sum2 = Crystal.profile[:,1][Crystal.n_contributing_peaks != 0].sum()
-        rescale = sum2/sum1
+        sum2 = Crystal.profile[:, 1][Crystal.n_contributing_peaks != 0].sum()
+        rescale = sum2 / sum1
         subset = Crystal.n_contributing_peaks != 0
-        profchi2 = (((Crystal.profile[:,2]**(-2))
-            *(rescale*calc_profile - Crystal.profile[:,1])**2)[subset].sum()
-            / (subset.sum() - 2))
+        profchi2 = (
+            (Crystal.profile[:, 2] ** (-2))
+            * (rescale * calc_profile - Crystal.profile[:, 1]) ** 2
+        )[subset].sum() / (subset.sum() - 2)
         result["prof_chi_2"] = profchi2
-        result["calc_profile"] = rescale*calc_profile
+        result["calc_profile"] = rescale * calc_profile
 
     if save_trajectories:
         result["trajectories"] = trajectories
@@ -788,15 +952,14 @@ def minimise(Crystal: Any, external: Any=None, internal: Any=None, n_samples: in
         result["gradients"] = gradients
 
     if include_PO:
-        result["MD_factor"] = factor.detach().cpu().numpy()**2
+        result["MD_factor"] = factor.detach().cpu().numpy() ** 2
         result["PO_axis"] = PO_axis
         del factor
         del cosP
         del sinP
 
     if save_CIF:
-        save_CIF_of_best_result(Crystal, result, start_time,
-                                        n_reflections)
+        save_CIF_of_best_result(Crystal, result, start_time, n_reflections)
 
     # Now delete tensors to clear GPU memory for the next iteration
     if torsion_shadowing:

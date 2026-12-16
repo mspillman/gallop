@@ -277,8 +277,8 @@ Notes:
 ```python
 # gallop/core/backends/selector.py
 class Backend(StrEnum):
-    FUSED = "fused"          # Triton kernels; CUDA + float32 only
-    COMPILE = "compile"      # torch.compile of dedicated-branch body (intensities only)
+    FUSED = "fused"  # Triton kernels; CUDA + float32 only
+    COMPILE = "compile"  # torch.compile of dedicated-branch body (intensities only)
     REFERENCE = "reference"  # plain PyTorch / TorchScript; always available
 ```
 
@@ -408,14 +408,14 @@ widget-shaped stays in `UIState`.
 class ChisqdInputs:
     external: Float[Tensor, "n_samples n_dof_ext"]
     internal: Float[Tensor, "n_samples n_dof_int"]
-    hkl: Int[Tensor, "3 n_refl"]            # contiguous, normalised once
+    hkl: Int[Tensor, "3 n_refl"]  # contiguous, normalised once
     prefix_full: Float[Tensor, "n_refl n_cell"]
     prefix_asym: Float[Tensor, "n_refl n_asym"]
     affine: Float[Tensor, "n_ops 4 4"]
     lattice_inv: Float[Tensor, "3 3"]
     observed: Float[Tensor, "n_refl"]
     inv_cov: Float[Tensor, "n_refl n_refl"]
-    layout: Layout = Layout.SAMPLE_MAJOR   # explicit fast-path flag
+    layout: Layout = Layout.SAMPLE_MAJOR  # explicit fast-path flag
     # fragment index blocks (position/rotation/torsion) as today (TP-1),
     # plus restraint/profile tensors in their existing shapes
 ```
@@ -440,7 +440,7 @@ the eight ad-hoc sites die in Phase 7. `api/Runner`:
 ```python
 class Runner:
     def __init__(self, request: RunRequest, reporter: Reporter | None = ...): ...
-    def run(self) -> RunResult: ...          # owns loop, backend, per-run caches
+    def run(self) -> RunResult: ...  # owns loop, backend, per-run caches
 ```
 
 - Selects backend via predicate (§3.1) at setup; records it in `RunResult`

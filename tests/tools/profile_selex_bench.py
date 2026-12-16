@@ -16,6 +16,7 @@ more meaningful comparison.
 Selexipag is a local-only external dataset, so this tool exits with an explicit
 skip message on a clean checkout without it.
 """
+
 from collections.abc import Callable
 from typing import Any
 import os
@@ -35,8 +36,7 @@ from tool_data import case_available
 DEV = torch.device("cuda")
 DATA = "src/gallop/example_data"
 SDI = f"{DATA}/Selexipag/Selexipag.sdi"
-ZMS = [f"{DATA}/Selexipag/{z}" for z in
-       ["selexipag_1.zmatrix", "selexipag_2.zmatrix"]]
+ZMS = [f"{DATA}/Selexipag/{z}" for z in ["selexipag_1.zmatrix", "selexipag_2.zmatrix"]]
 if not case_available(SDI, ZMS):
     raise SystemExit("SKIPPED: Selexipag requires a local-only external dataset copy")
 s = Crystal(name="Selexipag", ignore_H_atoms=True)
@@ -45,12 +45,15 @@ for z in ZMS:
     s.add_zmatrix(z)
 s.get_total_degrees_of_freedom(verbose=False)
 import time
+
 _t0 = time.perf_counter()
 pt = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, DEV)
 t_cold = (time.perf_counter() - _t0) * 1000
 B, prof = pt["baseline_peaks"], pt["profile"]
 R, P = B.shape
-print(f"Selexipag: n_refl={R} n_points={P}  R*P={R*P/1e6:.2f}M  R^2={R*R/1e6:.2f}M")
+print(
+    f"Selexipag: n_refl={R} n_points={P}  R*P={R * P / 1e6:.2f}M  R^2={R * R / 1e6:.2f}M"
+)
 
 
 def timed(fn: Callable[[], Any], reps: int = 20, warm: int = 5) -> float:
@@ -61,21 +64,34 @@ def timed(fn: Callable[[], Any], reps: int = 20, warm: int = 5) -> float:
     ts = []
     for _ in range(reps):
         a, b = torch.cuda.Event(True), torch.cuda.Event(True)
-        a.record(); fn(); b.record(); torch.cuda.synchronize()
+        a.record()
+        fn()
+        b.record()
+        torch.cuda.synchronize()
         ts.append(a.elapsed_time(b))
     return float(np.median(ts))
 
 
 # one-off M/b/c/D cost (get_profile_tensors includes it)
-t_const = timed(lambda: chisqd_inputs.get_profile_tensors(
-    s, 1, torch.float32, DEV), reps=10, warm=2)
+t_const = timed(
+    lambda: chisqd_inputs.get_profile_tensors(s, 1, torch.float32, DEV), reps=10, warm=2
+)
 print(f"profile constants: cold {t_cold:.3f} ms, cached {t_const:.3f} ms\n")
-print(f"{'N':>6}{'int calc':>10}{'int chi2':>10}{'prof cur':>10}"
-      f"{'prof id':>10}{'id/cur':>8}{'prof id/int':>12}")
+print(
+    f"{'N':>6}{'int calc':>10}{'int chi2':>10}{'prof cur':>10}"
+    f"{'prof id':>10}{'id/cur':>8}{'prof id/int':>12}"
+)
+# Assigned per case and read by the timing callbacks inside the loop.
+asym = intt = I0 = t = None
 for N in (1, 10, 100, 1000):
     t = chisqd_inputs.get_all_required_tensors(
-        s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False,
-        requires_grad=True)
+        s,
+        n_samples=N,
+        device=DEV,
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=True,
+    )
     intt = t["int_tensors"]
     with torch.no_grad():
         asym_d = geometry.get_asymmetric_coords(**t["zm"]).detach()
@@ -87,6 +103,7 @@ for N in (1, 10, 100, 1000):
         """Time intensity calculation for the profile benchmark."""
         asym.grad = None
         intensities.calculate_intensities(asym, **intt).pow(2).sum().backward()
+
     t_ic = timed(int_calc)
 
     # intensity chi2 (default identity formulation)
@@ -94,25 +111,31 @@ for N in (1, 10, 100, 1000):
         """Time the profile chi-squared calculation."""
         x = I0.clone().requires_grad_(True)
         chisqd.calc_int_chisqd(x, **t["chisqd_tensors"]).pow(2).sum().backward()
+
     t_ix = timed(int_chi)
 
     # profile current
     os.environ["GALLOP_PROFILE_IDENTITY"] = "0"
+
     def pcur() -> None:
         """Time the original profile chi-squared path."""
         x = I0.clone().requires_grad_(True)
         chisqd.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
+
     t_pc = timed(pcur)
 
     # profile identity
     os.environ["GALLOP_PROFILE_IDENTITY"] = "1"
+
     def pid() -> None:
         """Time the profile chi-squared identity path."""
         x = I0.clone().requires_grad_(True)
         chisqd.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
+
     t_pi = timed(pid)
 
-    print(f"{N:>6}{t_ic:>10.3f}{t_ix:>10.3f}{t_pc:>10.3f}{t_pi:>10.3f}"
-          f"{t_pc/t_pi:>8.2f}{t_pi/t_ix:>12.2f}")
-    del t, intt, asym, I0
+    print(
+        f"{N:>6}{t_ic:>10.3f}{t_ix:>10.3f}{t_pc:>10.3f}{t_pi:>10.3f}"
+        f"{t_pc / t_pi:>8.2f}{t_pi / t_ix:>12.2f}"
+    )
     torch.cuda.empty_cache()

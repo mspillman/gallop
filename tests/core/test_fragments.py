@@ -1,4 +1,5 @@
 """Z-matrix fragment parsing, hydrogen removal and degree-of-freedom tests."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,7 +12,9 @@ from gallop.core import geometry
 from gallop.core.fragments import Fragment
 
 
-def test_dash_zmatrix_reads_elements_coordinates_and_connections(data_dir: Path) -> None:
+def test_dash_zmatrix_reads_elements_coordinates_and_connections(
+    data_dir: Path,
+) -> None:
     """Reading the packaged DASH Z-matrix parses atoms, internal coordinates and zero-indexed links."""
     z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     assert len(z.elements) == 35
@@ -52,7 +55,9 @@ def test_degrees_of_freedom_for_single_atom_and_flexible_fragment() -> None:
     assert flexible.rotation_degrees_of_freedom == 4
 
 
-def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(data_dir: Path) -> None:
+def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(
+    data_dir: Path,
+) -> None:
     """Removing hydrogens preserves heavy-atom order and remaps parent indices into the no-H array."""
     z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     assert "H" not in z.elements_no_H
@@ -62,7 +67,11 @@ def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(data_dir: Path
     assert z.bond_connection_no_H[:6].tolist() == [-1, 0, 0, 1, 2, 3]
     assert z.angle_connection_no_H[:4].tolist() == [-1, -1, 1, 0]
     assert z.torsion_refinable_indices_no_H.tolist() == [3, 4, 5, 6, 8, 14, 17]
-    for connection in (z.bond_connection_no_H, z.angle_connection_no_H, z.torsion_connection_no_H):
+    for connection in (
+        z.bond_connection_no_H,
+        z.angle_connection_no_H,
+        z.torsion_connection_no_H,
+    ):
         assert connection.min() >= -1
         assert connection.max() < len(z.elements_no_H)
     assert len(z.occus_no_H) == 20
@@ -146,8 +155,12 @@ def test_numpy_zm_to_cart_reconstructs_internal_geometry(data_dir: Path) -> None
     """NumPy NeRF Cartesian coordinates reproduce bond lengths, angles and torsions."""
     z = Fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
     internal = z.coords_radians_no_H
-    cart = z.zm_to_cart(internal, z.bond_connection_no_H,
-                        z.angle_connection_no_H, z.torsion_connection_no_H)
+    cart = z.zm_to_cart(
+        internal,
+        z.bond_connection_no_H,
+        z.angle_connection_no_H,
+        z.torsion_connection_no_H,
+    )
     assert np.allclose(cart, z.initial_cartesian_no_H, atol=1e-12)
     r, theta, phi = internal[:3, 0], internal[:3, 1], internal[:3, 2]
     expected_first_three = r[:, None] * np.stack(

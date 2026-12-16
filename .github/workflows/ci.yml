@@ -19,6 +19,8 @@ jobs:
         run: uv lock --check
       - name: Lint
         run: uv run --frozen ruff check .
+      - name: Format check
+        run: uv run --frozen ruff format --check .
       - name: Type check
         run: uv run --frozen mypy
       - name: Import contracts

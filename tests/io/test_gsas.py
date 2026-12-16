@@ -1,4 +1,5 @@
 """GSAS covariance reconstruction and GPX loader contract tests."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -25,11 +26,16 @@ def test_gsas_inverse_covariance_rebuilds_missing_peak_entries() -> None:
     assert inverse[0, 2] == pytest.approx(0.0)
 
 
-def test_gsas_gpx_loader_reads_phase_reflections_and_covariance(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gsas_gpx_loader_reads_phase_reflections_and_covariance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The GPX loader combines indexed phase, instrument and covariance sections into standard fields."""
     instrument = [{"Lam": ("Lam", 1.54056)}]
     phase = {
-        "General": {"SGData": {"SpGrp": "P 1 21/c 1"}, "Cell": ["Cell", 5.0, 6.0, 7.0, 90.0, 90.0, 90.0, 0]},
+        "General": {
+            "SGData": {"SpGrp": "P 1 21/c 1"},
+            "Cell": ["Cell", 5.0, 6.0, 7.0, 90.0, 90.0, 90.0, 0],
+        },
         "Pawley ref": [
             [1, 0, 0, 1, 4.0, 22.0, 0.0, 100.0, 2.0],
             [0, 1, 0, 1, 3.0, 30.0, 0.0, 80.0, 4.0],

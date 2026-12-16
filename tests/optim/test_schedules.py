@@ -1,4 +1,5 @@
 """Closed-form checks for learning-rate schedules, loss composition and default settings."""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -26,11 +27,28 @@ def test_get_minimiser_settings_defaults_and_fresh_mutable_values() -> None:
     structure = SimpleNamespace(hkl=np.zeros((17, 3)))
     settings = local.get_minimiser_settings(structure)
     expected_keys = {
-        "n_reflections", "include_dw_factors", "chi2_solved", "n_iterations",
-        "n_cooldown", "learning_rate", "learning_rate_schedule", "verbose",
-        "use_progress_bar", "print_every", "check_min", "dtype", "device",
-        "optimizer", "loss", "eps", "save_CIF", "streamlit",
-        "torsion_shadowing", "Z_prime", "use_restraints", "include_PO",
+        "n_reflections",
+        "include_dw_factors",
+        "chi2_solved",
+        "n_iterations",
+        "n_cooldown",
+        "learning_rate",
+        "learning_rate_schedule",
+        "verbose",
+        "use_progress_bar",
+        "print_every",
+        "check_min",
+        "dtype",
+        "device",
+        "optimizer",
+        "loss",
+        "eps",
+        "save_CIF",
+        "streamlit",
+        "torsion_shadowing",
+        "Z_prime",
+        "use_restraints",
+        "include_PO",
         "PO_axis",
     }
     assert set(settings) == expected_keys
@@ -73,7 +91,9 @@ def test_one_cycle_schedule_matches_piecewise_formula_and_updates_groups() -> No
         5: (low - final_inc, 0.95, 0.9),
     }
     for iteration, (lr, b1, b2) in expected.items():
-        result = local.adjust_lr_1_cycle(optimizer, iteration, low, high, final, num_iterations)
+        result = local.adjust_lr_1_cycle(
+            optimizer, iteration, low, high, final, num_iterations
+        )
         assert result == pytest.approx(lr)
         assert optimizer.param_groups[0]["lr"] == pytest.approx(lr)
         assert optimizer.param_groups[1]["lr"] == pytest.approx(lr / 10.0)
@@ -92,12 +112,20 @@ def test_update_learning_rate_schedules_and_mutation() -> None:
     """Each named schedule returns its closed-form value and writes optimiser learning rates."""
     optimizer = _FakeOptimizer()
     schedule_array = [0.4, 0.2, 0.1]
-    assert local.update_learning_rate(1, optimizer, 0.4, "sqrt", 5, 1, {}) == pytest.approx(0.4 / np.sqrt(2))
+    assert local.update_learning_rate(
+        1, optimizer, 0.4, "sqrt", 5, 1, {}
+    ) == pytest.approx(0.4 / np.sqrt(2))
     assert optimizer.param_groups[0]["lr"] == pytest.approx(0.4 / np.sqrt(2))
-    assert local.update_learning_rate(0, optimizer, 0.3, "constant", 5, 1, {}) == pytest.approx(0.3)
-    assert local.update_learning_rate(2, optimizer, schedule_array, "array", 5, 1, {}) == pytest.approx(0.1)
+    assert local.update_learning_rate(
+        0, optimizer, 0.3, "constant", 5, 1, {}
+    ) == pytest.approx(0.3)
+    assert local.update_learning_rate(
+        2, optimizer, schedule_array, "array", 5, 1, {}
+    ) == pytest.approx(0.1)
     assert optimizer.param_groups[1]["lr"] == pytest.approx(0.1)
-    one_cycle = local.update_learning_rate(0, _FakeOptimizer(), 0.5, "1cycle", 10, 2, {})
+    one_cycle = local.update_learning_rate(
+        0, _FakeOptimizer(), 0.5, "1cycle", 10, 2, {}
+    )
     assert one_cycle == pytest.approx(0.05)
 
 
@@ -114,7 +142,9 @@ def test_update_learning_rate_array_too_short_uses_last_or_exits() -> None:
     optimizer = _FakeOptimizer()
     optimizer.param_groups[0]["lr"] = 0.123
     optimizer.param_groups[1]["lr"] = 0.456
-    assert local.update_learning_rate(3, optimizer, [0.3, 0.2], "array", 5, 1, {}) == pytest.approx(0.2)
+    assert local.update_learning_rate(
+        3, optimizer, [0.3, 0.2], "array", 5, 1, {}
+    ) == pytest.approx(0.2)
     # Current fallback returns the last value without mutating optimizer lr.
     assert optimizer.param_groups[0]["lr"] == pytest.approx(0.123)
     assert optimizer.param_groups[1]["lr"] == pytest.approx(0.456)
@@ -127,16 +157,24 @@ def test_get_loss_string_and_callable_variants() -> None:
     chi_2 = torch.tensor([1.0, 2.0, 4.0], requires_grad=True)
     penalty = torch.tensor([0.5, 1.0, 1.5])
     min_chi = chi_2.detach().min()
-    assert torch.allclose(local.get_loss(chi_2, penalty, "sum", "constant"), (chi_2 + penalty).sum())
-    assert torch.allclose(local.get_loss(chi_2, penalty, "sum", "min_chi2"), (chi_2 + min_chi * penalty).sum())
     assert torch.allclose(
-        local.get_loss(chi_2, penalty, "sse", "constant"), ((chi_2 + penalty) ** 2).sum()
+        local.get_loss(chi_2, penalty, "sum", "constant"), (chi_2 + penalty).sum()
+    )
+    assert torch.allclose(
+        local.get_loss(chi_2, penalty, "sum", "min_chi2"),
+        (chi_2 + min_chi * penalty).sum(),
+    )
+    assert torch.allclose(
+        local.get_loss(chi_2, penalty, "sse", "constant"),
+        ((chi_2 + penalty) ** 2).sum(),
     )
     assert torch.allclose(
         local.get_loss(chi_2, penalty, "xlogx", "constant"),
         ((torch.log(chi_2) * chi_2) + penalty).sum(),
     )
-    assert torch.allclose(local.get_loss(chi_2, penalty, None, "constant"), (chi_2 + penalty).sum())
+    assert torch.allclose(
+        local.get_loss(chi_2, penalty, None, "constant"), (chi_2 + penalty).sum()
+    )
     assert torch.allclose(
         local.get_loss(chi_2, penalty, lambda c, p: (c + p).mean(), "constant"),
         (chi_2 + penalty).mean(),

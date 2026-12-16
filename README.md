@@ -235,13 +235,15 @@ Then replace the main GALLOP loop with something like:
 # The main GALLOP loop
 start_time = time.time()
 for i in range(gallop_iters):
-    tensors = chisqd_inputs.get_all_required_tensors(mystructure,
-                            external=external, internal=internal)
+    tensors = chisqd_inputs.get_all_required_tensors(
+        mystructure, external=external, internal=internal
+    )
 
-    optimizer = torch.optim.Adam([tensors["zm"]["external"],
-                                  tensors["zm"]["internal"]],
-                                  lr=minimiser_settings["learning_rate"],
-                                  betas=[0.9,0.9])
+    optimizer = torch.optim.Adam(
+        [tensors["zm"]["external"], tensors["zm"]["internal"]],
+        lr=minimiser_settings["learning_rate"],
+        betas=[0.9, 0.9],
+    )
     local_iters = range(minimiser_settings["n_iterations"])
 
     for j in local_iters:
@@ -251,9 +253,12 @@ for i in range(gallop_iters):
         asymmetric_frac_coords = geometry.get_asymmetric_coords(**tensors["zm"])
 
         calculated_intensities = intensities.calculate_intensities(
-                                asymmetric_frac_coords, **tensors["int_tensors"])
+            asymmetric_frac_coords, **tensors["int_tensors"]
+        )
 
-        chisquared = chisqd.calc_int_chisqd(calculated_intensities, **tensors["chisqd_tensors"])
+        chisquared = chisqd.calc_int_chisqd(
+            calculated_intensities, **tensors["chisqd_tensors"]
+        )
 
         # pytorch needs a scalar from which to calculate the gradients, here use
         # the sum of all values - as all of the chi-squared values are independent,
@@ -267,16 +272,16 @@ for i in range(gallop_iters):
             L.backward()
             optimizer.step()
         # Print out some info during the runs
-        if j == 0 or (j+1) % 10 == 0:
+        if j == 0 or (j + 1) % 10 == 0:
             print(i, j, chisquared.min().item())
     # Save the results in a dictionary which is expected by the files and swarm
     # functions. The tensors should be converted to CPU-based numpy arrays.
     result = {
-        "external"     : tensors["zm"]["external"].detach().cpu().numpy(),
-        "internal"     : tensors["zm"]["internal"].detach().cpu().numpy(),
-        "chi_2"        : chisquared.detach().cpu().numpy(),
-        "GALLOP Iter"  : i
-        }
+        "external": tensors["zm"]["external"].detach().cpu().numpy(),
+        "internal": tensors["zm"]["internal"].detach().cpu().numpy(),
+        "chi_2": chisquared.detach().cpu().numpy(),
+        "GALLOP Iter": i,
+    }
     # Output a CIF of the best result
     save_CIF_of_best_result(mystructure, result, start_time)
     # Swarm update step
@@ -289,10 +294,11 @@ import torch_optimizer
 And then define the optimiser:
 
 ```python
-optimizer = torch_optimizer.DiffGrad([tensors["zm"]["external"],
-                                  tensors["zm"]["internal"]],
-                                  lr=minimiser_settings["learning_rate"],
-                                  betas=[0.9,0.9]) 
+optimizer = torch_optimizer.DiffGrad(
+    [tensors["zm"]["external"], tensors["zm"]["internal"]],
+    lr=minimiser_settings["learning_rate"],
+    betas=[0.9, 0.9],
+)
 ```
 Swarm behaviour can also be modified by creating a new swarm class which inherits from the _GALLOP_ Swarm. Then replace the relevant methods to obtain the behaviour desired. Most likely to be of interest is ```PSO_velocity_update(...)```. See Swarm code and comments for more information.
 
@@ -301,10 +307,16 @@ It is also trivial to replace the swarm element of GALLOP with another optimiser
 ```python
 while not es.stop():
     solutions = es.ask()
-    external = solutions[:,:mystructure.total_external_degrees_of_freedom]
-    internal = solutions[:,mystructure.total_external_degrees_of_freedom:]
-    result = local.minimise(mystructure, external=external, internal=internal,
-                run=i, start_time=start_time, **minimiser_settings)
+    external = solutions[:, : mystructure.total_external_degrees_of_freedom]
+    internal = solutions[:, mystructure.total_external_degrees_of_freedom :]
+    result = local.minimise(
+        mystructure,
+        external=external,
+        internal=internal,
+        run=i,
+        start_time=start_time,
+        **minimiser_settings,
+    )
     # Optionally overwrite the starting positions
     # solutions = np.hstack([result["external"], result["internal"]])
     es.tell(solutions, result["chi_2"])

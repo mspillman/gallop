@@ -11,6 +11,7 @@ Reports three numbers per stage:
   gpu     - median GPU time per call measured with CUDA events
   cpu     - time for the CPU to issue the calls without waiting (launch cost)
 """
+
 from collections.abc import Callable
 from typing import Any
 import os
@@ -29,7 +30,11 @@ from gallop.core import chisqd_inputs, geometry, intensities, chisqd
 DATA = os.path.join(ROOT, "src", "gallop", "example_data")
 
 DATASETS = {
-    "verap": ("Verapamil", "Verap.sdi", ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"]),
+    "verap": (
+        "Verapamil",
+        "Verap.sdi",
+        ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
+    ),
     "fam": ("Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),
 }
 
@@ -47,16 +52,23 @@ s.get_total_degrees_of_freedom(verbose=False)
 
 device, dtype = torch.device("cuda"), torch.float32
 tensors = chisqd_inputs.get_all_required_tensors(
-    s, n_samples=N, device=device, dtype=dtype, verbose=False, requires_grad=True)
+    s, n_samples=N, device=device, dtype=dtype, verbose=False, requires_grad=True
+)
 zm, intt, chit = tensors["zm"], tensors["int_tensors"], tensors["chisqd_tensors"]
 
-print(f"dataset={dataset} samples={N} n_fragments={len(s.zmatrices)} "
-      f"ext_dof={s.total_external_degrees_of_freedom} int_dof={s.total_internal_degrees_of_freedom} "
-      f"n_refl={len(s.hkl)}")
+print(
+    f"dataset={dataset} samples={N} n_fragments={len(s.zmatrices)} "
+    f"ext_dof={s.total_external_degrees_of_freedom} int_dof={s.total_internal_degrees_of_freedom} "
+    f"n_refl={len(s.hkl)}"
+)
 for i, z in enumerate(s.zmatrices):
-    print(f"  fragment {i}: {z.filename.split('/')[-1]} atoms_no_H={len(z.elements_no_H)} "
-          f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}")
-print(f"  asymmetric atoms (no H) = {zm['nsamples_ones'].shape[1] if 'nsamples_ones' in zm else 'n/a'}")
+    print(
+        f"  fragment {i}: {z.filename.split('/')[-1]} atoms_no_H={len(z.elements_no_H)} "
+        f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}"
+    )
+print(
+    f"  asymmetric atoms (no H) = {zm['nsamples_ones'].shape[1] if 'nsamples_ones' in zm else 'n/a'}"
+)
 
 
 def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
@@ -68,41 +80,51 @@ def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
     if stage == "zm_fwd":
         return (lambda: geometry.get_asymmetric_coords(**zmg)), None
     if stage == "zm_fwd_bwd":
+
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
             out = geometry.get_asymmetric_coords(**zmg)
             out.pow(2).sum().backward()
+
         return f, None
 
     asym = geometry.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
     if stage == "int_fwd":
         return (lambda: intensities.calculate_intensities(asym, **intt)), None
     if stage == "int_fwd_bwd":
+
         def f() -> None:
             """Run the selected benchmark stage once."""
             asym.grad = None
             c = intensities.calculate_intensities(asym, **intt)
             c.pow(2).sum().backward()
+
         return f, None
 
     calc = intensities.calculate_intensities(asym, **intt).detach().requires_grad_(True)
     if stage == "chi_fwd_bwd":
+
         def f() -> None:
             """Run the selected benchmark stage once."""
             calc.grad = None
             c = chisqd.calc_int_chisqd(calc, **chit)
             c.sum().backward()
+
         return f, None
 
     if stage == "full_fwd":
-        return (lambda: chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)), None
+        return (
+            lambda: chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
+        ), None
     if stage == "full_fwd_bwd":
+
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
             c = chisqd.get_chisqd(zm=zmg, int_tensors=intt, chisqd_tensors=chit)
             c.sum().backward()
+
         return f, None
     raise SystemExit(f"unknown stage {stage}")
 
@@ -143,16 +165,19 @@ torch.cuda.synchronize()
 t_batch = st.elapsed_time(en) / REPS
 
 print(f"\nstage={stage}")
-print(f"  serial (median) : {np.median(serial):8.3f} ms   "
-      f"[min {serial.min():.3f}, p90 {np.percentile(serial, 90):.3f}]")
+print(
+    f"  serial (median) : {np.median(serial):8.3f} ms   "
+    f"[min {serial.min():.3f}, p90 {np.percentile(serial, 90):.3f}]"
+)
 print(f"  GPU (throughput): {t_batch:8.3f} ms")
 print(f"  CPU issue cost  : {t_issue:8.3f} ms per call")
 print(f"  -> {'CPU-launch bound' if t_issue > t_batch else 'GPU bound'}")
 
 from torch.profiler import profile, ProfilerActivity
+
 with profile(activities=[ProfilerActivity.CUDA]) as prof:
     fn()
     torch.cuda.synchronize()
 n_launch = sum(e.count for e in prof.key_averages() if e.self_device_time_total > 0)
 print(f"  kernel launches : {n_launch}")
-print(f"  peak memory     : {torch.cuda.max_memory_allocated()/1e6:.1f} MB")
+print(f"  peak memory     : {torch.cuda.max_memory_allocated() / 1e6:.1f} MB")

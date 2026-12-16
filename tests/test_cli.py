@@ -1,4 +1,5 @@
 """CLI launcher tests using a fake subprocess runner."""
+
 from __future__ import annotations
 
 import pytest
@@ -6,7 +7,9 @@ import pytest
 from gallop import cli
 
 
-def test_cli_launches_streamlit_on_resolved_script(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_launches_streamlit_on_resolved_script(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The CLI invokes streamlit for the packaged script path."""
     calls: list[list[str]] = []
 
@@ -28,6 +31,7 @@ def test_cli_errors_when_streamlit_command_missing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A missing streamlit executable logs an error and exits non-zero."""
+
     def fake_run(command: list[str], check: bool = False) -> None:
         """Simulate a missing streamlit executable."""
         raise FileNotFoundError("streamlit")

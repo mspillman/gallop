@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 
-def seed_everything(seed: int=1234, change_backend: bool=False) -> None:
+def seed_everything(seed: int = 1234, change_backend: bool = False) -> None:
     """
     Set random seeds for everything.
     Note that at the moment, CUDA (which is used by PyTorch) is not
@@ -26,7 +26,7 @@ def seed_everything(seed: int=1234, change_backend: bool=False) -> None:
             seem to help... default to False
     """
     random.seed(seed)
-    os.environ['PYTHONHASHSEED'] = str(seed)
+    os.environ["PYTHONHASHSEED"] = str(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)

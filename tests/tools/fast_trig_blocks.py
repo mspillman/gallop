@@ -11,6 +11,7 @@ tile (S x R) and the backward tile (S x atoms) separately. Indicative timings
 (one process, kernels already JIT-cached per config); confirm the winner in a
 fresh process.
 """
+
 from collections.abc import Callable
 from typing import Any
 import os
@@ -36,18 +37,28 @@ N = int(sys.argv[2]) if len(sys.argv) > 2 else 10000
 REPS, WARMUP = 7, 3
 
 CASES = {
-    "verap": ("src/gallop/example_data/Verap.sdi",
-        ["src/gallop/example_data/CURHOM_1.zmatrix",
-         "src/gallop/example_data/CURHOM_2_13_tors.zmatrix"]),
-    "sorb": ("src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
-        [f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix" for i in (1, 2, 3)]),
-    "riton": ("src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
-        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"]),
+    "verap": (
+        "src/gallop/example_data/Verap.sdi",
+        [
+            "src/gallop/example_data/CURHOM_1.zmatrix",
+            "src/gallop/example_data/CURHOM_2_13_tors.zmatrix",
+        ],
+    ),
+    "sorb": (
+        "src/gallop/example_data/100_d-sorbitol/GLUCIT03_refit.sdi",
+        [
+            f"src/gallop/example_data/100_d-sorbitol/GLUCIT03_{i}.zmatrix"
+            for i in (1, 2, 3)
+        ],
+    ),
+    "riton": (
+        "src/gallop/example_data/6_Ritonavir/ritonavir_refit.sdi",
+        ["src/gallop/example_data/6_Ritonavir/YIGPIO01_1.zmatrix"],
+    ),
 }
 sdi, zms = CASES[target]
 if not case_available(sdi, zms):
-    raise SystemExit(
-        f"SKIPPED: {target} requires a local-only external dataset copy")
+    raise SystemExit(f"SKIPPED: {target} requires a local-only external dataset copy")
 
 s = Crystal(name="X", ignore_H_atoms=True)
 s.add_data(sdi, source="DASH")
@@ -55,7 +66,8 @@ for z in zms:
     s.add_zmatrix(z)
 s.get_total_degrees_of_freedom(verbose=False)
 t = chisqd_inputs.get_all_required_tensors(
-    s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False)
+    s, n_samples=N, device=DEV, dtype=torch.float32, verbose=False
+)
 intt = t["int_tensors"]
 with torch.no_grad():
     asym = geometry.get_asymmetric_coords(**t["zm"]).detach()
@@ -70,7 +82,10 @@ def timed(fn: Callable[[], Any]) -> float:
     ts = []
     for _ in range(REPS):
         a, b = torch.cuda.Event(True), torch.cuda.Event(True)
-        a.record(); fn(); b.record(); torch.cuda.synchronize()
+        a.record()
+        fn()
+        b.record()
+        torch.cuda.synchronize()
         ts.append(a.elapsed_time(b))
     return float(np.median(ts))
 
@@ -79,8 +94,12 @@ def fwd(bs: int, br: int) -> torch.Tensor:
     """Time the intensity forward pass for this block configuration."""
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = bs, br
     return ti.calculate_fallback_intensities(
-        asym, intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"], bool(intt["centrosymmetric"]))
+        asym,
+        intt["hkl"],
+        intt["intensity_calc_prefix_fs"],
+        intt["affine_matrices"],
+        bool(intt["centrosymmetric"]),
+    )
 
 
 def fwd_bwd(bs: int, br: int, sbb: int, ba: int) -> None:
@@ -89,22 +108,37 @@ def fwd_bwd(bs: int, br: int, sbb: int, ba: int) -> None:
     ti.BLOCK_S_FBB, ti.BLOCK_A_FB = sbb, ba
     asymg.grad = None
     ti.calculate_fallback_intensities(
-        asymg, intt["hkl"], intt["intensity_calc_prefix_fs"],
-        intt["affine_matrices"], bool(intt["centrosymmetric"])
+        asymg,
+        intt["hkl"],
+        intt["intensity_calc_prefix_fs"],
+        intt["affine_matrices"],
+        bool(intt["centrosymmetric"]),
     ).pow(2).sum().backward()
 
 
-print(f"{target} N={N} fast_trig=ON n_refl={intt['hkl'].shape[1]} "
-      f"n_atoms={asym.shape[1]} acentric={not bool(intt['centrosymmetric'])}")
-print(f"current defaults: S_R={ti.BLOCK_S_FB}x{ti.BLOCK_R_FB} "
-      f"S_A={ti.BLOCK_S_FBB}x{ti.BLOCK_A_FB}\n")
+print(
+    f"{target} N={N} fast_trig=ON n_refl={intt['hkl'].shape[1]} "
+    f"n_atoms={asym.shape[1]} acentric={not bool(intt['centrosymmetric'])}"
+)
+print(
+    f"current defaults: S_R={ti.BLOCK_S_FB}x{ti.BLOCK_R_FB} "
+    f"S_A={ti.BLOCK_S_FBB}x{ti.BLOCK_A_FB}\n"
+)
 
 base_sf, base_rf = ti.BLOCK_S_FB, ti.BLOCK_R_FB
 base_sbb, base_a = ti.BLOCK_S_FBB, ti.BLOCK_A_FB
 try:
     print("forward sweep (backward held at default)")
     best_f = None
-    for bs, br in [(16, 16), (32, 16), (32, 32), (64, 16), (64, 32), (128, 16), (16, 32)]:
+    for bs, br in [
+        (16, 16),
+        (32, 16),
+        (32, 32),
+        (64, 16),
+        (64, 32),
+        (128, 16),
+        (16, 32),
+    ]:
         ms = timed(lambda: fwd(bs, br))
         fwd(bs, br)
         acc = None
@@ -125,8 +159,10 @@ try:
             best_b = (ms, sbb, ba)
 
     print(f"  -> best backward {best_b[1]}x{best_b[2]} ({best_b[0]:.3f} ms)\n")
-    print(f"RECOMMENDED: BLOCK_S_FB={bs} BLOCK_R_FB={br} "
-          f"BLOCK_S_FBB={best_b[1]} BLOCK_A_FB={best_b[2]}")
+    print(
+        f"RECOMMENDED: BLOCK_S_FB={bs} BLOCK_R_FB={br} "
+        f"BLOCK_S_FBB={best_b[1]} BLOCK_A_FB={best_b[2]}"
+    )
 finally:
     ti.BLOCK_S_FB, ti.BLOCK_R_FB = base_sf, base_rf
     ti.BLOCK_S_FBB, ti.BLOCK_A_FB = base_sbb, base_a
