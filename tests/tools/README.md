@@ -11,7 +11,7 @@ with the project interpreter:
 
 ```bash
 .venv/bin/python tests/tools/integration_check.py
-.venv/bin/python tests/tools/permutation_check.py
+.venv/bin/python -m pytest tests/optim/test_permutation.py
 .venv/bin/python tests/tools/pso_analyse.py selexipag new_q25 orig
 ```
 
@@ -31,11 +31,13 @@ present in `gallop/example_data/` (see `tests/data/README.md`).
 | `integration_check.py` | Wired-in Triton ZM→Cart chain vs reference through the real χ² pipeline: coordinates, χ², weighted gradients, timing. |
 | `fallback_check.py` | Fused intensity kernels vs reference on the cases they cover. |
 | `fast_trig_check.py` | Fast-trig (`fast_cosf`/`fast_sinf`) paths against the accurate path, forward and **weighted** gradients, all datasets (external ones need local data). |
-| `chi2_identity_check.py` | Intensity χ² algebraic identity vs original (`calc_int_chisqd`). |
-| `profile_identity_check.py` | Profile χ² algebraic identity vs original (`calc_prof_chisqd`). |
-| `permutation_check.py` | Identical-fragment Sₖ detection, no-op and swap-invariance (CPU only). |
-| `asu_layout_check.py` | ASU/image matching and layout round-trips in both WRAP modes. |
-| `minimise_check.py` | End-to-end `local.minimise` run on both paths, results and wall time. |
+| `minimise_check.py` | End-to-end `local.minimise` run on both paths, results and wall time (GPU). |
+
+The CPU-only checks `chi2_identity_check`, `profile_identity_check`,
+`permutation_check` and `asu_layout_check` were ported to pytest in Phase 2.8
+(`tests/core/test_chisqd.py`, `tests/optim/test_permutation.py`,
+`tests/optim/test_swarm.py`) and removed; the remaining CUDA checks above will
+be retired when the GPU suite lands.
 
 ## Benchmarks
 
@@ -78,11 +80,8 @@ coordinates/intensities, profile χ²).
 
 | Tool | Purpose |
 |---|---|
-| `sg_oracle_probe.py` | Audit evidence: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (defects D20–D22); `--json` writes structured rows. |
-| `sg_branch_compare.py` | Phase 1.4 fused-vs-branch-vs-fallback per-SG comparison (small-N CUDA; forward + weighted gradients + full-pool absence check); `--json` writes structured rows. |
-| `sg_oracle_probe_results.json`, `sg_branch_compare_results.json` | Committed Phase 1.4 evidence records (synthetic 3-atom/2-sample probe; see `SG_RECONCILIATION.md`). |
-| `SG_RECONCILIATION.md` | One-page Phase 1.4 reconciliation note: 19 verified-equal SGs; SG 5/88/148 waiting on maintainer adjudication (D20/D21/D22); HANDOVER 22/22 discrepancy recorded. |
-| `reconcile_sg.py` | Verdict gate for the Phase 1.4 SG reconciliation: **fails loudly** on any of the 22 branches whose status is neither `verified_equal` nor an allowed `adjudicated:D2x` verdict (currently exits 1 listing SG 5/88/148). |
+| `sg_oracle_probe.py` | Audit tool: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (defects D20–D22); pins `GALLOP_COMPILE_INTENSITIES=0`. |
+| `reconcile_sg.py` | Verdict gate for the Phase 1.4 SG reconciliation: **fails loudly** on any of the 22 branches whose status is neither `verified_equal` nor an allowed `adjudicated:D2x` verdict (currently exits 1 listing SG 5/88/148; those behaviours are pinned in `tests/core/test_intensities.py`). |
 
 ## `repro/` — archived probes and negative results
 

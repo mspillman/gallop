@@ -28,14 +28,16 @@ as specified; a new tool, `tests/tools/reconcile_sg.py`, owns the verdicts and
 fails loudly on any SG whose status is neither "verified equal" nor
 "adjudicated, see D20/D21/D22".
 
-**Phase 1.4 evidence status (worktree):** `tests/tools/sg_oracle_probe_results.json`
-(branch vs fallback) and `tests/tools/sg_branch_compare_results.json`
-(fused vs branch vs fallback, small-N CUDA, weighted grads) are committed,
-with the one-page summary in `tests/tools/SG_RECONCILIATION.md`. 19 branches
-are `verified_equal`; SG 5/88/148 remain pending maintainer adjudication
-(D20/D21/D22). The current probes do not reproduce HANDOVER §4's "22/22"
-branch-agreement claim (SG 88/148 disagree on allowed reflections; the fused
-kernel matches the generic fallback for all 22).
+**Phase 1.4 evidence status (worktree):** the branch-vs-fallback probe
+(pinned `GALLOP_COMPILE_INTENSITIES=0`) and a temporary fused-vs-branch
+comparison were run: 19 branches are `verified_equal`; SG 5/88/148 remain
+pending maintainer adjudication (D20/D21/D22), with their current behaviour
+pinned as INT-3a–c in `tests/core/test_intensities.py`. The current probes do
+not reproduce HANDOVER §4's "22/22" branch-agreement claim (SG 88/148 disagree
+on allowed reflections; the fused kernel matches the generic fallback for all
+22). The temporary audit scripts/results were removed on maintainer request;
+`tests/tools/sg_oracle_probe.py` and `tests/tools/reconcile_sg.py` remain for
+reproduction/gating.
 
 ## A.2 Markers: split `gpu` from `triton`
 

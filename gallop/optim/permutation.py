@@ -99,8 +99,9 @@ def _internal_geometry(zobj):
 def _signature(zobj):
     def arr(name):
         return tuple(np.asarray(getattr(zobj, name)).reshape(-1).tolist())
+    raw_elements = getattr(zobj, "elements_no_H", None)
     return dict(
-        elements=tuple(getattr(zobj, "elements_no_H", []) or []),
+        elements=() if raw_elements is None else tuple(raw_elements),
         bond=arr("bond_connection_no_H"),
         angle=arr("angle_connection_no_H"),
         torsion=arr("torsion_connection_no_H"),

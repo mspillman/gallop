@@ -12,13 +12,14 @@ whose status is neither:
   * ``verified_equal``               — branch and fallback agree;
   * ``adjudicated:D20`` / ``:D21`` / ``:D22`` — disagreement is documented.
 
-Phase 1.1: skeleton + gate. Phase 1.4: evidence captured in
-`tests/tools/sg_oracle_probe_results.json` (branch vs fallback) and
-`tests/tools/sg_branch_compare_results.json` (fused vs branch vs fallback),
-summarised in `tests/tools/SG_RECONCILIATION.md`. The 19 branches that agree
-exactly on allowed reflections are `verified_equal`; SG 5 (D20 absent
-leakage), SG 88 (D21 disagreement on allowed reflections) and SG 148 (D22
-rhombohedral-vs-hexagonal setting) remain pending maintainer adjudication.
+Phase 1.1: skeleton + gate. Phase 1.4: branch-vs-fallback probe (with
+`GALLOP_COMPILE_INTENSITIES=0`) confirmed 19 branches agree exactly on allowed
+reflections and are recorded `verified_equal`; the behaviour of SG 5 (D20
+absence leakage), SG 88 (D21 disagreement on allowed reflections) and SG 148
+(D22 rhombohedral-vs-hexagonal setting) is pinned in
+`tests/core/test_intensities.py` (INT-3a–c) and those three remain pending
+maintainer adjudication. `tests/tools/sg_oracle_probe.py` remains for
+reproducing the branch-vs-fallback comparison.
 
 Usage:
     .venv/bin/python tests/tools/reconcile_sg.py [--list]
@@ -34,7 +35,7 @@ from gallop.intensities import _COMPILED_SGS  # noqa: E402  (22 branch space gro
 ADJUDICATED = {"D20", "D21", "D22"}
 
 # sg_number -> "verified_equal" | "adjudicated:D2x" | "pending"
-# Filled from the Phase 1.4 probes (see SG_RECONCILIATION.md). SG 5, 88 and 148
+# Filled from the Phase 1.4 branch-vs-fallback probe. SG 5, 88 and 148
 # deliberately stay pending until the maintainer adjudicates D20/D21/D22.
 VERDICTS: dict[int, str] = {
     1: "verified_equal",
