@@ -61,23 +61,32 @@ story), and CI's CPU job must collect — not error on — the full suite.
    `target_architecture.md` §10. Long-run `minimise` tests assert improvement
    over seeds (distributions), never trajectory match — HANDOVER §4 shows
    per-call float32 agreement coexisting with percent-level trajectory
-   divergence, which is expected chaos.
+   divergence, which is expected chaos. **CUDA is non-deterministic** (reduction
+   and GEMM ordering vary across runs/devices): golden fixtures are stored per
+   backend with full device/version metadata and are always compared with the
+   §10 tolerances, never bitwise across devices or across runs. The only
+   bitwise assertions are pure layout permutations (DT-3) and exact reorderings
+   on identical inputs. Any ranking gate (best-50) requires the score gap across
+   the rank boundary to exceed the tolerance; otherwise compare as a set.
+   Fixture capture is small-N and memory-light, so it can run alongside other
+   GPU work.
 3. **Best-50 ranking preservation** joins the χ²-identity test: relative
    agreement ≤1e-6 **and** identical top-50 particle ranking (the quantity the
-   optimiser actually consumes).
+   optimiser actually consumes), asserted only where the rank-boundary gap
+   exceeds the tolerance (ties within tolerance are compared as a set).
 
 ## A.4 New test IDs (backend/dispatcher family, `DT-*`)
 
-All live in `test_backends.py` (+ extensions to existing files where noted).
+All live in `tests/core/test_backends.py` (+ extensions to existing files where noted).
 Priorities follow the base-plan key (P0 = correctness-critical, CPU-cheap).
 
 | ID | P | What to assert |
 |---|---|---|
 | DT-1 | P0 | Dispatcher capability matrix: every (backend × CUDA/CPU × float32/float64 × prefix-present/absent × shadowing/normal) combination routes to the documented tier. Predicate unit tests (no GPU needed) + routing tests with monkeypatched tiers. Covers the six env vars in their `Settings` form; ambient `os.environ` reads are asserted **absent** (import-time scan or grep-gate in CI). |
-| DT-2 | P0 (`triton`) | Fused-vs-reference equivalence per `target_architecture.md` §10 gates: chain forward, chain weighted grads, intensity forward on allowed masks, intensity weighted grads, χ² identity + ranking, end-to-end χ²/grads, N=1/CIF path. Ported directly from `final_bench.py` / `fallback_check.py` / `chi2_identity_check.py` with tolerances from §10, not from the scripts' ad-hoc thresholds. |
+| DT-2 | P0 (`triton`) | Fused-vs-reference equivalence per `target_architecture.md` §10 gates: chain forward, chain weighted grads, intensity forward on allowed masks, intensity weighted grads, χ² identity + ranking, end-to-end χ²/grads, N=1/CIF path. Ported directly from the promoted tools (`tests/tools/final_bench.py`, `fallback_check.py`, `chi2_identity_check.py`) with tolerances from §10, not from the scripts' ad-hoc thresholds. |
 | DT-3 | P0 | Layout round-trip: `atom_major → sample-major` conversion is exact (bitwise — it is a permute, not arithmetic) at both conversion points; restraints consume sample-major after a fused run; shapes at N=1. |
 | DT-4 | P0 | Cache correctness: (a) miss count for `_static_tensors` over 200 identical calls is 1 (coset analysis never re-runs); (b) freed-and-reallocated tensors with recycled `data_ptr` cannot produce stale hits (allocate → call → delete → allocate same size → call → results differ correctly); (c) fragment-cache key includes shape/dtype/device (construct colliding-`id` shapes synthetically; today this is a hardening test, see D30). |
-| DT-5 | P1 | Non-contiguous `hkl` regression: transposed-stride `hkl` through every tier gives identical intensities (this bit twice during HANDOVER). Lives in `test_intensities.py` next to INT-7. |
+| DT-5 | P1 | Non-contiguous `hkl` regression: transposed-stride `hkl` through every tier gives identical intensities (this bit twice during HANDOVER). Lives in `tests/core/test_intensities.py` next to INT-7. |
 | DT-6 | P1 | Announcement/logging capture: backend selection logs exactly once per process at INFO via `logging` (caplog), never `print` (assert no stdout from `gallop` imports or dispatchers — the F16 ratchet applied to the new code). |
 | DT-7 | P1 | Explicit-backend errors: `backend="fused"` on CPU / float64 / shadowing input raises `ValueError` naming the unmet condition at setup, not a silent fallback. |
 | DT-8 | P1 | Compile-tier behaviour: trace failure disables compile for the process and falls back (existing behaviour, now pinned); non-22-SG input never attempts compile (derives from the branch table — guards the `_COMPILED_SGS` deletion). |
@@ -177,4 +186,4 @@ tiers, the rest is labour, not risk.
 
 - **CH-3/CH-4 must be mode-parametrised.** A direct `calc_prof_chisqd(I, B, k, w, profile)` call has no `M,b,c,D` kwargs and therefore exercises only the *original* phylogeny; the shipped default via `get_profile_tensors` is the identity. Test both (`GALLOP_PROFILE_IDENTITY=0/1`), assert forward rel ≤ 1e-5, weighted gradients rel ≤ 1e-5 (max denom), and the top-50 ranking identical.
 - **New row (CH-6).** `M,b,c,D` are derived from `B,w,obs` and cached; assert the cache is keyed on the dataset identity and cannot go stale after a tensor reallocation (same discipline as DT-4).
-- **New row (PS-6).** `permutation.detect_groups` accepts selexipag (identical) and **rejects D-sorbitol** (same connectivity, different internal geometry); `permutation_minimal_image` is bit-identical to `_minimal_image` for every structure with no identical copies; swap invariance ≤ 1e-6 in both WRAP layouts. Prototype: `triton_kernels/permutation_check.py` (CPU only).
+- **New row (PS-6).** Committed tests use **synthetic** fragments (repo-owned/synthetic data policy): `permutation.detect_groups` accepts two bit-identical copies and **rejects** copies with the same connectivity but slightly different internal geometry; `permutation_minimal_image` is bit-identical to `_minimal_image` for every structure with no identical copies; swap invariance ≤ 1e-6 in both WRAP layouts. The external-data check (selexipag accepted / D-sorbitol rejected) stays a local-only tool: `tests/tools/permutation_check.py` (CPU only).

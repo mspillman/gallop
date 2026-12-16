@@ -347,6 +347,17 @@ SHA, seed, dtype, device, backend, env matrix, Triton/torch versions, reflection
 subset. **Fixture layout contract:** large numeric arrays in
 `tests/fixtures/*.npz`; small scalars/metadata in `tests/baselines/*.json`
 (testing_plan §4.4 policy); synthetic parser inputs under `tests/data/`.
+**Capture does not wait for the card to be idle:** use small N (≤ ~256
+particles), repo-owned Verapamil/Famotidine or synthetic inputs, no timing
+runs, and stay well inside free VRAM so it can run beside the PSO batch.
+**CUDA is non-deterministic** — fixtures are per-backend tolerance references,
+never bitwise across devices/runs (bitwise only for pure layout reorderings,
+DT-3); ranking gates require a rank-boundary gap above tolerance. Test files
+mirror `src/gallop/` (`tests/core/test_chisqd.py`, `tests/optim/test_swarm.py`,
+`tests/io/test_dash.py`, …); the repo-root `src/` layout and the mirrored
+`tests/` tree are adopted (target §2); the Phase 4 layout commit moves the
+package to `src/gallop/`, while the Phase 2 scaffold creates the test tree
+already mirroring it.
 Include: per-iteration χ² + gradient norms (fixed CPU seed, small N), final
 intensities, best external/internal, CIF coordinates, χ²-identity ranking
 check, N=1/CIF path, non-contiguous-`hkl` case. Reconcile probe vs HANDOVER on
@@ -476,7 +487,11 @@ Python API on CPU.
 Moves + renames only (`Structure`→`Crystal`, `Z_matrix`→`Fragment`,
 `files/`→`io/`+`report/`, new `api/`, `config/`, `core/` homes **including the
 Triton files**; the `core/backends/__init__.py` selector itself is created in
-Phase 5), **plus the `chi2`→`chisqd` naming pass** (`gallop/core/chisqd.py`,
+Phase 5), **the repo-root `src/` layout move** (`gallop/` →
+`src/gallop/`, `pyproject` `packages.find where=["src"]`, pytest
+`testpaths=["tests"]`, import-linter and tool path-root updates; the Phase 2
+`tests/` tree already mirrors the target module directories), **plus the
+`chi2`→`chisqd` naming pass** (`gallop/core/chisqd.py`,
 `get_chisqd`, `get_chisqd_from_cif`, `chi_2`/`chi2` locals → `chisqd`,
 `ChisqdInputs`/`normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`,
 `chisqd_form`/`profile_chisqd_form`; `calc_int_chisqd`/`calc_prof_chisqd`

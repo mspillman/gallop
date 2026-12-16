@@ -140,7 +140,7 @@ Rev 3's §6.2 table stands with the following amendments (Triton files placed,
 backend support located, codegen isolated):
 
 ```
-CURRENT                              TARGET (v0.2.0)
+CURRENT                              TARGET (v0.2.0; under src/)
 ─────────────────────────────────    ─────────────────────────────────────────
 gallop/__init__.py                   gallop/__init__.py        (lazy, version)
                                      gallop/py.typed
@@ -183,6 +183,48 @@ gallop/cli.py                        gallop/cli.py
 triton_kernels/                →     tests/tools/               (promoted harness)
 sg_oracle_probe.py             →     tests/tools/sg_oracle_probe.py
 ```
+
+**Repo-root layout (adopted, maintainer decision — the package uses the
+standard src-layout and the tests mirror it).** All TARGET paths in the table
+above are relative to `src/` (read `gallop/core/...` as `src/gallop/...`); the
+`CURRENT` column remains repo-root relative. The tree is:
+
+```
+<repo>/
+├── src/
+│   └── gallop/
+│       ├── __init__.py  py.typed  cli.py
+│       ├── api/       config/   core/   core/backends/
+│       ├── io/        optim/    report/ app/
+│       └── example_data/  user_settings/  (package data)
+└── tests/
+    ├── conftest.py  test_import_smoke.py  test_cli.py
+    ├── api/      test_runner.py  test_results.py  test_multigpu.py
+    ├── config/   test_settings.py  test_restraints.py
+    ├── core/     test_crystal.py test_fragments.py test_geometry.py
+    │             test_intensities.py test_chisqd.py test_chisqd_inputs.py
+    │             test_restraints.py test_scattering.py test_device.py
+    │             test_backends.py
+    ├── io/       test_dash.py test_cif.py test_gsas.py test_topas.py test_shelx.py
+    ├── optim/    test_local.py test_swarm.py test_restraints.py
+    │             test_schedules.py test_seeding.py test_permutation.py
+    ├── report/   test_cif.py test_viz.py test_trajectory.py
+    ├── app/      (UI pins, additive Phase 10)
+    ├── data/  fixtures/  baselines/  tools/   (shared, non-mirrored)
+```
+
+- Test file names mirror the module names (`gallop/core/chisqd.py` →
+  `tests/core/test_chisqd.py`); packages with subpackages mirror those too.
+  `tests/tools/`, `tests/data/`, `tests/fixtures/` and `tests/baselines/` are
+  shared infrastructure and stay top-level (not mirrored).
+- The package move to `src/gallop/` happens in the Phase 4 layout commit;
+  the Phase 2 scaffold creates the mirrored `tests/` directories already
+  (imports initially point at the pre-Phase-4 flat modules and are retargeted
+  by the Phase 4 rename). `pyproject.toml` becomes
+  `[tool.setuptools.packages.find] where = ["src"]` and
+  `[tool.pytest.ini_options] testpaths = ["tests"]`; import-linter contracts and
+  the test/tools root calculations are updated in the same commit. `DATA_DIR`
+  resolves from `gallop.__file__` (unchanged by the move).
 
 Notes:
 
@@ -460,6 +502,21 @@ Per-backend golden fixtures (reference + fused; compile tier recorded where exer
 | N=1 / CIF path | rel ≤ 1e-6 | thinnest HANDOVER coverage — extra fixtures, not fewer |
 | Atom-major ≡ sample-major pipeline | χ² + internal grads bitwise; external grads rel ≤ 1e-4 | measured bitwise / ~5e-5 (cuBLAS bmm noise) |
 | Rigid kernels vs reference | fwd ≤ 1e-5, gquat ≤ 1e-4, gt ≤ 1e-5; e2e fwd ≤ 1e-6, ext grads ≤ 1e-4 | measured 5.2e-6 / 4.6e-5 / 2.9e-6; e2e 7.2e-7 / 2.1e-5 |
+
+**CUDA non-determinism.** Every gate in the table above is a tolerance, not a
+bitwise equality: CUDA reduction/GEMM ordering can vary between runs and
+devices. Golden fixtures are captured and stored **per backend** (reference on
+CPU; fused/compile on the recorded CUDA device) together with device, driver,
+Triton/torch versions and seed metadata, and tests compare within these
+tolerances on the same backend/device class — never bitwise across devices or
+across runs. The only bitwise assertions are pure layout permutations (DT-3)
+and other operations that are exact reorderings on identical inputs. The
+best-50 ranking gate is asserted only where the score gap across the rank
+boundary exceeds the tolerance; ties within tolerance are compared as a set
+(or recorded as informative). Both reference and fused fixtures can therefore
+be captured at small N while other GPU jobs are running: keep N modest
+(≤ ~256 particles), use repo-owned example/synthetic inputs, stay well inside
+free VRAM, and do not record timings during the capture.
 
 ### PSO verification contract (improvement, not equivalence)
 
