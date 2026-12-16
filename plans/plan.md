@@ -557,7 +557,7 @@ Phase 1 fixtures hold the original numbers, §2.5.9).
 reference/fused/compile paths selectable from config, not environment;
 predicate unit tests (DT-1) green without a GPU.
 
-### Phase 5.6 — RunSettings composition and settings/result clean-break removal (1–1.5 days, before Phase 6)
+### Phase 5.6 — RunSettings composition and settings/result clean-break removal (DONE, `d9967d6`)
 
 Merge the former 5.6 settings/result compatibility work with 5.7 so the settings
 schema is touched once. `RunSettings` becomes a small composition root over
