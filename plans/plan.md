@@ -691,13 +691,31 @@ the SG verdicts.
 *Exit:* per-branch equivalence or per-setting justification on record; T-D5
 disposition recorded; dead branches (and dead tiers) deleted, not shrouded.
 
-### Phase 9 — Remaining performance + typing lock (1–2 days)
+### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days)
 
 Scattering-table cache + prefix vectorisation (F25) with summation-order
-validation; ZM slicing/`cat` glue (CUDA-graph only with extreme caution per §11.7) only if Phase 6 profiling still justifies
-it; mypy strict flipped to blocking on `core`/`io`/`config`/`api`/`optim`;
-`CHANGELOG.md` + README migration table.
-*Exit:* profile **and** χ²-equivalence; strict CI green.
+validation; **restraint pipeline refactor and Triton-integration investigation
+(after 6.3/7.1/7.3/7.4):** replace the per-iteration mutable restraint tensor
+dictionary and TorchScript penalty function with typed frozen restraint input
+state built once per run, profile where restraint forward/backward cost sits on
+CPU and CUDA (fixed penalty maths versus topology setup, layout conversion,
+Python/dict glue and device syncs), and evaluate a fused Triton penalty/backward
+kernel against a clean reference implementation. The investigation is
+measurement-gated: a Triton restraint backend is implemented only if profiling
+shows a material end-to-end saving across realistic restraint counts; otherwise
+keep a single clean eager reference path with the static setup/layout fixes.
+Fused restraints must use the canonical layout contract, consume the same
+typed restraint specification/index mapping (including hydrogen-filtered
+indices and all three restraint types), preserve weighted-gradient semantics
+and objective weighting (`chisqd`/`min_chisqd`/`constant`), and have reference
+oracle equivalence gates (forward, weighted gradients, mixed distances/angles/
+torsions, empty-restraint fast path, CPU/CUDA). ZM slicing/`cat` glue
+(CUDA-graph only with extreme caution per §11.7) only if Phase 6 profiling
+still justifies it; mypy strict flipped to blocking on
+`core`/`io`/`config`/`api`/`optim`; `CHANGELOG.md` + README migration table.
+*Exit:* profile **and** χ²-equivalence; restraint profiling report with a
+written go/no-go and typed static setup tests (and Triton equivalence gates if
+adopted); strict CI green.
 
 ### Phase 10 — App extraction, additive UI pins (1–2 days, droppable)
 

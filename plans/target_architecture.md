@@ -350,6 +350,18 @@ converted at exactly two points: chain-emit and restraint-consume. The
 `try/except NotImplementedError` negotiation in `get_chisqd` is deleted; the
 Runner chooses the pipeline from the backend predicate up front.
 
+**Restraint pipeline (Phase 9.2 investigation).** Restraints move to a typed,
+frozen input bundle built once per run (atom indices, expected values/weights,
+distance/angle/torsion type blocks, hydrogen-filtered indices), rather than a
+mutable per-iteration dictionary and TorchScript penalty function. Profile
+first on CPU and CUDA to locate cost in penalty maths, setup, layout
+conversion and launch/sync overhead. A fused Triton penalty/backward backend
+is optional and measurement-gated: adopt only for a material end-to-end saving,
+selected through the same backend predicate with the reference penalty as
+oracle; otherwise retain one clean eager reference path. Either way restraints
+consume the canonical layout at the declared consume point and preserve
+weighted-gradient and objective-weighting semantics.
+
 ### 3.4 Caches: bounded, keyed, owned, tested
 
 Rules (all are test-asserted, see the addendum):
@@ -440,7 +452,9 @@ class ChisqdInputs:
     inv_cov: Float[Tensor, "n_refl n_refl"]
     layout: Layout = Layout.SAMPLE_MAJOR  # explicit fast-path flag
     # fragment index blocks (position/rotation/torsion) as today (TP-1),
-    # plus restraint/profile tensors in their existing shapes
+    # plus restraint/profile tensors in their existing shapes. Phase 9.2
+    # replaces the mutable restraint dictionary with a typed frozen restraint
+    # input bundle built once per run.
 ```
 
 `normalise_chisqd_inputs(...)` runs once per Runner setup: contiguous `hkl`,
