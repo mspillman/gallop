@@ -108,9 +108,14 @@ normalisation function at the boundary, plus a permanent regression test.
    default on CPU/reference paths, and the optimiser-loop overhead is measured
    in Phase 7 with a written go/no-go (rev 3 asserted this without evidence;
    the critique stands).
-3. **Pydantic at the edges only** — unchanged, extended: backend selection and
-   kernel tuning join `RunSettings` because they are user-facing configuration
-   that is currently ambient. Never in `core`/`optim`/loop/kernels.
+3. **Pydantic at the edges only — configuration and IO** — extended: backend
+   selection and kernel tuning join `RunSettings` because they are user-facing
+   configuration that is currently ambient. The **IO boundary** is also a
+   pydantic edge: `gallop.io` owns reading/writing all external formats (PXRD
+   data, Z-matrices, CIFs and result outputs) and validates external records
+   with concise pydantic models/validators rather than hand-written dataclass
+   validation farms. Never in `core`/`optim`/loop/kernels; internal runtime
+   objects remain pydantic-free and are converted once at the IO boundary.
 4. **One orchestrator, dumb backends.** `api.Runner` owns the loop, the backend
    choice, cache lifetimes, and progress reporting. Kernels never print, never
    read the environment, never touch the filesystem. (This generalises rev 3's
@@ -192,9 +197,10 @@ gallop/files/topas.py          →     gallop/io/topas.py
 gallop/files/shelx.py          →     gallop/io/shelx.py
                                      gallop/io/models.py        PxrdData
                                      gallop/io/registry.py      parser registry (F19)
-gallop/files/__init__.py       →     gallop/report/cif.py
-                                     gallop/report/viz.py       py3Dmol (F1/F30)
-                                     gallop/report/trajectory.py
+gallop/files/__init__.py       →     gallop/io/cif.py          CIF read/write (pydantic IO models)
+                                     gallop/io/results.py      result/trajectory writers (typed models)
+                                     gallop/io/zmatrix.py      DASH/Gaussian Z-matrix readers
+                                     gallop/report/viz.py      py3Dmol (F1/F30) — rendering only
                                      gallop/report/__init__.py  public re-exports only
 gallop/optim/local.py          →     gallop/optim/local.py
 gallop/optim/swarm.py          →     gallop/optim/swarm.py
@@ -392,7 +398,9 @@ Rules (all are test-asserted, see the addendum):
 | `atom_major` / `coords_sample_major` stealth kwargs | Phase 6: explicit layout threading (§3.3) |
 | `_COMPILED_SGS` duplicate list | Phase 5: derived from the branch table, single source |
 | `RunResult` legacy key map + `from_legacy_dict`/`to_legacy_dict` | Phase 5.6: deleted; callers consume canonical `RunResult` fields directly |
-| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.6: deleted; parsers return `PxrdData` directly |
+| Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | Phase 5.8: deleted; parser classes return validated pydantic `PxrdData` directly |
+| `CrystalData` name and manual `__post_init__` validation farm | Phase 5.8: renamed `PxrdData` and validated with pydantic at the IO boundary |
+| Z-matrix/CIF/result serialization inside `core`/`report` | Phase 5.8: moved/refactored into `gallop.io` as typed validated readers/writers; `report/` renders only |
 | Combined settings loader (`load_settings_file`, `split_settings_mapping`) and mutable settings dict (`get_minimiser_settings`) | Phase 5.6: deleted; canonical `RunSettings`/`UIState`/`Settings` only |
 | Legacy variant/key aliases in tools and metadata | Phase 5.6: deleted; one canonical name per concept |
 | Any active `chi2`/`chi_2` spelling variant (including `prof_chi2s`) | Phase 5.6: renamed to canonical `chisqd` spelling across code, keys, values, docs and tools |
@@ -494,10 +502,15 @@ class Runner:
 
 ## 7. `io`, `report`, `app` (rev 3 retained)
 
-Parser registry + `PxrdData` frozen, pydantic-free dataclass with strong `__post_init__`
-validation (rev 3 §6.4 stands verbatim, including the reversible-dataclass
-note); parser classes in each format module return `PxrdData` directly with
-file/line validation errors and no raw-dictionary loader/adaptor layer;
+**IO boundary (Phase 5.8):** `gallop.io` owns all external format reading and
+writing — PXRD data, DASH/Gaussian Z-matrices, CIFs and result/trajectory
+outputs — and may import pydantic. `PxrdData` is a validated pydantic model
+(with concise field/model validators replacing the manual `__post_init__`
+validation farm); parser classes in each format module return `PxrdData`
+directly with file/line validation errors and no raw-dictionary loader/adaptor
+layer; other external IO records use pydantic validation where needed.
+`report/` keeps only rendering/visualisation; internal runtime `Settings` /
+`RunResult` state stays pydantic-free and converts once at the IO boundary.
 `add_data` raises `UnknownSourceError`; `.gpx` pickle trust boundary
 documented in UI text and docstrings (F32). `report/` = moved code only.
 Streamlit moves to `app/streamlit/` with the `RunSettings`/`UIState` split as
@@ -525,8 +538,13 @@ correct extras or behind lazy imports (F27) in the same phase that introduces
 the extras — never before (rev 3 ordering note stands). `import-linter`
 contracts, enforced in CI:
 
+- `io` and `config` are the permitted pydantic boundaries (`pydantic_settings`
+  only in `config`); pydantic validators replace hand-written validation farms
+  for external IO records.
 - `core` may not import `config`, `io`, `app`, `report`, `pydantic`,
-  `pydantic_settings`, or read `os.environ` (config flows in as arguments).
+  `pydantic_settings`, or read `os.environ` (config and typed IO data flow in
+  as arguments; any narrow core→io edge is documented and reduced as readers
+  move into IO).
 - `core/backends` alone may import `triton`, and only inside functions or the
   two backend modules — never at `gallop/__init__` or dispatcher module top
   level in a way that hard-fails without it.

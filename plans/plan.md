@@ -639,26 +639,46 @@ and conversion tests pass; invalid nested fields and cross-section constraints
 error clearly; no compatibility/flat legacy schema remains; CPU/Triton/slow
 suites and baselines pass.
 
-### Phase 5.8 — PXRD data model rename, IO reader rewrite and logging completion (1 day, before Phase 6)
+### Phase 5.8 — Expanded IO boundary: PXRD data, Z-matrices, CIFs, result writers and logging (1–2 days, before Phase 6)
 
-`CrystalData` is misnamed: it represents powder/single-crystal diffraction data,
-not a crystal. Rename it to **`PxrdData`** and update the parser registry,
-callers, tests, tools, README and plans in the same clean-break change. Keep the
-model a frozen, pydantic-free dataclass at the IO boundary (configuration
-remains the only pydantic boundary) with explicit `__post_init__` validation of
-shapes, dtypes, finite/positive values, symmetry, space-group consistency,
-profile-basis exclusivity and optional profile fields.
+**Boundary definition.** `gallop.io` owns all external-format reading and
+writing: PXRD input parsers and the validated PXRD data model, Z-matrix
+readers (DASH and Gaussian formats), CIF reading/writing, and result outputs
+(CIF/trajectory/JSON or other serialised results). Serialization code currently
+elsewhere (`core.fragments` Z-matrix parsing, CIF read/write and result writers
+in `report/`) moves to or becomes part of the IO boundary; `report/` keeps only
+rendering/visualisation. `gallop.io` may import and use pydantic; numerical
+`core`, `optim` and kernels remain pydantic-free. Update import-linter contracts
+accordingly (pydantic allowed in `config` and `io`; `pydantic_settings` only in
+`config`; core/optim still cannot import pydantic, config, IO or app except any
+documented narrow adapter edge).
 
-Rewrite the four readers (`io/dash.py`, `io/gsas.py`, `io/topas.py`,
-`io/shelx.py`) as focused parser classes implementing the registry protocol:
-return `PxrdData` directly, delete raw-dictionary loader/adaptor layers and
-mutable field bags, and make file parsing read clearly with small typed helpers.
-Add sensible per-format validation with file/line context (missing referenced
-files or required metadata, malformed rows/widths, bad numeric tokens, invalid
-lengths/space groups, singular covariance blocks, unsupported cutoffs or
-extensions); preserve GSAS pickle trust-boundary warnings. Update regression
-tests for valid, boundary and malformed inputs and keep the end-to-end
-`Crystal.add_data` path green.
+**Pydantic at the IO boundary.** Rename `CrystalData` to **`PxrdData`** and
+replace the hand-written dataclass `__post_init__` validation farm with a proper
+pydantic v2 model (`extra="forbid"`, appropriate frozen/arbitrary-type config)
+and concise `field_validator`/`model_validator` checks. Validate shapes, dtypes,
+finite/positive values, covariance symmetry/positive diagonal, space-group
+consistency, profile-basis exclusivity, optional profile fields and unit-cell
+domains declaratively, with clear validation errors. Use pydantic models for
+other external IO records where validation is needed rather than duplicating
+manual dataclass validation; keep internal runtime objects (`Settings`,
+`RunResult` tensors/state, kernels) pydantic-free and convert once at the IO
+boundary. Update all callers, tests, tools, README and plans in the same
+clean-break change.
+
+**Reader/writer rewrite.** Rewrite the four PXRD readers (`io/dash.py`,
+`io/gsas.py`, `io/topas.py`, `io/shelx.py`) as focused parser classes
+implementing the registry protocol, returning validated `PxrdData` directly
+with small typed helpers and clear file/line validation errors (missing
+referenced files or required metadata, malformed rows/widths, bad numeric
+tokens, invalid lengths/space groups/covariances, unsupported cutoffs or
+extensions); preserve GSAS pickle trust-boundary warnings and delete
+raw-dictionary loader/adaptor layers. Likewise refactor Z-matrix, CIF and
+result readers/writers into clean typed IO modules with pydantic validation
+where data crosses the boundary, deleting mutable field bags and compatibility
+adapters; keep CIF/result round-trips and all existing format behaviours
+covered by tests. Update valid, boundary and malformed-input regression tests
+and keep the end-to-end loading/writing paths green.
 
 **Logging completion:** finish the print-to-logging conversion across active
 package code, including the remaining Streamlit `print` calls (`sidebar.py`,
@@ -668,10 +688,12 @@ modules. Promoted CLI tools may print their command output; no library code
 may.
 
 *Exit:* active source/tests/docs use `PxrdData` (no `CrystalData` spelling);
-all parsers return validated `PxrdData` with malformed-input error tests;
-`Crystal.add_data` works end-to-end for all four formats; no `print()` calls in
-`src/gallop` and no Ruff `T20` exemptions for package code; CPU/Triton/slow
-suites and baselines green.
+`PxrdData` and other external IO models use pydantic validation; the IO boundary
+owns PXRD, Z-matrix, CIF and result readers/writers; all parsers return
+validated typed data with malformed-input error tests; import-linter permits
+pydantic in `io` while core/optim stay pydantic-free; all existing
+loading/writing paths are green; no `print()` calls in `src/gallop` and no
+package `T20` exemptions; CPU/Triton/slow suites and 12/12 baselines green.
 
 ### Phase 6 — Orchestration seam (2 days)
 
