@@ -27,17 +27,24 @@
 - **Adversarial audit remediation (commit series after 6212a9a):** removed external-dataset-derived benchmark results from tracking; corrected annotation mismatches; retyped obvious `Any` in tools; tightened ranking near-tie gate and tie-set test; added independent profile χ² oracle and `profile=` pipeline test; added missing P0 tests (ZM-6/7, ST-12/16, ZC-5/6/7, FC-3, FD-1, CH-5); tightened weak tests; fixed profile-cache key (`n_contributing_peaks`), PERM/ASU dispatcher gate, tools/reference env pinning, fallback_check gates, package-data globs; added baseline identity-margin/cuda-arch/dispatcher metadata; reconciled HANDOVER/TODO stale claims.
 - Current canonical CPU run: `pytest -m "not cuda and not slow"` → **180 passed, 5 expected xfailed** (SG 5 absence leakage, hydrogen-count shift, Z-matrix JSON string serialisation, post-processing ignore-H leak, ZM-indexed restraint path). `reconcile_sg.py` exits 1 listing only SG 5/88/148.
 
+**Re-audit at `6f7e8d5` — verdict CHANGES_REQUESTED; fresh findings pending (do not start fixing until after compaction).**
+Full report saved local-only at `.pi/audits/reviewer_reaudit_6f7e8d5.md`. Prior P0 and most P1/P2 findings are verified resolved. Fresh findings to fix after restart:
+- **P1:** remaining Phase 2 P0/P1 coverage gaps — SW-10 `get_new_velocities`, SW-11 `update_position`, PS-2 wrapped/antipodal differences, PS-3 quaternion sign/tangent projection, direct ST-11/ST-15/FD-6 assertions, string-ZM broken restraint path pin; TODO status overclaims around 2.4/2.6 and testing_plan P0 exit gate.
+- **P1:** committed tools still unconditionally depend on local-only external datasets (`fast_trig_check.py`, `fast_trig_bench.py`, `fast_trig_matrix.py`, `fast_trig_blocks.py`, `profile_selex_bench.py`, `pso_matrix.py`, `final_bench.py`): add explicit file-existence guards/skips or require explicit external opt-in; correct “packaged datasets” wording.
+- **P2:** `pso_bench.py` missing `GALLOP_PSO_PERM=0` in non-perm variants, uses `os.environ.setdefault` for perf flags, duplicate `new_q25_noasu` key; `test_seeding.py` still leaks `PYTHONHASHSEED`/RNG state; residual `Any`/loose annotations in `generate_baselines.py`, `dash.py`, `structure.py`, `shelx.py`, `local.get_loss` docstring; stale plan lines (`TODO.md:35`, `testing_addendum.md:171-174`, `target_architecture.md:504`, `TODO.md:79`); `fast_trig_check.py` end-to-end χ² gate is print-only/too weak (should fail at >1e-6 or document waiver); `fast_trig_blocks.py` restores wrong block defaults (32/16 instead of 128/16 and loses base S_fb/R_fb).
+- **Deferred:** GPU/Triton revalidation after annotation backfill while PSO batch occupies card.
+
 **Running / awaiting:**
-- 1.7 PSO quick round in main checkout `/home/mark/Documents/gallop` (background task `bb9c91fe7`; check status/results; when complete copy new result JSONs into worktree local-only ignored `tests/tools/pso_bench_results/` and run `pso_analyse`; do not track them).
+- 1.7 PSO quick round in main checkout `/home/mark/Documents/gallop` (background task `bb9c91fe7`; final cell `selexipag new_q15 seed1234` was at 18/40 at 16:30 UTC, ETA ~17:05 UTC; check status/results; when complete copy new result JSONs into worktree local-only ignored `tests/tools/pso_bench_results/` and run `pso_analyse`; do not track them).
 - Maintainer decisions: 1.4 SG 5/88/148 verdicts; 1.7 clamp/T-D38 after analysis; 1.5 real convergence protocol run waits on the clamp decision.
 
 **Next work after restart (priority):**
-1. **Continue Phase 2 test families:** 2.2 remaining intensity/χ² rows (INT-1/2/4–7 and remaining χ² cases); 2.4/2.6 remaining structure/tensor-prep/swarm/flags-on rows (PS-1–4 etc); then 2.5 GPU/backend suite and remaining GPU `*_check.py` conversion once the GPU is free (2.8).
+1. Resolve the fresh re-audit findings above (P1 coverage/tool external-data guards, then P2 items); then rerun canonical CPU suite and reference baseline compare.
 2. **When PSO quick round lands:** collect results, run `pso_analyse`, record 1.7 evidence/T-D38 input (maintainer decides), then `new_q10_perm` follow-up and 1.5 real protocol run if clamp decision permits.
-3. **Phase 3** packaging/import guards after the Phase 2 gate.
+3. **Phase 2 exit / GPU work:** finish remaining P1/P2 test edges, run 2.5 GPU/backend suite and 2.8 remaining GPU `*_check.py` conversions once GPU free; re-run Triton checks after annotation backfill.
+4. **Phase 3** packaging/import guards after the Phase 2 gate.
 
-**Deferred until GPU free / maintainer:** heavy 2.5 GPU legs, 1.5 real protocol, `new_q10_perm`, T-D38 and SG 5/88/148 verdicts.
-
+**Deferred until GPU free / maintainer:** heavy 2.5 GPU legs, 1.5 real protocol, `new_q10_perm`, T-D38, SG 5/88/148 verdicts, Triton revalidation.
 ---
 
 ## Phase 0 — Commit and stabilise + repo/data hygiene (orchestrator only, serial)
