@@ -924,6 +924,10 @@ mid-rename.
 5. Baseline-as-bug (goldens enshrine D1/D2/D11 etc.) — mitigated by
    `regression_baseline` marking + D-number comments on every characterisation.
 
+## Final delivery
+
+Keep all intermediate work local on `refactor`/lane branches; do not push or open PRs during development. After all remaining work, the final adversarial audit and any remediation are complete, integrate the final state and push to `origin` on the `development` branch with no PRs yet. Verify local and remote branch state before and after the push.
+
 ## 7. Definition of done
 
 1. Phases 0–3 green: CPU-only `pytest -m "not cuda and not slow"` from clean
