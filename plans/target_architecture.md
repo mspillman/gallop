@@ -203,8 +203,12 @@ gallop/files/__init__.py       →     gallop/io/cif.py          CIF read/write 
                                      gallop/report/viz.py      py3Dmol (F1/F30) — rendering only
                                      gallop/report/__init__.py  public re-exports only
 gallop/optim/local.py          →     gallop/optim/local.py
-gallop/optim/swarm.py          →     gallop/optim/swarm.py
-gallop/optim/permutation.py    →     gallop/optim/permutation.py   (NEW: S_k assignment, behind GALLOP_PSO_PERM, default off)
+gallop/optim/swarm.py          →     gallop/optim/swarm.py             small Swarm coordinator/facade
+                                       gallop/optim/swarm_representation.py  DoF layout/conversion/wrap/canonicalise
+                                       gallop/optim/swarm_initialisation.py  seeded LHC/Haar/KDE/MDB sampling
+                                       gallop/optim/swarm_updates.py     velocity/position/best/reset updates
+                                       gallop/optim/swarm_asu.py         ASU minimal-image/fragment placement
+gallop/optim/permutation.py    →     gallop/optim/permutation.py   S_k assignment, behind GALLOP_PSO_PERM, default off
                                      gallop/optim/schedules.py  ← extracted (F13)
                                      gallop/optim/settings.py   Settings (frozen dataclass, + backend fields)
                                      gallop/api/runner.py       ← NEW (F3; owns backend + caches)
@@ -239,7 +243,7 @@ above are relative to `src/` (read `gallop/core/...` as `src/gallop/...`); the
     │             test_restraints.py test_scattering.py test_device.py
     │             test_backends.py
     ├── io/       test_dash.py test_cif.py test_gsas.py test_topas.py test_shelx.py
-    ├── optim/    test_local.py test_swarm.py test_restraints.py
+    ├── optim/    test_local.py test_swarm.py test_swarm_*.py test_restraints.py
     │             test_schedules.py test_seeding.py test_permutation.py
     ├── report/   test_cif.py test_viz.py test_trajectory.py
     ├── app/      (UI pins, additive Phase 10)
@@ -499,6 +503,15 @@ class Runner:
 - `minimise` decomposition (schedules → `optim/schedules.py`, forward vs
   post-processing split, four intensity→χ² pairs unified) happens under the
   Runner with dual-path fixtures green throughout.
+- `Swarm` decomposition (Phase 6.5): the public `Swarm` class becomes a small
+  coordinator over focused modules for representation/conversion, initial
+  sampling, velocity/position/best updates and ASU/fragment placement
+  (`optim/permutation.py` remains the S_k assignment helper). The optimiser
+  owns no CIF/result writing (`get_CIF_of_best` moves to the IO result writer),
+  and representation-mode branching becomes explicit typed dispatch rather
+  than scattered boolean helpers. PSO dynamics, defaults and accepted modes
+  are unchanged; fixed-seed state/digest and result regression tests protect
+  the refactor.
 
 ## 7. `io`, `report`, `app` (rev 3 retained)
 
@@ -511,7 +524,8 @@ directly with file/line validation errors and no raw-dictionary loader/adaptor
 layer; other external IO records use pydantic validation where needed.
 `report/` keeps only rendering/visualisation; internal runtime `Settings` /
 `RunResult` state stays pydantic-free and converts once at the IO boundary.
-`add_data` raises `UnknownSourceError`; `.gpx` pickle trust boundary
+`add_data` raises `UnknownSourceError`; the optimiser's best-result CIF
+writer (`Swarm.get_CIF_of_best`) moves into the IO result writer; `.gpx` pickle trust boundary
 documented in UI text and docstrings (F32). `report/` = moved code only.
 Streamlit moves to `app/streamlit/` with the `RunSettings`/`UIState` split as
 the entire semantic change; the 15-tuple `get_files` contract is pinned by one
@@ -644,4 +658,4 @@ edge); C3 dispatch rule → §3.1 predicates (compile tier only); Phase 7 →
 Phase 8 gated retirement; jaxtyping-always-on → conditional (D4); NewTypes →
 dropped (D3); `ChisqdInputs` → §5 contract with layouts and normalisation.
 Superseded visuals: the §3.1 import-direction diagram gains `core/backends/`
-and the `api→config→optim/core` conversion arrow for backend fields. PSO rework: §0.9 ground truth, §4 config rows, §10 contract, D38 gate; no layout change (`optim/swarm.py` stays).
+and the `api→config→optim/core` conversion arrow for backend fields. PSO rework: §0.9 ground truth, §4 config rows, §10 contract, D38 gate; its layout is decomposed into focused `optim/swarm*.py` modules in Phase 6.5 while keeping the public `Swarm` facade and dynamics unchanged.

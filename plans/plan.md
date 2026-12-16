@@ -708,9 +708,21 @@ and outputs, dead branches/loose keyword plumbing removed, logging instead of
 prints, state changes explicit rather than hidden in mutable locals);
 callbacks picklable (C5) with a spawn round-trip test for the new backend
 objects; device-sync follow-ups from HANDOVER §10.1 done here only if
-measurable.
+measurable. The ~1,500-line `Swarm` class in `optim/swarm.py` is also broken
+up and simplified (workstream 6.5): keep `Swarm` as a small coordinator owning
+state/RNG and the public PSO methods, and extract focused collaborators for
+DoF representation/conversion/wrapping/canonicalisation, initial sampling
+(LHC/angles/sincos/Haar/torsion KDE/MDB), velocity/position/best/reset updates,
+and ASU/minimal-image/fragment-placement layout (using `optim/permutation.py`
+for S_k assignment). Remove the scattered representation mode helpers and
+move `get_CIF_of_best` out of the optimiser into the IO result writer. Preserve
+PSO dynamics and defaults exactly; refactor with explicit typed state and
+seeded RNG ownership, no ambient mutation, no compatibility aliases, and full
+initial-state/trajectory/result regression coverage.
 *Exit:* CPU vs multi-GPU agree within tolerance (never bitwise); UI behaviour
-unchanged; short-run compile cost characterised in docs, not asserted in tests.
+unchanged; short-run compile cost characterised in docs, not asserted in tests;
+`Swarm` orchestration is small and delegated, extracted modules have focused
+tests, and PSO behaviour/defaults are unchanged under all representation modes.
 
 ### Phase 7 — Internal model, device policy, tensor bundle (3–4 days)
 
