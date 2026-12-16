@@ -722,6 +722,18 @@ unchanged; short-run compile cost characterised in docs, not asserted in tests;
 `Swarm` orchestration is small and delegated, extracted modules have focused
 tests, and PSO behaviour/defaults are unchanged under all representation modes.
 
+**Parallel dispatch note (reviewed after 6.2):** `7.1` is the serial
+contract step; after it, `7.2` (geometry) and `7.3` (Crystal) are file-disjoint
+and can run in parallel, with the non-geometry parts of `7.4` alongside `7.2`
+and the geometry signature cleanup after `7.2`. The IO half of `8.2` (setting
+tokens/CIF metadata/spglib resolution in `io/`) can start alongside Phase 7
+with `Crystal`/ASU integration deferred until `7.3`; `8.1` remains gated on
+SG 5/88/148 verdicts, with T-D5 measurement and synthetic fixtures as
+independent prework. After `7.4`, `9.1` and `9.2` profiling/static work are
+file-disjoint; `9.3` ratchets module-by-module before the final strict flip.
+`10.1`/`10.2` can run in parallel once Phase 6 contracts settle, and audits
+should use immutable commit snapshots while the next phase starts.
+
 ### Phase 7 — Internal model, device policy, tensor bundle (3–4 days)
 
 `ChisqdInputs` + contiguous/dtype contract + `resolve_device()` (delete the 8
