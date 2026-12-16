@@ -51,20 +51,17 @@
     "prof_chi2": []
   },
   "backend": "reference",
+  "config": {
+    "allow_compile": false,
+    "backend": "reference",
+    "experimental_methods": []
+  },
   "cuda_arch": "cpu",
   "dataset": "verap",
   "device": "cpu",
   "dtype": "float32",
-  "env": {
-    "CUDA_VISIBLE_DEVICES": "",
-    "GALLOP_CHI2_IDENTITY": "0",
-    "GALLOP_COMPILE_INTENSITIES": "0",
-    "GALLOP_PROFILE_IDENTITY": "0",
-    "GALLOP_TRITON": "0",
-    "GALLOP_TRITON_INTENSITIES": "0"
-  },
   "fixture": "minimise_verap_reference",
-  "git_sha": "7b6a0322416f99cdf80bacbb269f1585f55ea279",
+  "git_sha": "0ccebddd2cf92debdcea0fce35cf45ba5fbbb2f7",
   "learning_rate": 0.05,
   "learning_rate_schedule": "1cycle",
   "loss": "xlogx",

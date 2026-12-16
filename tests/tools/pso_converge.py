@@ -32,7 +32,7 @@ datasets (D-sorbitol, Ritonavir, Selexipag, CT-DMF2) are intentionally not
 referenced by this tool: committed/recorded protocol runs must stay on
 repo-owned data.
 
-Each cell records the full GALLOP_* environment, git SHA/code digest, device
+Each cell records the PSO_* environment, git SHA/code digest, device
 and library versions, initial-state digest, and whether the arm is paired with
 others (HAAR=0 uses an unseeded LHC, so orig/HAAR-off arms are unpaired with
 HAAR-on arms for seed-matched comparisons).
@@ -77,130 +77,126 @@ DATASETS = {
 # non-permutation arms, so an ambient environment cannot confound an arm. `vmax`
 # is scaled for the current library clamp fraction (0.10) so qNN keeps its
 # effective fraction of the wrap period.
-_ORIG = {"GALLOP_PSO_WRAP": "0", "GALLOP_PSO_QUAT": "0"}
-_NEW = {"GALLOP_PSO_WRAP": "1", "GALLOP_PSO_QUAT": "1"}
+_ORIG = {"PSO_WRAP": "0", "PSO_QUAT": "0"}
+_NEW = {"PSO_WRAP": "1", "PSO_QUAT": "1"}
 VARIANTS = {
     "orig": dict(
         env={
             **_ORIG,
-            "GALLOP_PSO_HAAR": "0",
-            "GALLOP_PSO_ASU": "0",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "0",
+            "PSO_ASU": "0",
+            "PSO_PERM": "0",
         },
         vmax=1.0,
     ),
     "new_q25": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "0",
         },
         vmax=2.5,
     ),
     "new_q15": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "0",
         },
         vmax=1.5,
     ),
     "new_q10": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "0",
         },
         vmax=1.0,
     ),
     "new_q05": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "0",
         },
         vmax=0.5,
     ),
     "new_q10_perm": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "1",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "1",
         },
         vmax=1.0,
     ),
     "new_q25_perm": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "1",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "1",
         },
         vmax=2.5,
     ),
     "new_q10_noasu": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "0",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "0",
+            "PSO_PERM": "0",
         },
         vmax=1.0,
     ),
     "new_q10_nohaar": dict(
         env={
             **_NEW,
-            "GALLOP_PSO_HAAR": "0",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_HAAR": "0",
+            "PSO_ASU": "1",
+            "PSO_PERM": "0",
         },
         vmax=1.0,
     ),
     "new_q10_noquat": dict(
         env={
-            "GALLOP_PSO_WRAP": "1",
-            "GALLOP_PSO_QUAT": "0",
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "1",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_WRAP": "1",
+            "PSO_QUAT": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "1",
+            "PSO_PERM": "0",
         },
         vmax=1.0,
     ),
     "new_q10_min": dict(
         env={
-            "GALLOP_PSO_WRAP": "1",
-            "GALLOP_PSO_QUAT": "0",
-            "GALLOP_PSO_HAAR": "1",
-            "GALLOP_PSO_ASU": "0",
-            "GALLOP_PSO_PERM": "0",
+            "PSO_WRAP": "1",
+            "PSO_QUAT": "0",
+            "PSO_HAAR": "1",
+            "PSO_ASU": "0",
+            "PSO_PERM": "0",
         },
         vmax=1.0,
     ),
 }
 
-_PERF_ENV_REAL = {
-    "GALLOP_TRITON": "1",
-    "GALLOP_TRITON_INTENSITIES": "1",
-    "GALLOP_CHISQD_IDENTITY": "1",
-    "GALLOP_PROFILE_IDENTITY": "1",
-    "GALLOP_COMPILE_INTENSITIES": "1",
-    "GALLOP_TRITON_FAST_TRIG": "1",
-    "GALLOP_PROFILE": "0",
-}
-_PERF_ENV_SMOKE = {
-    "GALLOP_TRITON": "0",
-    "GALLOP_TRITON_INTENSITIES": "0",
-    "GALLOP_CHISQD_IDENTITY": "1",
-    "GALLOP_PROFILE_IDENTITY": "0",
-    "GALLOP_COMPILE_INTENSITIES": "0",
-    "GALLOP_TRITON_FAST_TRIG": "1",
-    "GALLOP_PROFILE": "0",
-}
+PSO_PROFILE = "0"
+
+
+def _swarm_env() -> dict[str, str]:
+    """Return the PSO flag environment recorded by convergence cells."""
+    keys = (
+        "PSO_WRAP",
+        "PSO_QUAT",
+        "PSO_HAAR",
+        "PSO_ASU",
+        "PSO_PERM",
+        "PSO_PROFILE",
+    )
+    return {key: os.environ.get(key, "1") for key in keys}
 
 
 def _git_sha() -> str | None:
@@ -246,7 +242,11 @@ def _provenance() -> dict[str, Any]:
     import gallop
 
     return dict(
-        env={k: v for k, v in sorted(os.environ.items()) if k.startswith("GALLOP_")},
+        env={
+            k: v
+            for k, v in sorted(os.environ.items())
+            if k.startswith(("GALLOP_", "PSO_"))
+        },
         git_sha=_git_sha(),
         gallop_version=getattr(gallop, "__version__", None),
         torch_version=torch.__version__,
@@ -295,9 +295,8 @@ def run_cell(args: argparse.Namespace) -> int:
     for k, v in cfg["env"].items():
         os.environ[k] = v
 
+    os.environ["PSO_PROFILE"] = PSO_PROFILE
     if args.smoke:
-        for k, v in _PERF_ENV_SMOKE.items():
-            os.environ[k] = v
         # N >= the number of Verapamil reflections avoids the known small-N bug
         # in local.minimise (n_particles < n_reflections) while staying tiny.
         n_particles, n_swarms, n_iters = 256, 1, 1
@@ -306,8 +305,6 @@ def run_cell(args: argparse.Namespace) -> int:
         thresholds = [float(t) for t in ("150", "100", "80")]
         solve_threshold = 100.0
     else:
-        for k, v in _PERF_ENV_REAL.items():
-            os.environ[k] = v
         n_particles = args.particles
         n_swarms = args.swarms
         n_iters = args.iterations
@@ -326,6 +323,7 @@ def run_cell(args: argparse.Namespace) -> int:
     import torch
     from gallop.core.crystal import Crystal
     from gallop.optim import Swarm, local, seed_everything
+    from gallop.optim.settings import Settings
 
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -348,8 +346,18 @@ def run_cell(args: argparse.Namespace) -> int:
         s.add_zmatrix(str(data_dir / z))
     s.get_total_degrees_of_freedom(verbose=False)
 
+    pso_settings = Settings(
+        pso_representation=(
+            "angles" if os.environ.get("PSO_WRAP", "1") != "0" else "sincos"
+        ),
+        pso_quat_correct=os.environ.get("PSO_QUAT", "1") != "0",
+        pso_haar_init=os.environ.get("PSO_HAAR", "1") != "0",
+        pso_asu=os.environ.get("PSO_ASU", "1") != "0",
+        pso_perm=os.environ.get("PSO_PERM", "0") != "0",
+    )
     swarm = Swarm(
         s,
+        settings=pso_settings,
         n_particles=n_particles,
         n_swarms=n_swarms,
         global_update=False,
@@ -412,8 +420,8 @@ def run_cell(args: argparse.Namespace) -> int:
             variant=arm,
             seed=args.seed,
             vmax=cfg["vmax"],
-            flags={k: cfg["env"][k] for k in sorted(cfg["env"])},
-            paired_by_seed=cfg["env"].get("GALLOP_PSO_HAAR") == "1",
+            flags={**{k: cfg["env"][k] for k in sorted(cfg["env"])}, **_swarm_env()},
+            paired_by_seed=cfg["env"].get("PSO_HAAR") == "1",
             initial_state_digest=initial_digest,
             n_particles=n_particles,
             n_swarms=n_swarms,

@@ -12,14 +12,18 @@ forbidden_modules =
     gallop.app
 
 [importlinter:contract:pydantic-boundary]
-name = Package modules do not import pydantic
+name = Numerical, IO and optimiser modules do not import pydantic
 type = forbidden
 allow_indirect_imports = True
 source_modules =
-    gallop
+    gallop.core
+    gallop.io
+    gallop.optim
+    gallop.report
 forbidden_modules =
     pydantic
     pydantic_settings
+    gallop.config
 
 [importlinter:contract:triton-boundary]
 name = Triton imports confined to the Triton backend modules
@@ -43,6 +47,7 @@ forbidden_modules =
     pydantic
     pydantic_settings
     gallop.app
+    gallop.config
     gallop.core.backends.intensities_triton
     gallop.core.backends.zmchain_triton
     triton

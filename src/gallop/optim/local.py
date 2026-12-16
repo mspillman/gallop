@@ -19,6 +19,7 @@ from gallop.report.cif import save_CIF_of_best_result
 from gallop.core import intensities
 from gallop.core import geometry
 from gallop.core import restraints
+from gallop.optim.settings import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -344,8 +345,7 @@ def update_learning_rate(
                 logger.warning("Insufficient entries in list, using last value")
                 lr = learning_rate[-1]
             else:
-                logger.error("Check and try again")
-                exit()
+                raise ValueError("Learning-rate array has insufficient entries")
     else:
         if i == 0:
             logger.warning("Learning rate scheduler unknown, using 1cycle")
@@ -403,6 +403,7 @@ def minimise(
     notebook: bool = False,
     profile: bool = False,
     step: int = 1,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """
     Main minimiser function used by GALLOP. Take a set of input external and
@@ -557,6 +558,21 @@ def minimise(
             trajectories of the particles, the chi_2 values and loss values
             at each iteration.
     """
+    run_settings = settings if settings is not None else Settings()
+    geometry_backend = (
+        run_settings.geometry_backend
+        if run_settings.geometry_backend is not None
+        else run_settings.backend
+    )
+    intensity_backend = (
+        run_settings.intensities_backend
+        if run_settings.intensities_backend is not None
+        else run_settings.backend
+    )
+    compile_kwargs = {
+        "allow_compile": run_settings.allow_compile,
+        "compile_mode": run_settings.compile_mode,
+    }
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if dtype is None:
@@ -656,14 +672,14 @@ def minimise(
                 eps=eps,
             )
         else:
-            logger.error('Only supported optimizers are "Adam", "DiffGrad" or "Yogi".')
-            exit()
+            raise ValueError(
+                'Only supported optimizers are "Adam", "DiffGrad" or "Yogi".'
+            )
     else:
         # Ensure that the optimizer is a torch compatible optimizer that
         # accepts learning rate changes
         if not hasattr(optimizer, "param_groups"):
-            logger.error("Optimizer not compatible")
-            exit()
+            raise ValueError("Optimizer not compatible")
         else:
             optimizer.param_groups[0]["params"] = [
                 tensors["zm"]["external"],
@@ -727,12 +743,23 @@ def minimise(
                 zm_tensors = {}
                 zm_tensors.update(tensors["zm"])
                 zm_tensors["internal"] = all_tors
-                asymmetric_frac_coords = geometry.get_asymmetric_coords(**zm_tensors)
+                asymmetric_frac_coords = geometry.asymmetric_coords(
+                    **zm_tensors,
+                    backend=geometry_backend,
+                    triton_block_s=run_settings.triton_block_s,
+                )
             else:
-                asymmetric_frac_coords = geometry.get_asymmetric_coords(**tensors["zm"])
+                asymmetric_frac_coords = geometry.asymmetric_coords(
+                    **tensors["zm"],
+                    backend=geometry_backend,
+                    triton_block_s=run_settings.triton_block_s,
+                )
 
             calculated_intensities = intensities.calculate_intensities(
-                asymmetric_frac_coords, **tensors["int_tensors"]
+                asymmetric_frac_coords,
+                backend=intensity_backend,
+                **compile_kwargs,
+                **tensors["int_tensors"],
             )
             chi2_intensities = calculated_intensities
             if include_PO:
@@ -747,9 +774,26 @@ def minimise(
                 )
         else:
             if profile:
-                chi_2 = chisqd.get_chisqd(**tensors, profile=profile_tensors)
+                chi_2 = chisqd.get_chisqd(
+                    **tensors,
+                    profile=profile_tensors,
+                    backend=run_settings.backend,
+                    geometry_backend=geometry_backend,
+                    intensities_backend=intensity_backend,
+                    allow_compile=run_settings.allow_compile,
+                    compile_mode=run_settings.compile_mode,
+                    triton_block_s=run_settings.triton_block_s,
+                )
             else:
-                chi_2 = chisqd.get_chisqd(**tensors)
+                chi_2 = chisqd.get_chisqd(
+                    **tensors,
+                    backend=run_settings.backend,
+                    geometry_backend=geometry_backend,
+                    intensities_backend=intensity_backend,
+                    allow_compile=run_settings.allow_compile,
+                    compile_mode=run_settings.compile_mode,
+                    triton_block_s=run_settings.triton_block_s,
+                )
 
         if use_restraints:
             restraint_penalty = restraints.get_restraint_penalties(
@@ -900,10 +944,17 @@ def minimise(
     Crystal.ignore_H_atoms = ignore_H_setting
 
     with torch.no_grad():
-        best_asym = geometry.get_asymmetric_coords(**best_tensors["zm"])
+        best_asym = geometry.asymmetric_coords(
+            **best_tensors["zm"],
+            backend="reference",
+            triton_block_s=run_settings.triton_block_s,
+        )
 
         best_intensities = intensities.calculate_intensities(
-            best_asym, **best_tensors["int_tensors"]
+            best_asym,
+            backend="reference",
+            **compile_kwargs,
+            **best_tensors["int_tensors"],
         )
         if include_PO:
             best_intensities = intensities.apply_MD_PO_correction(

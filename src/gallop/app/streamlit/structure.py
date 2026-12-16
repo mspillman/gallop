@@ -35,10 +35,10 @@ def get_name(
         elif pawley_program == "TOPAS (experimental)":
             structure_name = os.path.split(out)[-1].split(".out")[0]
         else:
-            assert cif is not None or ins is not None, (
-                "You must supply \
-                            cell and space group info via a cif or ins file"
-            )
+            if cif is None and ins is None:
+                raise ValueError(
+                    "You must supply cell and space group info via a cif or ins file"
+                )
             if cif is not None:
                 structure_name = os.path.split(cif)[-1].split(".cif")[0]
             else:

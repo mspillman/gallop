@@ -7,7 +7,6 @@ internal degrees of freedom.
 """
 
 import logging
-import os
 from typing import Any
 
 import numpy as np
@@ -88,7 +87,6 @@ class _ProfChisqdIdentity(torch.autograd.Function):
         S = I b, C = I c, A = I M I^T, s = k/S
         chi2 = (s^2 A - 2 s C + D) / (n_pts-2)
     The backward needs no saved profiles, only another (N x n_refl^2) GEMM.
-    Revert with GALLOP_PROFILE_IDENTITY=0.
     """
 
     @staticmethod
@@ -159,18 +157,10 @@ def calc_prof_chisqd(
                         chi-square values
     """
     global _PROFILE_IDENTITY_ANNOUNCED
-    if (
-        os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
-        and M is not None
-        and b is not None
-        and c is not None
-        and D is not None
-    ):
+    if M is not None and b is not None and c is not None and D is not None:
         if not _PROFILE_IDENTITY_ANNOUNCED:
             _PROFILE_IDENTITY_ANNOUNCED = True
-            logger.info(
-                "profile chi2 algebraic identity (GALLOP_PROFILE_IDENTITY=0 to disable)"
-            )
+            logger.info("using the profile chi2 algebraic identity")
         return _ProfChisqdIdentity.apply(
             calculated_intensities,
             M,
@@ -204,6 +194,12 @@ def get_chisqd(
     int_tensors: dict[str, Any],
     chisqd_tensors: dict[str, Any],
     profile: dict[str, Any] | None = None,
+    backend: str | None = None,
+    geometry_backend: str | None = None,
+    intensities_backend: str | None = None,
+    allow_compile: bool = True,
+    compile_mode: str = "default",
+    triton_block_s: int = 128,
 ) -> Tensor:
     """
     Convenience function to get chi2 directly from external/internal rather
@@ -271,6 +267,10 @@ def get_chisqd(
     Returns:
         Tensor: The chisqd values corresponding to the n_samples
     """
+    geometry_choice = geometry_backend if geometry_backend is not None else backend
+    intensity_choice = (
+        intensities_backend if intensities_backend is not None else backend
+    )
     if profile is None:
         # Fused fast path: ask the ZM->Cart chain for the (n_atoms, 3, n_samples)
         # layout the fused intensity kernels consume directly, which also saves
@@ -278,24 +278,43 @@ def get_chisqd(
         # stores coalesced). If either fused path is unavailable, fall back to
         # the reference-compatible sample-major flow.
         try:
-            asymmetric_frac_coords = geometry.get_asymmetric_coords(
-                **zm, atom_major=True
+            asymmetric_frac_coords = geometry.asymmetric_coords(
+                **zm,
+                atom_major=True,
+                backend=geometry_choice,
+                triton_block_s=triton_block_s,
             )
             calculated_intensities = intensities.calculate_intensities(
-                asymmetric_frac_coords, coords_sample_major=False, **int_tensors
+                asymmetric_frac_coords,
+                coords_sample_major=False,
+                backend=intensity_choice,
+                allow_compile=allow_compile,
+                compile_mode=compile_mode,
+                **int_tensors,
             )
         except NotImplementedError:
-            asymmetric_frac_coords = geometry.get_asymmetric_coords(**zm)
+            asymmetric_frac_coords = geometry.asymmetric_coords(
+                **zm, backend=geometry_choice, triton_block_s=triton_block_s
+            )
             calculated_intensities = intensities.calculate_intensities(
-                asymmetric_frac_coords, **int_tensors
+                asymmetric_frac_coords,
+                backend=intensity_choice,
+                allow_compile=allow_compile,
+                compile_mode=compile_mode,
+                **int_tensors,
             )
     else:
-        asymmetric_frac_coords = geometry.get_asymmetric_coords(**zm)
-
-        calculated_intensities = intensities.calculate_intensities(
-            asymmetric_frac_coords, **int_tensors
+        asymmetric_frac_coords = geometry.asymmetric_coords(
+            **zm, backend=geometry_choice, triton_block_s=triton_block_s
         )
 
+        calculated_intensities = intensities.calculate_intensities(
+            asymmetric_frac_coords,
+            backend=intensity_choice,
+            allow_compile=allow_compile,
+            compile_mode=compile_mode,
+            **int_tensors,
+        )
     if profile is not None:
         chisqd = calc_prof_chisqd(calculated_intensities, **profile)
     else:
@@ -310,6 +329,9 @@ def get_chisqd_from_cif(
     include_dw_factors: bool = True,
     dtype: torch.dtype = torch.float32,
     device: torch.device | str | None = None,
+    backend: str | None = None,
+    allow_compile: bool = True,
+    compile_mode: str = "default",
 ) -> np.ndarray:
     """
     Read in a CIF and calculate the chisqd value given the data in the Crystal
@@ -341,7 +363,12 @@ def get_chisqd_from_cif(
         from_CIF=True,
     )
 
-    calculated_intensities = intensities.calculate_intensities(**tensors["int_tensors"])
+    calculated_intensities = intensities.calculate_intensities(
+        backend=backend,
+        allow_compile=allow_compile,
+        compile_mode=compile_mode,
+        **tensors["int_tensors"],
+    )
 
     chisqd = calc_int_chisqd(calculated_intensities, **tensors["chisqd_tensors"])
 
@@ -363,17 +390,11 @@ def get_chisqd_from_cif(
 # the symmetric covariance matrix A (A = A^T), sum_1_2 = X^T A obs equals
 # obs^T A X; the identity assumes that symmetry, as the covariance matrix in
 # GALLOP is symmetric.
-#
-# The rearrangement subtracts larger terms than the residual itself, so some
-# float32 precision is lost compared with the direct form; the expected
-# agreement is verified by the chi-squared tests.
-#
-#   GALLOP_CHISQD_IDENTITY=0   use the original formulation
 # ---------------------------------------------------------------------------
 # NOTE: deliberately NOT torch.jit.script'ed. The body is pure cuBLAS GEMM/GEMV
 # plus elementwise ops, which TorchScript does not fuse on CUDA - the wrapper
-# only added dispatch overhead. This is the default hot path; the TorchScript
-# original is kept as the GALLOP_CHISQD_IDENTITY=0 fallback.
+# only added dispatch overhead. The TorchScript reference form remains private
+# for numerical-oracle tests.
 def _calc_int_chisqd_identity(
     calculated_intensities: Tensor,
     inverse_covariance_matrix: Tensor,
@@ -392,12 +413,16 @@ def _calc_int_chisqd_identity(
     return chisqd / (calculated_intensities.shape[1] - 2)
 
 
-def calc_int_chisqd(*args: Any, **kwargs: Any) -> Tensor:
-    """Intensity chi-squared (David et al.).
-
-    Arguments are those of _calc_int_chisqd_reference. Dispatches to the
-    algebraically rearranged form unless GALLOP_CHISQD_IDENTITY=0.
-    """
-    if os.environ.get("GALLOP_CHISQD_IDENTITY", "1") != "0":
-        return _calc_int_chisqd_identity(*args, **kwargs)
-    return _calc_int_chisqd_reference(*args, **kwargs)
+def calc_int_chisqd(
+    calculated_intensities: Tensor,
+    inverse_covariance_matrix: Tensor,
+    observed_intensities: Tensor,
+    chisqd_scale_sum_1_1: Tensor,
+) -> Tensor:
+    """Calculate intensity chi-squared (David et al.) using the canonical identity form."""
+    return _calc_int_chisqd_identity(
+        calculated_intensities,
+        inverse_covariance_matrix,
+        observed_intensities,
+        chisqd_scale_sum_1_1,
+    )

@@ -72,17 +72,18 @@ def _chisqd_case() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tens
 
 
 def _eval_int_chisqd(
-    monkeypatch: pytest.MonkeyPatch,
     x: torch.Tensor,
     a: torch.Tensor,
     obs: torch.Tensor,
     s11: torch.Tensor,
     identity: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Evaluate intensity chi-squared and its weighted gradient with the identity flag set."""
-    monkeypatch.setenv("GALLOP_CHISQD_IDENTITY", "1" if identity else "0")
+    """Evaluate intensity chi-squared and its weighted gradient for one formulation."""
     xv = x.clone().requires_grad_(True)
-    out = chisqd.calc_int_chisqd(xv, a, obs, s11)
+    if identity:
+        out = chisqd.calc_int_chisqd(xv, a, obs, s11)
+    else:
+        out = chisqd._calc_int_chisqd_reference(xv, a, obs, s11)
     w = torch.linspace(-1.0, 2.0, out.numel()).clone()
     w[0] = 0.0
     grad = torch.autograd.grad(out, xv, grad_outputs=w)[0]
@@ -121,12 +122,11 @@ def test_int_chisqd_closed_form_matches_definition() -> None:
 
 def test_int_chisqd_identity_matches_reference(
     _chisqd_case: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Identity and original agree in value, weighted gradients and ranking."""
     x, a, obs, s11 = _chisqd_case
-    ref, g_ref = _eval_int_chisqd(monkeypatch, x, a, obs, s11, identity=False)
-    ident, g_ident = _eval_int_chisqd(monkeypatch, x, a, obs, s11, identity=True)
+    ref, g_ref = _eval_int_chisqd(x, a, obs, s11, identity=False)
+    ident, g_ident = _eval_int_chisqd(x, a, obs, s11, identity=True)
     assert _relative_max_error(ident, ref) <= 1e-6
     assert _relative_max_error(g_ident, g_ref) <= 1e-5
     _assert_top_k_ranking_preserved(ref, ident, k=50, tol_rel=1e-6)
@@ -160,11 +160,8 @@ def _profile_structure(seed: int = 7) -> SimpleNamespace:
     )
 
 
-def test_profile_tensor_constants_and_lru_cache(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_profile_tensor_constants_and_lru_cache() -> None:
     """Constants match float64 accumulation and the cache is LRU-bounded."""
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
     pt = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     assert {
@@ -213,30 +210,8 @@ def test_profile_tensor_constants_and_lru_cache(
     )
 
 
-def test_profile_tensor_identity_flag_is_part_of_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Toggling GALLOP_PROFILE_IDENTITY cannot reuse an incompatible cache entry."""
-    s = _profile_structure()
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
-    on = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "0")
-    off = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
-    assert {"M", "b", "c", "D"} <= set(on)
-    assert not ({"M", "b", "c", "D"} & set(off))
-    assert off is not on
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
-    assert (
-        chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
-        is on
-    )
-
-
-def test_profile_tensor_cache_not_stale_after_array_replacement(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_profile_tensor_cache_not_stale_after_array_replacement() -> None:
     """Replacing profile or baseline arrays forces a fresh computation."""
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1")
     s = _profile_structure()
     first = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     s.profile = s.profile.copy()
@@ -260,44 +235,45 @@ def test_profile_tensor_cache_not_stale_after_array_replacement(
 
 
 def _eval_profile_chisqd(
-    monkeypatch: pytest.MonkeyPatch, s: Any, intensities: torch.Tensor, identity: bool
+    s: Any, intensities: torch.Tensor, identity: bool
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Evaluate profile chi-squared and its weighted gradient with the identity flag set."""
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "1" if identity else "0")
+    """Evaluate profile chi-squared and its weighted gradient for one formulation."""
     pt = chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
     iv = intensities.clone().requires_grad_(True)
-    out = chisqd.calc_prof_chisqd(iv, **pt)
+    if identity:
+        out = chisqd.calc_prof_chisqd(iv, **pt)
+    else:
+        out = chisqd.calc_prof_chisqd(
+            iv,
+            pt["baseline_peaks"],
+            pt["scale_numerator"],
+            pt["weights"],
+            pt["profile"],
+        )
     w = _nonuniform_grad_output(out.shape, seed=99)
     grad = torch.autograd.grad(out, iv, grad_outputs=w)[0]
     return out.detach(), grad.detach()
 
 
-def test_profile_chisqd_identity_matches_original(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_profile_chisqd_identity_matches_original() -> None:
     """Profile identity agrees on values, weighted gradients and ranking."""
     rng = np.random.default_rng(11)
     s = _profile_structure(seed=13)
     intensities = torch.from_numpy(
         rng.random((64, s.baseline_peaks.shape[0]), dtype=np.float32) + 0.1
     )
-    ref, g_ref = _eval_profile_chisqd(monkeypatch, s, intensities, identity=False)
-    ident, g_ident = _eval_profile_chisqd(monkeypatch, s, intensities, identity=True)
+    ref, g_ref = _eval_profile_chisqd(s, intensities, identity=False)
+    ident, g_ident = _eval_profile_chisqd(s, intensities, identity=True)
     assert _relative_max_error(ident, ref) <= 1e-5
     assert _relative_max_error(g_ident, g_ref) <= 1e-5
     _assert_top_k_ranking_preserved(ref, ident, k=50, tol_rel=1e-5)
 
 
-def test_get_chisqd_matches_manual_pipeline(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
     """get_chisqd matches the explicit asymmetric-coords, intensity and chi-squared pipeline."""
     from gallop.core import intensities, geometry
     from gallop.core.crystal import Crystal
 
-    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
-    monkeypatch.setenv("GALLOP_TRITON", "0")
-    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
     structure = Crystal(name="Famotidine_chi2_pipeline", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     structure.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
@@ -311,16 +287,17 @@ def test_get_chisqd_matches_manual_pipeline(
         requires_grad=False,
         verbose=False,
     )
-    direct = chisqd.get_chisqd(**tensors)
-    asym = geometry.get_asymmetric_coords(**tensors["zm"])
-    calculated = intensities.calculate_intensities(asym, **tensors["int_tensors"])
+    direct = chisqd.get_chisqd(**tensors, backend="reference")
+    asym = geometry.asymmetric_coords(**tensors["zm"], backend="reference")
+    calculated = intensities.calculate_intensities(
+        asym, backend="reference", **tensors["int_tensors"]
+    )
     manual = chisqd.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
     assert torch.allclose(direct, manual, atol=1e-10)
 
 
-def test_profile_chisqd_closed_form_oracle(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_profile_chisqd_closed_form_oracle() -> None:
     """calc_prof_chisqd matches an independent NumPy evaluation of the profile formula."""
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "0")
     calculated = torch.tensor([[1.0, 2.0], [3.0, 1.0]], dtype=torch.float64)
     baseline = torch.tensor(
         [[0.5, 1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 1.0, 0.5, 0.0]],
@@ -356,11 +333,8 @@ def test_profile_chisqd_closed_form_oracle(monkeypatch: pytest.MonkeyPatch) -> N
     assert torch.all(worse >= out)
 
 
-def test_profile_chisqd_zero_residual_for_exact_profile(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_profile_chisqd_zero_residual_for_exact_profile() -> None:
     """An exact scaled profile has zero weighted residual and positive residual raises chi-squared."""
-    monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", "0")
     calculated = torch.tensor([[2.0]], dtype=torch.float64)
     baseline = torch.ones((1, 5), dtype=torch.float64)
     weights = torch.ones(5, dtype=torch.float64)
@@ -382,7 +356,7 @@ def test_profile_chisqd_zero_residual_for_exact_profile(
 def test_get_chisqd_profile_argument_uses_profile_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Supplying profile tensors switches get_chisqd to calc_prof_chisqd for both identity states."""
+    """Supplying profile tensors switches get_chisqd to calc_prof_chisqd."""
     s = _profile_structure(seed=23)
     rng = np.random.default_rng(29)
     calculated = torch.from_numpy(
@@ -399,15 +373,13 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
         """Return fixed calculated intensities without running the intensity kernel."""
         return calculated
 
-    monkeypatch.setattr(chisqd.geometry, "get_asymmetric_coords", fake_asym)
+    monkeypatch.setattr(chisqd.geometry, "asymmetric_coords", fake_asym)
     monkeypatch.setattr(chisqd.intensities, "calculate_intensities", fake_intensities)
-    for flag in ("0", "1"):
-        monkeypatch.setenv("GALLOP_PROFILE_IDENTITY", flag)
-        profile_args = chisqd_inputs.get_profile_tensors(
-            s, 1, torch.float32, torch.device("cpu")
-        )
-        result = chisqd.get_chisqd(
-            zm={}, int_tensors={}, chisqd_tensors={}, profile=profile_args
-        )
-        expected = chisqd.calc_prof_chisqd(calculated, **profile_args)
-        assert torch.allclose(result, expected, atol=1e-6)
+    profile_args = chisqd_inputs.get_profile_tensors(
+        s, 1, torch.float32, torch.device("cpu")
+    )
+    result = chisqd.get_chisqd(
+        zm={}, int_tensors={}, chisqd_tensors={}, profile=profile_args
+    )
+    expected = chisqd.calc_prof_chisqd(calculated, **profile_args)
+    assert torch.allclose(result, expected, atol=1e-6)

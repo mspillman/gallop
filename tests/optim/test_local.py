@@ -11,17 +11,21 @@ import torch
 
 from gallop.core import chisqd, chisqd_inputs
 from gallop.optim import local, seed_everything
+from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 
 N_SAMPLES = 256
 
 
+def _reference_settings() -> Settings:
+    """Return explicit CPU reference settings for local-minimiser tests."""
+    return Settings(backend="reference")
+
+
 @pytest.fixture(autouse=True)
 def _cpu_reference_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep local-minimiser tests on the CPU reference path without compile overhead."""
-    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
-    monkeypatch.setenv("GALLOP_TRITON", "0")
-    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
+    monkeypatch.setattr(local, "Settings", _reference_settings)
 
 
 @pytest.fixture
@@ -66,7 +70,7 @@ def _initial_chi2(
         verbose=False,
         requires_grad=False,
     )
-    return chisqd.get_chisqd(**tensors).detach().numpy()
+    return chisqd.get_chisqd(**tensors, backend="reference").detach().numpy()
 
 
 def _rel_max(new: np.ndarray, ref: np.ndarray) -> float:
@@ -267,7 +271,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
             learning_rate=0.01,
         )
         assert result["chi_2"].shape == (N_SAMPLES,)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError):
         local.minimise(
             _famotidine,
             external=external,
@@ -283,7 +287,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
             verbose=False,
             optimizer="not-an-optimizer",
         )
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError):
         local.minimise(
             _famotidine,
             external=external,
@@ -400,11 +404,9 @@ def test_minimise_fused_matches_reference_contract_and_values(
 
     def run(fused: bool) -> dict[str, Any]:
         """Run one short CUDA minimisation on the fused or reference backend."""
-        monkeypatch.setenv("GALLOP_TRITON", "1" if fused else "0")
-        monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "1" if fused else "0")
-        monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "1" if fused else "0")
         return local.minimise(
             _famotidine,
+            settings=Settings(backend="fused" if fused else "reference"),
             external=external.copy(),
             internal=internal.copy(),
             n_samples=N_SAMPLES,

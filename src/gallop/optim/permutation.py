@@ -20,7 +20,7 @@ atom correspondence that permutes atoms cannot be represented as a map on
 (t, q, torsions). Detection therefore compares exact internal geometry under the
 identity mapping.
 
-Wired into Swarm._minimal_image behind GALLOP_PSO_PERM (default off, via
+Wired into Swarm._minimal_image behind the pso_perm setting (default off, via
 Swarm._minimal_image_dispatch). Tests in tests/optim/test_permutation.py cover
 detection, no-op bit-identity and swap invariance in both swarm vector layouts.
 """

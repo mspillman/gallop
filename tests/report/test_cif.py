@@ -10,6 +10,7 @@ import pytest
 import torch
 
 from gallop.core import chisqd, chisqd_inputs, intensities
+from gallop.optim.settings import Settings
 from gallop.report import cif as report_cif
 from gallop.core.crystal import Crystal
 
@@ -44,14 +45,6 @@ def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
     assert not hasattr(s, "CIF_dw_factors")
 
 
-@pytest.fixture(autouse=True)
-def _reference_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep CIF-generation tests on the CPU reference path without compile overhead."""
-    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
-    monkeypatch.setenv("GALLOP_TRITON", "0")
-    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
-
-
 def test_get_chi2_from_cif_matches_manual_pipeline(
     data_dir: Path,
     test_data_dir: Path,
@@ -68,6 +61,7 @@ def test_get_chi2_from_cif_matches_manual_pipeline(
         include_dw_factors=True,
         dtype=torch.float64,
         device=torch.device("cpu"),
+        backend="reference",
     )
     assert isinstance(out, np.ndarray)
     tensors = chisqd_inputs.get_all_required_tensors(
@@ -79,7 +73,9 @@ def test_get_chi2_from_cif_matches_manual_pipeline(
         include_dw_factors=True,
         from_CIF=True,
     )
-    calculated = intensities.calculate_intensities(**tensors["int_tensors"])
+    calculated = intensities.calculate_intensities(
+        backend="reference", **tensors["int_tensors"]
+    )
     expected = chisqd.calc_int_chisqd(calculated, **tensors["chisqd_tensors"])
     assert np.allclose(out, expected.detach().cpu().numpy(), atol=1e-10)
     no_dw = chisqd.get_chisqd_from_cif(
@@ -88,6 +84,7 @@ def test_get_chi2_from_cif_matches_manual_pipeline(
         include_dw_factors=False,
         dtype=torch.float64,
         device=torch.device("cpu"),
+        backend="reference",
     )
     assert no_dw.shape == out.shape
 
@@ -116,6 +113,7 @@ def test_save_cif_of_best_result_writes_named_cif_and_restores_state(
     internal = np.zeros((256, s.total_internal_degrees_of_freedom), dtype=np.float32)
     result = local.minimise(
         s,
+        settings=Settings(backend="reference"),
         external=external,
         internal=internal,
         n_samples=256,

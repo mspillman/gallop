@@ -92,7 +92,7 @@ for label, (sdi, zms) in CASES.items():
     intt = t["int_tensors"]
 
     with torch.no_grad():
-        asym = geometry.get_asymmetric_coords(**t["zm"]).detach()
+        asym = geometry.asymmetric_coords(**t["zm"]).detach()
         I = intensities.calculate_intensities(asym, **intt).detach()
     R, P = B.shape
     nz = B.abs() > 1e-6

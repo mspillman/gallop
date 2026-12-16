@@ -7,7 +7,6 @@ Provides a class for particle swarm.
 
 from typing import Any
 import logging
-import os
 import time
 import tqdm
 import numpy as np
@@ -15,41 +14,28 @@ from scipy.stats import gaussian_kde
 from scipy.stats import qmc
 
 from gallop.report.cif import save_CIF_of_best_result
+from gallop.optim.settings import Settings
 
 logger = logging.getLogger(__name__)
 
 
-# Default wrapped-velocity clamp fraction: each non-quaternion component is
-# limited to this fraction of its periodic range (scaled by `vmax`); quaternion
-# components use the same fraction of their [-1, 1] span.
-PSO_CLAMP_FRACTION = 0.10
-
-
-# ---------------------------------------------------------------------------
-# Optional particle-swarm behaviour for the torus/sphere geometry of the
-# degrees of freedom. Each feature defaults on and can be disabled independently
-# through the environment:
+# Particle-swarm behaviour is configured through Settings fields:
 #
-#   GALLOP_PSO_WRAP=0  use the original (sin, cos) circle representation for
-#                      translations and torsions. The default stores angles as
-#                      angles (one column per angular DoF), takes wrapped
-#                      (minimal-image) differences in the PSO pull terms, and
-#                      clamps vmax per DoF in native units at PSO_CLAMP_FRACTION
-#                      (0.10) of the periodic range scaled by vmax: 0.10 turns
-#                      for translations and 0.2*pi radians for torsions at
-#                      vmax=1, plus 0.20*vmax per quaternion component.
-#   GALLOP_PSO_QUAT=0  use plain component differences for quaternions. The
-#                      default canonicalises the sign of best-position
-#                      quaternions against the particle (-q is the same
-#                      rotation, so the pull takes the short way) and projects
-#                      quaternion velocity onto the tangent space at the
-#                      particle, so radial motion discarded by renormalisation
-#                      does not consume step budget.
-#   GALLOP_PSO_HAAR=0  use Latin-hypercube sampling of the four quaternion
-#                      components with an unseeded RNG. The default samples
-#                      rotations Haar-uniformly on S^3 (Marsaglia, stratified
-#                      by an LHC in 3D) and seeds the LHC from numpy's global
-#                      RNG so seed_everything reproduces runs.
+#   pso_representation="angles"  store angles as angles (one column per angular
+#                      DoF), take wrapped (minimal-image) differences in the
+#                      PSO pull terms, and clamp vmax per DoF in native units
+#                      at pso_clamp_frac of the periodic range scaled by vmax.
+#                      pso_representation="sincos" keeps the original (sin, cos)
+#                      circle representation for translations and torsions.
+#   pso_quat_correct   canonicalise the sign of best-position quaternions
+#                      against the particle and project quaternion velocity onto
+#                      the tangent space at the particle.
+#   pso_haar_init      sample rotations Haar-uniformly on S^3 (Marsaglia,
+#                      stratified by an LHC in 3D) with the LHC seeded from
+#                      numpy's global RNG so seed_everything reproduces runs.
+#   pso_asu            canonicalise particle placements into one space-group
+#                      representative.
+#   pso_perm           match exactly-identical fragments by permutation.
 # ---------------------------------------------------------------------------
 
 
@@ -156,8 +142,8 @@ def _haar_quaternions(rng: np.random.Generator, n: int) -> np.ndarray:
 # single deterministic representative, exactly as the translations are already
 # wrapped into the cell.
 #
-#   GALLOP_PSO_ASU=0  revert: keep whatever placement the local run returned.
-#            (the module helpers below and the _canonicalise_external call).
+# When pso_asu is disabled, the local run placement is kept as returned
+# (the module helpers below and the _canonicalise_external call are skipped).
 # ---------------------------------------------------------------------------
 def _rotation_matrices_np(q: np.ndarray) -> np.ndarray:
     """Pipeline convention: get_rotation_matrices(q) = conv(q)^T.
@@ -291,6 +277,7 @@ class Swarm(object):
         global_update: bool = False,
         global_update_freq: int = 10,
         vmax: float = 1,
+        settings: Settings | None = None,
     ) -> None:
         """
         Class for the particle swarm optimiser used in GALLOP.
@@ -327,9 +314,9 @@ class Swarm(object):
             use_matrix (bool, optional): Take a different step size in every
                 degree of freedom. Defaults to True.
             limit_velocity (bool, optional): Restrict velocities. In wrapped
-                mode each component is limited to PSO_CLAMP_FRACTION (0.10) of
-                its periodic range scaled by vmax; in sin/cos mode the old flat
-                (-vmax, vmax) clamp is used. Defaults to True.
+                mode each component is limited to pso_clamp_frac of its periodic
+                range scaled by vmax; in sin/cos mode the old flat (-vmax, vmax)
+                clamp is used. Defaults to True.
             global_update (bool, optional): If True, allow global updates (see
                 below). Defaults to False.
             global_update_freq (int, optional): If using subswarms, it may be
@@ -341,6 +328,9 @@ class Swarm(object):
                 Defaults to 10.
             vmax (float, optional): Scale factor for the velocity limits when
                 limit_velocity is True. Defaults to 1.0.
+            settings (Settings, optional): Frozen PSO configuration; defaults
+                to Settings() with angles representation, quaternion correction,
+                Haar initialisation and ASU canonicalisation enabled.
         """
         self.Crystal = Crystal
         self.particle_best_position = particle_best_position
@@ -365,6 +355,7 @@ class Swarm(object):
         self.global_update = global_update
         self.global_update_freq = global_update_freq
         self.vmax = vmax
+        self.settings = settings if settings is not None else Settings()
         self.distributions = None
 
     def get_initial_positions(
@@ -391,7 +382,8 @@ class Swarm(object):
         if self.Crystal.total_internal_degrees_of_freedom is None:
             self.Crystal.get_total_degrees_of_freedom()
 
-        assert method in ["uniform", "latin"], "method must be latin or uniform"
+        if method not in ["uniform", "latin"]:
+            raise ValueError("method must be latin or uniform")
         if self.n_particles % self.n_swarms != 0:
             logger.warning("n_particles should be divisible by n_swarms.")
             self.n_particles = self.n_swarms * (self.n_particles // self.n_swarms)
@@ -411,7 +403,7 @@ class Swarm(object):
         # initial swarm reproducible. Rotations are Haar-uniform instead of a
         # normalised 4-cube LHC.
         child_seeds = None
-        if os.environ.get("GALLOP_PSO_HAAR", "1") != "0":
+        if self.settings.pso_haar_init:
             child_seeds = np.random.SeedSequence(np.random.randint(0, 2**31 - 1)).spawn(
                 int(self.n_swarms)
             )
@@ -508,34 +500,24 @@ class Swarm(object):
         self.best_chi_2[better] = chi_2[better]
 
     def _wrap_mode(self) -> bool:
-        """GALLOP_PSO_WRAP: angles-as-angles swarm state (default on)."""
-        return os.environ.get("GALLOP_PSO_WRAP", "1") != "0"
+        """Return whether angles-as-angles swarm state is enabled."""
+        return self.settings.pso_representation == "angles"
 
     def _quat_mode(self) -> bool:
-        """GALLOP_PSO_QUAT: quaternion sign canonicalisation + tangent-space
-        velocity projection (default on)."""
-        return os.environ.get("GALLOP_PSO_QUAT", "1") != "0"
+        """Return whether quaternion sign canonicalisation and tangent projection are enabled."""
+        return self.settings.pso_quat_correct
 
     def _haar_mode(self) -> bool:
-        """GALLOP_PSO_HAAR: Haar-uniform seeded initial sampling (default on)."""
-        return os.environ.get("GALLOP_PSO_HAAR", "1") != "0"
+        """Return whether Haar-uniform seeded initial quaternion sampling is enabled."""
+        return self.settings.pso_haar_init
 
     def _asu_mode(self) -> bool:
-        """GALLOP_PSO_ASU: canonicalise particle placements into one
-        space-group representative (default on)."""
-        return os.environ.get("GALLOP_PSO_ASU", "1") != "0"
+        """Return whether space-group ASU canonicalisation is enabled."""
+        return self.settings.pso_asu
 
     def _perm_mode(self) -> bool:
-        """GALLOP_PSO_PERM: also match *exactly-identical* fragments as an
-        assignment, not just per-fragment space-group images (default OFF).
-
-        The ASU rule handles the (SG)^k part of the invariance group; this adds
-        the S_k part. Off by default; see gallop/optim/permutation.py for the
-        exactness requirement: a fragment pair is interchangeable only when its
-        internal geometry matches exactly (same connectivity refined to
-        different shapes is refused).
-        """
-        return os.environ.get("GALLOP_PSO_PERM", "0") != "0"
+        """Return whether exactly-identical fragment permutation matching is enabled."""
+        return self.settings.pso_perm
 
     def _minimal_image_dispatch(
         self, ref_vec: np.ndarray, pos_vec: np.ndarray
@@ -791,7 +773,7 @@ class Swarm(object):
             # Implementation note: q and -q are the same
             # rotation, so write the reference in the PARTICLE's own cover.
             # Without this the reference can come back sign-flipped for ~half
-            # the particles, and when GALLOP_PSO_QUAT=0 there is no sign fix in
+            # the particles, and when pso_quat_correct is disabled there is no sign fix in
             # the velocity update, so the pull is near full magnitude.
             cq_sel = None if cq is None else cq[best, idx].copy()
             if cq_sel is not None and q_p is not None:
@@ -898,9 +880,9 @@ class Swarm(object):
 
         col_period - per-column wrap period for the velocity differences:
         1.0 (turns) for translations, 2*pi for torsions, 0 for quaternions.
-        None when GALLOP_PSO_WRAP is off.
+        None when the wrapped angles representation is off.
         quat_slices - (start, end) column pairs of each quaternion block.
-        None when GALLOP_PSO_QUAT is off.
+        None when quaternion correction is off.
         """
         wrap = self._wrap_mode()
         quat = self._quat_mode()
@@ -1038,7 +1020,7 @@ class Swarm(object):
     def get_position_from_dof_angles(
         self, external: np.ndarray, internal: np.ndarray
     ) -> np.ndarray:
-        """Swarm position in angle space (the GALLOP_PSO_WRAP default).
+        """Swarm position in angle space (the default representation).
 
         One column per degree of freedom: translations in fractional turns
         (stored in [0,1)), quaternion components (normalised), torsions in
@@ -1326,14 +1308,14 @@ class Swarm(object):
 
         if self.limit_velocity:
             if self._wrap_mode():
-                # Per-DoF limits in native units at PSO_CLAMP_FRACTION of the
+                # Per-DoF limits in native units at pso_clamp_frac of the
                 # periodic range scaled by vmax: 0.10 turns for translations
                 # and 0.2*pi radians for torsions at vmax=1; quaternion columns
                 # use the same fraction of their [-1, 1] span (0.20*vmax).
                 limit = np.where(
                     col_period > 0,
-                    self.vmax * col_period * PSO_CLAMP_FRACTION,
-                    2.0 * PSO_CLAMP_FRACTION * self.vmax,
+                    self.vmax * col_period * self.settings.pso_clamp_frac,
+                    2.0 * self.settings.pso_clamp_frac * self.vmax,
                 )
                 np.clip(self.velocity, -limit, limit, out=self.velocity)
             else:
@@ -1392,12 +1374,11 @@ class Swarm(object):
             run = result["GALLOP Iter"]
         else:
             if external is None and internal is None:
-                logger.error("No DoFs supplied!")
-                exit()
-        # GALLOP_PSO_ASU: the space-group orbit is handled in the velocity
-        # update (minimal-image comparison of the references), so the particle
-        # state is left exactly as the local optimiser returned it - no jumps,
-        # and pbest/velocity stay in the same gauge as the positions.
+                raise ValueError("No DoFs supplied!")
+        # The space-group orbit is handled in the velocity update (minimal-image
+        # comparison of the references), so the particle state is left exactly
+        # as the local optimiser returned it - no jumps, and pbest/velocity stay
+        # in the same gauge as the positions.
         self.position = self.get_position_from_dof(external, internal)
         if self.n_particles is None:
             self.n_particles = external.shape[0]

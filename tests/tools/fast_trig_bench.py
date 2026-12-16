@@ -2,14 +2,14 @@
 
     .venv/bin/python tests/tools/fast_trig_bench.py <verap|fam|sorb|riton|all> <N> <reps>
 
-Measures GALLOP_TRITON_FAST_TRIG=0 vs 1 on available datasets. Repo-owned
+Measures FAST_TRIG=0 vs 1 on available datasets. Repo-owned
 Verapamil and Famotidine always run; external cases run only when a local copy
 is present and are reported as skipped otherwise. Run ONE config per process
 for the adoption decision (allocator state and JIT caching otherwise leak
 between configs):
 
-    GALLOP_TRITON_FAST_TRIG=0 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
-    GALLOP_TRITON_FAST_TRIG=1 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
+    FAST_TRIG=0 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
+    FAST_TRIG=1 .venv/bin/python tests/tools/fast_trig_bench.py all 10000 15
 
 Also reports the stage split (chain / intensities / chi2 / glue) so the share
 being changed is explicit.
@@ -79,7 +79,12 @@ for _key in requested:
 if not keys:
     raise SystemExit("No requested cases are available locally")
 
-fast = os.environ.get("GALLOP_TRITON_FAST_TRIG", "0") != "0"
+fast = os.environ.get("FAST_TRIG", "0") != "0"
+_blocks_text = os.environ.get("INT_BLOCKS", "").strip()
+blocks = tuple(int(v) for v in _blocks_text.split(",")) if _blocks_text else None
+from gallop.core.backends import intensities_triton as _ti
+
+_ti.configure_kernel_options(fast_trig=fast, blocks=blocks)
 
 
 def timed(fn: Callable[[], Any]) -> float:
@@ -129,7 +134,7 @@ for key in keys:
     intn = base["internal"].detach().clone().requires_grad_(True)
     zmg = dict(base, external=ext, internal=intn)
     with torch.no_grad():
-        asym = geometry.get_asymmetric_coords(**zmg).detach()
+        asym = geometry.asymmetric_coords(**zmg).detach()
 
     int_f = timed(lambda: intensities.calculate_intensities(asym, **intt))
 
@@ -145,7 +150,7 @@ for key in keys:
     def chain_fb() -> None:
         """Run the ZM-to-Cart chain forward and backward for timing."""
         ext.grad = intn.grad = None
-        geometry.get_asymmetric_coords(**zmg).pow(2).sum().backward()
+        geometry.asymmetric_coords(**zmg).pow(2).sum().backward()
 
     chain = timed(chain_fb)
 
@@ -182,7 +187,7 @@ for key in keys:
                 chain=chain,
                 chi2=chi,
                 e2e=e2e,
-                blocks=os.environ.get("GALLOP_TRITON_INT_BLOCKS", "default"),
+                blocks=",".join(str(v) for v in blocks) if blocks else "default",
             )
         ),
         flush=True,

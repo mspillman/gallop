@@ -6,7 +6,6 @@ Calculates PXRD intensities given fractional atomic coordinates.
 """
 
 import logging
-import os
 
 import torch
 from torch import Tensor
@@ -1004,18 +1003,18 @@ def apply_MD_PO_correction(
 # (n_samples, n_reflections, n_atoms) tensor and touches it several times, so
 # it already runs near the memory roofline. Inductor fuses away the
 # intermediate (and the backward pass), making it the preferred compiled path
-# for the space groups with dedicated equations.
-#
-#   GALLOP_COMPILE_INTENSITIES=0   force the TorchScript implementation
-#   GALLOP_COMPILE_MODE=<mode>     inductor mode, e.g. reduce-overhead
+# for the space groups with dedicated equations. Compilation is controlled by
+# the explicit allow_compile and compile_mode arguments resolved from Settings.
 # ---------------------------------------------------------------------------
 
-# Only space groups with a dedicated branch are compiled. The fall-back path
-# calls @torch.jit.script helpers that Dynamo cannot trace into, so it stays on
-# TorchScript.
-_COMPILED_SGS = frozenset(
+# Single source for the space groups with dedicated structure-factor branches.
+# The branch chain in _calculate_intensities_body must match this set; the
+# compile tier and selector consume this same set rather than keeping a copy.
+DEDICATED_SPACE_GROUPS = frozenset(
     {1, 2, 3, 4, 5, 7, 9, 11, 12, 13, 14, 15, 18, 19, 29, 33, 60, 61, 62, 88, 92, 148}
 )
+_COMPILED_SGS = DEDICATED_SPACE_GROUPS
+_COMPILE_MODES = frozenset({"default", "reduce-overhead"})
 
 _compiled_calculate_intensities = None
 _jit_calculate_intensities = None
@@ -1035,14 +1034,16 @@ def calculate_intensities(
     space_group_number: int,
     coords_sample_major: bool = True,
     backend: str | None = None,
+    allow_compile: bool = True,
+    compile_mode: str = "default",
 ) -> Tensor:
     """Calculate PXRD intensities from fractional atomic coordinates.
 
     Dispatches to the fused Triton kernel when the capability predicate holds,
     then the torch.compile'd implementation for space groups with a dedicated
     structure-factor equation, and finally the TorchScript implementation.
-    An explicit backend requests one tier: an incapable explicit fused request
-    raises BackendUnavailableError naming the unmet condition, while automatic
+    An explicit backend requests one tier: an incapable explicit request raises
+    BackendUnavailableError naming the unmet condition, while automatic
     selection falls back to the next tier.
 
     coords_sample_major=False means the coordinates arrive as
@@ -1055,7 +1056,12 @@ def calculate_intensities(
     global _compile_warmed, _compile_disabled
     global _triton_unavailable_announced
 
-    requested = backends.parse_backend(backend)
+    if compile_mode not in _COMPILE_MODES:
+        allowed = ", ".join(sorted(_COMPILE_MODES))
+        raise ValueError(
+            f"unsupported compile_mode {compile_mode!r}; choose one of: {allowed}"
+        )
+    requested_backend = backends.parse_backend(backend)
     fused_reason = backends.intensities_unavailable_reason(
         asymmetric_frac_coords,
         hkl,
@@ -1063,28 +1069,17 @@ def calculate_intensities(
         affine_matrices,
         coords_sample_major=coords_sample_major,
     )
-    if requested is backends.Backend.COMPILE:
-        compile_reason = backends.compile_unavailable_reason(
-            space_group_number, _COMPILED_SGS, allow_compile=True
-        )
-        if compile_reason is not None:
-            raise backends.BackendUnavailableError(
-                f"compile intensity backend unavailable: {compile_reason}"
-            )
-        want_triton = False
-    elif requested is backends.Backend.FUSED:
-        if fused_reason is not None:
-            raise backends.BackendUnavailableError(
-                f"fused intensity backend unavailable: {fused_reason}"
-            )
-        want_triton = True
-    elif requested is backends.Backend.REFERENCE:
-        want_triton = False
-    else:
-        want_triton = (
-            os.environ.get("GALLOP_TRITON_INTENSITIES", "1") != "0"
-            and fused_reason is None
-        )
+    compile_reason = backends.compile_unavailable_reason(
+        space_group_number, _COMPILED_SGS, allow_compile=allow_compile
+    )
+    resolved = backends.resolve_intensity_backend(
+        backend,
+        fused_reason,
+        compile_reason,
+        compile_available=not _compile_disabled,
+    )
+    want_triton = resolved is backends.Backend.FUSED
+    want_compile = resolved is backends.Backend.COMPILE
 
     # Fused Triton intensity kernels cover every space group via the generic
     # symmetry-expansion fallback with cosine/sine coset halving. These
@@ -1094,7 +1089,7 @@ def calculate_intensities(
         try:
             from gallop.core.backends import intensities_triton as _ti
         except Exception as _exc:
-            if requested is backends.Backend.FUSED:
+            if requested_backend is backends.Backend.FUSED:
                 raise backends.BackendUnavailableError(
                     f"fused intensity backend unavailable: {_exc}"
                 ) from _exc
@@ -1105,6 +1100,7 @@ def calculate_intensities(
                     _exc,
                 )
             _ti = None
+            want_triton = False
         if _ti is not None:
             try:
                 return _ti.calculate_intensities(
@@ -1119,10 +1115,18 @@ def calculate_intensities(
                     coords_sample_major=coords_sample_major,
                 )
             except _ti.Unsupported as _exc:
-                if requested is backends.Backend.FUSED:
+                if requested_backend is backends.Backend.FUSED:
                     raise backends.BackendUnavailableError(
                         f"fused intensity backend unavailable: {_exc}"
                     ) from _exc
+                want_triton = False
+
+    if (
+        resolved is backends.Backend.FUSED
+        and requested_backend is None
+        and not want_triton
+    ):
+        want_compile = compile_reason is None and not _compile_disabled
 
     if coords_sample_major:
         coords = asymmetric_frac_coords
@@ -1130,15 +1134,7 @@ def calculate_intensities(
         # the compiled / TorchScript implementations expect (n_samples, n_atoms, 3)
         coords = asymmetric_frac_coords.permute(2, 0, 1).contiguous()
 
-    allow_compile = (
-        requested is backends.Backend.COMPILE
-        or os.environ.get("GALLOP_COMPILE_INTENSITIES", "1") != "0"
-    )
-    compile_reason = backends.compile_unavailable_reason(
-        space_group_number, _COMPILED_SGS, allow_compile=allow_compile
-    )
-    if compile_reason is None and not _compile_disabled:
-        compile_mode = os.environ.get("GALLOP_COMPILE_MODE", "default")
+    if want_compile and not _compile_disabled:
         if _compiled_calculate_intensities is None:
             _compiled_calculate_intensities = torch.compile(
                 _calculate_intensities_body, mode=compile_mode, dynamic=False
@@ -1170,8 +1166,7 @@ def calculate_intensities(
         else:
             _compile_warmed = True
             logger.info(
-                "using torch.compile for the intensity calculation "
-                "(SG %s, mode %s); GALLOP_COMPILE_INTENSITIES=0 to disable",
+                "using torch.compile for the intensity calculation (SG %s, mode %s)",
                 space_group_number,
                 compile_mode,
             )

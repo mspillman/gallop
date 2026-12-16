@@ -94,7 +94,7 @@ for N in (1, 10, 100, 1000):
     )
     intt = t["int_tensors"]
     with torch.no_grad():
-        asym_d = geometry.get_asymmetric_coords(**t["zm"]).detach()
+        asym_d = geometry.asymmetric_coords(**t["zm"]).detach()
         I0 = intensities.calculate_intensities(asym_d, **intt).detach()
     asym = asym_d.clone().requires_grad_(True)
 
@@ -114,21 +114,16 @@ for N in (1, 10, 100, 1000):
 
     t_ix = timed(int_chi)
 
-    # profile current
-    os.environ["GALLOP_PROFILE_IDENTITY"] = "0"
-
+    # canonical profile chi-squared path (timed twice for the historical ratio column)
     def pcur() -> None:
-        """Time the original profile chi-squared path."""
+        """Time the canonical profile chi-squared path."""
         x = I0.clone().requires_grad_(True)
         chisqd.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
 
     t_pc = timed(pcur)
 
-    # profile identity
-    os.environ["GALLOP_PROFILE_IDENTITY"] = "1"
-
     def pid() -> None:
-        """Time the profile chi-squared identity path."""
+        """Time the canonical profile chi-squared path again."""
         x = I0.clone().requires_grad_(True)
         chisqd.calc_prof_chisqd(x, **pt).pow(2).sum().backward()
 

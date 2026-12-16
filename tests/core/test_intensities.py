@@ -46,11 +46,40 @@ N_SAMPLES = 2
 REL_GATE = 1e-10
 
 
-@pytest.fixture(autouse=True)
-def _branch_dispatch_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin the reference branch body; do not route through compile/Triton."""
-    monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
-    monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
+def _calc_intensities(*args: Any) -> torch.Tensor:
+    """Evaluate the reference intensity-format branch with explicit reference selection."""
+    return I.calculate_intensities(*args, backend="reference")
+
+
+def test_dedicated_space_group_table_matches_branch_chain() -> None:
+    """The compile-tier set is derived from the single dedicated-branch table."""
+    import ast
+    from pathlib import Path
+
+    source = Path(I.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    body = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_calculate_intensities_body"
+    )
+    branch_sgs: set[int] = set()
+    for node in ast.walk(body):
+        if not isinstance(node, ast.If):
+            continue
+        test = node.test
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1:
+            continue
+        if not isinstance(test.left, ast.Name) or test.left.id != "space_group_number":
+            continue
+        if not isinstance(test.ops[0], ast.Eq) or len(test.comparators) != 1:
+            continue
+        comparator = test.comparators[0]
+        if isinstance(comparator, ast.Constant) and isinstance(comparator.value, int):
+            branch_sgs.add(int(comparator.value))
+    assert branch_sgs == set(I.DEDICATED_SPACE_GROUPS)
+    assert I._COMPILED_SGS == I.DEDICATED_SPACE_GROUPS
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -160,7 +189,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
 
 def _branch_and_fallback(case: dict) -> tuple[Any, Any]:
     """Evaluate the dedicated branch and generic fallback for one space-group case."""
-    branch = I.calculate_intensities(*case["args"])
+    branch = _calc_intensities(*case["args"])
     fallback = I.intensities_from_full_cell_contents(
         I.get_symmetry_equivalent_points(
             case["args"][0], case["args"][4], case["args"][5]
@@ -336,12 +365,12 @@ def test_calculate_intensities_physical_invariances() -> None:
         value.clone() if isinstance(value, torch.Tensor) else value
         for value in case["args"]
     ]
-    reference = I.calculate_intensities(
+    reference = _calc_intensities(
         coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
     )
     translated = coords + torch.tensor([1.0, -2.0, 3.0], dtype=coords.dtype)
     assert torch.allclose(
-        I.calculate_intensities(
+        _calc_intensities(
             translated, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
         ),
         reference,
@@ -351,17 +380,17 @@ def test_calculate_intensities_physical_invariances() -> None:
     permuted_coords = coords[:, permutation, :]
     permuted_asym = asym_prefix[:, permutation]
     assert torch.allclose(
-        I.calculate_intensities(
+        _calc_intensities(
             permuted_coords, hkl, full_prefix, permuted_asym, ones, affine, centric, sg
         ),
         reference,
         atol=1e-10,
     )
-    doubled = I.calculate_intensities(
+    doubled = _calc_intensities(
         coords, hkl, 2.0 * full_prefix, 2.0 * asym_prefix, ones, affine, centric, sg
     )
     assert torch.allclose(doubled, 4.0 * reference, atol=1e-10)
-    single = I.calculate_intensities(
+    single = _calc_intensities(
         coords[:1], hkl, full_prefix, asym_prefix, ones[:1], affine, centric, sg
     )
     assert torch.allclose(single[0], reference[0], atol=1e-10)
@@ -371,7 +400,7 @@ def test_unknown_space_group_number_uses_generic_fallback() -> None:
     """An unknown space-group number dispatches through the affine symmetry fallback."""
     case = _sg_case(1)
     coords, hkl, full_prefix, asym_prefix, ones, affine, centric, _sg = case["args"]
-    out = I.calculate_intensities(
+    out = _calc_intensities(
         coords, hkl, full_prefix, asym_prefix, ones, affine, centric, 999
     )
     full_cell = I.get_symmetry_equivalent_points(coords, ones, affine)
@@ -403,7 +432,7 @@ def test_calculate_intensities_zero_scattering_prefix_is_zero() -> None:
     case = _sg_case(1)
     coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg = case["args"]
     zero_prefix = torch.zeros_like(asym_prefix)
-    out = I.calculate_intensities(
+    out = _calc_intensities(
         coords,
         hkl,
         torch.zeros_like(full_prefix),

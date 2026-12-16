@@ -79,7 +79,7 @@ def load() -> dict[tuple[str, str, int], dict[str, Any]]:
 def _is_haar(d: dict[str, Any]) -> bool:
     """HAAR=1 arms share a seeded initial draw (paired); HAAR=0 arms use an
     unseeded LHC (OS entropy) and are NOT paired with anything."""
-    return d.get("provenance", {}).get("env", {}).get("GALLOP_PSO_HAAR", "1") != "0"
+    return d.get("provenance", {}).get("env", {}).get("PSO_HAAR", "1") != "0"
 
 
 def _digest(d: dict[str, Any]) -> str | None:

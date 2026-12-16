@@ -2,7 +2,6 @@
 Deterministic random-seeding helper for reproducible optimisation runs.
 """
 
-import os
 import random
 
 import numpy as np
@@ -26,7 +25,6 @@ def seed_everything(seed: int = 1234, change_backend: bool = False) -> None:
             seem to help... default to False
     """
     random.seed(seed)
-    os.environ["PYTHONHASHSEED"] = str(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)

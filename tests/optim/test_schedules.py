@@ -137,8 +137,8 @@ def test_update_learning_rate_unknown_schedule_falls_back_to_one_cycle() -> None
     assert optimizer.param_groups[0]["lr"] == pytest.approx(0.05)
 
 
-def test_update_learning_rate_array_too_short_uses_last_or_exits() -> None:
-    """An array schedule past the table uses the last value or exits depending on index."""
+def test_update_learning_rate_array_too_short_uses_last_or_raises() -> None:
+    """An array schedule past the table uses the last value or raises depending on index."""
     optimizer = _FakeOptimizer()
     optimizer.param_groups[0]["lr"] = 0.123
     optimizer.param_groups[1]["lr"] = 0.456
@@ -148,7 +148,7 @@ def test_update_learning_rate_array_too_short_uses_last_or_exits() -> None:
     # Current fallback returns the last value without mutating optimizer lr.
     assert optimizer.param_groups[0]["lr"] == pytest.approx(0.123)
     assert optimizer.param_groups[1]["lr"] == pytest.approx(0.456)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError, match="insufficient entries"):
         local.update_learning_rate(2, optimizer, [0.3, 0.2], "array", 5, 1, {})
 
 

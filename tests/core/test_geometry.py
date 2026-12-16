@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pytest
 import torch
 from scipy.spatial.transform import Rotation
 
@@ -216,13 +215,10 @@ def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
     )
 
 
-def test_get_asymmetric_coords_mixed_fragment_types(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_asymmetric_coords_mixed_fragment_types() -> None:
     """Mixed single-atom, rigid-body and flexible fragments preserve atom order and sizes."""
-    monkeypatch.setenv("GALLOP_TRITON", "0")
     tensors = _mixed_fragment_tensors(2)
-    out = geometry.get_asymmetric_coords(**tensors)
+    out = geometry.asymmetric_coords(**tensors, backend="reference")
     assert out.shape == (2, 6, 3)
     assert torch.allclose(out[:, 0, :], tensors["external"][:, 0:3], atol=1e-6)
     assert torch.allclose(
@@ -233,11 +229,8 @@ def test_get_asymmetric_coords_mixed_fragment_types(
     assert torch.isfinite(out[:, 3:, :]).all()
 
 
-def test_get_asymmetric_coords_fragment_dof_edges(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_asymmetric_coords_fragment_dof_edges() -> None:
     """Degree-of-freedom tags route to translation, rigid-body and flexible paths; invalid tags translate."""
-    monkeypatch.setenv("GALLOP_TRITON", "0")
     base = _mixed_fragment_tensors(2)
     for dof in (3, 5):
         tensors = dict(base)
@@ -246,26 +239,23 @@ def test_get_asymmetric_coords_fragment_dof_edges(
         tensors["rotation"] = [[], [], []]
         tensors["torsion"] = [[], [], []]
         tensors["init_cart_coords"] = [torch.zeros((2, 0, 3))] * 3
-        out = geometry.get_asymmetric_coords(**tensors)
+        out = geometry.asymmetric_coords(**tensors, backend="reference")
         assert out.shape == (2, 3, 3)
         assert torch.allclose(out[:, 0], base["external"][:, 0:3], atol=1e-6)
     rigid = _mixed_fragment_tensors(2)
-    out = geometry.get_asymmetric_coords(**rigid)
+    out = geometry.asymmetric_coords(**rigid, backend="reference")
     translated_rigid = rigid["init_cart_coords"][1] + rigid["external"][
         :, 3:6
     ].unsqueeze(1)
     assert torch.allclose(out[:, 1:3], translated_rigid, atol=1e-6)
     flexible_changed = dict(rigid)
     flexible_changed["internal"] = rigid["internal"] + 0.5
-    changed_out = geometry.get_asymmetric_coords(**flexible_changed)
+    changed_out = geometry.asymmetric_coords(**flexible_changed, backend="reference")
     assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
 
 
-def test_get_asymmetric_coords_from_numpy_round_trip(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_get_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
     """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
-    monkeypatch.setenv("GALLOP_TRITON", "0")
     s = Crystal(name="Fam", ignore_H_atoms=True)
     s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     s.add_zmatrix(str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
@@ -274,7 +264,12 @@ def test_get_asymmetric_coords_from_numpy_round_trip(
     external[:, 3:7] = [1.0, 0.0, 0.0, 0.0]
     internal = np.zeros((2, 7), dtype=float)
     out = geometry.get_asymmetric_coords_from_numpy(
-        s, external, internal, device=torch.device("cpu"), verbose=False
+        s,
+        external,
+        internal,
+        device=torch.device("cpu"),
+        verbose=False,
+        backend="reference",
     )
     assert isinstance(out, np.ndarray)
     assert out.shape == (2, 20, 3)
@@ -288,5 +283,6 @@ def test_get_asymmetric_coords_from_numpy_round_trip(
         n_samples=1,
         device=torch.device("cpu"),
         verbose=False,
+        backend="reference",
     )
     assert single.shape == (1, 20, 3)

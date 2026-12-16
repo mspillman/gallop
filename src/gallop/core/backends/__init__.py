@@ -6,6 +6,7 @@ initialiser.
 
 from .selector import (
     Backend,
+    BackendChoice,
     BackendUnavailableError,
     _is_cuda,
     chain_capable,
@@ -15,10 +16,13 @@ from .selector import (
     intensities_capable,
     intensities_unavailable_reason,
     parse_backend,
+    resolve_chain_backend,
+    resolve_intensity_backend,
 )
 
 __all__ = [
     "Backend",
+    "BackendChoice",
     "BackendUnavailableError",
     "_is_cuda",
     "chain_capable",
@@ -28,4 +32,6 @@ __all__ = [
     "intensities_capable",
     "intensities_unavailable_reason",
     "parse_backend",
+    "resolve_chain_backend",
+    "resolve_intensity_backend",
 ]

@@ -70,8 +70,8 @@ CONFIGS = [
 def run(case_set: str, n: int, fast: str, blocks: str) -> dict[str, dict[str, Any]]:
     """Run one timing cell in a fresh subprocess and load its result."""
     env = dict(os.environ)
-    env["GALLOP_TRITON_FAST_TRIG"] = fast
-    env["GALLOP_TRITON_INT_BLOCKS"] = blocks
+    env["FAST_TRIG"] = fast
+    env["INT_BLOCKS"] = blocks
     r = subprocess.run(
         [PY, os.path.join(HERE, "fast_trig_bench.py"), case_set, str(n), str(REPS)],
         cwd=REPO,

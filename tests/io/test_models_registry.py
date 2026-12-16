@@ -1,0 +1,192 @@
+"""CrystalData contract validation and parser-registry tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from pymatgen.core import Lattice
+from pymatgen.symmetry import groups
+
+from gallop.errors import UnknownSourceError
+from gallop.io import CrystalData, DataSource, get_parser, parse_crystal_data
+from gallop.io import dash, gsas, shelx
+from gallop.core.crystal import Crystal
+
+
+def _valid_data() -> CrystalData:
+    """Build a minimal valid CrystalData record for validation tests."""
+    return CrystalData(
+        hkl=np.array([[1, 0, 0], [0, 1, 0]], dtype=np.int64),
+        intensities=np.array([10.0, 20.0], dtype=np.float64),
+        inverse_covariance_matrix=np.eye(2, dtype=np.float64),
+        lattice=Lattice.cubic(5.0),
+        space_group=groups.SpaceGroup.from_int_number(1),
+        sg_number=1,
+        source=DataSource.DASH,
+        twotheta=np.array([10.0, 20.0], dtype=np.float64),
+    )
+
+
+def test_crystal_data_validates_shapes_dtypes_and_profile_basis() -> None:
+    """CrystalData rejects inconsistent shapes, non-floating arrays and ambiguous profile bases."""
+    data = _valid_data()
+    assert data.hkl.dtype == np.int64
+    with pytest.raises(ValueError, match="twotheta or dspacing"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+        )
+    with pytest.raises(ValueError, match="twotheta or dspacing"):
+        CrystalData(
+            **{
+                **{f: getattr(data, f) for f in data.__dataclass_fields__},
+                "dspacing": np.array([1.0, 2.0], dtype=np.float64),
+            }
+        )
+    with pytest.raises(ValueError, match="symmetric"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=np.array([[1.0, 2.0], [0.0, 1.0]]),
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
+    with pytest.raises(ValueError, match="integer dtype"):
+        CrystalData(
+            hkl=data.hkl.astype(float),
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
+    with pytest.raises(ValueError, match="intensities length"):
+        CrystalData(
+            hkl=data.hkl,
+            intensities=np.array([10.0]),
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+        )
+
+
+def test_dash_parser_registry_and_unknown_source_error(data_dir: Path) -> None:
+    """The DASH registry parser returns CrystalData and unknown labels raise UnknownSourceError."""
+    parsed = parse_crystal_data(str(data_dir / "Famotidine.sdi"), "DASH")
+    assert isinstance(parsed, CrystalData)
+    assert parsed.source is DataSource.DASH
+    assert parsed.hkl.shape == (228, 3)
+    assert parsed.twotheta is not None and parsed.dspacing is None
+    assert parsed.profile is not None and parsed.profile.shape == (6015, 3)
+    assert parsed.baseline_peaks is not None and parsed.baseline_peaks.shape == (
+        228,
+        6015,
+    )
+    assert parsed.sg_number == 14
+    assert get_parser("GSAS-II").source is DataSource.GSAS
+    with pytest.raises(UnknownSourceError):
+        get_parser("mystery-format")
+
+
+def test_registry_rejects_source_without_parser(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Crystal.add_data propagates UnknownSourceError instead of warning and continuing."""
+    structure = Crystal(ignore_H_atoms=True)
+    with pytest.raises(UnknownSourceError):
+        structure.add_data(str(data_dir / "Famotidine.sdi"), source="mystery")
+
+
+def test_gsas_registry_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Synthetic GSAS data flows through the registry into a validated CrystalData record."""
+    instrument = [{"Lam": ("Lam", 1.54056)}]
+    phase = {
+        "General": {
+            "SGData": {"SpGrp": "P 1 21/c 1"},
+            "Cell": ["Cell", 5.0, 6.0, 7.0, 90.0, 90.0, 90.0, 0],
+        },
+        "Pawley ref": [
+            [1, 0, 0, 1, 4.0, 22.0, 0.0, 100.0, 2.0],
+            [0, 1, 0, 1, 3.0, 30.0, 0.0, 80.0, 4.0],
+        ],
+    }
+    raw = {
+        "Instrument": {"data": instrument},
+        "Phases": {"Famotidine": phase},
+        "Covariance": {
+            "data": {
+                "varyList": ["PWLref1", "PWLref2"],
+                "varyListStart": ["PWLref1", "PWLref2"],
+                "covMatrix": np.diag([4.0, 16.0]),
+            }
+        },
+    }
+    names = [
+        ["Covariance"],
+        ["Instrument", "a", "b", "c", "data"],
+        ["Phases", "Famotidine"],
+    ]
+    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (raw, names))
+    parsed = parse_crystal_data("synthetic.gpx", "GSAS-II")
+    assert parsed.source is DataSource.GSAS
+    assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
+    assert parsed.dspacing is not None and parsed.twotheta is None
+    assert parsed.wavelength == pytest.approx(1.54056)
+    assert parsed.sg_number == 14
+
+
+def test_topas_registry_contract(tmp_path: Path) -> None:
+    """Synthetic TOPAS output parses through the registry with numeric two-theta arrays."""
+    text = (
+        "la 1 lo 1.54056\na 5.0_\nb 6.0_\nc 7.0_\nal 90.0_\nbe 90.0_\nga 90.0_\n"
+        'space_group "P 1 21/c 1"\ngof 1.5\n'
+        "1 0 0 1 10.0 8.0 @ 100.0`_2.0\n0 1 0 2 12.0 7.0 @ 200.0`_3.0\n"
+        "C_matrix\ndummy\nn 2\niprm 1 0.25 0.0\niprm 2 0.0 0.16\n"
+    )
+    path = tmp_path / "synthetic.out"
+    path.write_text(text, encoding="utf-8")
+    parsed = parse_crystal_data(str(path), "TOPAS")
+    assert parsed.source is DataSource.TOPAS
+    assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
+    assert parsed.twotheta is not None and parsed.twotheta.dtype == np.float64
+    assert parsed.wavelength == pytest.approx(1.54056)
+
+
+def test_shelx_registry_contract(tmp_path: Path) -> None:
+    """Synthetic SHELX ins/hkl files parse through the registry into CrystalData."""
+    ins = tmp_path / "data.ins"
+    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n", encoding="utf-8")
+    hkl = tmp_path / "data.hkl"
+    hkl.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n", encoding="utf-8")
+    parsed = parse_crystal_data(str(ins), "SHELX", hklfile=str(hkl))
+    assert parsed.source is DataSource.SHELX
+    assert parsed.hkl.shape == (2, 3)
+    assert parsed.dspacing is not None and parsed.twotheta is None
+    assert parsed.inverse_covariance_matrix.shape == (2, 2)
+
+
+def test_legacy_parser_functions_remain_available(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """Module-level parser helper functions still return raw dictionaries for direct callers."""
+    raw: dict[str, Any] = dash.get_data_from_DASH_sdi(str(data_dir / "Famotidine.sdi"))
+    assert raw["sg_number"] == 14
+    hkl_file = tmp_path / "legacy.hkl"
+    hkl_file.write_text("1 0 0 100.0 2.0\n", encoding="utf-8")
+    assert shelx.get_data_from_hkl(str(hkl_file))[0].shape[1] == 3

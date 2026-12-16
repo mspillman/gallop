@@ -13,6 +13,15 @@ import pytest
 CORE_MODULES = [
     "gallop",
     "gallop.core",
+    "gallop.config",
+    "gallop.config.request",
+    "gallop.config.restraints",
+    "gallop.config.settings",
+    "gallop.errors",
+    "gallop.api.results",
+    "gallop.optim.settings",
+    "gallop.io.models",
+    "gallop.io.registry",
     "gallop.core.chisqd",
     "gallop.core.intensities",
     "gallop.api.multigpu",
@@ -98,7 +107,8 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
         assert "core" in dir(gallop)
         assert not any(name.startswith("gallop.") for name in sys.modules)
 
-        from gallop import core, optim, report
+        from gallop import config, core, optim, report
+        from gallop.config import RunSettings
         from gallop.core import chisqd, chisqd_inputs, geometry, intensities
         from gallop.core.backends import selector
         from gallop.core.crystal import Crystal
@@ -106,6 +116,7 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
 
         assert Crystal.__name__ == "Crystal"
         assert Fragment.__name__ == "Fragment"
+        assert RunSettings().backend == "auto"
         assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
         """
     )

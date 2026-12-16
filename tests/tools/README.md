@@ -79,7 +79,7 @@ coordinates/intensities, profile χ²).
 
 | Tool | Purpose |
 |---|---|
-| `sg_oracle_probe.py` | Audit tool: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (SG 5, SG 88 and SG 148 known discrepancies); pins `GALLOP_COMPILE_INTENSITIES=0`. |
+| `sg_oracle_probe.py` | Audit tool: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (SG 5, SG 88 and SG 148 known discrepancies); selects the reference intensity backend explicitly. |
 | `reconcile_sg.py` | Space-group branch reconciliation gate: **fails loudly** on any of the 22 branches whose status is neither `verified_equal` nor an accepted known-discrepancy verdict (currently exits 1 listing SG 5/88/148; those behaviours are pinned in `tests/core/test_intensities.py`). |
 
 ## `repro/` — archived probes and negative results
@@ -98,5 +98,5 @@ rule; use the promoted tools above for current checks.
 * The heavy `tests/tools` scripts are **not** pytest tests; they are run
   manually and their output/evidence is recorded in the result files under
   `tests/tools/`.
-* `zmbench.py` and the reference (`GALLOP_TRITON=0`, `GALLOP_COMPILE_INTENSITIES=0`)
+* `zmbench.py` and the reference backend
   paths are the baseline: on a busy GPU prefer small particle counts.

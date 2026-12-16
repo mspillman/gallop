@@ -13,6 +13,7 @@ import pytest
 
 from gallop.optim import Swarm, seed_everything
 from gallop.optim import swarm as swarm_module
+from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 
 TOL = 1e-9
@@ -38,8 +39,30 @@ def _quat_gap(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.abs(d - 1.0).max())
 
 
+def _pso_settings(
+    *,
+    wrap: bool = True,
+    quat: bool = True,
+    haar: bool = True,
+    asu: bool = True,
+    perm: bool = False,
+) -> Settings:
+    """Build explicit PSO settings for a test case."""
+    return Settings(
+        pso_representation="angles" if wrap else "sincos",
+        pso_quat_correct=quat,
+        pso_haar_init=haar,
+        pso_asu=asu,
+        pso_perm=perm,
+    )
+
+
 def _build_swarm(
-    data_dir: Path, name: str, sdi: str, zms: list[str]
+    data_dir: Path,
+    name: str,
+    sdi: str,
+    zms: list[str],
+    settings: Settings | None = None,
 ) -> tuple[Swarm, np.ndarray, np.ndarray]:
     """Build a seeded Swarm and return its initial external/internal arrays."""
     seed_everything(1234)
@@ -48,32 +71,23 @@ def _build_swarm(
     for z in zms:
         s.add_zmatrix(str(data_dir / z))
     s.get_total_degrees_of_freedom(verbose=False)
-    sw = Swarm(s, n_particles=8, n_swarms=1)
+    sw = Swarm(s, n_particles=8, n_swarms=1, settings=settings)
     ext, internal = sw.get_initial_positions()
     return sw, np.asarray(ext, float), np.asarray(internal, float)
-
-
-@pytest.fixture
-def _asu_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fixture pinning ASU, quaternion and permutation environment flags."""
-    monkeypatch.setenv("GALLOP_PSO_ASU", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
 
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_asu_layout_decodes_and_roundtrips_placements(
     data_dir: Path,
-    _asu_env: None,
-    monkeypatch: pytest.MonkeyPatch,
     wrap: bool,
     case: tuple[str, str, str, list[str]],
 ) -> None:
     """Decode and write helpers agree with both swarm vector layouts."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
-    sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
+    sw, ext, internal = _build_swarm(
+        data_dir, name, sdi, zms, settings=_pso_settings(wrap=wrap)
+    )
     s = sw.Crystal
     n_pos = s.total_position_degrees_of_freedom
     pos = sw.get_position_from_dof(ext, internal)
@@ -97,15 +111,14 @@ def test_asu_layout_decodes_and_roundtrips_placements(
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     data_dir: Path,
-    _asu_env: None,
-    monkeypatch: pytest.MonkeyPatch,
     wrap: bool,
     case: tuple[str, str, str, list[str]],
 ) -> None:
     """The minimal image lands on the particle and leaves the torsion block unchanged."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
-    sw, ext, internal = _build_swarm(data_dir, name, sdi, zms)
+    sw, ext, internal = _build_swarm(
+        data_dir, name, sdi, zms, settings=_pso_settings(wrap=wrap)
+    )
     s = sw.Crystal
     n_pos = s.total_position_degrees_of_freedom
     n_rot = s.total_rotation_degrees_of_freedom
@@ -195,18 +208,19 @@ def test_initial_positions_shapes_bounds_and_seeding(data_dir: Path) -> None:
             ).get_initial_positions(method="latin")
             assert np.array_equal(external, second_ext)
             assert np.array_equal(internal, second_int)
-    with pytest.raises(AssertionError, match="latin or uniform"):
+    with pytest.raises(ValueError, match="latin or uniform"):
         Swarm(structure, n_particles=4, n_swarms=1).get_initial_positions(method="bad")
 
 
-def test_position_round_trip_both_layouts(
-    data_dir: Path, _asu_env: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_position_round_trip_both_layouts(data_dir: Path) -> None:
     """Swarm state encoding round-trips translations, unit quaternions and torsions in both layouts."""
     for wrap in (True, False):
-        monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
         sw, ext, internal = _build_swarm(
-            data_dir, "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]
+            data_dir,
+            "Famotidine",
+            "Famotidine.sdi",
+            ["FOGVIG03_1.zmatrix"],
+            settings=_pso_settings(wrap=wrap),
         )
         position = sw.get_position_from_dof(ext, internal)
         restored_ext, restored_internal = sw.get_new_external_internal(position)
@@ -223,34 +237,43 @@ def test_position_round_trip_both_layouts(
         )
 
 
-def test_asymmetric_modes_follow_environment_flags(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The PSO mode helpers reflect their environment variables independently."""
+def test_asymmetric_modes_follow_settings() -> None:
+    """The PSO mode helpers reflect the corresponding Settings fields independently."""
     structure = Crystal()
-    swarm = Swarm(structure, n_particles=2, n_swarms=1)
-    for flag, method in (
-        ("GALLOP_PSO_WRAP", swarm._wrap_mode),
-        ("GALLOP_PSO_QUAT", swarm._quat_mode),
-        ("GALLOP_PSO_HAAR", swarm._haar_mode),
-        ("GALLOP_PSO_ASU", swarm._asu_mode),
-        ("GALLOP_PSO_PERM", swarm._perm_mode),
-    ):
-        monkeypatch.setenv(flag, "0")
-        assert method() is False
-        monkeypatch.setenv(flag, "1")
-        assert method() is True
+    disabled = Swarm(
+        structure,
+        n_particles=2,
+        n_swarms=1,
+        settings=_pso_settings(
+            wrap=False, quat=False, haar=False, asu=False, perm=False
+        ),
+    )
+    assert disabled._wrap_mode() is False
+    assert disabled._quat_mode() is False
+    assert disabled._haar_mode() is False
+    assert disabled._asu_mode() is False
+    assert disabled._perm_mode() is False
+    enabled = Swarm(
+        structure,
+        n_particles=2,
+        n_swarms=1,
+        settings=_pso_settings(wrap=True, quat=True, haar=True, asu=True, perm=True),
+    )
+    assert enabled._wrap_mode() is True
+    assert enabled._quat_mode() is True
+    assert enabled._haar_mode() is True
+    assert enabled._asu_mode() is True
+    assert enabled._perm_mode() is True
 
 
-def test_velocity_update_matches_seeded_formula(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_velocity_update_matches_seeded_formula(data_dir: Path) -> None:
     """A single deterministic velocity step matches the PSO equation for all particles."""
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
     sw, _ext, _internal = _build_swarm(
-        data_dir, "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]
+        data_dir,
+        "Famotidine",
+        "Famotidine.sdi",
+        ["FOGVIG03_1.zmatrix"],
+        settings=_pso_settings(wrap=False, quat=False, asu=False),
     )
     previous = np.zeros((2, 3))
     position = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
@@ -314,11 +337,8 @@ def test_get_new_velocities_global_and_subswarm_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Global updates use one global best and append history; subswarm updates replace per block."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     for global_update in (True, False):
         swarm = Swarm(
             _synthetic_structure(),
@@ -328,6 +348,7 @@ def test_get_new_velocities_global_and_subswarm_paths(
             c1=1.0,
             c2=0.0,
             limit_velocity=False,
+            settings=settings,
         )
         swarm.position = np.zeros((4, 2))
         swarm.particle_best_position = np.array(
@@ -354,12 +375,8 @@ def test_get_new_velocities_clipping_and_ranked_all(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clipping honours flat and wrapped limits; ranked_all ranks inertia by best chi-squared."""
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
-
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
+    flat_settings = _pso_settings(wrap=False, quat=False, asu=False, perm=False)
     flat_structure = Crystal()
     flat_structure.total_position_degrees_of_freedom = 1
     flat_structure.total_rotation_degrees_of_freedom = 0
@@ -374,6 +391,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
             c2=0.0,
             limit_velocity=limit_velocity,
             vmax=0.5,
+            settings=flat_settings,
         )
         swarm.position = np.zeros((2, 2))
         swarm.particle_best_position = np.full((2, 2), 5.0)
@@ -382,7 +400,6 @@ def test_get_new_velocities_clipping_and_ranked_all(
         swarm.get_new_velocities(global_update=True, verbose=False)
         assert np.allclose(swarm.velocity, expected)
 
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
     wrapped = Swarm(
         _synthetic_structure(),
         n_particles=1,
@@ -392,6 +409,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
         c2=0.0,
         limit_velocity=True,
         vmax=1.0,
+        settings=_pso_settings(wrap=True, quat=False, asu=False, perm=False),
     )
     wrapped.position = np.zeros((1, 2))
     wrapped.particle_best_position = np.array([[10.0, 4.0]])
@@ -409,6 +427,7 @@ def test_get_new_velocities_clipping_and_ranked_all(
         c1=0.0,
         c2=0.0,
         limit_velocity=False,
+        settings=_pso_settings(wrap=True, quat=False, asu=False, perm=False),
     )
     ranked.position = np.zeros((4, 2))
     ranked.particle_best_position = np.zeros((4, 2))
@@ -424,10 +443,13 @@ def test_velocity_update_wraps_translation_and_torsion_antipodal_differences(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Wrapped velocity differences take the short path across translation and torsion boundaries."""
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
-    swarm = Swarm(_synthetic_structure(), n_particles=1, n_swarms=1)
+    swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=1,
+        n_swarms=1,
+        settings=_pso_settings(wrap=True, quat=True, asu=False, perm=False),
+    )
     position = np.array([[0.99, -np.pi + 0.05]])
     best = np.array([[0.01, np.pi - 0.05]])
     velocity = swarm.PSO_velocity_update(
@@ -444,13 +466,16 @@ def test_velocity_update_wraps_translation_and_torsion_antipodal_differences(
     )
     assert np.allclose(velocity, [[0.02, -0.1]], atol=1e-12)
 
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "0")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
     chord_structure = Crystal()
     chord_structure.total_position_degrees_of_freedom = 0
     chord_structure.total_rotation_degrees_of_freedom = 4
     chord_structure.total_internal_degrees_of_freedom = 1
-    chord_swarm = Swarm(chord_structure, n_particles=1, n_swarms=1)
+    chord_swarm = Swarm(
+        chord_structure,
+        n_particles=1,
+        n_swarms=1,
+        settings=_pso_settings(wrap=False, quat=False, asu=False, perm=False),
+    )
     external = np.array([[1.0, 0.0, 0.0, 0.0]])
     plus = chord_swarm.get_position_from_dof(external, np.array([[np.pi]]))
     minus = chord_swarm.get_position_from_dof(external, np.array([[-np.pi]]))
@@ -461,10 +486,13 @@ def test_velocity_update_canonicalises_quaternion_sign_and_projects_tangent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Quaternion sign flips cancel reference pulls and radial velocity components are projected out."""
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
-    swarm = Swarm(_synthetic_structure(), n_particles=1, n_swarms=1)
+    swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=1,
+        n_swarms=1,
+        settings=_pso_settings(wrap=True, quat=True, asu=False, perm=False),
+    )
     position = np.array([[1.0, 0.0, 0.0, 0.0]])
     opposite = np.array([[-1.0, 0.0, 0.0, 0.0]])
     sign_velocity = swarm.PSO_velocity_update(
@@ -503,11 +531,8 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """First update initialises best/velocity state from result dicts; later explicit arrays are accepted."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     swarm = Swarm(
         _synthetic_structure(),
         n_particles=4,
@@ -516,6 +541,7 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
         c1=0.0,
         c2=0.0,
         limit_velocity=False,
+        settings=settings,
     )
     external = np.array([[0.1], [0.2], [0.3], [0.4]])
     internal = np.array([[-1.0], [0.0], [1.0], [2.0]])
@@ -547,7 +573,7 @@ def test_update_position_initialises_state_and_accepts_result_or_arrays(
     assert np.allclose(out_external, new_external)
     assert np.allclose(out_internal, new_internal)
     assert np.array_equal(swarm.best_chi_2, new_chi_2)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError):
         swarm.update_position(verbose=False)
 
 
@@ -555,11 +581,8 @@ def test_update_position_overrides_n_swarms_with_real_subswarm_bookkeeping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """update_position overrides n_swarms and runs the real per-subswarm velocity and best tracking."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     swarm = Swarm(
         _synthetic_structure(),
         n_particles=6,
@@ -568,6 +591,7 @@ def test_update_position_overrides_n_swarms_with_real_subswarm_bookkeeping(
         c1=1.0,
         c2=0.0,
         limit_velocity=False,
+        settings=settings,
     )
     external = np.linspace(0.1, 0.6, 6).reshape(6, 1)
     internal = np.linspace(0.0, 0.5, 6).reshape(6, 1)
@@ -593,11 +617,8 @@ def test_update_position_global_update_frequency_uses_real_velocity_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The run cadence switches the real velocity update between subswarm replacement and global append."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     swarm = Swarm(
         _synthetic_structure(),
         n_particles=6,
@@ -608,6 +629,7 @@ def test_update_position_global_update_frequency_uses_real_velocity_path(
         limit_velocity=False,
         global_update=True,
         global_update_freq=2,
+        settings=settings,
     )
     external = np.zeros((6, 1))
     internal = np.zeros((6, 1))
@@ -645,11 +667,8 @@ def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Default wrapped clamping limits translations, torsions and quaternion components to 10% of range."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "0")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     structure = Crystal()
     structure.total_position_degrees_of_freedom = 1
     structure.total_rotation_degrees_of_freedom = 4
@@ -662,6 +681,7 @@ def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
         c1=1.0,
         c2=0.0,
         limit_velocity=True,
+        settings=settings,
     )
     swarm.position = np.array([[0.0, 1.0, 0.0, 0.0, 0.0, 0.0]])
     swarm.particle_best_position = np.array([[0.75, 0.0, 1.0, 0.0, 0.0, 4.0]])

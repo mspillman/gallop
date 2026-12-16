@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from gallop.optim import Swarm, permutation as P, seed_everything
+from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 
 CASES = [
@@ -85,10 +86,12 @@ def _build_structure(
     return s
 
 
-def _make_swarm(s: Crystal, seed: int = 1234) -> tuple[Swarm, np.ndarray]:
+def _make_swarm(
+    s: Crystal, seed: int = 1234, settings: Settings | None = None
+) -> tuple[Swarm, np.ndarray]:
     """Seed RNG, build a small Swarm and return it with its initial position vector."""
     seed_everything(seed)
-    sw = Swarm(s, n_particles=8, n_swarms=1)
+    sw = Swarm(s, n_particles=8, n_swarms=1, settings=settings)
     ext, internal = sw.get_initial_positions()
     vec = np.asarray(
         sw.get_position_from_dof(np.asarray(ext, float), np.asarray(internal, float)),
@@ -97,28 +100,25 @@ def _make_swarm(s: Crystal, seed: int = 1234) -> tuple[Swarm, np.ndarray]:
     return sw, vec
 
 
-@pytest.fixture
-def _perm_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fixture pinning PSO layout and permutation environment flags."""
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "1")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "0")
-
-
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
 def test_permutation_minimal_image_noop_is_bit_identical(
     data_dir: Path,
-    _perm_env: None,
-    monkeypatch: pytest.MonkeyPatch,
     wrap: bool,
     case: tuple[str, str, str, list[str]],
 ) -> None:
     """With no identical copies the permutation path returns exactly Swarm._minimal_image."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     _key, name, sdi, zms = case
     s = _build_structure(data_dir, name, sdi, zms, copies=1)
-    sw, vec = _make_swarm(s)
+    sw, vec = _make_swarm(
+        s,
+        settings=Settings(
+            pso_representation="angles" if wrap else "sincos",
+            pso_quat_correct=True,
+            pso_asu=True,
+            pso_perm=False,
+        ),
+    )
     sw._perm_groups_cache = []
     a = sw._minimal_image(vec[:1], vec)
     b = P.permutation_minimal_image(sw, vec[:1], vec)
@@ -145,10 +145,9 @@ def _frag_blocks(
 
 @pytest.mark.parametrize("wrap", [True, False], ids=["wrap1", "wrap0"])
 def test_permutation_swap_invariance_identical_copies(
-    data_dir: Path, _perm_env: None, monkeypatch: pytest.MonkeyPatch, wrap: bool
+    data_dir: Path, wrap: bool
 ) -> None:
     """Swapping whole blocks of exact copies is repaired to within 1e-6."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1" if wrap else "0")
     # Two exact copies of the repo-owned Famotidine fragment (repo-owned data).
     s = _build_structure(
         data_dir,
@@ -157,7 +156,15 @@ def test_permutation_swap_invariance_identical_copies(
         ["FOGVIG03_1.zmatrix"],
         copies=2,
     )
-    sw, vec = _make_swarm(s)
+    sw, vec = _make_swarm(
+        s,
+        settings=Settings(
+            pso_representation="angles" if wrap else "sincos",
+            pso_quat_correct=True,
+            pso_asu=True,
+            pso_perm=False,
+        ),
+    )
     groups = P.groups_for(sw)
     assert groups == [[0, 1]]
     st = sw._asu_setup()
@@ -181,17 +188,20 @@ def test_permutation_swap_invariance_identical_copies(
 
 def test_permutation_dispatch_runs_when_asu_is_disabled(
     data_dir: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Enabling permutation triggers the minimal-image dispatcher even with ASU off."""
-    monkeypatch.setenv("GALLOP_PSO_WRAP", "1")
-    monkeypatch.setenv("GALLOP_PSO_QUAT", "1")
-    monkeypatch.setenv("GALLOP_PSO_ASU", "0")
-    monkeypatch.setenv("GALLOP_PSO_PERM", "1")
     s = _build_structure(
         data_dir, "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"], copies=2
     )
-    sw, vec = _make_swarm(s)
+    sw, vec = _make_swarm(
+        s,
+        settings=Settings(
+            pso_representation="angles",
+            pso_quat_correct=True,
+            pso_asu=False,
+            pso_perm=True,
+        ),
+    )
     out = sw._minimal_image_dispatch(vec[:1], vec)
     assert out.shape == vec.shape
     assert sw._perm_stats["calls"] == 1

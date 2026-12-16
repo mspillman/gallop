@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import random
 
 import numpy as np
@@ -13,7 +12,6 @@ from gallop.optim import seed_everything
 
 def test_seed_everything_reproduces_python_numpy_and_torch_draws() -> None:
     """Repeated calls with the same seed reproduce draws from all three generators."""
-    os.environ.pop("PYTHONHASHSEED", None)
     seed_everything(4321)
     first = (
         random.random(),
@@ -27,7 +25,6 @@ def test_seed_everything_reproduces_python_numpy_and_torch_draws() -> None:
         float(torch.rand(1).item()),
     )
     assert first == second
-    assert os.environ["PYTHONHASHSEED"] == "4321"
 
 
 def test_seed_everything_change_backend_sets_deterministic_cudnn_flags() -> None:

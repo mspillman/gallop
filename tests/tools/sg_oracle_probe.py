@@ -48,8 +48,6 @@ from pathlib import Path
 # Pin the dispatch tier: the probe must compare against the branch body, not a
 # torch.compile'd copy of it (compile is the production tier for these 22 SGs
 # on CPU too). Set before importing gallop.core.intensities.
-os.environ["GALLOP_COMPILE_INTENSITIES"] = "0"
-os.environ["GALLOP_TRITON_INTENSITIES"] = "0"
 
 import numpy as np
 import torch
@@ -153,6 +151,7 @@ def compare_branch(
         _t(affine),
         centrosymmetric,
         sg_number,
+        backend="reference",
     )
     frac_all = I.get_symmetry_equivalent_points(
         _t(batched_coords), _t(ones), _t(affine)
@@ -289,10 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             hkl_pool=1200,
             hkl_range=[-8, 8],
         ),
-        settings=dict(
-            GALLOP_COMPILE_INTENSITIES=os.environ.get("GALLOP_COMPILE_INTENSITIES"),
-            GALLOP_TRITON_INTENSITIES=os.environ.get("GALLOP_TRITON_INTENSITIES"),
-        ),
+        settings=dict(backend="reference", allow_compile=False),
         versions=dict(
             python=platform.python_version(),
             numpy=np.__version__,

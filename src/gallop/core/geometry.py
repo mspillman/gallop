@@ -6,7 +6,6 @@ Fast conversion from internal to Cartesian coordinates.
 """
 
 import logging
-import os
 from typing import Any
 
 import numpy as np
@@ -276,6 +275,8 @@ def get_asymmetric_coords_from_numpy(
     device: Any = None,
     dtype: Any = torch.float32,
     verbose: bool = True,
+    backend: str | backends.Backend | None = None,
+    triton_block_s: int = 128,
 ) -> np.ndarray:
     """
     Convenience function used mostly for saving a CIF at the end of a run.
@@ -309,25 +310,24 @@ def get_asymmetric_coords_from_numpy(
         verbose=verbose,
     )
 
-    asymmetric_frac_coords = get_asymmetric_coords(**tensors["zm"])
+    asymmetric_frac_coords = asymmetric_coords(
+        **tensors["zm"], backend=backend, triton_block_s=triton_block_s
+    )
 
     return asymmetric_frac_coords.detach().cpu().numpy()
 
 
 # ---------------------------------------------------------------------------
 # Fused Triton implementation of the ZM -> Cartesian chain. The kernels live in
-# gallop.core.backends.zmchain_triton.py; this dispatcher selects them when the capability
-# predicate holds and falls back to the reference implementation otherwise.
-#
-#   GALLOP_TRITON=0 in the environment forces the reference implementation.
-#   GALLOP_TRITON_BLOCK=<int> overrides the kernel block size (default 128).
-#   backend="fused"|"reference"|"auto" overrides automatic selection; an
-#   explicit incapable backend raises BackendUnavailableError.
+# gallop.core.backends.zmchain_triton.py; this dispatcher selects them when the
+# capability predicate holds and falls back to the reference implementation
+# otherwise. Configuration arrives explicitly through backend and
+# triton_block_s; an explicit incapable backend raises BackendUnavailableError.
 # ---------------------------------------------------------------------------
 _triton_unavailable_announced = False
 
 
-def get_asymmetric_coords(
+def asymmetric_coords(
     external: Tensor,
     internal: Tensor,
     position: list[list[int]],
@@ -342,7 +342,8 @@ def get_asymmetric_coords(
     lattice_inv_matrix: Tensor,
     init_cart_coords: list[Tensor],
     atom_major: bool = False,
-    backend: str | None = None,
+    backend: str | backends.Backend | None = None,
+    triton_block_s: int = 128,
 ) -> Tensor:
     """Generate fractional coordinates of the asymmetric unit.
 
@@ -361,7 +362,8 @@ def get_asymmetric_coords(
     the reference-compatible (n_samples, n_atoms, 3) layout.
     """
     global _triton_unavailable_announced
-    requested = backends.parse_backend(backend)
+    if triton_block_s <= 0:
+        raise ValueError("triton_block_s must be positive")
     reason = backends.chain_unavailable_reason(
         external,
         internal,
@@ -378,25 +380,13 @@ def get_asymmetric_coords(
         init_cart_coords,
         atom_major=atom_major,
     )
-    if requested is backends.Backend.COMPILE:
-        raise backends.BackendUnavailableError(
-            "compile backend is not available for ZM->Cart geometry"
-        )
-    if requested is backends.Backend.FUSED:
-        if reason is not None:
-            raise backends.BackendUnavailableError(
-                f"fused ZM->Cart backend unavailable: {reason}"
-            )
-        use_triton = True
-    elif requested is backends.Backend.REFERENCE:
-        use_triton = False
-    else:
-        use_triton = os.environ.get("GALLOP_TRITON", "1") != "0" and reason is None
+    resolved = backends.resolve_chain_backend(backend, reason)
+    use_triton = resolved is backends.Backend.FUSED
     if use_triton:
         try:
             from gallop.core.backends import zmchain_triton as _triton_impl
         except Exception as _exc:  # triton unavailable, or module broken
-            if requested is backends.Backend.FUSED:
+            if backends.parse_backend(backend) is backends.Backend.FUSED:
                 raise backends.BackendUnavailableError(
                     f"fused ZM->Cart backend unavailable: {_exc}"
                 ) from _exc
@@ -424,13 +414,15 @@ def get_asymmetric_coords(
                     lattice_inv_matrix,
                     init_cart_coords,
                     atom_major=atom_major,
+                    block_s=triton_block_s,
                 )
             except _triton_impl.Unsupported as _exc:
-                if requested is backends.Backend.FUSED:
+                if backends.parse_backend(backend) is backends.Backend.FUSED:
                     raise backends.BackendUnavailableError(
                         f"fused ZM->Cart backend unavailable: {_exc}"
                     ) from _exc
                 # Automatic selection falls through to the reference path.
+
     if atom_major:
         raise NotImplementedError(
             "atom_major coordinates need the fused Triton ZM->Cart path"

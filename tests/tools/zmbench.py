@@ -78,18 +78,18 @@ def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:
     zmg = dict(zm, external=ext, internal=intn)
 
     if stage == "zm_fwd":
-        return (lambda: geometry.get_asymmetric_coords(**zmg)), None
+        return (lambda: geometry.asymmetric_coords(**zmg)), None
     if stage == "zm_fwd_bwd":
 
         def f() -> None:
             """Run the selected benchmark stage once."""
             ext.grad = intn.grad = None
-            out = geometry.get_asymmetric_coords(**zmg)
+            out = geometry.asymmetric_coords(**zmg)
             out.pow(2).sum().backward()
 
         return f, None
 
-    asym = geometry.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
+    asym = geometry.asymmetric_coords(**zmg).detach().requires_grad_(True)
     if stage == "int_fwd":
         return (lambda: intensities.calculate_intensities(asym, **intt)), None
     if stage == "int_fwd_bwd":

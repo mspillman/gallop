@@ -4,7 +4,7 @@
 """
 Fused Triton kernels for the Z-matrix -> Cartesian (NeRF) chain.
 
-This is a drop-in replacement for gallop.core.geometry.get_asymmetric_coords that
+This is a drop-in replacement for gallop.core.geometry.asymmetric_coords that
 replaces the per-atom sequence of tiny PyTorch kernels (hundreds of launches per
 call, thousands for forward+backward) with a single fused forward kernel and a
 single fused backward kernel.
@@ -37,7 +37,6 @@ on the first three atoms.
 
 from typing import Any
 import logging
-import os
 
 import torch
 import triton
@@ -50,7 +49,7 @@ class Unsupported(Exception):
     """Raised when the fused path cannot handle the given inputs."""
 
 
-DEFAULT_BLOCK_S = int(os.environ.get("GALLOP_TRITON_BLOCK", "128"))
+DEFAULT_BLOCK_S = 128
 
 
 # ---------------------------------------------------------------------------
@@ -1098,6 +1097,7 @@ class _RigidTransform(torch.autograd.Function):
         quat: torch.Tensor,
         t: torch.Tensor,
         Linv: torch.Tensor,
+        block_s: int,
         atom_major: bool = False,
     ) -> torch.Tensor:
         """Run the fused rigid-body transform and save tensors for backward."""
@@ -1112,7 +1112,7 @@ class _RigidTransform(torch.autograd.Function):
             out = torch.empty(
                 (n_samples, n_atoms, 3), dtype=torch.float32, device=device
             )
-        grid = (triton.cdiv(n_samples, DEFAULT_BLOCK_S),)
+        grid = (triton.cdiv(n_samples, block_s),)
         rigid_forward_kernel[grid](
             cart,
             quat,
@@ -1122,9 +1122,10 @@ class _RigidTransform(torch.autograd.Function):
             n_atoms,
             n_samples,
             ATOM_MAJOR=atom_major,
-            BLOCK_S=DEFAULT_BLOCK_S,
+            BLOCK_S=block_s,
         )
         ctx.save_for_backward(cart, quat, Linv)
+        ctx.block_s = block_s
         ctx.atom_major = atom_major
         return out
 
@@ -1135,14 +1136,14 @@ class _RigidTransform(torch.autograd.Function):
         n_samples = quat.shape[0]
         n_atoms = cart.shape[0]
         if grad_out is None:
-            return (None,) * 5
+            return (None,) * 6
         if ctx.atom_major:
             gout = grad_out.contiguous()
         else:
             gout = grad_out.permute(1, 0, 2).contiguous()
         gquat = torch.zeros((n_samples, 4), dtype=torch.float32, device=cart.device)
         gt = torch.zeros((n_samples, 3), dtype=torch.float32, device=cart.device)
-        grid = (triton.cdiv(n_samples, DEFAULT_BLOCK_S),)
+        grid = (triton.cdiv(n_samples, ctx.block_s),)
         rigid_backward_kernel[grid](
             cart,
             quat,
@@ -1154,26 +1155,25 @@ class _RigidTransform(torch.autograd.Function):
             n_samples,
             n_samples * 3,
             GOUT_ATOM_MAJOR=ctx.atom_major,
-            BLOCK_S=DEFAULT_BLOCK_S,
+            BLOCK_S=ctx.block_s,
         )
-        return None, gquat, gt, None, None
+        return None, gquat, gt, None, None, None
 
 
 # ---------------------------------------------------------------------------
-# drop-in replacement for gallop.core.geometry.get_asymmetric_coords
+# drop-in replacement for gallop.core.geometry.asymmetric_coords
 # ---------------------------------------------------------------------------
 _ANNOUNCED = False
 
 
-def _announce() -> None:
+def _announce(block_s: int) -> None:
     """Log the one-time notice that the fused Triton ZM-to-Cart path is active."""
     global _ANNOUNCED
     if not _ANNOUNCED:
         _ANNOUNCED = True
         logger.info(
-            "using experimental Triton ZM->Cart kernels "
-            "(GALLOP_TRITON=0 to disable, BLOCK_S=%s)",
-            DEFAULT_BLOCK_S,
+            "using fused Triton ZM->Cart kernels (block size %s)",
+            block_s,
         )
 
 
@@ -1192,6 +1192,7 @@ def get_asymmetric_coords(
     lattice_inv_matrix: torch.Tensor,
     init_cart_coords: list[torch.Tensor],
     atom_major: bool = False,
+    block_s: int = DEFAULT_BLOCK_S,
 ) -> torch.Tensor:
     """Reference-compatible entry point, with the chain evaluated in Triton.
 
@@ -1214,6 +1215,8 @@ def get_asymmetric_coords(
     n_samples = external.shape[0]
     if internal.shape[0] != n_samples:
         raise Unsupported("external/internal sample count mismatch")
+    if block_s <= 0:
+        raise Unsupported("block size must be positive")
 
     flexible = [i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7]
     total_tors = sum(int(torsion_refinable_indices[i].numel()) for i in flexible)
@@ -1224,7 +1227,7 @@ def get_asymmetric_coords(
             "(torsion shadowing?)"
         )
 
-    _announce()
+    _announce(block_s)
 
     asymmetric_unit = []
     for i, zm_dof in enumerate(zmatrices_degrees_of_freedom):
@@ -1271,7 +1274,7 @@ def get_asymmetric_coords(
                     frag.tors,
                     frag.n_atoms,
                     frag.n_tors,
-                    DEFAULT_BLOCK_S,
+                    block_s,
                     atom_major,
                 )
             else:
@@ -1288,7 +1291,12 @@ def get_asymmetric_coords(
                         rot_in = external[:, rotation[i]]
                         t_c = translation.reshape(n_samples, 3).contiguous()
                         fractional_coords = _RigidTransform.apply(
-                            cart_c, rot_in, t_c, lattice_inv_matrix, atom_major
+                            cart_c,
+                            rot_in,
+                            t_c,
+                            lattice_inv_matrix,
+                            block_s,
+                            atom_major,
                         )
                     except Unsupported:
                         fused_ok = False

@@ -106,7 +106,7 @@ for label, (sdi, zms) in CASES.items():
     aff, ns = intt["affine_matrices"], intt["nsamples_ones"]
     cen = bool(intt["centrosymmetric"])
     with torch.no_grad():
-        coords0 = geometry.get_asymmetric_coords(**base).detach()
+        coords0 = geometry.asymmetric_coords(**base).detach()
 
     impls = [
         (

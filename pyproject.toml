@@ -17,6 +17,8 @@ urls = {"Homepage" = "https://github.com/mspillman/gallop"}
 dependencies = [
     "monty>=2025.3.3",
     "numpy>=2.3.0",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.2",
     "pymatgen>=2025.6.14",
     "scipy>=1.15.3",
     # Validated GPU stack: torch 2.7.1 with triton 3.3.x (see the cuda extra).

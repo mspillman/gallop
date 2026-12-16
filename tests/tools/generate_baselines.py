@@ -65,23 +65,6 @@ CASES = {
     },
 }
 
-BACKEND_ENV = {
-    "reference": {
-        "GALLOP_TRITON": "0",
-        "GALLOP_TRITON_INTENSITIES": "0",
-        "GALLOP_COMPILE_INTENSITIES": "0",
-        "GALLOP_CHISQD_IDENTITY": "0",
-        "GALLOP_PROFILE_IDENTITY": "0",
-    },
-    "fused": {
-        "GALLOP_TRITON": "1",
-        "GALLOP_TRITON_INTENSITIES": "1",
-        "GALLOP_TRITON_FAST_TRIG": "1",
-        "GALLOP_COMPILE_INTENSITIES": "0",
-        "GALLOP_CHISQD_IDENTITY": "1",
-        "GALLOP_PROFILE_IDENTITY": "1",
-    },
-}
 
 FIXED_N = 64
 ITER_STEPS = 3
@@ -93,16 +76,12 @@ DTYPE = "float32"
 
 
 def configure_backend(backend: str) -> None:
-    """Set the environment for a backend and make sure the repo root imports."""
+    """Make sure the repo package imports for the selected backend."""
+    del backend
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
     if str(REPO / "src") not in sys.path:
         sys.path.insert(0, str(REPO / "src"))
-    for key in [k for k in os.environ if k.startswith("GALLOP_")]:
-        del os.environ[key]
-    os.environ.update(BACKEND_ENV[backend])
-    if backend == "reference":
-        os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 
 def _device(torch: ModuleType, backend: str) -> torch.device:
@@ -224,10 +203,10 @@ def _metadata(
             else "cpu"
         ),
         "resolved_dispatcher": "fused" if backend != "reference" else "reference",
-        "env": {
-            k: os.environ.get(k)
-            for k in sorted(os.environ)
-            if k.startswith("GALLOP_") or k == "CUDA_VISIBLE_DEVICES"
+        "config": {
+            "backend": backend,
+            "allow_compile": False,
+            "experimental_methods": [],
         },
         "array_shapes": {
             k: [int(x) for x in np.asarray(v).shape] for k, v in sorted(arrays.items())
@@ -297,7 +276,7 @@ def compute_chain(
         if k == 0:
             arrays["chi2_grad_out_0"] = w_np
         t = _tensors(s, e, i, torch, dev, requires_grad=True)
-        chi = chisqd.get_chisqd(**t)
+        chi = chisqd.get_chisqd(**t, backend=backend, allow_compile=False)
         chi2_iters[k] = chi.detach().cpu().numpy()
         w = torch.from_numpy(w_np).to(dev)
         (chi * w).sum().backward()
@@ -316,7 +295,7 @@ def compute_chain(
     # --- chain forward + weighted gradients (fixed state k=0) --------------
     e, i = iters_ext[0], iters_int[0]
     t = _tensors(s, e, i, torch, dev, requires_grad=True)
-    coords = geometry.get_asymmetric_coords(**t["zm"])
+    coords = geometry.asymmetric_coords(**t["zm"], backend=backend)
     arrays["chain_coords"] = coords.detach().cpu().numpy()
     go_np = _weighted_grad(tuple(coords.shape), SEED + 200)
     arrays["chain_grad_out"] = go_np
@@ -326,7 +305,7 @@ def compute_chain(
     arrays["chain_grad_internal"] = t["zm"]["internal"].grad.cpu().numpy()
     with torch.no_grad():
         X = intensities.calculate_intensities(
-            coords.detach(), **t["int_tensors"]
+            coords.detach(), backend=backend, allow_compile=False, **t["int_tensors"]
         ).detach()
     arrays["chi2_input_intensities"] = X.cpu().numpy()
     del coords, go, t
@@ -335,26 +314,19 @@ def compute_chain(
     t0 = _tensors(s, e, i, torch, dev, requires_grad=False)
     ct = t0["chisqd_tensors"]
     X_dev = torch.from_numpy(arrays["chi2_input_intensities"]).to(dev)
-    prev = os.environ.get("GALLOP_CHISQD_IDENTITY", "1")
-    try:
-        os.environ["GALLOP_CHISQD_IDENTITY"] = "1"
-        with torch.no_grad():
-            id_vals = chisqd.calc_int_chisqd(
-                X_dev,
-                ct["inverse_covariance_matrix"],
-                ct["observed_intensities"],
-                ct["chisqd_scale_sum_1_1"],
-            )
-        os.environ["GALLOP_CHISQD_IDENTITY"] = "0"
-        with torch.no_grad():
-            orig_vals = chisqd.calc_int_chisqd(
-                X_dev,
-                ct["inverse_covariance_matrix"],
-                ct["observed_intensities"],
-                ct["chisqd_scale_sum_1_1"],
-            )
-    finally:
-        os.environ["GALLOP_CHISQD_IDENTITY"] = prev
+    with torch.no_grad():
+        id_vals = chisqd.calc_int_chisqd(
+            X_dev,
+            ct["inverse_covariance_matrix"],
+            ct["observed_intensities"],
+            ct["chisqd_scale_sum_1_1"],
+        )
+        orig_vals = chisqd._calc_int_chisqd_reference(
+            X_dev,
+            ct["inverse_covariance_matrix"],
+            ct["observed_intensities"],
+            ct["chisqd_scale_sum_1_1"],
+        )
     id_np = id_vals.detach().cpu().numpy().astype(np.float64)
     orig_np = orig_vals.detach().cpu().numpy().astype(np.float64)
     arrays["chi2_identity_values"] = id_np
@@ -366,7 +338,11 @@ def compute_chain(
     t1 = _tensors(s, e1, i1, torch, dev, requires_grad=False)
     with torch.no_grad():
         arrays["chi2_n1"] = (
-            chisqd.get_chisqd(**t1).detach().cpu().numpy().astype(np.float64)
+            chisqd.get_chisqd(**t1, backend=backend, allow_compile=False)
+            .detach()
+            .cpu()
+            .numpy()
+            .astype(np.float64)
         )
     del t0, t1, X_dev, id_vals, orig_vals
 
@@ -375,7 +351,13 @@ def compute_chain(
     arrays["cif_frac_coords_no_H"] = np.asarray(
         s_cif.cif_frac_coords_no_H, dtype=np.float64
     )
-    cif_chi2 = chisqd.get_chisqd_from_cif(s_cif, dtype=torch.float32, device=dev)
+    cif_chi2 = chisqd.get_chisqd_from_cif(
+        s_cif,
+        dtype=torch.float32,
+        device=dev,
+        backend="reference",
+        allow_compile=False,
+    )
     arrays["chi2_cif"] = np.asarray(cif_chi2, dtype=np.float64).reshape(-1)
 
     identity_margin = float(
@@ -417,9 +399,11 @@ def compute_intensity(
     e, i = _fixed_dofs(s, FIXED_N, SEED)
     arrays = {"external": e, "internal": i}
     t = _tensors(s, e, i, torch, dev, requires_grad=True)
-    coords = geometry.get_asymmetric_coords(**t["zm"])
+    coords = geometry.asymmetric_coords(**t["zm"], backend=backend)
     coords_leaf = coords.detach().clone().requires_grad_(True)
-    I = intensities.calculate_intensities(coords_leaf, **t["int_tensors"])
+    I = intensities.calculate_intensities(
+        coords_leaf, backend=backend, allow_compile=False, **t["int_tensors"]
+    )
     arrays["intensities"] = I.detach().cpu().numpy()
     go_np = _weighted_grad(tuple(I.shape), SEED + 300)
     arrays["intensity_grad_out"] = go_np
@@ -432,9 +416,11 @@ def compute_intensity(
     s_nc = _load_structure(dataset)
     s_nc.hkl = np.asfortranarray(s_nc.hkl)
     t = _tensors(s_nc, e, i, torch, dev, requires_grad=True)
-    coords = geometry.get_asymmetric_coords(**t["zm"])
+    coords = geometry.asymmetric_coords(**t["zm"], backend=backend)
     coords_leaf = coords.detach().clone().requires_grad_(True)
-    I = intensities.calculate_intensities(coords_leaf, **t["int_tensors"])
+    I = intensities.calculate_intensities(
+        coords_leaf, backend=backend, allow_compile=False, **t["int_tensors"]
+    )
     arrays["hkl_noncontig_intensities"] = I.detach().cpu().numpy()
     go_nc = torch.from_numpy(go_np).to(dev)
     (I * go_nc).sum().backward()
@@ -455,10 +441,18 @@ def compute_intensity(
         from_CIF=True,
     )
     with torch.no_grad():
-        I_cif = intensities.calculate_intensities(**t_cif["int_tensors"])
+        I_cif = intensities.calculate_intensities(
+            backend="reference", allow_compile=False, **t_cif["int_tensors"]
+        )
     arrays["cif_intensities"] = I_cif.detach().cpu().numpy()
     arrays["cif_chi2"] = np.asarray(
-        chisqd.get_chisqd_from_cif(s_cif, dtype=torch.float32, device=dev),
+        chisqd.get_chisqd_from_cif(
+            s_cif,
+            dtype=torch.float32,
+            device=dev,
+            backend="reference",
+            allow_compile=False,
+        ),
         dtype=np.float64,
     ).reshape(-1)
 
@@ -508,7 +502,19 @@ def compute_minimise(
             "dtype": torch.float32,
         }
     )
-    res = local.minimise(s, external=e, internal=i, **settings)
+    from gallop.core.backends.selector import Backend
+    from gallop.optim.settings import Settings
+
+    res = local.minimise(
+        s,
+        external=e,
+        internal=i,
+        settings=Settings(
+            backend=Backend.FUSED if backend != "reference" else Backend.REFERENCE,
+            allow_compile=False,
+        ),
+        **settings,
+    )
     chi = np.asarray(res["chi_2"], dtype=np.float64)
     ext_f = np.asarray(res["external"], dtype=np.float32)
     int_f = np.asarray(res["internal"], dtype=np.float32)
@@ -539,8 +545,10 @@ def compute_minimise(
         requires_grad=False,
     )
     with torch.no_grad():
-        coords = geometry.get_asymmetric_coords(**t_best["zm"])
-        I_best = intensities.calculate_intensities(coords, **t_best["int_tensors"])
+        coords = geometry.asymmetric_coords(**t_best["zm"], backend=backend)
+        I_best = intensities.calculate_intensities(
+            coords, backend=backend, allow_compile=False, **t_best["int_tensors"]
+        )
     arrays["best_asymmetric_coords"] = coords[0].detach().cpu().numpy()
     arrays["best_intensities"] = I_best[0].detach().cpu().numpy()
 

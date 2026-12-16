@@ -24,8 +24,6 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-os.environ["GALLOP_TRITON_FAST_TRIG"] = "1"
-
 from gallop.core.crystal import Crystal
 from gallop.core import chisqd_inputs, geometry
 from gallop.core.backends import intensities_triton as ti
@@ -70,7 +68,7 @@ t = chisqd_inputs.get_all_required_tensors(
 )
 intt = t["int_tensors"]
 with torch.no_grad():
-    asym = geometry.get_asymmetric_coords(**t["zm"]).detach()
+    asym = geometry.asymmetric_coords(**t["zm"]).detach()
 asymg = asym.clone().requires_grad_(True)
 
 

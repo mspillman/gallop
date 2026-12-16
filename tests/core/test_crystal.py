@@ -168,9 +168,9 @@ def test_add_restraint_uses_atom_names_and_no_h_indices(data_dir: Path) -> None:
 def test_add_restraint_rejects_missing_type_or_value(data_dir: Path) -> None:
     """Restraints without a recognised type or value fail with a clear assertion."""
     s = _famotidine(data_dir)
-    with pytest.raises(AssertionError, match="restraint type"):
+    with pytest.raises(ValueError, match="restraint type"):
         s.add_restraint({"atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5})
-    with pytest.raises(AssertionError, match="restraint value"):
+    with pytest.raises(ValueError, match="restraint value"):
         s.add_restraint(
             {"type": "distance", "atom1": "S2", "atom2": "C3", "weight": 0.5}
         )
@@ -337,13 +337,15 @@ def test_add_data_single_crystal_source_characterisation(
 ) -> None:
     """DASH single-crystal metadata sets the structure source to the single-crystal label."""
     minimal = {
-        "twotheta": np.array([10.0, 20.0]),
+        "twotheta": np.array([10.0]),
         "space_group": groups.SpaceGroup.from_int_number(1),
         "sg_number": 1,
         "PawleyChiSq": "Single Crystal",
         "wavelength": 1.5,
-        "hkl": np.zeros((1, 3)),
+        "hkl": np.zeros((1, 3), dtype=int),
         "intensities": np.zeros(1),
+        "inverse_covariance_matrix": np.zeros((1, 1)),
+        "lattice": Lattice.cubic(10.0),
     }
 
     def fake_dash_loader(

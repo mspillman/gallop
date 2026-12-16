@@ -182,21 +182,21 @@ results["zm chain fused (fwd+bwd)"] = timed(chain_fwd_bwd)
 
 # whole ZM->Cart + rotation/translation stage (atom-major output)
 results["get_asymmetric_coords am (fwd)"] = timed(
-    lambda: geometry.get_asymmetric_coords(**zmg, atom_major=True)
+    lambda: geometry.asymmetric_coords(**zmg, atom_major=True)
 )
 
 
 def zm_fwd_bwd() -> None:
     """Time the full coordinate-generation stage."""
     ext.grad = intn.grad = None
-    out = geometry.get_asymmetric_coords(**zmg, atom_major=True)
+    out = geometry.asymmetric_coords(**zmg, atom_major=True)
     out.pow(2).sum().backward()
 
 
 results["get_asymmetric_coords am (fwd+bwd)"] = timed(zm_fwd_bwd)
 
 # intensities
-asym = geometry.get_asymmetric_coords(**zmg).detach().requires_grad_(True)
+asym = geometry.asymmetric_coords(**zmg).detach().requires_grad_(True)
 results["intensities (fwd)"] = timed(
     lambda: intensities.calculate_intensities(asym, **intt)
 )

@@ -92,7 +92,7 @@ def test_data_related_tensors_shapes_and_reflection_slicing(data_dir: Path) -> N
         verbose=False,
     )
     assert clamped["hkl"].shape == (3, len(s.hkl))
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         chisqd_inputs.get_data_related_tensors(
             s,
             n_reflections=0,
@@ -123,7 +123,7 @@ def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(
     assert tensors["int_tensors"]["intensity_calc_prefix_fs"].shape[0] == 12
     assert tensors["chisqd_tensors"]["observed_intensities"].shape == (12,)
     assert tensors["zm"]["external"].requires_grad is False
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         empty = Crystal()
         chisqd_inputs.get_all_required_tensors(empty, from_CIF=False)
 

@@ -7,7 +7,6 @@ Provides functions to generate all of the tensors needed for local optimisation
 
 from typing import Any
 import logging
-import os
 
 import torch
 import numpy as np
@@ -276,7 +275,8 @@ def get_data_related_tensors(
         dict: Dictionary of the tensors
     """
     if n_reflections is not None:
-        assert n_reflections > 0, "Cannot optimise with <= 0 reflections"
+        if n_reflections <= 0:
+            raise ValueError("Cannot optimise with <= 0 reflections")
         if n_reflections > len(Crystal.hkl):
             n_reflections = len(Crystal.hkl)
     else:
@@ -372,7 +372,8 @@ def get_all_required_tensors(
     Returns:
         dict: A dictionary of the required Tensors
     """
-    assert len(Crystal.zmatrices) > 0 or from_CIF, "No Z-matrices have been added!"
+    if len(Crystal.zmatrices) == 0 and not from_CIF:
+        raise ValueError("No Z-matrices have been added!")
 
     if Crystal.total_external_degrees_of_freedom is None:
         Crystal.get_total_degrees_of_freedom()
@@ -408,8 +409,8 @@ def get_all_required_tensors(
         if requires_grad:
             internal.requires_grad = True
     else:
-        error = "external.shape[0] != internal.shape[0]"
-        assert n_samples == internal.shape[0], error
+        if n_samples != internal.shape[0]:
+            raise ValueError("external.shape[0] != internal.shape[0]")
         try:
             internal = torch.from_numpy(internal).type(dtype).to(device)
             if requires_grad:
@@ -517,7 +518,8 @@ def get_PO_tensors(
             parameter, initialized to 1.0.
     """
     if n_reflections is not None:
-        assert n_reflections > 0, "Cannot optimise with <= 0 reflections"
+        if n_reflections <= 0:
+            raise ValueError("Cannot optimise with <= 0 reflections")
         if n_reflections > len(Crystal.hkl):
             n_reflections = len(Crystal.hkl)
     else:
@@ -645,14 +647,12 @@ def get_profile_tensors(
     """Build or retrieve cached tensors and algebraic constants for profile chi-squared."""
     # Get the Torch tensors we'll need for calculating the profile chisquared.
     # The identity constants M,b,c,D are the expensive part O(n_refl^2*n_pts) in
-    # float64 and are only built when the identity path is enabled, so
-    # GALLOP_PROFILE_IDENTITY=0 avoids that cost when disabled.
+    # float64 and are always built because the identity form is canonical.
     #
     # The cache lives on the Crystal, is bounded (LRU, evicting the oldest
     # entry), and holds references to the source numpy arrays whose ids are in
     # the key: an id cannot be recycled while the entry exists, so a replaced
     # profile array can never produce a stale hit.
-    identity = os.environ.get("GALLOP_PROFILE_IDENTITY", "1") != "0"
     profile_np = Crystal.profile
     baseline_np = Crystal.baseline_peaks
     contributing_np = Crystal.n_contributing_peaks
@@ -663,7 +663,6 @@ def get_profile_tensors(
         int(step),
         str(dtype),
         str(device),
-        bool(identity),
     )
     _cache = getattr(Crystal, "_profile_tensor_cache", None)
     if _cache is None:
@@ -691,21 +690,20 @@ def get_profile_tensors(
         "n_points": profile.shape[0],
     }
 
-    if identity:
-        # Identity constants for the profile chi2 (see chisqd.calc_prof_chisqd):
-        #   P = I @ B, chi2 = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
-        # expands to   (s^2 A - 2 s C + D)/(n_pts-2)  with
-        #   M = B diag(w) B^T, b = B 1, c = B (w*obs), D = obs^T diag(w) obs.
-        # Accumulated in float64 once per dataset, then cast to the working dtype.
-        B64 = baseline_peaks.to(torch.float64)
-        w64 = weights.to(torch.float64)
-        obs64 = profile[:, 1].to(torch.float64)
-        out["M"] = (B64 @ (w64[:, None] * B64.T)).to(dtype)
-        out["b"] = (
-            B64 @ torch.ones(B64.shape[1], device=B64.device, dtype=torch.float64)
-        ).to(dtype)
-        out["c"] = (B64 @ (w64 * obs64)).to(dtype)
-        out["D"] = (w64 * obs64 * obs64).sum().to(dtype)
+    # Identity constants for the profile chi2 (see chisqd.calc_prof_chisqd):
+    #   P = I @ B, chi2 = sum(w (s P - obs)^2)/(n_pts-2), s = k/sum(P)
+    # expands to   (s^2 A - 2 s C + D)/(n_pts-2)  with
+    #   M = B diag(w) B^T, b = B 1, c = B (w*obs), D = obs^T diag(w) obs.
+    # Accumulated in float64 once per dataset, then cast to the working dtype.
+    B64 = baseline_peaks.to(torch.float64)
+    w64 = weights.to(torch.float64)
+    obs64 = profile[:, 1].to(torch.float64)
+    out["M"] = (B64 @ (w64[:, None] * B64.T)).to(dtype)
+    out["b"] = (
+        B64 @ torch.ones(B64.shape[1], device=B64.device, dtype=torch.float64)
+    ).to(dtype)
+    out["c"] = (B64 @ (w64 * obs64)).to(dtype)
+    out["D"] = (w64 * obs64 * obs64).sum().to(dtype)
 
     while len(_cache) >= _PROFILE_TENSOR_CACHE_MAX:
         _cache.pop(next(iter(_cache)))

@@ -8,29 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE_ROOTS = (ROOT / "src" / "gallop", ROOT / "tests")
 
-ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {
-    "src/gallop/core/chisqd.py": {"GALLOP_CHISQD_IDENTITY", "GALLOP_PROFILE_IDENTITY"},
-    "src/gallop/core/intensities.py": {
-        "GALLOP_COMPILE_INTENSITIES",
-        "GALLOP_COMPILE_MODE",
-        "GALLOP_TRITON_INTENSITIES",
-    },
-    "src/gallop/core/backends/intensities_triton.py": {
-        "GALLOP_TRITON_FAST_TRIG",
-        "GALLOP_TRITON_INT_BLOCKS",
-    },
-    "src/gallop/optim/seeding.py": {"PYTHONHASHSEED"},
-    "src/gallop/optim/swarm.py": {
-        "GALLOP_PSO_ASU",
-        "GALLOP_PSO_HAAR",
-        "GALLOP_PSO_PERM",
-        "GALLOP_PSO_QUAT",
-        "GALLOP_PSO_WRAP",
-    },
-    "src/gallop/core/chisqd_inputs.py": {"GALLOP_PROFILE_IDENTITY"},
-    "src/gallop/core/geometry.py": {"GALLOP_TRITON"},
-    "src/gallop/core/backends/zmchain_triton.py": {"GALLOP_TRITON_BLOCK"},
-}
+ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {}
 
 
 def _python_files() -> list[Path]:
@@ -190,8 +168,8 @@ def _environment_accesses(path: Path) -> set[str]:
     return names
 
 
-def test_environment_access_is_limited_to_documented_switches() -> None:
-    """Environment reads/writes remain confined to the documented backend and PSO switches."""
+def test_environment_access_is_absent_from_package_modules() -> None:
+    """Configuration reads environment variables only through pydantic-settings."""
     problems: list[str] = []
     for path in sorted((ROOT / "src" / "gallop").rglob("*.py")):
         if "__pycache__" in path.parts:
@@ -202,6 +180,34 @@ def test_environment_access_is_limited_to_documented_switches() -> None:
         if unexpected:
             problems.append(f"{relative}: {sorted(unexpected)}")
     assert not problems, "Unapproved environment access:\n" + "\n".join(problems)
+
+
+SEMANTIC_SIGNATURES: dict[str, set[str]] = {
+    "src/gallop/core/geometry.py": {"asymmetric_coords"},
+    "src/gallop/core/intensities.py": {"calculate_intensities"},
+    "src/gallop/core/chisqd.py": {"calc_int_chisqd", "get_chisqd"},
+}
+
+
+def test_semantic_signatures_have_no_variadic_arguments() -> None:
+    """The four numerical entry points expose explicit typed keyword signatures."""
+    problems: list[str] = []
+    for relative, names in SEMANTIC_SIGNATURES.items():
+        tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
+        found = {
+            node.name: node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in names
+        }
+        for name in sorted(names):
+            node = found.get(name)
+            if node is None:
+                problems.append(f"{relative}: missing {name}")
+                continue
+            if node.args.vararg is not None or node.args.kwarg is not None:
+                problems.append(f"{relative}:{node.lineno} {name} uses *args/**kwargs")
+    assert not problems, "Semantic signature violations:\n" + "\n".join(problems)
 
 
 PRINT_GATE_EXEMPT_PREFIXES = ("src/gallop/app/streamlit/",)

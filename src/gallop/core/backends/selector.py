@@ -9,6 +9,7 @@ GPU by replacing `_is_cuda`.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 import torch
 
@@ -30,15 +31,88 @@ def _is_cuda(tensor: torch.Tensor) -> bool:
     return bool(tensor.is_cuda)
 
 
-def parse_backend(value: str | None) -> Backend | None:
+def parse_backend(value: str | Backend | None) -> Backend | None:
     """Parse an explicit backend name; None or 'auto' requests automatic selection."""
     if value is None or value == "auto":
         return None
+    if isinstance(value, Backend):
+        return value
     try:
         return Backend(value)
     except ValueError as exc:
         names = ", ".join(item.value for item in Backend)
         raise ValueError(f"unknown backend {value!r}; choose {names} or auto") from exc
+
+
+def resolve_chain_backend(
+    requested: str | Backend | None,
+    unavailable_reason: str | None,
+    *,
+    fused_available: bool = True,
+) -> Backend:
+    """Resolve a ZM-to-Cart backend from an explicit request or automatic selection."""
+    explicit = parse_backend(requested)
+    if explicit is Backend.COMPILE:
+        raise BackendUnavailableError(
+            "compile backend is not available for ZM->Cart geometry"
+        )
+    if explicit is Backend.FUSED:
+        if unavailable_reason is not None:
+            raise BackendUnavailableError(
+                f"fused ZM->Cart backend unavailable: {unavailable_reason}"
+            )
+        if not fused_available:
+            raise BackendUnavailableError(
+                "fused ZM->Cart backend unavailable: Triton kernels are not available"
+            )
+        return Backend.FUSED
+    if explicit is Backend.REFERENCE:
+        return Backend.REFERENCE
+    if unavailable_reason is None and fused_available:
+        return Backend.FUSED
+    return Backend.REFERENCE
+
+
+def resolve_intensity_backend(
+    requested: str | Backend | None,
+    fused_unavailable_reason: str | None,
+    compile_unavailable_reason: str | None,
+    *,
+    fused_available: bool = True,
+    compile_available: bool = True,
+) -> Backend:
+    """Resolve an intensity backend over the fused, compile and reference tiers."""
+    explicit = parse_backend(requested)
+    if explicit is Backend.FUSED:
+        if fused_unavailable_reason is not None:
+            raise BackendUnavailableError(
+                f"fused intensity backend unavailable: {fused_unavailable_reason}"
+            )
+        if not fused_available:
+            raise BackendUnavailableError(
+                "fused intensity backend unavailable: Triton kernels are not available"
+            )
+        return Backend.FUSED
+    if explicit is Backend.COMPILE:
+        if compile_unavailable_reason is not None:
+            raise BackendUnavailableError(
+                f"compile intensity backend unavailable: {compile_unavailable_reason}"
+            )
+        if not compile_available:
+            raise BackendUnavailableError(
+                "compile intensity backend unavailable: compilation is disabled"
+            )
+        return Backend.COMPILE
+    if explicit is Backend.REFERENCE:
+        return Backend.REFERENCE
+    if fused_unavailable_reason is None and fused_available:
+        return Backend.FUSED
+    if compile_unavailable_reason is None and compile_available:
+        return Backend.COMPILE
+    return Backend.REFERENCE
+
+
+BackendChoice = Backend | Literal["auto"]
 
 
 def chain_unavailable_reason(

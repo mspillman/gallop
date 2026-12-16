@@ -15,7 +15,7 @@ import pymatgen as pmg
 import pymatgen.core
 from pymatgen.symmetry import groups
 import gallop.core.fragments as fragments
-from gallop.io import dash, gsas, shelx, topas
+from gallop.io.registry import parse_crystal_data
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +222,8 @@ class Crystal(object):
         self.dspacing = None
         self.data_resolution = None
         self.source = None
+        self.sg_setting = None
+        self.unit_cell = None
         self.profile = []
         self.baseline_peaks = []
         self.n_contributing_peaks = []
@@ -347,60 +349,59 @@ class Crystal(object):
         percentage_cutoff: float = 20,
     ) -> None:
         """
-        Add PXRD data to the Crystal object
+        Add PXRD data to the Crystal object using the registered source parser.
 
         Args:
-            filename (str): filename of file from which to read the data
-            source (str, optional): data source. Currently only "DASH", "GSAS"
-                or "TOPAS" are accepted as an argument.
-                More programs may be added in the future. Defaults to "DASH".
-            percentage_cutoff (int, optional): the minimum percentage
-                correlation to be included in the inverse covariance
-                matrix. Defaults to 20 to be comparable with DASH,
-                however, this doesn't affect the speed of GALLOP so can
-                be set as desired without impacting performance.
+            filename (str): File to read the diffraction data from.
+            hklfile (str | None, optional): Reflection file for single-crystal
+                SHELX inputs; derived from filename when omitted.
+            source (str, optional): Registered source label (DASH, GSAS-II,
+                TOPAS or SHELX). Unknown labels raise UnknownSourceError.
+            percentage_cutoff (float, optional): Minimum percentage correlation
+                retained in the inverse covariance matrix.
 
         Security note: GSAS-II ``.gpx`` files are Python pickle streams; loading
         a ``.gpx`` file can execute arbitrary code, so only use trusted files.
         """
+        data = parse_crystal_data(
+            filename,
+            source,
+            hklfile=hklfile,
+            percentage_cutoff=percentage_cutoff,
+        )
         self.data_file = filename
-        if source.lower() == "dash":
-            data = dash.get_data_from_DASH_sdi(
-                filename, percentage_cutoff_inv_cov=percentage_cutoff
-            )
-            for k, v in data.items():
-                setattr(self, k, v)
-            self.dspacing = self.get_resolution(self.twotheta)
-            self.data_resolution = self.get_resolution(self.twotheta[-1])
-            if self.PawleyChiSq == "Single Crystal":
-                self.source = "dash single crystal"
-            else:
-                self.source = "dash"
-        elif "gsas" in source.lower():
-            data = gsas.get_data_from_GSAS_gpx(
-                filename, percentage_cutoff_inv_cov=percentage_cutoff
-            )
-            for k, v in data.items():
-                setattr(self, k, v)
-            self.data_resolution = self.dspacing[-1]
-            self.source = "gsas"
-        elif "topas" == source.lower():
-            data = topas.get_data_from_TOPAS_output(
-                filename, percentage_cutoff_inv_cov=percentage_cutoff
-            )
-            for k, v in data.items():
-                setattr(self, k, v)
-            self.source = "topas"
-        elif "shelx" == source.lower():
-            data = shelx.get_shelx_data(filename, hklfile)
-            for k, v in data.items():
-                setattr(self, k, v)
-            self.source = "shelx"
+        self.sg_number = data.sg_number
+        self.original_sg_number = (
+            data.sg_number
+            if data.original_sg_number is None
+            else data.original_sg_number
+        )
+        self.space_group = data.space_group
+        self.lattice = data.lattice
+        self.hkl = data.hkl
+        self.intensities = data.intensities
+        self.inverse_covariance_matrix = data.inverse_covariance_matrix
+        self.wavelength = data.wavelength
+        self.profile = [] if data.profile is None else data.profile
+        self.baseline_peaks = [] if data.baseline_peaks is None else data.baseline_peaks
+        self.n_contributing_peaks = (
+            [] if data.n_contributing_peaks is None else data.n_contributing_peaks
+        )
+        self.twotheta = [] if data.twotheta is None else data.twotheta
+        self.dspacing = data.dspacing
+        self.sg_setting = data.sg_setting
+        self.unit_cell = data.unit_cell
+        if data.single_crystal:
+            self.PawleyChiSq = "Single Crystal"
+            self.source = "dash single crystal"
         else:
-            logger.warning(
-                "This program is not yet supported. Currently supported programs: "
-                "- DASH, - GSAS-II, - TOPAS"
-            )
+            self.PawleyChiSq = data.pawley_chi_sq
+            self.source = data.source.value
+        if data.twotheta is not None and data.twotheta.size:
+            self.dspacing = self.get_resolution(data.twotheta)
+            self.data_resolution = self.get_resolution(data.twotheta[-1])
+        elif data.dspacing is not None and data.dspacing.size:
+            self.data_resolution = data.dspacing[-1]
         self.centrosymmetric = self.check_centre_of_symmetry()
         self.affine_matrices = self.get_affine_matrices()
 
@@ -875,11 +876,16 @@ class Crystal(object):
                 has index 1). Defaults to 1.
 
         """
-        assert "type" in restraint.keys(), "You must supply a restraint type"
-        assert restraint["type"] in ["distance", "angle", "torsion"], (
-            'Restraint type must be "distance", "angle" or "torsion"'
-        )
-        assert "value" in restraint.keys(), "You must supply a restraint value"
+        if hasattr(restraint, "model_dump"):
+            restraint = restraint.model_dump(exclude_none=True)
+        if "type" not in restraint:
+            raise ValueError("You must supply a restraint type")
+        if restraint["type"] not in ["distance", "angle", "torsion"]:
+            raise ValueError('Restraint type must be "distance", "angle" or "torsion"')
+        if "value" not in restraint:
+            raise ValueError("You must supply a restraint value")
+        if "weight" not in restraint:
+            raise ValueError("You must supply a restraint weight")
         restraint_type = restraint["type"]
         restraint_value = restraint["value"]
         restraint_weight = restraint["weight"]
@@ -896,7 +902,8 @@ class Crystal(object):
             if "zm" + str(i + 1) in restraint.keys():
                 zm = restraint["zm" + str(i + 1)]
                 if not isinstance(zm, int):
-                    assert isinstance(zm, str), "zm1 must be integer or string"
+                    if not isinstance(zm, str):
+                        raise ValueError("zm1 must be integer or string")
                     if len(zm) != 0:
                         for j, zmat in enumerate(self.zmatrices):
                             if zm in zmat.filename:
@@ -908,20 +915,21 @@ class Crystal(object):
             else:
                 value = True
             zm_check.append(value)
-        assert all(zm_check) or not (any(zm_check)), (
-            "You must either specify a Z-matrix for all atoms or no atoms."
-        )
+        if not (all(zm_check) or not any(zm_check)):
+            raise ValueError(
+                "You must either specify a Z-matrix for all atoms or no atoms."
+            )
         if all(zm_check):
             all_atom_names = []
             all_atom_names_no_H = []
             for zmat in self.zmatrices:
                 all_atom_names += zmat.atom_names
                 all_atom_names_no_H += zmat.atom_names_no_H
-            assert len(set(all_atom_names)) == len(all_atom_names), (
-                "Not all "
-                "atoms have unique names! Rename atom labels in Z-matrices to "
-                "use atom-name-only indexing"
-            )
+            if len(set(all_atom_names)) != len(all_atom_names):
+                raise ValueError(
+                    "Not all atoms have unique names! Rename atom labels in "
+                    "Z-matrices to use atom-name-only indexing"
+                )
             atom_idx = []
             atom_idx_no_H = []
             for i in range(n_atoms):
@@ -933,9 +941,10 @@ class Crystal(object):
             zms = [x - indexing for x in zms]
             atoms = []
             for i, zm in enumerate(zms):
-                assert isinstance(
+                if not isinstance(
                     self.zmatrices[i][restraint["atom" + str(i + 1)]], int
-                ), "If ZM is supplied, atoms must be integer indices"
+                ):
+                    raise ValueError("If ZM is supplied, atoms must be integer indices")
                 atoms.append(restraint["atom" + str(i + 1)] - indexing)
 
             elements = {}

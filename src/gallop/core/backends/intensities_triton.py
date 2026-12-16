@@ -38,12 +38,11 @@ Additional bandwidth/launch savings (follow-up session):
   * the forward loop nest is atoms-outer / operators-inner, so the coordinate
     loads are hoisted out of the operator loop
 
-Toggle with GALLOP_TRITON_INTENSITIES=0.
+Kernel dispatch is selected through the backend configuration.
 """
 
 from typing import Any
 import logging
-import os
 
 import numpy as np
 import torch
@@ -175,23 +174,30 @@ BLOCK_R_FB_ACC = 16
 BLOCK_S_FBB_ACC = 128
 BLOCK_A_FB_ACC = 4
 
-# Tuning/testing override, "S_fwd,R_fwd,S_bwd,atoms_bwd"; wins over the
-# per-path defaults. Used by tests/tools/fast_trig_matrix.py so blocks can
-# be swept in a fresh process without editing source. Malformed values are
-# ignored rather than fatal.
-_BLOCKS_ENV = os.environ.get("GALLOP_TRITON_INT_BLOCKS", "")
+# Kernel tuning knobs for benchmarks and tests. Production uses the defaults
+# from RunSettings; tools may call configure_kernel_options before launching
+# kernels in a fresh process.
+_FAST_TRIG = True
+_BLOCKS_OVERRIDE: tuple[int, int, int, int] | None = None
+
+
+def configure_kernel_options(
+    *,
+    fast_trig: bool = True,
+    blocks: tuple[int, int, int, int] | None = None,
+) -> None:
+    """Configure fast-trig selection and optional block-size overrides for this process."""
+    global _FAST_TRIG, _BLOCKS_OVERRIDE
+    if blocks is not None and (len(blocks) != 4 or any(int(v) <= 0 for v in blocks)):
+        raise ValueError("blocks must contain four positive integers")
+    _FAST_TRIG = bool(fast_trig)
+    _BLOCKS_OVERRIDE = None if blocks is None else tuple(int(v) for v in blocks)
 
 
 def _select_blocks(fast_trig: bool) -> tuple[int, int, int, int]:
-    """(BLOCK_S_fwd, BLOCK_R_fwd, BLOCK_S_bwd, BLOCK_A_bwd) for this path."""
-    if _BLOCKS_ENV:
-        try:
-            s, r, sb, a = (int(v) for v in _BLOCKS_ENV.split(","))
-            return s, r, sb, a
-        except Exception:
-            logger.warning(
-                "ignoring malformed GALLOP_TRITON_INT_BLOCKS=%r", _BLOCKS_ENV
-            )
+    """Return forward/backward block sizes for the active trig path."""
+    if _BLOCKS_OVERRIDE is not None:
+        return _BLOCKS_OVERRIDE
     if fast_trig:
         return BLOCK_S_FB, BLOCK_R_FB, BLOCK_S_FBB, BLOCK_A_FB
     return BLOCK_S_FB_ACC, BLOCK_R_FB_ACC, BLOCK_S_FBB_ACC, BLOCK_A_FB_ACC
@@ -687,19 +693,16 @@ def calculate_fallback_intensities(
         _ANNOUNCED_FB.add("fallback")
         halving = rep.numel() < affine_c.shape[0]
         logger.info(
-            "fused intensity fallback kernel: n_symops=%s"
-            "%s; GALLOP_TRITON_INTENSITIES=0 to disable",
+            "fused intensity fallback kernel: n_symops=%s%s",
             affine_c.shape[0],
             f", centrosymmetric halving -> {rep.numel()} representatives"
             if halving
             else ", no halving",
         )
-    fast_trig = os.environ.get("GALLOP_TRITON_FAST_TRIG", "1") != "0"
+    fast_trig = _FAST_TRIG
     if fast_trig and "fast_trig" not in _ANNOUNCED_FB:
         _ANNOUNCED_FB.add("fast_trig")
-        logger.info(
-            "fast-trig intensity kernels (GALLOP_TRITON_FAST_TRIG=0 to disable)"
-        )
+        logger.info("fast-trig intensity kernels active")
     return _FusedFallback.apply(
         coords,
         hkl_c,
