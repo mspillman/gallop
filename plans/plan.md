@@ -822,7 +822,12 @@ implementations into named modules; initialisers re-export interfaces only),
 `pkill` reset → session state (F17),
 `SFL-1` tuple-order pin + SET-4/SST-4 schema pins (+ the rest of Phase 6 of the
 testing plan only if cheap). Quarantine APP-3 (full example run) as `slow+ui`,
-never a core gate.
+never a core gate. **Deferred naming note (do not forget):** `cli.py` is not a
+CLI — it is only the Streamlit launcher behind the `gallop-ui` entry point.
+Leave it as-is for now; after the refactors decide whether to rename/move it to
+an app launcher (for example under `app/streamlit/`) or implement a real
+command-line interface, and update the script entry point, tests, packaging and
+docs accordingly.
 *Exit:* CPU-only install runs the API; full install runs the app; dropping this
 phase invalidates nothing above.
 
@@ -848,6 +853,13 @@ mid-rename.
   complex multiplies. Tables are a few hundred MB at N=10⁴ and multiple GB at
   N=10⁵ (does not fit 6 GB). Prototype at N≤10k only, and only if 1.6 leaves
   the kernel demonstrably SFU-bound.
+- **B5 `cli.py` is a UI launcher, not a CLI (naming/interface decision deferred).**
+  `src/gallop/cli.py` only launches the Streamlit app through the `gallop-ui`
+  console entry point. Leave unchanged for now; later either rename/move it to
+  an app launcher (for example `app/streamlit/launcher.py`) or build a real
+  GALLOP command-line interface (subcommands for runs/data/settings), then
+  update `[project.scripts]`, `tests/test_cli.py`, packaging and docs. Do not
+  forget this naming debt if Phase 10 is dropped.
 - **B4 bf16/TF32 — rejected.** No tensor-core work in the hot path (elementwise
   SFU, not matmul); the only matmul is small and cancellation-limited; bf16
   needs sm_80+ and cannot be tested on the validated card. Do not retry

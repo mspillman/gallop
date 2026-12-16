@@ -216,7 +216,7 @@ gallop/optim/permutation.py    →     gallop/optim/permutation.py   S_k assignm
 gallop/multiGPU.py             →     gallop/api/multigpu.py
 gallop/gallop_streamlit.py     →     gallop/app/streamlit/main.py
 gallop/streamlit_utils/*       →     gallop/app/streamlit/*     (F1/F2; __init__.py public re-exports only)
-gallop/cli.py                        gallop/cli.py
+gallop/cli.py                        gallop/cli.py             (currently only a Streamlit UI launcher — not a CLI; rename/real CLI decision deferred, see plan backlog)
 triton_kernels/                →     tests/tools/               (promoted harness)
 sg_oracle_probe.py             →     tests/tools/sg_oracle_probe.py
 ```
@@ -230,7 +230,7 @@ above are relative to `src/` (read `gallop/core/...` as `src/gallop/...`); the
 <repo>/
 ├── src/
 │   └── gallop/
-│       ├── __init__.py  py.typed  cli.py
+│       ├── __init__.py  py.typed  cli.py  (naming debt: UI launcher, not a CLI)
 │       ├── api/       config/   core/   core/backends/
 │       ├── io/        optim/    report/ app/
 │       └── example_data/  user_settings/  (package data)

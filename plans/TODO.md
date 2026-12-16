@@ -197,6 +197,7 @@ Contract first: `RunSettings` field list (target §4 incl. backend + PSO fields,
 
 - [ ] **10.1 App move.** `owns: gallop/app/streamlit/`. Move + `cli.py` path + installer scripts + `pkill`→session state (F17); extract functions from `streamlit_utils/__init__.py` into named app modules and leave package initialisers as re-exports/interfaces only. `validate:` full install runs the app; CPU-only install runs the API.
 - [ ] **10.2 UI pins.** `owns: tests/app/test_ui_*.py` split by area (settings/structure/files/plots/sidebar/app). SFL-1 tuple pin, SET-4/SST-4 schema pins (+backend/PSO keys), rest of Phase 6 test plan if cheap. APP-3 quarantined `slow+ui`, separate CI job. `validate:` core suite unaffected (dropping this section invalidates nothing). (∥ 10.1.)
+- [ ] **10.3 `cli.py` naming / real CLI decision (LEAVE AS IS FOR NOW — DO NOT FORGET).** `owns: gallop/cli.py, pyproject.toml [project.scripts], tests/test_cli.py, README/docs`. Current `cli.py` is not a CLI: it only launches the packaged Streamlit app (`gallop-ui = gallop.cli:main`). No change in the current phase; later decide between renaming/moving it to an app launcher (for example `gallop/app/streamlit/launcher.py`) or implementing a genuine command-line interface (run/data/settings subcommands), then update entry points, tests, packaging and docs. Track this note even if Phase 10 is dropped. `validate:` chosen naming/interface documented; entry point tested; no misleading `cli` name without real CLI functionality.
 
 ---
 
