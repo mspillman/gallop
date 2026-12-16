@@ -246,9 +246,10 @@ PSO release gate is under-powered relative to the evidence already present in
    (`fused | compile | reference`, default `auto`: fused where the capability
    predicate holds, else the next tier). Explicit `fused` on incapable input is
    a hard `BackendUnavailableError(ValueError)`, never a silent fallback.
-   `core/backends/__init__.py` owns the enum, the capability predicates (they
-   replace the `Unsupported` control flow) and the `auto` resolution order; it
-   is the only module that imports Triton. The 22 ITA branches survive only as
+   `core/backends/selector.py` owns the enum, the capability predicates (they
+   replace the `Unsupported` control flow) and the `auto` resolution order;
+   `core/backends/__init__.py` only re-exports the public backend interface, and
+   `core/backends/` is the only package that imports Triton. The 22 ITA branches survive only as
    `reference` oracles behind the flag until §5 Phase 8 retires them (whose
    disposition must also resolve T-D5). Triton is an *optional* dependency:
    `import gallop` never requires it; absence logs once (via `logging`, not
@@ -510,8 +511,9 @@ no active source file carries a GPL or `Copyright (c) Mark Spillman` notice.
 
 Moves + renames only (`Structure`→`Crystal`, `Z_matrix`→`Fragment`,
 `files/`→`io/`+`report/`, new `api/`, `config/`, `core/` homes **including the
-Triton files**; the `core/backends/__init__.py` selector itself is created in
-Phase 5), **the repo-root `src/` layout move** (`gallop/` →
+Triton files**; the `core/backends/selector.py` selector itself is created in
+Phase 5 and re-exported from `core/backends/__init__.py`), **the repo-root
+`src/` layout move** (`gallop/` →
 `src/gallop/`, `pyproject` `packages.find where=["src"]`, pytest
 `testpaths=["tests"]`, import-linter and tool path-root updates; the Phase 2
 `tests/` tree already mirrors the target module directories), **plus the
@@ -519,13 +521,17 @@ Phase 5), **the repo-root `src/` layout move** (`gallop/` →
 `get_chisqd`, `get_chisqd_from_cif`, `chi_2`/`chi2` locals → `chisqd`,
 `ChisqdInputs`/`normalise_chisqd_inputs`, `GALLOP_CHISQD_IDENTITY`,
 `chisqd_form`/`profile_chisqd_form`; `calc_int_chisqd`/`calc_prof_chisqd`
-already correct — target §2 note), dead-code deletion (the whole duplicated
+already correct — target §2 note), extraction of `files/__init__.py`
+implementations into `report/` modules and `optim/__init__.py::seed_everything`
+into `optim/seeding.py` (leaving package initialisers as public
+re-exports/interfaces only), dead-code deletion (the whole duplicated
 `zm_to_cart_writer`/`unrolled_module_writer` machinery — both copies are
 unreachable, §2.5.7 — and F10's identical branch), README
 example repair (F31, which also fixes the stale `chi2.calc_chisqd` name). No
 signature or semantic change; backend behaviour identical per Phase 1 fixtures.
 *Exit:* fixtures reproduce within tolerance on both backends; `gallop-ui`
-launches; README example runs.
+launches; README example runs; package initialisers contain no implementation
+logic.
 
 ### Phase 5 — Pydantic boundary, parser registry, backend config (2–3 days)
 
@@ -534,9 +540,10 @@ launches; README example runs.
 `api/results.py` (`RunResult` + key mapping, recording the resolved backend),
 `io/` registry + `CrystalData` dataclass with `__post_init__`,
 `UnknownSourceError`, `exit()`→exceptions (F15), validation asserts→models
-(F14). `core/backends/__init__.py`: the `Backend` enum, capability predicates
-encoding today's `Unsupported` conditions, `auto` resolution, and
-`BackendUnavailableError(ValueError)` for explicit-but-incapable requests;
+(F14). `core/backends/selector.py` (re-exported by `core/backends/__init__.py`): the
+`Backend` enum, capability predicates encoding today's `Unsupported`
+conditions, `auto` resolution, and `BackendUnavailableError(ValueError)` for
+explicit-but-incapable requests;
 `_COMPILED_SGS` is derived from the branch table, never a second list (D32).
 Env-var reads removed (legacy names deleted, not aliased — §4.2); the frozen
 `Settings` carries the kernel block size; conversion `RunSettings`→`Settings`
@@ -612,7 +619,9 @@ it; mypy strict flipped to blocking on `core`/`io`/`config`/`api`/`optim`;
 
 ### Phase 10 — App extraction, additive UI pins (1–2 days, droppable)
 
-Streamlit code to `app/streamlit/`, `pkill` reset → session state (F17),
+Streamlit code to `app/streamlit/` (extracting `streamlit_utils/__init__.py`
+implementations into named modules; initialisers re-export interfaces only),
+`pkill` reset → session state (F17),
 `SFL-1` tuple-order pin + SET-4/SST-4 schema pins (+ the rest of Phase 6 of the
 testing plan only if cheap). Quarantine APP-3 (full example run) as `slow+ui`,
 never a core gate.

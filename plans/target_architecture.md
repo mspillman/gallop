@@ -139,7 +139,12 @@ normalisation function at the boundary, plus a permanent regression test.
    annotated; existing active code is backfilled. Following the layout refactor,
    all active code (source, tests, and promoted tools) must be Ruff-compliant:
    formatted with `ruff format` and passing `ruff check` and
-   `ruff format --check` in CI/pre-commit. Names, docstrings, comments,
+   `ruff format --check` in CI/pre-commit. **Package initialisers**
+   (`__init__.py`) are interfaces only: package docstrings/metadata, imports
+   and public re-exports, lazy attribute wiring, and type markers — no
+   substantive classes, functions, or implementation logic. Core
+   implementations live in named modules and are re-exported from the
+   initialiser when needed. Names, docstrings, comments,
    type annotations, and user-facing docs use plain domain language and must
    not require internal plan documents to understand: no plan IDs (`T-Dn`,
    `Dn`, `F**`, `SW-8`, `CH-6`, `INT-3a`, `PS-6`, `DT-x`, `A.11`) or
@@ -169,7 +174,8 @@ gallop/z_matrix.py             →     gallop/core/fragments.py  Fragment
 gallop/intensities.py          →     gallop/core/intensities.py   (semantic fn + dispatch)
 gallop/zm_to_cart_triton.py    →     gallop/core/backends/zmchain_triton.py
 gallop/intensities_triton.py   →     gallop/core/backends/intensities_triton.py
-                                     gallop/core/backends/__init__.py  (Backend enum, capability predicates)
+                                     gallop/core/backends/selector.py   (Backend enum, capability predicates)
+                                     gallop/core/backends/__init__.py   public re-exports only
 gallop/chi2.py                 →     gallop/core/chisqd.py        (identity canonical; chi2→chisqd rename, §2 note)
 gallop/tensor_prep.py          →     gallop/core/chisqd_inputs.py     ChisqdInputs + normalise_chisqd_inputs()
 gallop/zm_to_cart.py           →     gallop/core/geometry.py     (semantic fn + dispatch)
@@ -185,6 +191,7 @@ gallop/files/shelx.py          →     gallop/io/shelx.py
 gallop/files/__init__.py       →     gallop/report/cif.py
                                      gallop/report/viz.py       py3Dmol (F1/F30)
                                      gallop/report/trajectory.py
+                                     gallop/report/__init__.py  public re-exports only
 gallop/optim/local.py          →     gallop/optim/local.py
 gallop/optim/swarm.py          →     gallop/optim/swarm.py
 gallop/optim/permutation.py    →     gallop/optim/permutation.py   (NEW: S_k assignment, behind GALLOP_PSO_PERM, default off)
@@ -194,7 +201,7 @@ gallop/optim/permutation.py    →     gallop/optim/permutation.py   (NEW: S_k a
                                      gallop/api/results.py      ← NEW (F11)
 gallop/multiGPU.py             →     gallop/api/multigpu.py
 gallop/gallop_streamlit.py     →     gallop/app/streamlit/main.py
-gallop/streamlit_utils/*       →     gallop/app/streamlit/*     (F1/F2)
+gallop/streamlit_utils/*       →     gallop/app/streamlit/*     (F1/F2; __init__.py public re-exports only)
 gallop/cli.py                        gallop/cli.py
 triton_kernels/                →     tests/tools/               (promoted harness)
 sg_oracle_probe.py             →     tests/tools/sg_oracle_probe.py
@@ -268,7 +275,7 @@ Notes:
 ### 3.1 Selection: explicit setting, capability predicate, safe fallback
 
 ```python
-# gallop/core/backends/__init__.py
+# gallop/core/backends/selector.py
 class Backend(StrEnum):
     FUSED = "fused"          # Triton kernels; CUDA + float32 only
     COMPILE = "compile"      # torch.compile of dedicated-branch body (intensities only)
