@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,10 +11,17 @@ import pytest
 import torch
 
 from gallop.api import runner as runner_module
+from gallop.api.metadata import (
+    COMPILE_FALLBACK_NOTE,
+    FALLBACK_NOTE_SEPARATOR,
+    GEOMETRY_FUSED_FALLBACK_NOTE,
+    RESTRAINTS_FUSED_FALLBACK_NOTE,
+    intensity_fused_fallback_note,
+)
 from gallop.api.results import RunResult
 from gallop.api.runner import Runner, is_out_of_memory_error
 from gallop.config import DistanceRestraint, RunRequest, RunSettings
-from gallop.core.backends import BackendUnavailableError, active_run_cache
+from gallop.core.backends import Backend, BackendUnavailableError, active_run_cache
 from gallop.optim.settings import Settings
 
 
@@ -483,7 +491,7 @@ def test_runner_refreshes_metadata_when_compile_self_disables_mid_run(
     ) -> RunResult:
         """Disable the compile tier mid-run and return a typed result."""
         del structure, kwargs
-        monkeypatch.setattr(runner_module.intensities_core, "_compile_disabled", True)
+        monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
         return RunResult(
             external=np.asarray(external),
             internal=np.asarray(internal),
@@ -510,7 +518,7 @@ def test_runner_refreshes_metadata_when_compile_self_disables_mid_run(
     assert result.metadata["requested_backend"] == "auto"
     assert result.metadata["intensities_backend"] == "reference"
     assert result.metadata["resolved_backend"] == "reference"
-    assert "fallback" in result.metadata["fallback_note"]
+    assert result.metadata["fallback_note"] == COMPILE_FALLBACK_NOTE
     assert runner.metadata["intensities_backend"] == "reference"
     assert runner.metadata["resolved_backend"] == "reference"
 
@@ -1010,7 +1018,7 @@ def test_runner_rejects_zero_first_particle_split_for_learning_rate(
     settings = _settings(
         run={
             "device": "multi",
-            "particle_division": [[0, 0.0], [1, 100.0]],
+            "particle_division": [[0, 50.0], [1, 50.0]],
         },
         optimiser={"find_lr": True, "find_lr_auto_mult": True},
         pso={"swarm_size": 4, "n_swarms": 1},
@@ -1025,6 +1033,7 @@ def test_runner_rejects_zero_first_particle_split_for_learning_rate(
         )
     )
     assert runner.use_multi_gpu is True
+    runner.settings = replace(runner.settings, particle_division=((0, 0.0), (1, 100.0)))
     with pytest.raises(ValueError, match="positive particle percentage"):
         runner._find_learning_rate(np.zeros((4, 1)), np.zeros((4, 1)))
     assert called == []
@@ -1033,9 +1042,9 @@ def test_runner_rejects_zero_first_particle_split_for_learning_rate(
 def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Disabled fused geometry and intensity tiers fall back to reference in metadata."""
+    """Disabled fused geometry, intensity and restraint tiers report exact fallbacks."""
     _FakeSwarm.instances.clear()
-    monkeypatch.setattr(runner_module, "_triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "triton_available", lambda: True)
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
@@ -1063,22 +1072,229 @@ def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
     request = _request(
         data_dir,
         run={"device": "cuda:0"},
+        optimiser={
+            "restraints": [
+                DistanceRestraint(atom1="S2", atom2="C3", value=2.0, weight=0.5)
+            ]
+        },
         backend={"backend": "auto", "allow_compile": False},
         pso={"swarm_size": 4, "n_swarms": 1},
     )
     runner = Runner(request)
     assert runner.metadata["geometry_backend"] == "fused"
     assert runner.metadata["intensities_backend"] == "fused"
+    assert "fallback_note" not in runner.metadata
     result = runner.run()
+    expected_note = FALLBACK_NOTE_SEPARATOR.join(
+        [
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+            intensity_fused_fallback_note(Backend.REFERENCE),
+            RESTRAINTS_FUSED_FALLBACK_NOTE,
+        ]
+    )
     assert result.metadata["geometry_backend"] == "reference"
     assert result.metadata["intensities_backend"] == "reference"
     assert result.metadata["resolved_backend"] == "reference"
     assert result.metadata["fused_disabled"] is True
-    assert "fused geometry fallback" in result.metadata["fallback_note"]
-    assert "fused intensity fallback" in result.metadata["fallback_note"]
-    assert "fused restraint fallback" in result.metadata["fallback_note"]
+    assert result.metadata["fallback_note"] == expected_note
     assert result.metadata["restraints_fused_disabled"] is True
     assert runner.metadata["intensities_backend"] == "reference"
+    assert runner.metadata["fallback_note"] == expected_note
+
+
+@pytest.mark.parametrize(
+    (
+        "flag_target",
+        "with_restraint",
+        "expected_resolved",
+        "expected_note",
+        "expected_flag",
+    ),
+    [
+        (
+            "gallop.core.geometry._fused_disabled",
+            False,
+            "reference+fused",
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+            "geometry_fused_disabled",
+        ),
+        (
+            "gallop.core.intensities._fused_disabled",
+            False,
+            "fused+reference",
+            intensity_fused_fallback_note(Backend.REFERENCE),
+            "intensities_fused_disabled",
+        ),
+        (
+            "gallop.core.restraints._fused_disabled",
+            True,
+            "fused",
+            RESTRAINTS_FUSED_FALLBACK_NOTE,
+            "restraints_fused_disabled",
+        ),
+    ],
+)
+def test_runner_partial_fused_disable_stays_scoped_across_iterations(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flag_target: str,
+    with_restraint: bool,
+    expected_resolved: str,
+    expected_note: str,
+    expected_flag: str,
+) -> None:
+    """A single disabled fused stage never invents fallbacks for the other stages."""
+    _FakeSwarm.instances.clear()
+    precise_flags = (
+        "geometry_fused_disabled",
+        "intensities_fused_disabled",
+        "restraints_fused_disabled",
+    )
+    monkeypatch.setattr(runner_module, "triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+
+    def fake_minimise(
+        structure: Any,
+        *,
+        external: np.ndarray,
+        internal: np.ndarray,
+        run: int,
+        **kwargs: Any,
+    ) -> RunResult:
+        """Disable one fused stage on the first iteration and return typed results."""
+        del structure, kwargs
+        if run == 0:
+            monkeypatch.setattr(flag_target, True)
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=run,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    optimiser: dict[str, Any] = {}
+    if with_restraint:
+        optimiser["restraints"] = [
+            DistanceRestraint(atom1="S2", atom2="C3", value=2.0, weight=0.5)
+        ]
+    request = _request(
+        data_dir,
+        run={"n_GALLOP_iters": 2, "device": "cuda:0"},
+        optimiser=optimiser,
+        backend={"backend": "auto", "allow_compile": False},
+        pso={"swarm_size": 4, "n_swarms": 1},
+    )
+    runner = Runner(request)
+    assert runner.metadata["resolved_backend"] == "fused"
+    assert "fallback_note" not in runner.metadata
+    runner.run()
+    assert len(runner.results[0]) == 2
+    for result in runner.results[0]:
+        metadata = result.metadata
+        assert metadata["resolved_backend"] == expected_resolved
+        assert metadata[expected_flag] is True
+        assert metadata["fallback_note"] == expected_note
+        for other_flag in precise_flags:
+            if other_flag != expected_flag:
+                assert other_flag not in metadata
+    assert runner.metadata["resolved_backend"] == expected_resolved
+    assert runner.metadata["fallback_note"] == expected_note
+
+
+def test_runner_records_pre_disabled_geometry_metadata(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A geometry tier disabled before Runner construction still reports its fallback."""
+    _FakeSwarm.instances.clear()
+    monkeypatch.setattr(runner_module, "triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a typed result without changing disable flags."""
+        del structure, kwargs
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    runner = Runner(
+        _request(
+            data_dir,
+            run={"device": "cuda:0"},
+            backend={"backend": "auto", "allow_compile": False},
+            pso={"swarm_size": 4, "n_swarms": 1},
+        )
+    )
+    assert runner.metadata["geometry_backend"] == "reference"
+    assert runner.metadata["intensities_backend"] == "fused"
+    assert runner.metadata["resolved_backend"] == "reference+fused"
+    assert runner.metadata["geometry_fused_disabled"] is True
+    assert "intensities_fused_disabled" not in runner.metadata
+    assert runner.metadata["fallback_note"] == GEOMETRY_FUSED_FALLBACK_NOTE
+    result = runner.run()
+    assert result.metadata["resolved_backend"] == "reference+fused"
+    assert result.metadata["fallback_note"] == GEOMETRY_FUSED_FALLBACK_NOTE
+
+
+def test_runner_restraint_fused_disable_without_restraints_omits_note(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restraint disable flag without any restraints carries no restraint fallback note."""
+    _FakeSwarm.instances.clear()
+    monkeypatch.setattr(runner_module, "triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a typed result without changing disable flags."""
+        del structure, kwargs
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    runner = Runner(
+        _request(
+            data_dir,
+            run={"device": "cuda:0"},
+            backend={"backend": "auto", "allow_compile": False},
+            pso={"swarm_size": 4, "n_swarms": 1},
+        )
+    )
+    assert runner.metadata["resolved_backend"] == "fused"
+    assert runner.metadata["restraints_fused_disabled"] is True
+    assert "fallback_note" not in runner.metadata
+    result = runner.run()
+    assert result.metadata["resolved_backend"] == "fused"
+    assert "fallback_note" not in result.metadata
 
 
 def test_runner_reflects_multigpu_worker_fallback_metadata(
@@ -1086,7 +1302,7 @@ def test_runner_reflects_multigpu_worker_fallback_metadata(
 ) -> None:
     """Metadata reported by a multi-GPU worker updates the parent result and runner."""
     _FakeSwarm.instances.clear()
-    monkeypatch.setattr(runner_module, "_triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "triton_available", lambda: True)
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
@@ -1175,6 +1391,7 @@ def test_runner_reflects_multigpu_worker_fallback_metadata(
     assert result.metadata["resolved_backend"] == "reference"
     assert result.metadata["fused_disabled"] is True
     assert result.metadata["compile_disabled"] is True
-    assert "fused geometry fallback" in result.metadata["fallback_note"]
-    assert "compile intensity fallback" in result.metadata["fallback_note"]
+    assert result.metadata["fallback_note"] == FALLBACK_NOTE_SEPARATOR.join(
+        [GEOMETRY_FUSED_FALLBACK_NOTE, COMPILE_FALLBACK_NOTE]
+    )
     assert runner.metadata["geometry_backend"] == "reference"

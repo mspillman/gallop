@@ -125,3 +125,6 @@ elif function == "GALLOP":
             else:
                 st.error("An unknown error occurred:")
                 st.text(str(exc))
+        except ValueError as exc:
+            st.error("A configuration error occurred:")
+            st.text(str(exc))

@@ -14,24 +14,16 @@ import numpy as np
 import torch
 
 from gallop.api.metadata import (
-    COMPILE_FALLBACK_NOTE,
-    FUSED_DISABLED_REASON,
-    GEOMETRY_FUSED_FALLBACK_NOTE,
-    RESTRAINTS_FUSED_FALLBACK_NOTE,
     backend_disable_state,
-    intensity_fused_fallback_note,
+    combine_fallback_notes,
+    merge_backend_metadata,
+    resolved_backend_metadata,
 )
 from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
 from gallop.config.request import RunRequest
-from gallop.core import intensities as intensities_core
 from gallop.core.backends import (
     Backend,
-    TRITON_UNAVAILABLE_REASON,
-    compile_unavailable_reason,
-    parse_backend,
-    resolve_chain_capability,
-    resolve_intensity_backend,
     run_cache_scope,
     triton_available,
 )
@@ -51,6 +43,11 @@ _TOLERANCES = {
     "chisqd_relative": 1e-6,
     "weighted_gradient_relative": 5e-5,
 }
+_PRECISE_FUSED_FLAGS = (
+    "geometry_fused_disabled",
+    "intensities_fused_disabled",
+    "restraints_fused_disabled",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +161,9 @@ class Runner:
         self.learning_rate: float = self.settings.lr
         self.learning_rate_search: LearningRateSearch | None = None
         self.metadata: dict[str, Any] = self._build_metadata()
+        self._baseline_fused_stages: tuple[bool, bool] = (
+            self._resolve_baseline_fused_stages()
+        )
         self.results: list[list[RunResult]] = []
 
     def _build_structure(self) -> Crystal:
@@ -244,62 +244,32 @@ class Runner:
         )
         return min(n_reflections, n_available)
 
+    def _has_restraints(self) -> bool:
+        """Return whether the structure has configured or UI-applied restraints."""
+        return bool(
+            self.settings.restraints
+            or self.structure.distance_restraints
+            or self.structure.angle_restraints
+            or self.structure.torsion_restraints
+        )
+
     def _build_metadata(self) -> dict[str, Any]:
         """Select backends up front and record versions, seed, device and tolerances."""
-        geometry_request = (
-            self.settings.geometry_backend
-            if self.settings.geometry_backend is not None
-            else self.settings.backend
-        )
-        intensity_request = (
-            self.settings.intensities_backend
-            if self.settings.intensities_backend is not None
-            else self.settings.backend
-        )
-        has_triton = triton_available()
-        disable_state = backend_disable_state()
-        if self.device.type != "cuda":
-            base_fused_reason: str | None = "device is not CUDA"
-        elif not has_triton:
-            base_fused_reason = TRITON_UNAVAILABLE_REASON
-        else:
-            base_fused_reason = None
-        geometry_backend = resolve_chain_capability(
-            geometry_request,
-            base_fused_reason,
-            fused_disabled=bool(disable_state["geometry_fused_disabled"]),
-        )
-        intensity_fused_reason = base_fused_reason or (
-            FUSED_DISABLED_REASON
-            if disable_state["intensities_fused_disabled"]
-            else None
-        )
-        compile_reason = compile_unavailable_reason(
-            allow_compile=self.settings.allow_compile
-        )
-        compile_available = not intensities_core.compilation_disabled()
-        intensity_backend = resolve_intensity_backend(
-            intensity_request,
-            intensity_fused_reason,
-            compile_reason,
-            fused_available=has_triton,
-            compile_available=compile_available,
-            is_cuda=self.device.type == "cuda",
-        )
-        if geometry_backend is intensity_backend:
-            resolved_backend = geometry_backend.value
-        else:
-            resolved_backend = f"{geometry_backend.value}+{intensity_backend.value}"
         requested_backend = (
             self.settings.backend.value
             if isinstance(self.settings.backend, Backend)
             else str(self.settings.backend)
         )
+        backend_metadata = resolved_backend_metadata(
+            self.settings,
+            is_cuda=self.device.type == "cuda",
+            triton_available=triton_available(),
+            has_restraints=self._has_restraints(),
+            strict=True,
+        )
         return {
             "requested_backend": requested_backend,
-            "resolved_backend": resolved_backend,
-            "geometry_backend": geometry_backend.value,
-            "intensities_backend": intensity_backend.value,
+            **backend_metadata,
             "torch_version": torch.__version__,
             "triton_version": _triton_version(),
             "cuda_arch": _cuda_arch(self.device),
@@ -308,132 +278,87 @@ class Runner:
             "tolerances": dict(_TOLERANCES),
         }
 
+    def _resolve_baseline_fused_stages(self) -> tuple[bool, bool]:
+        """Return whether geometry and intensity select fused with no disable flags."""
+        baseline = resolved_backend_metadata(
+            self.settings,
+            is_cuda=self.device.type == "cuda",
+            triton_available=triton_available(),
+            has_restraints=False,
+            disable_state={flag: False for flag in backend_disable_state()},
+        )
+        return (
+            baseline["geometry_backend"] == Backend.FUSED.value,
+            baseline["intensities_backend"] == Backend.FUSED.value,
+        )
+
     def _refresh_metadata(
         self, result_metadata: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Refresh runner metadata for fused or compile fallbacks and return a copy."""
         reported = dict(result_metadata or {})
-        state = backend_disable_state()
-        reported_fused = bool(
-            reported.get("fused_disabled") or self.metadata.get("fused_disabled")
-        )
-        reported_precise_fused = any(
-            reported.get(flag) is not None
-            for flag in (
-                "geometry_fused_disabled",
-                "intensities_fused_disabled",
-                "restraints_fused_disabled",
-            )
-        )
-        initial_geometry = str(self.metadata.get("geometry_backend"))
-        initial_intensity = str(self.metadata.get("intensities_backend"))
-        reported_geometry = reported.get("geometry_backend")
-        reported_intensity = reported.get("intensities_backend")
-        geometry_backend = str(
-            reported_geometry if reported_geometry is not None else initial_geometry
-        )
-        intensities_backend = str(
-            reported_intensity if reported_intensity is not None else initial_intensity
-        )
-        geometry_was_fused = initial_geometry == Backend.FUSED.value or (
-            reported_geometry == Backend.FUSED.value
-        )
-        intensity_was_fused = initial_intensity == Backend.FUSED.value or (
-            reported_intensity == Backend.FUSED.value
-        )
-        geometry_fused_disabled = bool(
-            state["geometry_fused_disabled"]
-            or self.metadata.get("geometry_fused_disabled")
-            or reported.get("geometry_fused_disabled")
-            or (reported_fused and not reported_precise_fused and geometry_was_fused)
-        )
-        intensities_fused_disabled = bool(
-            state["intensities_fused_disabled"]
-            or self.metadata.get("intensities_fused_disabled")
-            or reported.get("intensities_fused_disabled")
-            or (reported_fused and not reported_precise_fused and intensity_was_fused)
-        )
-        compile_disabled = bool(
-            state["compile_disabled"]
-            or self.metadata.get("compile_disabled")
-            or reported.get("compile_disabled")
-        )
-        notes: list[str] = []
-        existing_note = reported.get("fallback_note") or self.metadata.get(
-            "fallback_note"
-        )
-        if isinstance(existing_note, str) and existing_note:
-            for part in existing_note.split("; "):
-                if part and part not in notes:
-                    notes.append(part)
-        if geometry_fused_disabled and geometry_was_fused:
-            geometry_backend = Backend.REFERENCE.value
-            if GEOMETRY_FUSED_FALLBACK_NOTE not in notes:
-                notes.append(GEOMETRY_FUSED_FALLBACK_NOTE)
-        if intensities_fused_disabled and intensity_was_fused:
-            if intensities_backend == Backend.FUSED.value:
-                if (
-                    self.device.type == "cuda"
-                    and not compile_disabled
-                    and compile_unavailable_reason(self.settings.allow_compile) is None
-                ):
-                    intensities_backend = Backend.COMPILE.value
-                else:
-                    intensities_backend = Backend.REFERENCE.value
-            fused_note = intensity_fused_fallback_note(Backend(intensities_backend))
-            if fused_note not in notes:
-                notes.append(fused_note)
-        compile_was_selected = (
-            initial_intensity == Backend.COMPILE.value
-            or reported_intensity == Backend.COMPILE.value
-            or intensities_backend == Backend.COMPILE.value
-            or (
-                self.device.type == "cuda"
-                and intensities_fused_disabled
-                and (
-                    initial_intensity == Backend.FUSED.value
-                    or reported_intensity == Backend.FUSED.value
-                )
-            )
-        )
-        if compile_disabled and compile_was_selected:
-            intensities_backend = Backend.REFERENCE.value
-            if COMPILE_FALLBACK_NOTE not in notes:
-                notes.append(COMPILE_FALLBACK_NOTE)
-        restraints_fused_disabled = bool(
-            state["restraints_fused_disabled"]
-            or self.metadata.get("restraints_fused_disabled")
-            or reported.get("restraints_fused_disabled")
-        )
-        if restraints_fused_disabled and parse_backend(self.settings.backend) in (
-            None,
-            Backend.FUSED,
-        ):
-            if RESTRAINTS_FUSED_FALLBACK_NOTE not in notes:
-                notes.append(RESTRAINTS_FUSED_FALLBACK_NOTE)
-        self.metadata["geometry_backend"] = geometry_backend
-        self.metadata["intensities_backend"] = intensities_backend
-        self.metadata["resolved_backend"] = (
-            geometry_backend
-            if geometry_backend == intensities_backend
-            else f"{geometry_backend}+{intensities_backend}"
-        )
-        if geometry_fused_disabled:
-            self.metadata["geometry_fused_disabled"] = True
-        if intensities_fused_disabled:
-            self.metadata["intensities_fused_disabled"] = True
-        if restraints_fused_disabled:
-            self.metadata["restraints_fused_disabled"] = True
+        core_state = backend_disable_state()
+        combined_state = {
+            "geometry_fused_disabled": bool(
+                core_state["geometry_fused_disabled"]
+                or self.metadata.get("geometry_fused_disabled")
+                or reported.get("geometry_fused_disabled")
+            ),
+            "intensities_fused_disabled": bool(
+                core_state["intensities_fused_disabled"]
+                or self.metadata.get("intensities_fused_disabled")
+                or reported.get("intensities_fused_disabled")
+            ),
+            "restraints_fused_disabled": bool(
+                core_state["restraints_fused_disabled"]
+                or self.metadata.get("restraints_fused_disabled")
+                or reported.get("restraints_fused_disabled")
+            ),
+            "compile_disabled": bool(
+                core_state["compile_disabled"]
+                or self.metadata.get("compile_disabled")
+                or reported.get("compile_disabled")
+            ),
+        }
+        reported_precise_fused = any(flag in reported for flag in _PRECISE_FUSED_FLAGS)
         if (
-            geometry_fused_disabled
-            or intensities_fused_disabled
-            or restraints_fused_disabled
+            reported.get("fused_disabled")
+            and not reported_precise_fused
+            and not any(combined_state[flag] for flag in _PRECISE_FUSED_FLAGS)
         ):
-            self.metadata["fused_disabled"] = True
-        if compile_disabled:
-            self.metadata["compile_disabled"] = True
-        if notes:
-            self.metadata["fallback_note"] = "; ".join(notes)
+            # Legacy metadata only reports the umbrella flag, so infer the
+            # affected stages from the pre-disable backend capability.
+            baseline_geometry, baseline_intensity = self._baseline_fused_stages
+            combined_state["geometry_fused_disabled"] = baseline_geometry
+            combined_state["intensities_fused_disabled"] = baseline_intensity
+        resolved = resolved_backend_metadata(
+            self.settings,
+            is_cuda=self.device.type == "cuda",
+            triton_available=triton_available(),
+            has_restraints=self._has_restraints(),
+            disable_state=combined_state,
+        )
+        reported_backends: dict[str, Any] = {
+            key: reported[key]
+            for key in ("geometry_backend", "intensities_backend")
+            if key in reported and reported[key] is not None
+        }
+        if reported_backends:
+            merged_backends = merge_backend_metadata([resolved, reported_backends])
+            resolved["geometry_backend"] = merged_backends["geometry_backend"]
+            resolved["intensities_backend"] = merged_backends["intensities_backend"]
+            resolved["resolved_backend"] = merged_backends["resolved_backend"]
+        combined_note = combine_fallback_notes(
+            resolved.get("fallback_note"),
+            reported.get("fallback_note"),
+            self.metadata.get("fallback_note"),
+        )
+        if combined_note is not None:
+            resolved["fallback_note"] = combined_note
+        else:
+            resolved.pop("fallback_note", None)
+            self.metadata.pop("fallback_note", None)
+        self.metadata.update(resolved)
         return dict(self.metadata)
 
     def _make_swarm(self) -> Swarm:

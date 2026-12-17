@@ -519,6 +519,10 @@ def test_local_settings_maps_multiple_gpus_to_particle_division(
     )
     assert run_settings.run.device == "multi"
     assert run_settings.run.particle_division == [(0, 70.0), (1, 30.0)]
+    assert (
+        captured["bounds"]["Enter % of particles to run on 0 = GPU0"][0]
+        == ui_settings.MIN_POSITIVE_WIDGET_VALUE
+    )
     assert captured["errors"] == []
 
 
@@ -701,11 +705,11 @@ def test_pso_settings_preserves_enabled_frequencies_and_constant_inertia(
     assert run_settings.pso.vmax == 0.9
 
 
-@pytest.mark.parametrize("n_lo_iters", [1, 2, 3])
+@pytest.mark.parametrize("n_lo_iters", [1, 2])
 def test_local_settings_rejects_one_cycle_with_too_few_lo_steps(
     monkeypatch: pytest.MonkeyPatch, n_lo_iters: int
 ) -> None:
-    """The 1cycle schedule clamps small LO runs to a safe minimum with a clear UI error."""
+    """The 1cycle schedule clamps small LO runs to the runtime minimum with a UI error."""
     loaded_run = RunSettings(
         optimiser={
             "n_LO_iters": n_lo_iters,
@@ -727,21 +731,48 @@ def test_local_settings_rejects_one_cycle_with_too_few_lo_steps(
     assert run_settings.optimiser.learning_rate_schedule.value == "1cycle"
     assert run_settings.optimiser.n_LO_iters == ui_settings.MIN_ONE_CYCLE_LO_ITERS
     assert run_settings.optimiser.n_cooldown == ui_settings.MIN_ONE_CYCLE_COOLDOWN
-    assert captured["bounds"]["Cooldown iters"] == (2, 2, 2)
+    assert captured["bounds"]["Cooldown iters"] == (1, 1, 1)
     assert len(captured["errors"]) == 1
     assert "1cycle" in captured["errors"][0]
-    assert "4" in captured["errors"][0]
+    assert "3" in captured["errors"][0]
+    RunSettings.model_validate(run_settings.model_dump())
+
+
+def test_local_settings_accepts_minimum_one_cycle_lo_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three LO steps with one cooldown step matches the authoritative 1cycle contract."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": 3,
+            "n_cooldown": 1,
+            "learning_rate_schedule": "1cycle",
+        }
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    captured = _install_settings_widgets(monkeypatch)
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert captured["errors"] == []
+    assert run_settings.optimiser.n_LO_iters == 3
+    assert run_settings.optimiser.n_cooldown == 1
+    assert captured["bounds"]["Cooldown iters"] == (1, 1, 1)
     RunSettings.model_validate(run_settings.model_dump())
 
 
 def test_local_settings_accepts_four_lo_steps_for_one_cycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Four LO steps are the smallest run that supports the 1cycle schedule safely."""
+    """Four LO steps subclass the 1cycle contract and allow two cooldown iterations."""
     loaded_run = RunSettings(
         optimiser={
-            "n_LO_iters": ui_settings.MIN_ONE_CYCLE_LO_ITERS,
-            "n_cooldown": ui_settings.MIN_ONE_CYCLE_COOLDOWN,
+            "n_LO_iters": 4,
+            "n_cooldown": 2,
             "learning_rate_schedule": "1cycle",
         }
     )
@@ -757,7 +788,37 @@ def test_local_settings_accepts_four_lo_steps_for_one_cycle(
     assert captured["errors"] == []
     assert run_settings.optimiser.n_LO_iters == 4
     assert run_settings.optimiser.n_cooldown == 2
-    assert captured["bounds"]["Cooldown iters"] == (2, 2, 2)
+    assert captured["bounds"]["Cooldown iters"] == (1, 2, 2)
+
+
+@pytest.mark.parametrize(("n_lo_iters", "loaded_cooldown"), [(4, 3), (3, 2)])
+def test_local_settings_clamps_out_of_contract_one_cycle_cooldown(
+    monkeypatch: pytest.MonkeyPatch, n_lo_iters: int, loaded_cooldown: int
+) -> None:
+    """Loaded cooldowns leaving fewer than two warmup steps clamp to a valid maximum."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": n_lo_iters,
+            "n_cooldown": loaded_cooldown,
+            "learning_rate_schedule": "constant",
+        }
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    captured = _install_settings_widgets(
+        monkeypatch, selectboxes={"Learning rate schedule": "1cycle"}
+    )
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    expected_max = n_lo_iters - 2
+    assert captured["errors"] == []
+    assert run_settings.optimiser.n_cooldown == expected_max
+    assert captured["bounds"]["Cooldown iters"] == (1, expected_max, expected_max)
+    RunSettings.model_validate(run_settings.model_dump())
 
 
 def test_local_settings_clamps_non_one_cycle_cooldown_to_lo_steps(

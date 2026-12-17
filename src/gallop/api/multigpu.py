@@ -13,12 +13,9 @@ import torch
 
 from gallop import optim
 from gallop.result import RunResult
-from gallop.api.metadata import (
-    merge_backend_metadata,
-    resolved_backend_metadata,
-    triton_available,
-)
+from gallop.api.metadata import merge_backend_metadata, resolved_backend_metadata
 from gallop.core import crystal
+from gallop.core.backends import triton_available
 from gallop.core.device import resolve_device
 from gallop.core.crystal import Crystal
 from gallop.io.results import write_best_result_cif
@@ -101,11 +98,18 @@ def run_gpu_worker(task: GpuTask) -> GpuResult:
         profile=task.config.profile,
         step=task.config.step,
     )
+    has_restraints = bool(
+        task.config.settings.restraints
+        or getattr(structure, "distance_restraints", ())
+        or getattr(structure, "angle_restraints", ())
+        or getattr(structure, "torsion_restraints", ())
+    )
     result.metadata.update(
         resolved_backend_metadata(
             task.config.settings,
             is_cuda=True,
             triton_available=triton_available(),
+            has_restraints=has_restraints,
         )
     )
     torch.cuda.empty_cache()
@@ -248,11 +252,11 @@ class MultiGpuBackend:
     worker: WorkerCallback = run_gpu_worker
 
     def __post_init__(self) -> None:
-        """Reject empty device splits or weights that do not total 100 percent."""
+        """Reject empty splits, non-positive weights or weights that do not total 100."""
         if not self.devices:
             raise ValueError("multi-GPU backend requires at least one device split")
-        if any(weight < 0.0 for _gpu, weight in self.devices):
-            raise ValueError("multi-GPU device weights must be non-negative")
+        if any(weight <= 0.0 for _gpu, weight in self.devices):
+            raise ValueError("multi-GPU device weights must be positive")
         total = sum(weight for _gpu, weight in self.devices)
         if abs(total - 100.0) > 1e-6:
             raise ValueError(f"multi-GPU device weights must sum to 100, got {total}")

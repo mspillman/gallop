@@ -9,6 +9,13 @@ import pytest
 import torch
 
 from gallop.api import multigpu as multi_gpu
+from gallop.api.metadata import (
+    COMPILE_FALLBACK_NOTE,
+    FALLBACK_NOTE_SEPARATOR,
+    GEOMETRY_FUSED_FALLBACK_NOTE,
+    RESTRAINTS_FUSED_FALLBACK_NOTE,
+    intensity_fused_fallback_note,
+)
 from gallop.api.results import RunResult
 from gallop.core.backends.selector import Backend
 from gallop.optim.settings import Settings
@@ -427,11 +434,13 @@ def test_multi_gpu_backend_requires_at_least_one_device() -> None:
 
 
 def test_multi_gpu_backend_rejects_incomplete_device_weights() -> None:
-    """Device weight sums other than 100 percent are rejected by the backend."""
+    """Device weights must be strictly positive and sum to 100 percent."""
     with pytest.raises(ValueError, match="sum to 100"):
         multi_gpu.MultiGpuBackend(devices=((0, 50.0), (1, 40.0)))
-    with pytest.raises(ValueError, match="non-negative"):
+    with pytest.raises(ValueError, match="positive"):
         multi_gpu.MultiGpuBackend(devices=((0, 120.0), (1, -20.0)))
+    with pytest.raises(ValueError, match="positive"):
+        multi_gpu.MultiGpuBackend(devices=((0, 0.0), (1, 100.0)))
 
 
 def test_merge_results_preserves_optional_trajectory_loss_and_gradient_fields() -> None:
@@ -512,7 +521,19 @@ def test_run_gpu_worker_reports_compile_and_fused_fallback_metadata(
     monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
     monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
     monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
-    settings = Settings(backend="auto", allow_compile=True)
+    settings = Settings(
+        backend="auto",
+        allow_compile=True,
+        restraints=(
+            {
+                "type": "distance",
+                "atom1": "C1",
+                "atom2": "O1",
+                "value": 1.5,
+                "weight": 0.5,
+            },
+        ),
+    )
     config = multi_gpu.WorkerConfig(
         structure_attributes={"name": "x"},
         settings=settings,
@@ -530,10 +551,62 @@ def test_run_gpu_worker_reports_compile_and_fused_fallback_metadata(
     assert metadata["fused_disabled"] is True
     assert metadata["restraints_fused_disabled"] is True
     assert metadata["compile_disabled"] is True
-    assert "fused geometry fallback" in metadata["fallback_note"]
-    assert "fused intensity fallback" in metadata["fallback_note"]
-    assert "fused restraint fallback" in metadata["fallback_note"]
-    assert "compile intensity fallback" in metadata["fallback_note"]
+    assert metadata["fallback_note"] == FALLBACK_NOTE_SEPARATOR.join(
+        [
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+            intensity_fused_fallback_note(Backend.REFERENCE),
+            RESTRAINTS_FUSED_FALLBACK_NOTE,
+            COMPILE_FALLBACK_NOTE,
+        ]
+    )
+
+
+def test_run_gpu_worker_omits_restraint_note_without_restraints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker without restraints keeps the disable flag but drops the restraint note."""
+
+    def fake_minimise(
+        structure: Any, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a synthetic result after backend fallbacks have occurred."""
+        del structure, kwargs
+        return RunResult(
+            external=external,
+            internal=internal,
+            chisqd=np.ones(external.shape[0]),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(multi_gpu.crystal, "Crystal", lambda: _FakeStructure())
+    monkeypatch.setattr(multi_gpu.optim.local, "minimise", fake_minimise)
+    monkeypatch.setattr(multi_gpu, "triton_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
+    settings = Settings(backend="auto", allow_compile=True)
+    config = multi_gpu.WorkerConfig(
+        structure_attributes={"name": "x"},
+        settings=settings,
+        n_reflections=2,
+    )
+    external = np.zeros((2, 1), dtype=np.float32)
+    task = multi_gpu.GpuTask(gpu=0, external=external, internal=external, config=config)
+    result = multi_gpu.run_gpu_worker(task)
+    metadata = result.result.metadata
+    assert metadata["restraints_fused_disabled"] is True
+    assert metadata["fallback_note"] == FALLBACK_NOTE_SEPARATOR.join(
+        [
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+            intensity_fused_fallback_note(Backend.REFERENCE),
+            COMPILE_FALLBACK_NOTE,
+        ]
+    )
+    assert RESTRAINTS_FUSED_FALLBACK_NOTE not in metadata["fallback_note"]
 
 
 def test_merge_results_combines_worker_fallback_flags_and_notes() -> None:
@@ -564,7 +637,7 @@ def test_merge_results_combines_worker_fallback_flags_and_notes() -> None:
                 "geometry_backend": "fused",
                 "intensities_backend": "reference",
                 "compile_disabled": True,
-                "fallback_note": "note b; note a",
+                "fallback_note": FALLBACK_NOTE_SEPARATOR.join(["note b", "note a"]),
             },
         ),
     )
@@ -575,4 +648,6 @@ def test_merge_results_combines_worker_fallback_flags_and_notes() -> None:
     assert merged.metadata["geometry_fused_disabled"] is True
     assert merged.metadata["fused_disabled"] is True
     assert merged.metadata["compile_disabled"] is True
-    assert merged.metadata["fallback_note"] == "note a; note b"
+    assert merged.metadata["fallback_note"] == FALLBACK_NOTE_SEPARATOR.join(
+        ["note a", "note b"]
+    )

@@ -355,6 +355,43 @@ def test_app_reports_learning_rate_search_errors_without_propagating(
     assert not list(app_cwd.glob("GALLOP_results/*/*.zip"))
 
 
+def test_app_reports_configuration_value_errors_without_propagating(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Value errors raised by the runner display configuration guidance instead of crashing."""
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+    message = "particle split must be positive"
+
+    def failing_minimise(*args: Any, **kwargs: Any) -> Any:
+        """Raise a configuration value error."""
+        del args, kwargs
+        raise ValueError(message)
+
+    recorded_errors: list[str] = []
+    original_error = st.error
+
+    def capture_error(error_message: str, *args: Any, **kwargs: Any) -> Any:
+        """Record an error message before rendering it."""
+        recorded_errors.append(str(error_message))
+        return original_error(error_message, *args, **kwargs)
+
+    monkeypatch.setattr(st, "error", capture_error)
+    monkeypatch.setattr(optim.local, "minimise", failing_minimise)
+    app = AppTest.from_file(str(app_path), default_timeout=60)
+    app.run()
+    _set_example_tiny_configuration(app)
+    solve_buttons = [button for button in app.button if button.label == "Solve"]
+    solve_buttons[0].click()
+    app.run(timeout=60)
+    assert not app.exception
+    assert "A configuration error occurred:" in recorded_errors
+    assert message in [str(element.value) for element in app.text]
+    assert not list(app_cwd.glob("GALLOP_results/*/*.zip"))
+
+
 @pytest.mark.parametrize(
     ("message", "expected_error", "expected_guidance"),
     [

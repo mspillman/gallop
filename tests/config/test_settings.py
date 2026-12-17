@@ -125,6 +125,14 @@ def test_run_settings_rejects_nested_unknown_and_invalid_values(
         RunSettings(pso={"pso_clamp_frac": 0.0})
     with pytest.raises(ValidationError):
         RunSettings(run={"particle_division": [[0, 40.0], [1, 40.0]]})
+    with pytest.raises(ValidationError, match="positive"):
+        RunSettings(
+            run={"device": "multi", "particle_division": [[0, 0.0], [1, 100.0]]}
+        )
+    with pytest.raises(ValidationError, match="positive"):
+        RunSettings(
+            run={"device": "multi", "particle_division": [[0, -10.0], [1, 110.0]]}
+        )
     with pytest.raises(ValidationError):
         RunSettings(pso={"inertia_bounds": [0.9, 0.4]})
     with pytest.raises(ValidationError):
@@ -326,6 +334,43 @@ def test_run_settings_rejects_invalid_schedule_cooldown_and_multi_device_states(
         settings.backend.triton_block_s = 0
     with pytest.raises(ValidationError):
         settings.run.n_GALLOP_iters = 0
+
+
+@pytest.mark.parametrize(
+    ("n_lo_iters", "n_cooldown"),
+    [(3, 1), (4, 2), (5, 3), (500, 498)],
+)
+def test_one_cycle_accepts_contract_boundaries(
+    n_lo_iters: int, n_cooldown: int
+) -> None:
+    """The 1cycle contract accepts boundaries leaving at least two non-cooldown steps."""
+    settings = RunSettings(
+        optimiser={
+            "n_LO_iters": n_lo_iters,
+            "n_cooldown": n_cooldown,
+            "learning_rate_schedule": "1cycle",
+        }
+    )
+    assert settings.optimiser.n_LO_iters == n_lo_iters
+    assert settings.optimiser.n_cooldown == n_cooldown
+
+
+@pytest.mark.parametrize(
+    ("n_lo_iters", "n_cooldown"),
+    [(3, 2), (4, 3), (3, 0), (2, 1), (4, 4)],
+)
+def test_one_cycle_rejects_cooldown_violating_contract(
+    n_lo_iters: int, n_cooldown: int
+) -> None:
+    """1cycle validation rejects non-positive cooldown or fewer than two warmup steps."""
+    with pytest.raises(ValidationError, match="n_cooldown"):
+        RunSettings(
+            optimiser={
+                "n_LO_iters": n_lo_iters,
+                "n_cooldown": n_cooldown,
+                "learning_rate_schedule": "1cycle",
+            }
+        )
 
 
 def test_save_settings_document_revalidates_mutated_models(tmp_path: Path) -> None:

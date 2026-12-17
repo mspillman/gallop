@@ -127,13 +127,13 @@ class RunControlSettings(_TypedSection):
     def _validate_particle_division(
         cls, value: list[tuple[int, float]] | None
     ) -> list[tuple[int, float]] | None:
-        """Validate that particle percentages are non-negative and sum to 100."""
+        """Validate that particle percentages are positive and sum to 100."""
         if value is None:
             return None
         if not value:
             raise ValueError("particle_division must not be empty when supplied")
-        if any(weight < 0.0 for _gpu, weight in value):
-            raise ValueError("particle_division percentages must be non-negative")
+        if any(weight <= 0.0 for _gpu, weight in value):
+            raise ValueError("particle_division percentages must be positive")
         if abs(sum(weight for _gpu, weight in value) - 100.0) > 1e-6:
             raise ValueError("particle_division percentages must sum to 100")
         return value
