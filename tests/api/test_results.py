@@ -181,6 +181,7 @@ def test_get_chisqd_honours_per_domain_backend_overrides(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
+        use_dedicated_branch=True,
     )
     result = chisqd.get_chisqd(
         inputs,

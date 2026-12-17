@@ -181,10 +181,7 @@ def read_cif_data(filename: str) -> CifData:
     )
     setting_raw = _first_scalar(
         block,
-        (
-            "_space_group_setting",
-            "_symmetry_space_group_setting",
-        ),
+        ("_space_group.IT_coordinate_system_code",),
     )
     space_group_setting_raw = (
         _clean_cif_value(setting_raw) if setting_raw is not None else None
@@ -487,7 +484,8 @@ def render_cif_data(data: CifData, comments: str | None = None) -> str:
         )
     if data.space_group_setting is not None:
         block.set_pair(
-            "_space_group_setting", gemmi.cif.quote(data.space_group_setting)
+            "_space_group.IT_coordinate_system_code",
+            gemmi.cif.quote(data.space_group_setting),
         )
     if data.wavelength is not None:
         block.set_pair("_diffrn_radiation_wavelength", f"{data.wavelength}")

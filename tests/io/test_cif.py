@@ -384,6 +384,9 @@ def test_cif_setting_hall_and_symmetry_metadata_round_trip(tmp_path: Path) -> No
 
     output = tmp_path / "roundtrip.cif"
     io_cif.write_cif_data(data, str(output))
+    rendered = output.read_text(encoding="utf-8")
+    assert "_space_group.IT_coordinate_system_code" in rendered
+    assert "_space_group_setting" not in rendered
     restored = io_cif.read_cif_data(str(output))
     assert restored.space_group_name == data.space_group_name
     assert restored.space_group_number == data.space_group_number
@@ -472,6 +475,9 @@ def test_dash_cif_writer_emits_setting_specific_symbol_hall_and_operations(
     )
     path = tmp_path / "nonstandard_result.cif"
     writer.write_file(str(path))
+    rendered = path.read_text(encoding="utf-8")
+    assert "_space_group.IT_coordinate_system_code" in rendered
+    assert "_space_group_setting" not in rendered
     parsed = io_cif.read_cif_data(str(path))
     assert parsed.space_group_name == "P 1 21/a 1"
     assert parsed.space_group_hall_symbol == "-P 2yab"

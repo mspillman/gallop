@@ -42,6 +42,13 @@ _NONSTANDARD_CASES: tuple[
     (9, "c1", (10.0, 11.0, 12.0, 90.0, 90.0, 105.0)),
 )
 
+_ORIGIN_CHOICE_CASES: tuple[
+    tuple[int, str, tuple[float, float, float, float, float, float]], ...
+] = (
+    (48, "1", (10.0, 11.0, 12.0, 90.0, 90.0, 90.0)),
+    (50, "1", (10.0, 11.0, 12.0, 90.0, 90.0, 90.0)),
+)
+
 
 def _spglib_operations(hall_number: int) -> tuple[SymmOp, ...]:
     """Return one Hall setting's spglib database operations as pymatgen SymmOps."""
@@ -65,7 +72,7 @@ def _relative_max_error(left: torch.Tensor, right: torch.Tensor) -> float:
 
 def _synthetic_cif_crystal(
     it_number: int,
-    setting: str,
+    setting: str | None,
     cell: tuple[float, float, float, float, float, float],
 ) -> Crystal:
     """Build a deterministic synthetic Crystal with a resolved setting and CIF coordinates."""
@@ -146,6 +153,28 @@ def test_nonstandard_settings_match_spglib_affine_matrices(
     )
 
 
+@pytest.mark.parametrize(
+    ("sg_number", "setting", "cell"),
+    _ORIGIN_CHOICE_CASES,
+    ids=["sg48-choice1", "sg50-choice1"],
+)
+def test_origin_choice_settings_match_spglib_operations(
+    sg_number: int,
+    setting: str,
+    cell: tuple[float, float, float, float, float, float],
+) -> None:
+    """Origin-choice-1 settings match spglib operations with fractional inversion."""
+    resolved = resolve_space_group(it_number=sg_number, setting=setting)
+    assert resolved.int_number == sg_number
+    assert resolved.hall_number is not None
+    assert resolved.is_standard is True
+    assert resolved.is_centrosymmetric is True
+    assert resolved.has_origin_centered_inversion is False
+    database_ops = _spglib_operations(resolved.hall_number)
+    assert same_symmetry_operations(resolved.symmetry_ops, database_ops)
+    validate_cell_compatibility(resolved.symmetry_ops, Lattice.from_parameters(*cell))
+
+
 def test_nonstandard_rhombohedral_setting_matches_pymatgen_hexagonal_contrast() -> None:
     """Rhombohedral R and hexagonal H settings of SG 148 resolve to different operation sets."""
     hexagonal = resolve_space_group(it_number=148, setting="H")
@@ -179,6 +208,10 @@ def test_nonstandard_rhombohedral_setting_matches_pymatgen_hexagonal_contrast() 
         ({"hermann_mauguin": "P 99/c"}, "unknown Hermann-Mauguin"),
         ({"hall_symbol": "-P bogus"}, "unknown Hall symbol"),
         ({"setting": "b1"}, "requires an International Tables number"),
+        ({"hermann_mauguin": "R -3:R", "setting": "H"}, "inconsistent"),
+        ({"hermann_mauguin": "P 21/c:bogus"}, "unknown setting"),
+        ({"hermann_mauguin": "R -3:"}, "suffix"),
+        ({"hall_symbol": "P 32", "setting": "1"}, "ambiguous"),
         (
             {"it_number": 14, "setting": "b1", "symmetry_operations": ["not an op"]},
             "symmetry operation",
@@ -194,6 +227,10 @@ def test_nonstandard_rhombohedral_setting_matches_pymatgen_hexagonal_contrast() 
         "unknown-hm",
         "unknown-hall",
         "setting-without-number",
+        "conflicting-suffix-setting",
+        "unknown-suffix-setting",
+        "empty-suffix",
+        "ambiguous-setting",
         "malformed-operation",
     ],
 )
@@ -285,6 +322,8 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
     )
     assert inputs.asymmetric_frac_coords is not None
     assert inputs.use_dedicated_branch is False
+    assert crystal.space_group is not None
+    assert inputs.centrosymmetric is (crystal.space_group.has_origin_centered_inversion)
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
     expanded = intensities.get_symmetry_equivalent_points(
@@ -306,7 +345,10 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
         it_number,
         True,
     )
-    assert _relative_max_error(branch, reference) > 0.1
+    if it_number in intensities.DEDICATED_SPACE_GROUPS:
+        assert _relative_max_error(branch, reference) > 0.1
+    else:
+        assert torch.allclose(branch, reference, atol=1e-10)
 
     with pytest.raises(BackendUnavailableError, match="no dedicated branch"):
         intensities.calculate_intensities(inputs, coords, backend="compile")
@@ -330,11 +372,44 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
     )
 
 
+@pytest.mark.parametrize(
+    ("it_number", "setting", "cell"),
+    _ORIGIN_CHOICE_CASES,
+    ids=["sg48-choice1", "sg50-choice1"],
+)
+def test_origin_choice_settings_reference_intensities_match_expansion(
+    it_number: int,
+    setting: str,
+    cell: tuple[float, float, float, float, float, float],
+) -> None:
+    """Origin-choice-1 reference intensities include both structure-factor components."""
+    crystal = _synthetic_cif_crystal(it_number, setting, cell)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        crystal,
+        device=torch.device("cpu"),
+        dtype=torch.float64,
+        verbose=False,
+        requires_grad=False,
+        from_CIF=True,
+    )
+    assert inputs.centrosymmetric is False
+    assert inputs.asymmetric_frac_coords is not None
+    coords = inputs.asymmetric_frac_coords
+    reference = intensities.calculate_intensities(inputs, coords, backend="reference")
+    expanded = intensities.get_symmetry_equivalent_points(
+        coords, inputs.nsamples_ones, inputs.affine
+    )
+    oracle = intensities.intensities_from_full_cell_contents(
+        expanded, inputs.hkl, inputs.prefix_full, False
+    )
+    assert torch.allclose(reference, oracle, atol=1e-10)
+
+
 @pytest.mark.triton
 @pytest.mark.parametrize(
     ("it_number", "setting", "cell"),
-    _NONSTANDARD_CASES,
-    ids=["centric-b3", "acentric-c1"],
+    _NONSTANDARD_CASES + _ORIGIN_CHOICE_CASES,
+    ids=["centric-b3", "acentric-c1", "origin-choice-1-sg48", "origin-choice-1-sg50"],
 )
 def test_nonstandard_setting_fused_intensities_and_chisqd_match_reference(
     it_number: int,
@@ -352,7 +427,9 @@ def test_nonstandard_setting_fused_intensities_and_chisqd_match_reference(
         from_CIF=True,
     )
     assert inputs.asymmetric_frac_coords is not None
-    assert inputs.use_dedicated_branch is False
+    assert crystal.space_group is not None
+    assert inputs.use_dedicated_branch is crystal.space_group.is_standard
+    assert inputs.centrosymmetric is (crystal.space_group.has_origin_centered_inversion)
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
     fused = intensities.calculate_intensities(inputs, coords, backend="fused")
@@ -370,3 +447,280 @@ def test_nonstandard_setting_fused_intensities_and_chisqd_match_reference(
         inputs.chisqd_scale_sum_1_1,
     )
     assert _relative_max_error(chisqd_fused, chisqd_reference) <= 1e-5
+
+
+def test_resolve_space_group_parses_hermann_mauguin_setting_suffix() -> None:
+    """A trailing :setting suffix resolves settings with or without an explicit IT number."""
+    rhombohedral = resolve_space_group(hermann_mauguin="R -3:R")
+    assert rhombohedral.int_number == 148
+    assert rhombohedral.hall_number == 437
+    assert rhombohedral.choice == "R"
+    assert rhombohedral.is_standard is False
+    hexagonal = resolve_space_group(hermann_mauguin="R -3:H")
+    assert hexagonal.int_number == 148
+    assert hexagonal.hall_number == 436
+    assert hexagonal.choice == "H"
+    assert hexagonal.is_standard is True
+    short = resolve_space_group(hermann_mauguin="P 21/c:b3")
+    assert short.int_number == 14
+    assert short.hall_number == 83
+    assert short.choice == "b3"
+    assert short.is_standard is False
+    merged = resolve_space_group(
+        it_number=14, setting="3", hermann_mauguin="P 1 21/a 1:b3"
+    )
+    assert merged.hall_number == 83
+    assert same_symmetry_operations(merged.symmetry_ops, short.symmetry_ops)
+
+
+def test_resolve_space_group_short_symbol_with_operations_selects_setting() -> None:
+    """Short H-M symbols plus explicit operations resolve both b1 and b3 settings."""
+    b1_ops = tuple(
+        operation.as_xyz_str()
+        for operation in resolve_space_group(it_number=14, setting="b1").symmetry_ops
+    )
+    b3_ops = tuple(
+        operation.as_xyz_str()
+        for operation in resolve_space_group(it_number=14, setting="b3").symmetry_ops
+    )
+    b1 = resolve_space_group(hermann_mauguin="P 21/c", symmetry_operations=b1_ops)
+    b3 = resolve_space_group(hermann_mauguin="P 21/c", symmetry_operations=b3_ops)
+    assert b1.hall_number == 81
+    assert b1.choice == "b1"
+    assert b1.is_standard is True
+    assert b3.hall_number == 83
+    assert b3.choice == "b3"
+    assert b3.is_standard is False
+
+
+def test_origin_choice_inversion_uses_both_structure_factor_components() -> None:
+    """Fractional inversion translation keeps both cosine and sine structure-factor terms."""
+    crystal = _synthetic_cif_crystal(48, "1", (10.0, 11.0, 12.0, 90.0, 90.0, 90.0))
+    resolved = crystal.space_group
+    assert resolved is not None
+    assert resolved.is_centrosymmetric is True
+    assert resolved.has_origin_centered_inversion is False
+    assert crystal.check_centre_of_symmetry() is True
+    assert crystal.centrosymmetric is True
+    allowed_hkl = np.asarray(
+        [
+            [1, 1, 1],
+            [1, 1, 3],
+            [1, 3, 3],
+            [2, 2, 2],
+            [2, 2, 0],
+            [2, 2, 4],
+            [1, 1, 2],
+            [3, 1, 1],
+        ],
+        dtype=np.int64,
+    )
+    crystal.hkl = allowed_hkl.astype(np.float64)
+    n_refl = int(allowed_hkl.shape[0])
+    rng = np.random.default_rng(4801)
+    crystal.intensities = rng.random(n_refl) + 0.5
+    crystal.inverse_covariance_matrix = np.eye(n_refl, dtype=np.float64)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        crystal,
+        device=torch.device("cpu"),
+        dtype=torch.float64,
+        verbose=False,
+        requires_grad=False,
+        from_CIF=True,
+    )
+    assert inputs.centrosymmetric is False
+    assert inputs.use_dedicated_branch is True
+    assert inputs.asymmetric_frac_coords is not None
+    reference = intensities.calculate_intensities(
+        inputs, inputs.asymmetric_frac_coords, backend="reference"
+    )
+    frac_all = np.asarray(
+        [
+            operation.operate(coords)
+            for operation in resolved.symmetry_ops
+            for coords in crystal.cif_frac_coords_no_H
+        ],
+        dtype=np.float64,
+    )
+    prefix_full = inputs.prefix_full.detach().cpu().numpy()
+    hkl_columns = inputs.hkl.detach().cpu().numpy().T
+    phase = 2.0 * np.pi * (hkl_columns @ frac_all.T)
+    real_part = np.sum(prefix_full * np.cos(phase), axis=1)
+    imaginary_part = np.sum(prefix_full * np.sin(phase), axis=1)
+    expected = real_part**2 + imaginary_part**2
+    got = reference[0].detach().cpu().numpy()
+    assert np.allclose(got, expected, atol=1e-10)
+    odd_parity = (hkl_columns.sum(axis=1) % 2) != 0
+    assert np.any(odd_parity)
+    assert np.any(np.abs(imaginary_part[odd_parity]) > 1e-8)
+    assert not np.allclose(got[odd_parity], (real_part**2)[odd_parity], atol=1e-8)
+
+
+@pytest.mark.parametrize(
+    ("sg_number", "setting", "cell"),
+    [
+        (2, None, (7.08991, 10.59464, 19.20684, 100.1068, 93.7396, 101.5610)),
+        (
+            14,
+            "b1",
+            (17.76619, 5.33365, 18.31337, 90.0, 123.6388, 90.0),
+        ),
+    ],
+    ids=["sg2-p-1", "sg14-p21c"],
+)
+def test_standard_inversion_settings_keep_origin_centered_intensity_shortcut(
+    sg_number: int,
+    setting: str | None,
+    cell: tuple[float, float, float, float, float, float],
+) -> None:
+    """Standard inversion settings keep the origin-centered A² intensity shortcut."""
+    resolved = resolve_space_group(it_number=sg_number, setting=setting)
+    assert resolved.is_centrosymmetric is True
+    assert resolved.has_origin_centered_inversion is True
+    crystal = _synthetic_cif_crystal(sg_number, setting, cell)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        crystal,
+        device=torch.device("cpu"),
+        dtype=torch.float64,
+        verbose=False,
+        requires_grad=False,
+        from_CIF=True,
+    )
+    assert inputs.centrosymmetric is True
+    assert inputs.use_dedicated_branch is True
+
+
+def test_all_hall_numbers_match_spglib_database_settings() -> None:
+    """Every Hall number resolves to its database metadata, operations and closure."""
+    first_hall_for_number: dict[int, int] = {}
+    for hall in range(1, 531):
+        number = int(spglib.get_spacegroup_type(hall).number)
+        first_hall_for_number.setdefault(number, hall)
+    for hall in range(1, 531):
+        raw = spglib.get_spacegroup_type(hall)
+        resolved = resolve_space_group(hall_number=hall)
+        assert resolved.hall_number == hall
+        assert resolved.int_number == int(raw.number)
+        assert resolved.choice == str(raw.choice)
+        expected_symbol = " ".join(str(raw.international_full).replace("_", "").split())
+        assert resolved.symbol == expected_symbol
+        assert resolved.hall_symbol == str(raw.hall_symbol)
+        assert resolved.point_group == str(raw.pointgroup_international)
+        assert resolved.is_standard is (hall == first_hall_for_number[int(raw.number)])
+        assert same_symmetry_operations(resolved.symmetry_ops, _spglib_operations(hall))
+        validate_space_group_operations(resolved.symmetry_ops)
+
+
+def _compatible_lattice_for_number(int_number: int) -> Lattice:
+    """Return a unit cell compatible with the standard setting of an IT number."""
+    system = SpaceGroup.from_int_number(int_number).crystal_system
+    if system == "triclinic":
+        parameters = (9.1, 10.3, 11.7, 86.0, 97.0, 104.0)
+    elif system == "monoclinic":
+        parameters = (9.1, 10.3, 11.7, 90.0, 97.0, 90.0)
+    elif system == "orthorhombic":
+        parameters = (9.1, 10.3, 11.7, 90.0, 90.0, 90.0)
+    elif system == "tetragonal":
+        parameters = (9.1, 9.1, 11.7, 90.0, 90.0, 90.0)
+    elif system in {"trigonal", "hexagonal"}:
+        parameters = (9.1, 9.1, 11.7, 90.0, 90.0, 120.0)
+    else:
+        parameters = (9.1, 9.1, 9.1, 90.0, 90.0, 90.0)
+    return Lattice.from_parameters(*parameters)
+
+
+def test_all_international_numbers_match_pymatgen_standard_settings() -> None:
+    """Every IT number resolves to pymatgen's ordered operations and a compatible cell."""
+    for int_number in range(1, 231):
+        resolved = resolve_space_group(it_number=int_number)
+        pymatgen_group = SpaceGroup.from_int_number(int_number)
+        assert resolved.int_number == int_number
+        assert resolved.is_standard is True
+        assert resolved.hall_number is not None
+        assert same_symmetry_operations(
+            resolved.symmetry_ops, pymatgen_group.symmetry_ops
+        )
+        expected_affines = np.asarray(
+            [operation.affine_matrix for operation in pymatgen_group.symmetry_ops],
+            dtype=np.float64,
+        )
+        assert resolved.affine_matrices.shape == expected_affines.shape
+        assert np.allclose(resolved.affine_matrices, expected_affines, atol=1e-12)
+        lattice = _compatible_lattice_for_number(int_number)
+        with_lattice = resolve_space_group(it_number=int_number, lattice=lattice)
+        assert with_lattice.hall_number == resolved.hall_number
+        validate_space_group_operations(with_lattice.symmetry_ops, lattice=lattice)
+
+
+@pytest.mark.parametrize("sg_number", sorted(intensities.DEDICATED_SPACE_GROUPS))
+def test_dedicated_standard_settings_preserve_pymatgen_operation_order(
+    sg_number: int,
+) -> None:
+    """Standard settings used by dedicated branches preserve pymatgen operation order."""
+    resolved = resolve_space_group(it_number=sg_number)
+    pymatgen_group = SpaceGroup.from_int_number(sg_number)
+    expected_affines = np.asarray(
+        [operation.affine_matrix for operation in pymatgen_group.symmetry_ops],
+        dtype=np.float64,
+    )
+    assert resolved.affine_matrices.shape == expected_affines.shape
+    assert np.array_equal(resolved.affine_matrices, expected_affines)
+    assert [operation.as_xyz_str() for operation in resolved.symmetry_ops] == [
+        operation.as_xyz_str() for operation in pymatgen_group.symmetry_ops
+    ]
+
+
+def test_cell_compatibility_uses_scale_normalised_tolerance() -> None:
+    """A large cell with a small symmetry-breaking angle mismatch is rejected."""
+    resolved = resolve_space_group(it_number=14, setting="b1")
+    compatible = Lattice.from_parameters(20.0, 20.0, 20.0, 90.0, 90.0, 90.0)
+    validate_cell_compatibility(resolved.symmetry_ops, compatible)
+    distorted = Lattice.from_parameters(20.0, 20.0, 20.0, 90.0, 90.0, 90.05)
+    with pytest.raises(ValueError, match="incompatible"):
+        validate_cell_compatibility(resolved.symmetry_ops, distorted)
+
+
+def test_from_dict_rejects_inconsistent_space_group_metadata() -> None:
+    """Tampered serialized setting metadata cannot select an inconsistent branch."""
+    resolved = resolve_space_group(it_number=14, setting="b3")
+    data = resolved.as_dict()
+    assert ResolvedSpaceGroup.from_dict(data) == resolved
+    tampered_standard = dict(data)
+    tampered_standard["is_standard"] = True
+    with pytest.raises(ValueError, match="is_standard"):
+        ResolvedSpaceGroup.from_dict(tampered_standard)
+    tampered_number = dict(data)
+    tampered_number["int_number"] = 88
+    with pytest.raises(ValueError, match="int_number"):
+        ResolvedSpaceGroup.from_dict(tampered_number)
+    tampered_hall = dict(data)
+    tampered_hall["hall_number"] = 81
+    with pytest.raises(ValueError, match="Hall number"):
+        ResolvedSpaceGroup.from_dict(tampered_hall)
+    tampered_choice = dict(data)
+    tampered_choice["choice"] = "b1"
+    with pytest.raises(ValueError, match="choice"):
+        ResolvedSpaceGroup.from_dict(tampered_choice)
+
+
+def test_build_chisqd_inputs_defaults_to_generic_path_without_resolved_setting() -> (
+    None
+):
+    """An unresolved crystal uses the safe generic branch and does not short-cut B."""
+    crystal = _synthetic_cif_crystal(14, "b3", (10.0, 11.0, 12.0, 90.0, 105.0, 90.0))
+    crystal.space_group = None
+    crystal.centrosymmetric = True
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        crystal,
+        device=torch.device("cpu"),
+        dtype=torch.float64,
+        verbose=False,
+        requires_grad=False,
+        from_CIF=True,
+    )
+    assert inputs.use_dedicated_branch is False
+    assert inputs.centrosymmetric is False
+    with pytest.raises(ValueError, match="centrosymmetric"):
+        chisqd_inputs.normalise_chisqd_inputs(
+            chisqd_inputs.replace(inputs, centrosymmetric=1)  # type: ignore[arg-type]
+        )

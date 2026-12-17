@@ -60,7 +60,11 @@ def intensities_from_full_cell_contents(
         frac_all (Tensor): Coordinates of all atoms in the unit cell
         hkl (Tensor): Miller indices
         intensity_calc_prefix_fs (Tensor): atomic scattering factors etc
-        centrosymmetric (bool): True if space group is centrosymmetric
+        centrosymmetric (bool): True only when the space group has an
+            origin-centered inversion (integral inversion translation modulo
+            the unit cell), which makes the full-cell sine sum vanish
+            identically.  Fractional-translation origin choices must pass
+            False so both cosine and sine terms contribute.
 
     Returns:
         Tensor: Calculated intensities
@@ -101,7 +105,8 @@ def _intensities_from_symmetry_expansion(
         intensity_calc_prefix_fs: Full-cell scattering prefix.
         nsamples_ones: Ones tensor used to append homogeneous coordinates.
         affine_matrices: Setting-specific space-group affine matrices.
-        centrosymmetric: Whether the space group contains inversion.
+        centrosymmetric: Whether inversion is centered on the origin modulo
+            lattice translations, so the sine structure-factor sum is zero.
 
     Returns:
         Calculated intensities of shape ``(n_samples, n_reflections)``.
@@ -150,8 +155,9 @@ def _calculate_intensities_body(
             shape(nsamples, natoms, 1). Only used in fallback method
         affine_matrices (Tensor): Tensor of affine matrices obtained from
             pymatgen. Only used in fallback method
-        centrosymmetric (bool): True if the space group is centrosymmetric
-            else False
+        centrosymmetric (bool): True if the space group has an origin-centered
+            inversion (integral translation modulo the unit cell), so the
+            full-cell sine sum vanishes; False otherwise.
         space_group_number (integer): The space group number for the current
             crystal
         use_dedicated_branch (bool): Whether the dedicated standard-setting

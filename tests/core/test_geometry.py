@@ -252,6 +252,7 @@ def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
         torsion_connection=tuple(tensors["torsion_connection"]),  # type: ignore[arg-type]
         torsion_refinable_indices=tuple(tensors["torsion_refinable_indices"]),  # type: ignore[arg-type]
         init_cart_coords=tuple(tensors["init_cart_coords"]),  # type: ignore[arg-type]
+        use_dedicated_branch=True,
     )
 
 

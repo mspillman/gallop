@@ -409,6 +409,7 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
+        use_dedicated_branch=True,
     )
     result = chisqd.get_chisqd(inputs, profile=profile_args)
     expected = chisqd.calc_prof_chisqd(calculated, **profile_args)

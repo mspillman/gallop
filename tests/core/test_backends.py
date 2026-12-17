@@ -179,6 +179,7 @@ def _geometry_bundle(zm: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
         torsion_connection=tuple(zm["torsion_connection"]),
         torsion_refinable_indices=tuple(zm["torsion_refinable_indices"]),
         init_cart_coords=tuple(zm["init_cart_coords"]),
+        use_dedicated_branch=True,
     )
 
 
@@ -210,6 +211,7 @@ def _intensity_bundle(intt: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
+        use_dedicated_branch=True,
     )
 
 

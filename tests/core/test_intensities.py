@@ -22,7 +22,6 @@ import gallop.core.intensities as I
 import gallop.core.scattering as scattering
 import gallop.core.chisqd_inputs as chisqd_inputs
 
-LAUE = ["-1", "2/m", "mmm", "4/m", "4/mmm", "-3", "-3m", "6/m", "6/mmm", "m-3", "m-3m"]
 VERIFIED_EQUAL_SGS = [
     1,
     2,
@@ -85,6 +84,7 @@ def _calc_intensities(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
+        use_dedicated_branch=True,
     )
     return I.calculate_intensities(inputs, coords, backend="reference")
 
@@ -157,7 +157,7 @@ def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group: Any) -> np.ndarr
     """Non-systematically-absent reflections from the fallback over 3 seeds."""
     n_ops = len(space_group.symmetry_ops)
     affine = np.array([op.affine_matrix for op in space_group.symmetry_ops])
-    centric = space_group.point_group in LAUE
+    centric = space_group.has_origin_centered_inversion
     ones = torch.ones((1, N_ATOMS, 1), dtype=torch.float64)
     affine_t = torch.from_numpy(affine.astype(np.float64))
     hkl_t = torch.from_numpy(hkl.T.astype(np.float64))
@@ -201,6 +201,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     st.sg_number = sg_number
     st.centrosymmetric = st.check_centre_of_symmetry()
     st.affine_matrices = st.get_affine_matrices()
+    intensity_centric = space_group.has_origin_centered_inversion
 
     if hkl_pool is None:
         rng_hkl = np.random.default_rng(2024 + sg_number)
@@ -244,7 +245,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
             tensor(asym_prefix),
             tensor(ones),
             tensor(st.affine_matrices),
-            st.centrosymmetric,
+            intensity_centric,
             sg_number,
         ),
         full_prefix=full_prefix,

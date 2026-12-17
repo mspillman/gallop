@@ -50,6 +50,7 @@ def _bundle(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
+        use_dedicated_branch=True,
     )
 
 
@@ -421,6 +422,7 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
+        use_dedicated_branch=True,
     )
     intensity_result = local._intensities_to_chisqd(intensities, bundle, None)
     assert torch.allclose(

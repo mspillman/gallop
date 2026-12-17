@@ -93,7 +93,7 @@ class DASHCifWriter:
             )
         if resolved_space_group.choice:
             block.set_pair(
-                "_space_group_setting",
+                "_space_group.IT_coordinate_system_code",
                 gemmi.cif.quote(resolved_space_group.choice),
             )
         block.set_pair(

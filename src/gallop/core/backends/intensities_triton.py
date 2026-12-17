@@ -8,8 +8,8 @@ A single kernel pair covers every space group, via the general P1/P-1
 structure-factor equation evaluated over the full cell contents:
 
     A = sum_cell f cos(2*pi*h.r)      B = sum_cell f sin(2*pi*h.r)
-    I = A**2               (centrosymmetric - B vanishes identically)
-    I = A**2 + B**2        (acentric)
+    I = A**2               (origin-centered inversion - B vanishes identically)
+    I = A**2 + B**2        (otherwise, including fractional-inversion origin choices)
 
 Why not per-space-group International Tables equations: they are faster in
 principle, but each needs a bespoke kernel or table entry to maintain, and the
