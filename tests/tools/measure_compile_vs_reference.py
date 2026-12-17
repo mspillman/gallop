@@ -3,8 +3,9 @@
 
 Records first-call and warm forward/backward timings plus relative errors on
 CPU and non-Triton CUDA using the packaged Famotidine example only. Each device
-runs in a fresh subprocess so the first compiled call includes tracing and
-compilation without contamination from another device's cache.
+runs in a fresh subprocess with its own TorchInductor/Triton cache directory so
+the first compiled call includes tracing and compilation without contamination
+from another device or an earlier run.
 
 Usage:
     .venv/bin/python tests/tools/measure_compile_vs_reference.py
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import json
+import os
 import platform
 import statistics
 import subprocess
@@ -80,6 +82,25 @@ def _relative_error(new: torch.Tensor, reference: torch.Tensor) -> float:
     """Return max|new-reference| divided by max|reference|."""
     scale = max(float(reference.abs().max().item()), 1e-30)
     return float((new - reference).abs().max().item() / scale)
+
+
+def _break_even_calls(
+    compile_first_ms: float,
+    compile_warm_ms: float,
+    reference_first_ms: float,
+    reference_warm_ms: float,
+) -> float | None:
+    """Return calls needed to repay compile first-call overhead, or None when there is no saving."""
+    extra_first_ms = compile_first_ms - reference_first_ms
+    saving_per_call_ms = reference_warm_ms - compile_warm_ms
+    if extra_first_ms <= 0.0 or saving_per_call_ms <= 0.0:
+        return None
+    return round(extra_first_ms / saving_per_call_ms, 1)
+
+
+def _compiled_callable_name() -> str:
+    """Return the name of the packaged intensity callable compiled by the compile tier."""
+    return intensities._intensities_from_symmetry_expansion.__name__
 
 
 def _timed_call(
@@ -264,6 +285,12 @@ def _measure_device(
         "first_call": compiled_summary["first_call"],
         "warm": compiled_summary["warm"],
         "reference": reference_summary,
+        "break_even_calls": _break_even_calls(
+            compiled_summary["first_call"]["fwd_bwd_ms"],
+            compiled_summary["warm"]["fwd_bwd_ms"],
+            reference_summary["first_call"]["fwd_bwd_ms"],
+            reference_summary["warm"]["fwd_bwd_ms"],
+        ),
         "warm_compile_over_reference_ratio": {
             "fwd": round(
                 compiled_summary["warm"]["fwd_ms"]
@@ -330,12 +357,68 @@ def _git_sha() -> str | None:
         return None
 
 
+def _git_dirty() -> bool | None:
+    """Return whether the working tree has uncommitted changes, or None when unavailable."""
+    try:
+        output = subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=REPO, text=True
+        )
+    except Exception:
+        return None
+    return bool(output.strip())
+
+
+def _policy_rationale_note(devices: dict[str, Any]) -> str:
+    """Build the artifact note recording the measured rationale for compile selection."""
+    parts = [
+        "Indicative measurements, not CI gates. Uses the packaged Famotidine "
+        "example only. CPU automatic selection uses the eager reference; the "
+        "compile tier is measured with an explicit backend request on both "
+        "devices. CUDA measurements use the explicit non-Triton reference and "
+        "compile tiers."
+    ]
+    cpu = devices.get("cpu")
+    if cpu is not None:
+        ratio = float(cpu["warm_compile_over_reference_ratio"]["fwd_bwd"])
+        first_seconds = float(cpu["first_call"]["fwd_bwd_ms"]) / 1e3
+        break_even = cpu.get("break_even_calls")
+        speedup = 1.0 / ratio if ratio > 0.0 else float("inf")
+        if break_even is None:
+            break_even_text = "with no positive break-even in this measurement"
+        else:
+            break_even_text = (
+                f"a break-even of ~{float(break_even):.0f} calls versus ~50,000 "
+                "intensity calls in a default 100-iteration x 500-local-iteration run"
+            )
+        parts.append(
+            f"Measured CPU warm compile is {speedup:.1f}x faster than the eager "
+            f"reference (ratio {ratio:.3f}), but the first compiled call takes "
+            f"{first_seconds:.2f} s, {break_even_text}. Automatic CPU compilation "
+            "would impose that multi-second first call and a C++/Inductor "
+            "toolchain dependency on every CPU install and single-call use, so "
+            "CPU auto-selection stays on the eager reference and explicit "
+            "backend='compile' remains available for long CPU runs."
+        )
+    cuda = devices.get("cuda")
+    if cuda is not None:
+        ratio = float(cuda["warm_compile_over_reference_ratio"]["fwd_bwd"])
+        parts.append(
+            f"Measured non-Triton CUDA warm compile/reference ratio is "
+            f"{ratio:.3f}; automatic CUDA selection uses the compiled tier when "
+            "the fused Triton tier is unavailable."
+        )
+    return " ".join(parts)
+
+
 def _run_parent(args: argparse.Namespace) -> int:
     """Spawn one fresh process per device and write the combined baseline JSON."""
     devices: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as tmp:
         for device_name in _available_devices(args.device):
             leaf_path = Path(tmp) / f"{device_name}.json"
+            env = os.environ.copy()
+            env["TORCHINDUCTOR_CACHE_DIR"] = str(Path(tmp) / f"inductor_{device_name}")
+            env["TRITON_CACHE_DIR"] = str(Path(tmp) / f"triton_{device_name}")
             command = [
                 sys.executable,
                 str(Path(__file__).resolve()),
@@ -356,7 +439,7 @@ def _run_parent(args: argparse.Namespace) -> int:
                 "--leaf-output",
                 str(leaf_path),
             ]
-            subprocess.run(command, cwd=str(REPO), check=True)
+            subprocess.run(command, cwd=str(REPO), check=True, env=env)
             devices[device_name] = json.loads(leaf_path.read_text(encoding="utf-8"))
     artifact: dict[str, Any] = {
         "dataset": "Famotidine",
@@ -371,22 +454,20 @@ def _run_parent(args: argparse.Namespace) -> int:
         "python": platform.python_version(),
         "platform": platform.platform(),
         "git_sha": _git_sha(),
+        "git_dirty": _git_dirty(),
+        "compiled_callable": _compiled_callable_name(),
         "measurement": "compile_vs_reference_first_call_and_warm",
         "protocol": (
-            "fresh subprocess per device; first call includes torch.compile "
-            "tracing/compilation; warm timings are medians over "
+            "fresh subprocess per device with isolated TorchInductor/Triton cache "
+            "directories; first call includes torch.compile tracing/compilation; "
+            "warm timings are medians over "
             f"{args.repeats} calls after {args.warmup} warmup calls; separate "
             "forward and backward timings; non-uniform grad_out with zero and "
             "negative entries; CUDA synchronised; relative error is "
-            "max|compile-reference|/max|reference|"
+            "max|compile-reference|/max|reference|; compiled callable name, git "
+            "SHA and working-tree dirty flag recorded for provenance"
         ),
-        "note": (
-            "Indicative measurements, not CI gates. Uses the packaged Famotidine "
-            "example only. CPU automatic selection uses the eager reference; the "
-            "compile tier is measured with an explicit backend request on both "
-            "devices. CUDA measurements use the explicit non-Triton reference "
-            "and compile tiers."
-        ),
+        "note": _policy_rationale_note(devices),
         "devices": devices,
     }
     output = Path(args.output)

@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_symmetry_equivalent_points(
-    frac_coords: Tensor, nsamples_ones: Tensor, affine_matrices: Tensor
+    frac_coords: Tensor, affine_matrices: Tensor
 ) -> Tensor:
     """
     Find all symmetry related positions in the unit cell from the affine
@@ -29,8 +29,6 @@ def get_symmetry_equivalent_points(
     Args:
         frac_coords (Tensor): Fractional coordinates for the asymmetric unit,
             with shape N_samples, Number of atoms in asymmetric unit, 3
-        nsamples_ones (Tensor): A tensor filled with 1s, of shape:
-            N_samples, Number of atoms in asymmetric unit, 1
         affine_matrices (Tensor): The affine matrices for the space group
 
     Returns:
@@ -38,7 +36,8 @@ def get_symmetry_equivalent_points(
             N_samples, Number of atoms in unit cell, 3
     """
 
-    wxyz = torch.cat((frac_coords, nsamples_ones), dim=-1)
+    ones = torch.ones_like(frac_coords[..., :1])
+    wxyz = torch.cat((frac_coords, ones), dim=-1)
     frac_all = torch.einsum("bij,nkj->nbik", wxyz, affine_matrices)[:, :, :, :3]
     n_samples = frac_coords.shape[0]
     n_atoms = frac_coords.shape[1] * affine_matrices.shape[0]
@@ -107,10 +106,7 @@ def _intensities_from_symmetry_expansion(
     Returns:
         Calculated intensities of shape ``(n_samples, n_reflections)``.
     """
-    ones = torch.ones_like(asymmetric_frac_coords[..., :1])
-    frac_all = get_symmetry_equivalent_points(
-        asymmetric_frac_coords, ones, affine_matrices
-    )
+    frac_all = get_symmetry_equivalent_points(asymmetric_frac_coords, affine_matrices)
     return intensities_from_full_cell_contents(
         frac_all, hkl, intensity_calc_prefix_fs, centrosymmetric
     )
@@ -161,11 +157,19 @@ def apply_MD_PO_correction(
 # matrices and evaluates the full-cell structure factor. It has no
 # space-group-specific branches: the same traceable PyTorch operations serve
 # every space group and every setting. On non-Triton CUDA the compiled body is
-# substantially faster than the eager reference, so the compile tier compiles
-# this generic expansion path for every space group. Automatic selection only
-# chooses the compile tier for CUDA inputs; explicit backend="compile" still
-# runs on CPU. Compilation is controlled by the explicit allow_compile and
-# compile_mode arguments resolved from Settings.
+# substantially faster than the eager reference (measured warm compile/reference
+# ratio ~0.35 on the packaged Famotidine example), so automatic selection
+# chooses the compile tier for CUDA inputs. On CPU the compiled body is also
+# faster once warm (~8-13x, ratio ~0.08-0.12), but the first compiled call costs
+# several seconds (~6 s), a break-even of a few hundred calls (~200-260) against
+# ~50,000 intensity calls in a default 100-iteration x 500-local-iteration run;
+# automatic CPU compilation would impose that multi-second first call and a
+# C++/Inductor toolchain dependency on every CPU install and single-call use, so
+# CPU auto-selection stays on the eager reference while explicit
+# backend="compile" remains available for long CPU runs. Compilation is
+# controlled by the explicit allow_compile and compile_mode arguments resolved
+# from Settings; the measurements live in
+# tests/baselines/compile_vs_reference.json.
 # ---------------------------------------------------------------------------
 
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
@@ -207,7 +211,13 @@ def calculate_intensities(
             fused Triton path; lower tiers receive a contiguous permuted copy.
         backend: Explicit backend name or ``None``/"auto" for automatic
             selection. Automatic selection only chooses the compile tier for
-            CUDA inputs; an explicit ``"compile"`` request works on CPU too.
+            CUDA inputs: on CPU the compiled body is ~8-13x faster once warm
+            but the first call costs ~6 s (break-even of a few hundred calls,
+            ~200-260, against ~50,000 intensity calls in a default run) and adds
+            a C++/Inductor toolchain dependency to every install and single-call
+            use, whereas an explicit ``"compile"`` request remains available on
+            CPU for long runs. On non-Triton CUDA the measured warm
+            compile/reference ratio is ~0.35.
         allow_compile: Whether the compile tier may be used.
         compile_mode: ``torch.compile`` mode for the compile tier.
 
@@ -324,12 +334,7 @@ def calculate_intensities(
 
     if want_compile and not _compile_disabled:
         recompiled = False
-        if _compiled_intensities is None or _compiled_mode != compile_mode:
-            _compiled_intensities = torch.compile(
-                _intensities_from_symmetry_expansion, mode=compile_mode, dynamic=False
-            )
-            _compiled_mode = compile_mode
-            recompiled = True
+        constructing = _compiled_intensities is None or _compiled_mode != compile_mode
         body_args = (
             coords,
             hkl,
@@ -337,14 +342,29 @@ def calculate_intensities(
             affine_matrices,
             centrosymmetric,
         )
-        # Every compiled call, including warm calls, is guarded: a tracing or
-        # runtime failure disables compilation for the rest of the process and
-        # falls back to the eager reference rather than failing a live run.
+        # Construction, tracing and warm calls are all guarded: any failure
+        # disables compilation for the rest of the process and falls back to the
+        # eager reference rather than failing a live run.
         try:
+            if constructing:
+                _compiled_intensities = torch.compile(
+                    _intensities_from_symmetry_expansion,
+                    mode=compile_mode,
+                    dynamic=False,
+                )
+                _compiled_mode = compile_mode
+                recompiled = True
             out = _compiled_intensities(*body_args)
         except Exception as exc:
             _compile_disabled = True
-            stage = "trace" if recompiled or not _compile_warmed else "run"
+            if constructing and not recompiled:
+                stage = "construct"
+                _compiled_intensities = None
+                _compiled_mode = None
+            elif recompiled or not _compile_warmed:
+                stage = "trace"
+            else:
+                stage = "run"
             logger.warning(
                 "torch.compile for intensities failed to %s (%s: %s); "
                 "using the eager reference implementation",

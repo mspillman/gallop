@@ -248,6 +248,25 @@ class Runner:
             "tolerances": dict(_TOLERANCES),
         }
 
+    def _refresh_metadata(self) -> dict[str, Any]:
+        """Refresh runner metadata for a compile-tier fallback and return a result copy."""
+        if (
+            self.metadata.get("intensities_backend") == Backend.COMPILE.value
+            and intensities_core.compilation_disabled()
+        ):
+            geometry_backend = str(self.metadata.get("geometry_backend"))
+            self.metadata["intensities_backend"] = Backend.REFERENCE.value
+            self.metadata["resolved_backend"] = (
+                geometry_backend
+                if geometry_backend == Backend.REFERENCE.value
+                else f"{geometry_backend}+{Backend.REFERENCE.value}"
+            )
+            self.metadata["fallback_note"] = (
+                "compile intensity fallback: the compile tier was disabled after a "
+                "failure; intensities fell back to the eager reference"
+            )
+        return dict(self.metadata)
+
     def _make_swarm(self) -> Swarm:
         """Construct a Swarm from the frozen run settings."""
         settings = self.settings
@@ -431,7 +450,7 @@ class Runner:
                         except RuntimeError as exc:
                             self.reporter.warn(f"Optimisation failed: {exc}")
                             raise
-                        result.metadata.update(dict(self.metadata))
+                        result.metadata.update(self._refresh_metadata())
                         run_results.append(result)
                         last_result = result
                         self._report(

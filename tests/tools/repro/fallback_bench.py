@@ -63,7 +63,7 @@ for N in sizes:
     intt, base = t["int_tensors"], t["zm"]
     hkl = intt["hkl"]
     fp, ap = intt["intensity_calc_prefix_fs"], intt["intensity_calc_prefix_fs_asymmetric"]
-    aff, ns = intt["affine_matrices"], intt["nsamples_ones"]
+    aff = intt["affine_matrices"]
     with torch.no_grad():
         coords0 = geometry.get_asymmetric_coords(**base).detach()
     n_asym, n_cell = coords0.shape[1], fp.shape[1]
@@ -72,7 +72,7 @@ for N in sizes:
 
     impls = {
         "reference": lambda c: intensities.intensities_from_full_cell_contents(
-            intensities.get_symmetry_equivalent_points(c, ns, aff),
+            intensities.get_symmetry_equivalent_points(c, aff),
             hkl, fp, True),
         "kernel   ": lambda c: intensities_triton.calculate_fallback_intensities(
             c, hkl, fp, aff, True),

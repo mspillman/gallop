@@ -91,9 +91,17 @@ def resolve_intensity_backend(
 
     Explicit requests are validated against the capability reasons for that
     tier. Automatic selection tries fused, then compile, then reference. The
-    compile tier is only selected automatically for CUDA inputs because
-    compilation on CPU costs seconds of first-call latency while explicit
-    ``compile`` requests remain available on any device.
+    compile tier is only selected automatically for CUDA inputs. On the
+    packaged Famotidine example (tests/baselines/compile_vs_reference.json) CPU
+    warm compile is roughly an order of magnitude faster than the eager
+    reference (~8-13x depending on the run), but the first compiled call costs
+    several seconds (~6 s), a break-even of a few hundred calls (~200-260)
+    against ~50,000 intensity calls in a default run; automatic CPU
+    compilation would impose that multi-second first call and a C++/Inductor
+    toolchain dependency on every CPU install and single-call use, so explicit
+    ``compile`` requests remain the route for long CPU runs. On non-Triton CUDA
+    the measured warm compile/reference ratio is ~0.35 and automatic selection
+    uses the compiled tier when the fused tier is unavailable.
     """
     explicit = parse_backend(requested)
     if explicit is Backend.FUSED:
@@ -307,7 +315,8 @@ def compile_unavailable_reason(allow_compile: bool = True) -> str | None:
 
     Capability is device-agnostic because explicit ``compile`` requests work on
     CPU and CUDA; automatic selection additionally requires CUDA input in
-    :func:`resolve_intensity_backend`.
+    :func:`resolve_intensity_backend` because CPU compilation costs seconds on
+    the first call and depends on the C++/Inductor toolchain.
     """
     if not allow_compile:
         return "compilation is disabled"

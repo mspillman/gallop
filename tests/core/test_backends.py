@@ -785,6 +785,62 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
     assert any("failed to trace" in record.getMessage() for record in caplog.records)
 
 
+def test_compile_tier_construction_failure_disables_compile_and_falls_back(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A torch.compile construction failure disables compilation and uses the eager reference."""
+    _structure, zm, intt = _cpu_problem(data_dir)
+    coords = geometry.asymmetric_coords(
+        _geometry_bundle(zm), backend="reference"
+    ).detach()
+    compile_calls: list[str] = []
+    eager_calls: list[str] = []
+    eager_sentinel = torch.full((1,), 21.0)
+
+    def failing_compile(
+        fn: Any, *, mode: str = "default", dynamic: bool = False
+    ) -> Any:
+        """Raise while constructing the compiled callable."""
+        del fn, mode, dynamic
+        compile_calls.append("compile")
+        raise RuntimeError("construction failure")
+
+    def fake_reference(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Record an eager reference call and return a sentinel."""
+        del args, kwargs
+        eager_calls.append("eager")
+        return eager_sentinel
+
+    monkeypatch.setattr(intensities.torch, "compile", failing_compile)
+    monkeypatch.setattr(
+        intensities, "_intensities_from_symmetry_expansion", fake_reference
+    )
+    monkeypatch.setattr(intensities, "_compiled_intensities", None)
+    monkeypatch.setattr(intensities, "_compiled_mode", None)
+    monkeypatch.setattr(intensities, "_compile_warmed", False)
+    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    caplog.set_level("WARNING", logger="gallop.core.intensities")
+
+    first = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="compile"
+    )
+    assert torch.equal(first, eager_sentinel)
+    assert intensities.compilation_disabled() is True
+    assert compile_calls == ["compile"]
+    assert eager_calls == ["eager"]
+    second = intensities.calculate_intensities(
+        _intensity_bundle(intt), coords, backend="auto"
+    )
+    assert torch.equal(second, eager_sentinel)
+    assert compile_calls == ["compile"]
+    assert eager_calls == ["eager", "eager"]
+    assert any(
+        "failed to construct" in record.getMessage() for record in caplog.records
+    )
+
+
 def test_compile_tier_compiles_generic_expansion_for_every_space_group(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1377,8 +1433,7 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
     hkl = intt["hkl"]
     prefix = intt["intensity_calc_prefix_fs"]
     affine = intt["affine_matrices"]
-    ones = torch.ones_like(coords[..., :1])
-    frac_all = intensities.get_symmetry_equivalent_points(coords, ones, affine)
+    frac_all = intensities.get_symmetry_equivalent_points(coords, affine)
     weights = _nonuniform_weights((coords.shape[0], hkl.shape[1]), coords.device)
     for centric in (True, False):
         reference = intensities.intensities_from_full_cell_contents(
@@ -1395,7 +1450,7 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
             fused_leaf, hkl, prefix, affine, centric
         )
         reference_out = intensities.intensities_from_full_cell_contents(
-            intensities.get_symmetry_equivalent_points(reference_leaf, ones, affine),
+            intensities.get_symmetry_equivalent_points(reference_leaf, affine),
             hkl,
             prefix,
             centric,
@@ -1549,6 +1604,11 @@ def test_compile_vs_reference_baseline_artifact_records_measurements(
     assert data["example"] == "Famotidine"
     assert data["dtype"] == "float32"
     assert data["measurement"] == "compile_vs_reference_first_call_and_warm"
+    assert data["compiled_callable"] == "_intensities_from_symmetry_expansion"
+    assert data["git_dirty"] is False
+    assert isinstance(data["git_sha"], str) and len(data["git_sha"]) == 40
+    assert "break-even" in data["note"]
+    assert "CUDA warm compile/reference ratio" in data["note"]
     assert int(data["n_samples"]) > 0
     assert int(data["n_reflections"]) > 0
     devices = data["devices"]
@@ -1558,6 +1618,9 @@ def test_compile_vs_reference_baseline_artifact_records_measurements(
     for name in ("cpu", "cuda"):
         entry = devices[name]
         assert entry["device"] == name
+        assert (
+            entry["break_even_calls"] is None or float(entry["break_even_calls"]) > 0.0
+        )
         for phase in ("first_call", "warm"):
             timings = entry[phase]
             for key in ("fwd_ms", "bwd_ms", "fwd_bwd_ms"):

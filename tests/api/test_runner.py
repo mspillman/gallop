@@ -389,6 +389,54 @@ def test_runner_cpu_auto_backend_resolves_reference_without_compiling(
     assert compile_calls == []
 
 
+def test_runner_refreshes_metadata_when_compile_self_disables_mid_run(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A compile backend that disables itself mid-run reports the reference fallback in metadata."""
+    _FakeSwarm.instances.clear()
+
+    def fake_minimise(
+        structure: Any,
+        *,
+        external: np.ndarray,
+        internal: np.ndarray,
+        run: int,
+        **kwargs: Any,
+    ) -> RunResult:
+        """Disable the compile tier mid-run and return a typed result."""
+        del structure, kwargs
+        monkeypatch.setattr(runner_module.intensities_core, "_compile_disabled", True)
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=run,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    request = _request(
+        data_dir,
+        backend={
+            "backend": "auto",
+            "intensities_backend": "compile",
+            "allow_compile": True,
+        },
+        pso={"swarm_size": 4, "n_swarms": 1},
+    )
+    runner = Runner(request)
+    assert runner.metadata["geometry_backend"] == "reference"
+    assert runner.metadata["intensities_backend"] == "compile"
+    assert runner.metadata["resolved_backend"] == "reference+compile"
+    result = runner.run()
+    assert result.metadata["requested_backend"] == "auto"
+    assert result.metadata["intensities_backend"] == "reference"
+    assert result.metadata["resolved_backend"] == "reference"
+    assert "fallback" in result.metadata["fallback_note"]
+    assert runner.metadata["intensities_backend"] == "reference"
+    assert runner.metadata["resolved_backend"] == "reference"
+
+
 def test_runner_rejects_explicit_fused_backend_on_cpu(data_dir: Path) -> None:
     """An explicit fused backend that cannot run on CPU fails during Runner setup."""
     request = RunRequest(

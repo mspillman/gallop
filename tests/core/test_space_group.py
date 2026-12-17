@@ -370,9 +370,7 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
     assert inputs.centrosymmetric is (crystal.space_group.has_origin_centered_inversion)
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
-    expanded = intensities.get_symmetry_equivalent_points(
-        coords, torch.ones_like(coords[..., :1]), inputs.affine
-    )
+    expanded = intensities.get_symmetry_equivalent_points(coords, inputs.affine)
     oracle = intensities.intensities_from_full_cell_contents(
         expanded, inputs.hkl, inputs.prefix_full, inputs.centrosymmetric
     )
@@ -421,9 +419,7 @@ def test_origin_choice_settings_reference_intensities_match_expansion(
     assert inputs.asymmetric_frac_coords is not None
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
-    expanded = intensities.get_symmetry_equivalent_points(
-        coords, torch.ones_like(coords[..., :1]), inputs.affine
-    )
+    expanded = intensities.get_symmetry_equivalent_points(coords, inputs.affine)
     oracle = intensities.intensities_from_full_cell_contents(
         expanded, inputs.hkl, inputs.prefix_full, False
     )

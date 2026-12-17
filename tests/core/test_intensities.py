@@ -10,6 +10,8 @@ over resolved operations, including SG 88, SG 148 and non-standard settings.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -113,6 +115,12 @@ def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
     return float((a - b).abs().max().item() / max(scale, 1e-30))
 
 
+def _relative_mean_error(a: torch.Tensor, b: torch.Tensor) -> float:
+    """Return max|a-b| divided by mean|b|."""
+    scale = float(b.abs().mean().item())
+    return float((a - b).abs().max().item() / max(scale, 1e-30))
+
+
 def _nonuniform_grad_output(
     shape: tuple[int, ...], dtype: torch.dtype, device: torch.device
 ) -> torch.Tensor:
@@ -156,7 +164,6 @@ def _allowed_mask(hkl: np.ndarray, space_group: Any) -> np.ndarray:
     n_ops = len(space_group.symmetry_ops)
     affine = np.array([op.affine_matrix for op in space_group.symmetry_ops])
     centric = space_group.has_origin_centered_inversion
-    ones = torch.ones((1, N_ATOMS, 1), dtype=torch.float64)
     affine_t = torch.from_numpy(affine.astype(np.float64))
     hkl_t = torch.from_numpy(hkl.T.astype(np.float64))
     strengths = np.zeros(len(hkl))
@@ -166,7 +173,7 @@ def _allowed_mask(hkl: np.ndarray, space_group: Any) -> np.ndarray:
         factors = rng.random(N_ATOMS) + 0.5
         full_prefix = np.tile(np.tile(factors, n_ops), (len(hkl), 1))
         frac_all = I.get_symmetry_equivalent_points(
-            torch.from_numpy(coords[None]), ones, affine_t
+            torch.from_numpy(coords[None]), affine_t
         )
         vals = I.intensities_from_full_cell_contents(
             frac_all, hkl_t, torch.from_numpy(full_prefix.astype(np.float64)), centric
@@ -302,9 +309,7 @@ def _reference_and_expanded_full_cell(
     reference = _calc_intensities(
         coords, hkl, full_prefix, affine, centric, backend="reference"
     )
-    expanded = I.get_symmetry_equivalent_points(
-        coords, torch.ones_like(coords[..., :1]), affine
-    )
+    expanded = I.get_symmetry_equivalent_points(coords, affine)
     expanded_full_cell = I.intensities_from_full_cell_contents(
         expanded, hkl, full_prefix, centric
     )
@@ -398,9 +403,8 @@ def test_symmetry_equivalent_points_match_pymatgen_operations(sg: int) -> None:
     affine = np.array([op.affine_matrix for op in space_group.symmetry_ops])
     rng = np.random.default_rng(7)
     frac = np.tile(rng.random((1, 2, 3)), (2, 1, 1))
-    ones = np.ones((2, 2, 1))
     out = I.get_symmetry_equivalent_points(
-        torch.from_numpy(frac), torch.from_numpy(ones), torch.from_numpy(affine)
+        torch.from_numpy(frac), torch.from_numpy(affine)
     ).numpy()
     expected = np.empty((2, len(affine), 2, 3))
     for op_index, matrix in enumerate(affine):
@@ -508,6 +512,7 @@ def test_compile_tier_matches_reference_forward_and_weighted_gradients(
     sg_number: int,
     setting: str | None,
     monkeypatch: pytest.MonkeyPatch,
+    record_property: Callable[[str, object], None],
 ) -> None:
     """Compiled forward and weighted gradients match reference for centric, acentric and origin-choice settings."""
     device = torch.device("cpu")
@@ -532,7 +537,12 @@ def test_compile_tier_matches_reference_forward_and_weighted_gradients(
     reference = I.calculate_intensities(inputs, reference_leaf, backend="reference")
     assert not I.compilation_disabled()
     assert compiled.requires_grad
-    assert _relative_max_error(compiled, reference) <= 2e-4
+    forward_max_error = _relative_max_error(compiled, reference)
+    forward_mean_error = _relative_mean_error(compiled, reference)
+    assert forward_max_error <= 2e-4, (
+        f"forward error max|ref|={forward_max_error:.3e}, "
+        f"mean|ref|={forward_mean_error:.3e}"
+    )
 
     grad_out = _nonuniform_grad_output(
         tuple(compiled.shape), compiled.dtype, compiled.device
@@ -543,7 +553,16 @@ def test_compile_tier_matches_reference_forward_and_weighted_gradients(
     reference_grad = torch.autograd.grad((reference * grad_out).sum(), reference_leaf)[
         0
     ]
-    assert _relative_max_error(compiled_grad, reference_grad) <= 1e-5
+    gradient_max_error = _relative_max_error(compiled_grad, reference_grad)
+    gradient_mean_error = _relative_mean_error(compiled_grad, reference_grad)
+    assert gradient_max_error <= 1e-5, (
+        f"gradient error max|ref|={gradient_max_error:.3e}, "
+        f"mean|ref|={gradient_mean_error:.3e}"
+    )
+    record_property("compile_forward_rel_error_max_ref", forward_max_error)
+    record_property("compile_forward_rel_error_mean_ref", forward_mean_error)
+    record_property("compile_gradient_rel_error_max_ref", gradient_max_error)
+    record_property("compile_gradient_rel_error_mean_ref", gradient_mean_error)
 
 
 def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -> None:
