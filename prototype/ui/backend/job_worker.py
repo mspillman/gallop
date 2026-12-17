@@ -1,0 +1,703 @@
+"""Supervised compute worker: one process per active run invoking ``Runner``.
+
+This module is imported by the server and spawned as a child process. It owns
+the scientific execution path: it builds the ``RunRequest`` from the run
+snapshot, calls ``gallop.api.Runner`` unchanged, bridges ``Reporter`` callbacks
+into typed events, writes CIFs/series inside the run directory, and terminates
+cleanly on cancellation or failure. It does not implement optimisation logic.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_BACKEND_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_DEPS_DIR = _BACKEND_DIR / ".deps"
+for _path in (_BACKEND_DIR,):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+if _DEPS_DIR.is_dir() and str(_DEPS_DIR) not in sys.path:
+    sys.path.append(str(_DEPS_DIR))
+_SRC_DIR = _REPO_ROOT / "src"
+if _SRC_DIR.is_dir():
+    _src_text = str(_SRC_DIR)
+    if _src_text in sys.path:
+        sys.path.remove(_src_text)
+    sys.path.insert(0, _src_text)
+
+import numpy as np  # noqa: E402
+
+from gallop.api.runner import ProgressUpdate, Runner  # noqa: E402
+from gallop.config import RunRequest  # noqa: E402
+
+
+class RunCancelled(Exception):
+    """Raised from the reporter at an iteration boundary after cancel request."""
+
+
+def _now() -> str:
+    """Return an ISO-8601 UTC timestamp."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _safe_float(value: Any) -> float | None:
+    """Convert a numeric value into a finite float or None."""
+    if value is None:
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(result):
+        return None
+    return result
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write a JSON document atomically to the run series directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, allow_nan=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class _Emitter:
+    """Push typed events into the supervisor queue and keep local counts."""
+
+    def __init__(self, event_queue: Any, cancel_event: Any) -> None:
+        """Store the multiprocessing queue and cancellation event."""
+        self.event_queue = event_queue
+        self.cancel_event = cancel_event
+        self.completed_iterations = 0
+        self.warnings: list[str] = []
+
+    def emit(self, event_type: str, **data: Any) -> None:
+        """Send one typed event to the supervisor."""
+        self.event_queue.put(
+            {"type": event_type, "data": data, "timestamp": _now()}
+        )
+
+    def log(self, level: str, message: str) -> None:
+        """Emit one live log line."""
+        self.emit("log", level=level, message=message)
+
+    def warn(self, message: str) -> None:
+        """Record and emit a non-fatal Runner warning."""
+        if message not in self.warnings:
+            self.warnings.append(message)
+        self.emit("warning", message=message, persistent=True)
+        self.log("warning", message)
+
+
+def _get_value(container: Any, key: str, default: Any) -> Any:
+    """Read a value from either a dict or an attribute-based settings object."""
+    if isinstance(container, dict):
+        return container.get(key, default)
+    return getattr(container, key, default)
+
+
+def _markers_for(
+    iteration_zero_based: int, settings: Any, run_index: int, total_runs: int
+) -> dict[str, Any]:
+    """Compute scheduled PSO event markers for the current iteration."""
+    number = iteration_zero_based + 1
+    pso = _get_value(settings, "pso", None)
+    optimiser = _get_value(settings, "optimiser", settings)
+    pso_dict = pso if isinstance(pso, dict) else {}
+    kinds: list[str] = []
+    labels: list[str] = []
+    global_update = bool(
+        pso_dict.get("global_update") if isinstance(pso, dict) else _get_value(pso, "global_update", False)
+    )
+    global_update_freq = int(
+        pso_dict.get("global_update_freq", 0) if isinstance(pso, dict) else _get_value(pso, "global_update_freq", 0)
+    )
+    if global_update and global_update_freq > 0 and number % global_update_freq == 0:
+        kinds.append("global_update")
+        labels.append(f"Global update after iteration {number}")
+    torsion_shadowing = bool(
+        _get_value(optimiser, "torsion_shadowing", False)
+    )
+    shadow_iters = int(_get_value(optimiser, "shadow_iters", 0) or 0)
+    if torsion_shadowing and shadow_iters == number:
+        kinds.append("torsion_shadowing_removed")
+        labels.append(f"Torsion shadowing removed after iteration {number}")
+    randomise_worst = bool(
+        pso_dict.get("randomise_worst") if isinstance(pso, dict) else _get_value(pso, "randomise_worst", False)
+    )
+    randomise_freq = int(
+        pso_dict.get("randomise_freq", 0) if isinstance(pso, dict) else _get_value(pso, "randomise_freq", 0)
+    )
+    if randomise_worst and randomise_freq > 0 and number % randomise_freq == 0:
+        percentage = (
+            pso_dict.get("randomise_percentage", 0)
+            if isinstance(pso, dict)
+            else _get_value(pso, "randomise_percentage", 0)
+        )
+        kinds.append("randomise_worst")
+        labels.append(
+            f"Randomise worst {float(percentage):g}% after iteration {number}"
+        )
+    return {
+        "kinds": kinds,
+        "labels": labels,
+        "run_index": run_index,
+        "total_runs": total_runs,
+        "iteration": number,
+    }
+
+
+def _move_iteration_cif(
+    work_dir: Path,
+    cifs_dir: Path,
+    slug: str,
+    run_index: int,
+    iteration: int,
+    best_chisqd: float,
+) -> dict[str, Any] | None:
+    """Move the CIF written by the optimiser into the run outputs directory."""
+    candidates = sorted(work_dir.glob("*.cif"))
+    if not candidates:
+        return None
+    cifs_dir.mkdir(parents=True, exist_ok=True)
+    source = candidates[0]
+    base_name = f"{slug}_run{run_index + 1}_iter{iteration + 1}_{best_chisqd:.3f}_chisqd.cif"
+    target = cifs_dir / base_name
+    counter = 2
+    while target.exists():
+        target = cifs_dir / f"{slug}_run{run_index + 1}_iter{iteration + 1}_{best_chisqd:.3f}_chisqd_{counter}.cif"
+        counter += 1
+    shutil.move(str(source), str(target))
+    for leftover in candidates[1:]:
+        try:
+            leftover.unlink()
+        except OSError:
+            pass
+    return {
+        "filename": target.name,
+        "best_chisqd": best_chisqd,
+        "run_index": run_index,
+        "iteration": iteration + 1,
+        "size": target.stat().st_size,
+    }
+
+
+def _write_swarm_series(
+    series_dir: Path,
+    index: int,
+    chisqd: np.ndarray,
+    settings: Any,
+    markers: dict[str, Any],
+    elapsed_seconds: float,
+) -> str:
+    """Write a downsampled swarm distribution series for one iteration."""
+    values = np.asarray(chisqd, dtype=float).reshape(-1)
+    n_total = int(values.shape[0])
+    n_swarms = max(1, int(settings.n_swarms))
+    swarm_size = max(1, int(settings.swarm_size))
+    max_points = 600
+    per_swarm = max(2, max_points // n_swarms)
+    points: list[dict[str, Any]] = []
+    for swarm in range(n_swarms):
+        start = swarm * swarm_size
+        end = min((swarm + 1) * swarm_size, n_total)
+        if end <= start:
+            continue
+        block = values[start:end]
+        if block.shape[0] <= per_swarm:
+            indices = list(range(start, end))
+        else:
+            positions = np.linspace(0, block.shape[0] - 1, per_swarm)
+            chosen = sorted({int(round(pos)) for pos in positions})
+            best_local = int(np.argmin(block))
+            if best_local not in chosen:
+                chosen.append(best_local)
+            indices = [start + offset for offset in sorted(set(chosen))]
+        for offset in indices:
+            points.append(
+                {
+                    "particle": int(offset),
+                    "swarm": swarm + 1,
+                    "chisqd": round(float(values[offset]), 6),
+                }
+            )
+    best_index = int(np.argmin(values))
+    points.sort(key=lambda item: (item["swarm"], item["particle"]))
+    sorted_values = np.sort(values)
+    percentiles = {
+        "min": round(float(sorted_values[0]), 6),
+        "p10": round(float(np.percentile(sorted_values, 10)), 6),
+        "p25": round(float(np.percentile(sorted_values, 25)), 6),
+        "p50": round(float(np.percentile(sorted_values, 50)), 6),
+        "p75": round(float(np.percentile(sorted_values, 75)), 6),
+        "p90": round(float(np.percentile(sorted_values, 90)), 6),
+        "max": round(float(sorted_values[-1]), 6),
+    }
+    filename = f"swarm_{index}.json"
+    _write_json(
+        series_dir / filename,
+        {
+            "iteration_index": index,
+            "n_swarms": n_swarms,
+            "swarm_size": swarm_size,
+            "total_particles": n_total,
+            "sampled": len(points) < n_total,
+            "best_particle": best_index,
+            "best_chisqd": round(float(values[best_index]), 6),
+            "percentiles": percentiles,
+            "markers": markers.get("kinds", []),
+            "elapsed_seconds": round(float(elapsed_seconds), 3),
+            "points": points,
+        },
+    )
+    return filename
+
+
+def _write_profile_series(
+    structure: Any,
+    result: Any,
+    series_dir: Path,
+    index: int,
+    programme: str,
+) -> str | None:
+    """Write observed/calculated/residual profile series for DASH data."""
+    if programme != "DASH":
+        return None
+    profile = getattr(structure, "profile", None)
+    calculated = getattr(result, "calculated_profile", None)
+    if profile is None or calculated is None:
+        return None
+    profile_array = np.asarray(profile, dtype=float)
+    calc_array = np.asarray(calculated, dtype=float).reshape(-1)
+    if profile_array.ndim != 2 or profile_array.shape[1] < 3:
+        return None
+    n_points = min(profile_array.shape[0], calc_array.shape[0])
+    if n_points == 0:
+        return None
+    x = profile_array[:n_points, 0]
+    observed = profile_array[:n_points, 1]
+    sigma = profile_array[:n_points, 2]
+    calc = calc_array[:n_points]
+    safe_sigma = np.where(np.abs(sigma) < 1e-12, 1.0, sigma)
+    residual = (observed - calc) / safe_sigma
+    stride = max(1, int(math.ceil(n_points / 1200)))
+    indices = list(range(0, n_points, stride))
+    if indices and indices[-1] != n_points - 1:
+        indices.append(n_points - 1)
+    xs = [round(float(x[i]), 5) for i in indices]
+    obs = [round(float(observed[i]), 6) for i in indices]
+    calc_vals = [round(float(calc[i]), 6) for i in indices]
+    resid = [round(float(residual[i]), 5) for i in indices]
+    pawley_raw = getattr(structure, "PawleyChiSq", None)
+    pawley = _safe_float(pawley_raw)
+    profile_chisqd = _safe_float(getattr(result, "profile_chisqd", None))
+    ratio = (
+        profile_chisqd / pawley
+        if profile_chisqd is not None and pawley not in (None, 0.0)
+        else None
+    )
+    filename = f"profile_{index}.json"
+    _write_json(
+        series_dir / filename,
+        {
+            "iteration_index": index,
+            "programme": programme,
+            "x": xs,
+            "observed": obs,
+            "calculated": calc_vals,
+            "residual": resid,
+            "downsampled": stride > 1,
+            "stride": stride,
+            "x_label": "2θ (°)",
+            "stats": {
+                "chisqd_int": _safe_float(getattr(result, "best_chisqd_with_h", None)),
+                "profile_chisqd": profile_chisqd,
+                "pawley_chisqd": pawley,
+                "ratio": ratio,
+            },
+        },
+    )
+    return filename
+
+
+def _warm_memory(runner: Runner, emitter: _Emitter) -> None:
+    """Run the legacy one-particle gradient-free memory warm-up evaluation."""
+    import torch
+
+    from gallop.core import chisqd as chisqd_core
+    from gallop.core import chisqd_inputs
+    from gallop.optim.swarm import Swarm
+
+    settings = runner.settings
+    swarm = Swarm(
+        Crystal=runner.structure,
+        settings=settings,
+        n_particles=1,
+        n_swarms=1,
+    )
+    external, internal = swarm.get_initial_positions()
+    ext = np.asarray(external)
+    intl = np.asarray(internal)
+    emitter.log("info", "Running memory-friendly warm-up evaluation (one gradient-free particle).")
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        runner.structure,
+        external=ext,
+        internal=intl,
+        n_samples=int(ext.shape[0]),
+        device=runner.device,
+        dtype=torch.float32,
+        n_reflections=int(runner.n_reflections),
+        verbose=False,
+        include_dw_factors=bool(settings.include_dw_factors),
+        requires_grad=False,
+    )
+    values = chisqd_core.get_chisqd(inputs)
+    del inputs, values
+    emitter.log("info", "Memory warm-up evaluation completed.")
+
+
+def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> None:
+    """Execute one run in a spawned worker process and emit terminal events."""
+    emitter = _Emitter(event_queue, cancel_event)
+    run_dir = Path(payload["run_dir"])
+    work_dir = Path(payload["work_dir"])
+    outputs_dir = Path(payload["outputs_dir"])
+    cifs_dir = outputs_dir / "cifs"
+    series_dir = outputs_dir / "series"
+    slug = str(payload["slug"])
+    programme = str(payload.get("programme", "DASH"))
+    launch = payload.get("launch", {})
+    settings_payload = payload["request"]["settings"]
+    pso_payload = settings_payload.get("pso", {})
+    phase = "preparing"
+    start_time = time.monotonic()
+    runner: Runner | None = None
+    best_chisqd: float | None = None
+    best_iteration_index: int | None = None
+    best_run_index: int | None = None
+    best_iteration_number: int | None = None
+    best_with_h: float | None = None
+    best_profile: float | None = None
+    best_profile_ratio: float | None = None
+    best_md_factor: float | None = None
+    cif_artifacts: list[dict[str, Any]] = []
+    current_markers: dict[str, dict[str, Any]] = {}
+    global_index = 0
+    total_runs = int(settings_payload.get("run", {}).get("n_GALLOP_runs", 1))
+    total_iterations = int(settings_payload.get("run", {}).get("n_GALLOP_iters", 1))
+    pawley: float | None = None
+    phase_logged = {"value": ""}
+
+    def set_phase(next_phase: str) -> None:
+        nonlocal phase
+        phase = next_phase
+        if phase_logged["value"] != next_phase:
+            phase_logged["value"] = next_phase
+            emitter.emit("phase.changed", phase=next_phase)
+            emitter.log("info", f"Phase: {next_phase.replace('_', ' ')}")
+
+    class Reporter:
+        """Bridge Runner callbacks into queue events and series artifacts."""
+
+        def warn(self, message: str) -> None:
+            """Forward a non-fatal Runner warning."""
+            emitter.warn(message)
+
+        def progress(self, update: ProgressUpdate) -> None:
+            """Handle pre/post iteration progress updates from Runner."""
+            nonlocal best_chisqd, best_iteration_index, best_run_index
+            nonlocal best_iteration_number, best_with_h, best_profile
+            nonlocal best_profile_ratio, best_md_factor, global_index, pawley
+            if update.result is None:
+                if cancel_event.is_set():
+                    raise RunCancelled("Cancelled before next iteration")
+                if phase != "running":
+                    set_phase("running")
+                markers = _markers_for(
+                    update.iteration, settings_payload, update.run_index, update.total_runs
+                )
+                current_markers[f"{update.run_index}:{update.iteration}"] = markers
+                emitter.emit(
+                    "iteration.started",
+                    run_index=update.run_index,
+                    total_runs=update.total_runs,
+                    iteration=update.iteration + 1,
+                    iteration_zero_based=update.iteration,
+                    total_iterations=update.total_iterations,
+                    markers=markers["kinds"],
+                    marker_labels=markers["labels"],
+                )
+                suffix = f" ({'; '.join(markers['labels'])})" if markers["labels"] else ""
+                emitter.log(
+                    "info",
+                    f"GALLOP run {update.run_index + 1}/{update.total_runs} · iteration {update.iteration + 1}/{update.total_iterations} started{suffix}",
+                )
+                return
+            result = update.result
+            assert runner is not None
+            values = np.asarray(result.chisqd, dtype=float).reshape(-1)
+            local_best = float(np.min(values))
+            local_mean = float(np.mean(values))
+            markers = current_markers.pop(
+                f"{update.run_index}:{update.iteration}",
+                _markers_for(
+                    update.iteration, settings_payload, update.run_index, update.total_runs
+                ),
+            )
+            cif = _move_iteration_cif(
+                work_dir,
+                cifs_dir,
+                slug,
+                update.run_index,
+                update.iteration,
+                local_best,
+            )
+            if cif is not None:
+                cif["index"] = global_index
+                cif_artifacts.append(cif)
+            elif launch.get("save_cif", True):
+                emitter.log(
+                    "warning",
+                    f"No CIF was produced for iteration {update.iteration + 1}; check the optimiser output.",
+                )
+            swarm_file = _write_swarm_series(
+                series_dir,
+                global_index,
+                values,
+                type(
+                    "PsoView",
+                    (),
+                    {
+                        "n_swarms": int(pso_payload.get("n_swarms", 1)),
+                        "swarm_size": int(pso_payload.get("swarm_size", 1)),
+                    },
+                )(),
+                markers,
+                update.elapsed_seconds,
+            )
+            profile_file = _write_profile_series(
+                runner.structure, result, series_dir, global_index, programme
+            )
+            if pawley is None:
+                pawley = _safe_float(getattr(runner.structure, "PawleyChiSq", None))
+            profile_ratio: float | None = None
+            if result.profile_chisqd is not None and pawley not in (None, 0.0):
+                profile_ratio = float(result.profile_chisqd) / float(pawley)
+            best_with_h_iter = _safe_float(result.best_chisqd_with_h)
+            profile_iter = _safe_float(result.profile_chisqd)
+            md_factor = _safe_float(
+                float(np.mean(result.md_factor)) if result.md_factor is not None else None
+            )
+            if best_chisqd is None or local_best < best_chisqd:
+                best_chisqd = local_best
+                best_iteration_index = global_index
+                best_run_index = update.run_index
+                best_iteration_number = update.iteration + 1
+                best_with_h = best_with_h_iter
+                best_profile = profile_iter
+                best_profile_ratio = profile_ratio
+                best_md_factor = md_factor
+            emitter.completed_iterations += 1
+            emitter.emit(
+                "iteration.completed",
+                index=global_index,
+                run_index=update.run_index,
+                total_runs=update.total_runs,
+                iteration=update.iteration + 1,
+                iteration_zero_based=update.iteration,
+                total_iterations=update.total_iterations,
+                best_chisqd=local_best,
+                mean_chisqd=local_mean,
+                best_chisqd_with_h=best_with_h_iter,
+                profile_chisqd=profile_iter,
+                profile_ratio=profile_ratio,
+                elapsed_seconds=update.elapsed_seconds,
+                artifacts=[cif] if cif is not None else [],
+                series={"swarm": swarm_file, "profile": profile_file},
+                markers=markers["kinds"],
+                marker_labels=markers["labels"],
+                best_so_far=best_chisqd,
+                best_iteration_index=best_iteration_index,
+                resolved_backend=str(
+                    result.metadata.get("resolved_backend")
+                    or runner.metadata.get("resolved_backend")
+                ),
+            )
+            marker_suffix = (
+                f" | {', '.join(markers['labels'])}" if markers["labels"] else ""
+            )
+            emitter.log(
+                "info",
+                f"Run {update.run_index + 1}/{update.total_runs} · iteration {update.iteration + 1}/{update.total_iterations}: best χ² {local_best:.3f}, elapsed {update.elapsed_seconds:.1f}s{marker_suffix}",
+            )
+            global_index += 1
+
+    try:
+        if cancel_event.is_set():
+            raise RunCancelled("Cancelled before preparation")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        cifs_dir.mkdir(parents=True, exist_ok=True)
+        series_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            stderr_path = run_dir / "worker_output.log"
+            handle = stderr_path.open("a", encoding="utf-8")
+            sys.stdout = handle
+            sys.stderr = handle
+        except OSError:
+            pass
+        os.chdir(work_dir)
+        set_phase("preparing")
+        emitter.log("info", f"Preparing structure {payload.get('display_name', slug)} ({programme}).")
+        request = RunRequest.model_validate(payload["request"])
+        runner = Runner(request, reporter=Reporter())
+        emitter.emit(
+            "run.metadata",
+            metadata=runner.metadata,
+            n_reflections=int(runner.n_reflections),
+            use_multi_gpu=bool(runner.use_multi_gpu),
+            total_runs=total_runs,
+            total_iterations=total_iterations,
+        )
+        emitter.log(
+            "info",
+            f"Resolved backend {runner.metadata.get('resolved_backend')} on {runner.metadata.get('device')} (seed {runner.metadata.get('seed')}, {runner.n_reflections} reflections).",
+        )
+        if launch.get("memory_opt"):
+            try:
+                _warm_memory(runner, emitter)
+            except Exception as exc:
+                emitter.warn(f"Memory warm-up evaluation failed: {exc}; continuing with the run.")
+        if cancel_event.is_set():
+            raise RunCancelled("Cancelled before optimisation")
+        if runner.settings.find_lr:
+            set_phase("learning_rate")
+            emitter.log("info", "Learning-rate search started (selected rate is recorded on completion).")
+        else:
+            set_phase("running")
+        result = runner.run()
+        if runner.settings.find_lr:
+            emitter.emit(
+                "learning_rate.completed",
+                selected_lr=_safe_float(runner.learning_rate),
+                auto_mult=bool(runner.settings.find_lr_auto_mult),
+                mult=float(runner.settings.mult),
+            )
+            emitter.log(
+                "info",
+                f"Learning-rate search selected lr={runner.learning_rate:.5g}.",
+            )
+        set_phase("finalising")
+        elapsed_total = time.monotonic() - start_time
+        metadata = dict(runner.metadata)
+        if result.metadata:
+            metadata.update(result.metadata)
+        if emitter.completed_iterations == 0:
+            raise RuntimeError("Runner completed no optimisation iterations")
+        emitter.log(
+            "info",
+            f"Run completed: best χ² {best_chisqd:.3f} at iteration {best_iteration_number} (run {int(best_run_index or 0) + 1}), {elapsed_total:.1f}s.",
+        )
+        emitter.emit(
+            "run.completed",
+            summary={
+                "best_chisqd": best_chisqd,
+                "best_chisqd_with_h": best_with_h,
+                "profile_chisqd": best_profile,
+                "profile_ratio": best_profile_ratio,
+                "md_factor": best_md_factor,
+                "best_iteration_index": best_iteration_index,
+                "best_run_index": best_run_index,
+                "best_iteration": best_iteration_number,
+                "completed_iterations": emitter.completed_iterations,
+                "total_iterations": total_runs * total_iterations,
+                "selected_lr": _safe_float(runner.learning_rate),
+                "elapsed_seconds": elapsed_total,
+                "resolved_backend": metadata.get("resolved_backend"),
+                "device": metadata.get("device"),
+                "seed": metadata.get("seed"),
+            },
+            metadata=metadata,
+            artifacts=cif_artifacts,
+            warnings=emitter.warnings,
+        )
+
+    except RunCancelled as exc:
+        emitter.log("warning", f"Run cancelled: {exc}.")
+        emitter.emit(
+            "run.cancelled",
+            message=str(exc),
+            completed_iterations=emitter.completed_iterations,
+            best_chisqd=best_chisqd,
+            artifacts=cif_artifacts,
+            warnings=emitter.warnings,
+        )
+    except Exception as exc:  # noqa: BLE001 - structured failure boundary
+        raw = f"{type(exc).__name__}: {exc}"
+        trace = traceback.format_exc(limit=6)
+        lower = raw.lower()
+        is_oom = (
+            isinstance(exc, MemoryError)
+            or type(exc).__name__ == "OutOfMemoryError"
+            or "out of memory" in lower
+            or "outofmemory" in lower
+        )
+        if is_oom:
+            code = "oom"
+            message = "GPU or host memory ran out during the run."
+            recovery = [
+                "Reduce total particles (swarms × particles per swarm).",
+                "Reduce the reflection percentage or enable memory-friendly warm-up.",
+                "Switch to CPU or a single GPU, or use Duplicate run with reduced load.",
+            ]
+        elif phase == "preparing":
+            code = "prepare_failed"
+            message = "Could not prepare the structure for this run."
+            recovery = [
+                "Check the input files and validation issues, then try again.",
+                "Open the run log for the raw error details.",
+            ]
+        elif phase == "learning_rate":
+            code = "learning_rate_failed"
+            message = "The learning-rate search failed."
+            recovery = [
+                "Turn off Find learning rate and set a manual learning rate.",
+                "Reduce particles or reflections, or try a different device/backend.",
+            ]
+        else:
+            code = "runtime_error"
+            message = "The optimisation failed with an unexpected error."
+            recovery = [
+                "Open the run log for the raw error details.",
+                "Duplicate the run with adjusted settings or backend Auto.",
+            ]
+        emitter.log("error", f"Run failed ({code}): {raw}")
+        emitter.emit(
+            "run.failed",
+            error={
+                "code": code,
+                "message": message,
+                "phase": phase,
+                "recovery": recovery,
+                "raw": (raw + "\n" + trace)[:4000],
+            },
+            completed_iterations=emitter.completed_iterations,
+            best_chisqd=best_chisqd,
+            artifacts=cif_artifacts,
+            warnings=emitter.warnings,
+        )
+    finally:
+        try:
+            event_queue.close()
+            event_queue.join_thread()
+        except Exception:
+            pass

@@ -1,0 +1,846 @@
+"""Draft validation and parse-only structure preview.
+
+Authoritative scientific validation lives in the typed ``gallop.config`` models
+and the existing IO/core parsers. This module maps draft file references onto
+those parsers, collects structured issues for the readiness rail, and builds the
+effective ``RunRequest`` inputs used for a run snapshot. It never runs
+optimisation.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import shutil
+import tempfile
+from contextlib import contextmanager
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from gallop.config import RunSettings
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix, read_fragment
+
+from capabilities import backend_issues, preview_backend, probe_devices
+from models import (
+    BackendPreview,
+    Draft,
+    FileRef,
+    FileRole,
+    Issue,
+    Programme,
+    StructureSummary,
+    ValidationResult,
+)
+from settings_schema import FIELD_META, changed_from_default, default_settings_dict
+from workspace import WorkspaceStore, slugify
+
+SOURCE_BY_PROGRAMME: dict[Programme, str] = {
+    "DASH": "DASH",
+    "GSAS-II": "GSAS",
+    "TOPAS": "TOPAS",
+    "SHELX": "SHELX",
+}
+
+ROLE_BY_KIND: dict[str, FileRole] = {
+    "dash_sdi": "primary",
+    "gsas_gpx_pickle": "primary",
+    "topas_out": "primary",
+    "shelx_hkl": "hkl",
+    "shelx_ins": "cell",
+    "shelx_cif": "cell",
+    "zmatrix": "zmatrix",
+    "dbf_mdb": "mdb",
+    "settings_json": "settings",
+    "dash_hcv": "supporting",
+    "dash_pik": "supporting",
+    "dash_tic": "supporting",
+    "dash_dsl": "supporting",
+}
+
+
+@dataclass
+class ResolvedFile:
+    """A stored file resolved against the workspace, with its active role."""
+
+    ref: FileRef
+    path: Path
+    role: FileRole
+
+
+@dataclass
+class RunPlan:
+    """Effective validated plan used to snapshot and launch a run."""
+
+    validation: ValidationResult
+    effective_settings: RunSettings
+    display_name: str
+    slug: str
+    programme: Programme
+    source: str
+    primary: ResolvedFile | None = None
+    zmatrices: list[ResolvedFile] = field(default_factory=list)
+    supporting: list[ResolvedFile] = field(default_factory=list)
+    hkl: ResolvedFile | None = None
+    cell: ResolvedFile | None = None
+    mdb: ResolvedFile | None = None
+    profile: bool = False
+    step: int = 1
+    save_trajectories: bool = False
+    memory_opt: bool = False
+    h_torsion_override: bool = False
+
+
+def _display_name(draft: Draft, primary: ResolvedFile | None, cell: ResolvedFile | None) -> tuple[str, str]:
+    """Derive display name (spaces preserved) and safe slug from the draft."""
+    explicit = draft.launch.structure_name.strip()
+    if explicit:
+        display = explicit
+    elif draft.programme == "SHELX" and cell is not None:
+        display = Path(cell.ref.original_name).stem
+    elif primary is not None:
+        display = Path(primary.ref.original_name).stem
+    else:
+        display = "Untitled structure"
+    display = display.replace("_", " ").strip() or "Untitled structure"
+    return display, slugify(display)
+
+
+def _resolve_files(
+    store: WorkspaceStore, workspace_id: str, draft: Draft
+) -> tuple[list[ResolvedFile], list[Issue]]:
+    """Resolve draft file references to stored files and verify active roles."""
+    resolved: list[ResolvedFile] = []
+    issues: list[Issue] = []
+    seen_ids: set[str] = set()
+    for ref in draft.files:
+        if ref.file_id in seen_ids:
+            continue
+        seen_ids.add(ref.file_id)
+        try:
+            record = store.get_file_record(workspace_id, ref.file_id)
+            path = store.file_path(workspace_id, ref.file_id)
+        except Exception as exc:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="file_missing",
+                    message=f"File `{ref.original_name}` is no longer in the workspace: {exc}",
+                    file_id=ref.file_id,
+                    action="Re-upload the file or remove the reference.",
+                )
+            )
+            continue
+        expected_role = ROLE_BY_KIND.get(record.kind)
+        active_role = ref.role
+        if expected_role is not None and active_role != expected_role:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="file_role_invalid",
+                    message=(
+                        f"`{record.original_name}` is a {record.kind} file; its role must be "
+                        f"`{expected_role}`, not `{active_role}`."
+                    ),
+                    file_id=record.file_id,
+                )
+            )
+            continue
+        resolved.append(ResolvedFile(ref=record, path=path, role=active_role))
+    seen_names: dict[str, str] = {}
+    for item in resolved:
+        name = item.ref.original_name.lower()
+        if name in seen_names and seen_names[name] != item.ref.file_id:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="duplicate_filename",
+                    message=f"Two different files are both named `{item.ref.original_name}`; DASH parsers resolve sibling files by name.",
+                    file_id=item.ref.file_id,
+                    action="Remove one of the same-named files.",
+                )
+            )
+        else:
+            seen_names[name] = item.ref.file_id
+    return resolved, issues
+
+
+@contextmanager
+def _staged_resolved(
+    store: WorkspaceStore, resolved: list[ResolvedFile]
+) -> Iterator[dict[str, ResolvedFile]]:
+    """Copy stored uploads into a scratch folder under original names for parsers.
+
+    DASH ``.sdi`` files reference sibling ``.hcv/.pik/.tic/.dsl`` files by
+    relative filename, while the workspace stores uploads with content-addressed
+    prefixes. Staging restores the parser-visible layout without writing to the
+    process CWD; the scratch folder is removed after validation.
+    """
+    scratch_parent = store.root
+    with tempfile.TemporaryDirectory(prefix=".validate-", dir=scratch_parent) as tmp:
+        base = Path(tmp)
+        staged: dict[str, ResolvedFile] = {}
+        for index, item in enumerate(resolved):
+            target_name = item.ref.original_name
+            target = base / target_name
+            if target.exists():
+                target = base / f"{index}__{target_name}"
+            shutil.copyfile(item.path, target)
+            staged[item.ref.file_id] = ResolvedFile(
+                ref=item.ref, path=target, role=item.role
+            )
+        yield staged
+
+
+def _count_restraints(settings: RunSettings) -> dict[str, Any]:
+    """Count active restraints by type for the readiness summary."""
+    counts = {"distance": 0, "angle": 0, "torsion": 0}
+    for restraint in settings.optimiser.restraints:
+        counts[restraint.type] = counts.get(restraint.type, 0) + 1
+    counts["total"] = sum(counts.values())
+    counts["weight_type"] = settings.optimiser.restraint_weight_type.value
+    return counts
+
+
+def _event_warnings(settings: RunSettings, issues: list[Issue]) -> None:
+    """Add non-blocking warnings for scheduled events that cannot trigger."""
+    iters = int(settings.run.n_GALLOP_iters)
+    pso = settings.pso
+    optimiser = settings.optimiser
+    if pso.global_update and pso.global_update_freq > iters:
+        issues.append(
+            Issue(
+                path="pso.global_update_freq",
+                severity="warning",
+                code="event_never_triggers",
+                message=f"All-swarm global update will never trigger in {iters} iterations (frequency {pso.global_update_freq}).",
+            )
+        )
+    if pso.randomise_worst and pso.randomise_freq > iters:
+        issues.append(
+            Issue(
+                path="pso.randomise_freq",
+                severity="warning",
+                code="event_never_triggers",
+                message=f"Randomise-worst will never trigger in {iters} iterations (frequency {pso.randomise_freq}).",
+            )
+        )
+    if optimiser.torsion_shadowing and optimiser.shadow_iters > iters:
+        issues.append(
+            Issue(
+                path="optimiser.shadow_iters",
+                severity="warning",
+                code="event_never_triggers",
+                message=f"Torsion shadowing removal is scheduled at iteration {optimiser.shadow_iters}, after the {iters}-iteration run ends.",
+            )
+        )
+
+
+def _aggregate_checks(
+    settings: RunSettings,
+    draft: Draft,
+    programme: Programme,
+    preview: BackendPreview,
+    issues: list[Issue],
+) -> None:
+    """Collect non-structure validation issues and settings warnings."""
+    issues.extend(backend_issues(preview))
+    if draft.launch.profile and programme != "DASH":
+        issues.append(
+            Issue(
+                path="launch.profile",
+                severity="warning",
+                code="profile_unavailable",
+                message="Profile χ² and profile plots are available for DASH data only. Profile optimisation will be disabled for this run.",
+            )
+        )
+    total_particles = int(settings.pso.n_swarms) * int(settings.pso.swarm_size)
+    if total_particles >= 200_000:
+        issues.append(
+            Issue(
+                path="pso.swarm_size",
+                severity="warning",
+                code="large_plan",
+                message=f"This plan runs {total_particles:,} particles per iteration; runtime and memory use will be very high.",
+            )
+        )
+    elif total_particles >= 50_000:
+        issues.append(
+            Issue(
+                path="pso.swarm_size",
+                severity="warning",
+                code="large_plan",
+                message=f"This plan runs {total_particles:,} particles per iteration; expect high GPU memory use and long iteration times.",
+            )
+        )
+    if draft.launch.save_trajectories:
+        issues.append(
+            Issue(
+                path="launch.save_trajectories",
+                severity="warning",
+                code="animation_placeholder",
+                message="Trajectory saving is passed to Runner, but animation playback and HTML artifacts are a documented prototype placeholder.",
+            )
+        )
+    if draft.launch.memory_opt:
+        issues.append(
+            Issue(
+                path="launch.memory_opt",
+                severity="info",
+                code="memory_warmup_note",
+                message="Memory-friendly warm-up runs one gradient-free evaluation before the run at a small start-up cost.",
+            )
+        )
+    _event_warnings(settings, issues)
+
+
+def _parse_structure(
+    draft: Draft,
+    effective_settings: RunSettings,
+    slug: str,
+    primary: ResolvedFile | None,
+    zmatrices: list[ResolvedFile],
+    hkl: ResolvedFile | None,
+    cell: ResolvedFile | None,
+    programme: Programme,
+    issues: list[Issue],
+) -> tuple[StructureSummary | None, list[dict[str, Any]]]:
+    """Build a preview Crystal from parsed inputs and collect fragment facts."""
+    fragments: list[dict[str, Any]] = []
+    atom_labels: set[str] = set()
+    total_dof = 0
+    h_conflict = False
+    parse_ignore_h = effective_settings.structure.ignore_H_atoms
+    for zm in sorted(zmatrices, key=lambda item: item.ref.original_name.lower()):
+        try:
+            fragment = read_fragment(str(zm.path))
+        except Exception as exc:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="zmatrix_parse_error",
+                    message=f"Could not read `{zm.ref.original_name}`: {str(exc).replace(str(zm.path.parent) + os.sep, '')}",
+                    file_id=zm.ref.file_id,
+                )
+            )
+            continue
+        has_h_torsions = bool(fragment.H_atom_torsion_defs)
+        if has_h_torsions:
+            h_conflict = True
+        dof = int(fragment.degrees_of_freedom)
+        if int(fragment.rotation_degrees_of_freedom) == 4:
+            dof -= 1
+        total_dof += dof
+        labels = [str(label) for label in fragment.atom_names]
+        atom_labels.update(labels)
+        fragments.append(
+            {
+                "filename": zm.ref.original_name,
+                "file_id": zm.ref.file_id,
+                "atoms": len(fragment.elements),
+                "atoms_no_h": len(fragment.elements_no_H),
+                "dof": dof,
+                "raw_dof": int(fragment.degrees_of_freedom),
+                "internal_dof": int(fragment.internal_degrees_of_freedom),
+                "h_atom_torsion_defs": has_h_torsions,
+                "atom_labels": labels,
+            }
+        )
+
+    if primary is None and programme != "SHELX":
+        return None, fragments
+    data_file = cell if programme == "SHELX" and cell is not None else primary
+    if data_file is None:
+        return None, fragments
+    preview_ignore_h = parse_ignore_h
+    if h_conflict and parse_ignore_h and draft.h_torsion_choice != "include_h":
+        preview_ignore_h = False
+    crystal = Crystal(name=slug, ignore_H_atoms=preview_ignore_h)
+    if effective_settings.structure.temperature > 0.0:
+        crystal.temperature = effective_settings.structure.temperature
+    try:
+        crystal.add_data(
+            str(data_file.path),
+            hklfile=str(hkl.path) if hkl is not None else None,
+            source=SOURCE_BY_PROGRAMME[programme],
+            percentage_cutoff=effective_settings.calculation.percentage_cutoff,
+        )
+    except Exception as exc:
+        issues.append(
+            Issue(
+                path="files",
+                severity="error",
+                code="data_parse_error",
+                message=f"Could not read `{data_file.ref.original_name}`: {exc}",
+                file_id=data_file.ref.file_id,
+                action="Check the data programme, required files and file contents.",
+            )
+        )
+        return None, fragments
+    for zm in sorted(zmatrices, key=lambda item: item.ref.original_name.lower()):
+        if not any(item["file_id"] == zm.ref.file_id for item in fragments):
+            continue
+        try:
+            add_zmatrix(crystal, str(zm.path), verbose=False)
+        except Exception as exc:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="zmatrix_parse_error",
+                    message=f"Could not add `{zm.ref.original_name}`: {exc}",
+                    file_id=zm.ref.file_id,
+                )
+            )
+    try:
+        crystal.get_total_degrees_of_freedom(verbose=False)
+    except Exception:
+        pass
+    for index, restraint in enumerate(effective_settings.optimiser.restraints):
+        try:
+            crystal.add_restraint(restraint.model_dump(exclude_none=True))
+        except ValueError as exc:
+            issues.append(
+                Issue(
+                    path=f"optimiser.restraints.{index}",
+                    severity="error",
+                    code="restraint_invalid",
+                    message=f"Restraint {index + 1}: {exc}",
+                    restraint_index=index,
+                    action="Fix the atom labels or values in this row.",
+                )
+            )
+
+    n_available = len(crystal.hkl) if crystal.hkl is not None else 0
+    pct = float(effective_settings.calculation.reflection_percentage)
+    n_selected = min(int(math.ceil((pct / 100.0) * n_available)), n_available)
+    resolution: float | None = None
+    if crystal.dspacing is not None and len(crystal.dspacing) >= max(n_selected, 1):
+        resolution = float(crystal.dspacing[n_selected - 1])
+    elif crystal.data_resolution is not None:
+        resolution = float(crystal.data_resolution)
+    pawley = crystal.PawleyChiSq
+    pawley_value = float(pawley) if isinstance(pawley, (int, float)) else None
+    profile_data = getattr(crystal, "profile", None)
+    profile_available = (
+        programme == "DASH"
+        and profile_data is not None
+        and len(profile_data) > 0
+        and pawley_value is not None
+    )
+    space_group = crystal.space_group
+    summary = StructureSummary(
+        name=_display_name(draft, primary, cell)[0],
+        slug=slug,
+        programme=programme,
+        source=str(crystal.source or SOURCE_BY_PROGRAMME[programme]),
+        space_group_symbol=getattr(space_group, "symbol", None),
+        space_group_number=int(getattr(space_group, "int_number", 0) or crystal.sg_number or 0)
+        or None,
+        space_group_setting=getattr(space_group, "choice", None),
+        cell={
+            "a": float(crystal.lattice.a),
+            "b": float(crystal.lattice.b),
+            "c": float(crystal.lattice.c),
+            "alpha": float(crystal.lattice.alpha),
+            "beta": float(crystal.lattice.beta),
+            "gamma": float(crystal.lattice.gamma),
+            "volume": float(crystal.lattice.volume),
+        }
+        if crystal.lattice is not None
+        else None,
+        wavelength=float(crystal.wavelength) if crystal.wavelength is not None else None,
+        reflections_available=n_available,
+        reflections_selected=n_selected,
+        resolution=resolution,
+        pawley_chi_sq=pawley_value,
+        fragments=fragments,
+        total_dof=total_dof if fragments else None,
+        total_external_dof=(
+            int(crystal.total_external_degrees_of_freedom)
+            if crystal.total_external_degrees_of_freedom is not None
+            else None
+        ),
+        total_internal_dof=(
+            int(crystal.total_internal_degrees_of_freedom)
+            if crystal.total_internal_degrees_of_freedom is not None
+            else None
+        ),
+        atom_labels=sorted(atom_labels),
+        profile_available=profile_available,
+        effective_ignore_h_atoms=preview_ignore_h,
+        h_torsion_conflict=h_conflict,
+    )
+    return summary, fragments
+
+
+def validate_draft(
+    store: WorkspaceStore, workspace_id: str, draft: Draft
+) -> RunPlan:
+    """Validate a draft and build the effective run plan.
+
+    Returns a ``RunPlan`` containing structured issues, a parse-only structure
+    summary, the effective settings (with explicit H-torsion override applied)
+    and resolved input paths. Blocking errors set ``validation.ready = False``.
+    """
+    issues: list[Issue] = []
+    raw_settings = draft.settings if draft.settings else default_settings_dict()
+    try:
+        settings = RunSettings.model_validate(raw_settings)
+    except ValidationError as exc:
+        settings_issues: list[Issue] = []
+        for error in exc.errors():
+            loc = [str(part) for part in error.get("loc", ())]
+            raw_message = str(error.get("msg", "Invalid setting value"))
+            path = ".".join(loc)
+            if not path:
+                # Cross-section model validators report at root with dotted field names in the message.
+                matches = [
+                    (raw_message.find(candidate), candidate)
+                    for candidate in FIELD_META
+                    if candidate in raw_message
+                ]
+                matches = [item for item in matches if item[0] >= 0]
+                if matches:
+                    matches.sort(key=lambda item: item[0])
+                    path = matches[0][1]
+                else:
+                    path = "settings"
+            clean_message = raw_message.removeprefix("Value error, ")
+            settings_issues.append(
+                Issue(
+                    path=path,
+                    severity="error",
+                    code=str(error.get("type", "validation_error")),
+                    message=clean_message,
+                    action="Correct this field in Run settings.",
+                )
+            )
+        resolved, resolve_issues = _resolve_files(store, workspace_id, draft)
+        issues.extend(resolve_issues)
+        issues.extend(settings_issues)
+        fallback = RunSettings.model_validate(default_settings_dict())
+        primary_items = [item for item in resolved if item.role in {"primary", "cell"}]
+        display_name, slug = _display_name(
+            draft, primary_items[0] if primary_items else None, None
+        )
+        return RunPlan(
+            validation=ValidationResult(
+                ready=False,
+                issues=issues,
+                structure=None,
+                derived_name=display_name,
+                slug=slug,
+                backend_preview=None,
+                planned={},
+                changed_fields=[],
+            ),
+            effective_settings=fallback,
+            display_name=display_name,
+            slug=slug,
+            programme=draft.programme,
+            source=SOURCE_BY_PROGRAMME[draft.programme],
+        )
+    resolved, resolve_issues = _resolve_files(store, workspace_id, draft)
+    issues.extend(resolve_issues)
+
+    primary_role = "primary" if draft.programme != "SHELX" else "hkl"
+    primaries = [item for item in resolved if item.role == primary_role]
+    cells = [item for item in resolved if item.role == "cell"]
+    zmatrices = sorted(
+        [item for item in resolved if item.role == "zmatrix"],
+        key=lambda item: item.ref.original_name.lower(),
+    )
+    hkls = [item for item in resolved if item.role == "hkl"]
+    mdbs = [item for item in resolved if item.role == "mdb"]
+    gsas_files = [item for item in resolved if item.ref.kind == "gsas_gpx_pickle"]
+    if draft.programme == "SHELX" and cells:
+        primary = cells[0]
+    elif primaries:
+        primary = primaries[0]
+    else:
+        primary = None
+    if draft.programme == "SHELX":
+        if not hkls:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="missing_hkl",
+                    message="SHELX requires a `.hkl` reflection file (HKLF 4).",
+                    action="Upload a .hkl file.",
+                )
+            )
+        if not cells:
+            issues.append(
+                Issue(
+                    path="files",
+                    severity="error",
+                    code="missing_cell",
+                    message="SHELX requires a `.cif` or `.ins` file containing cell and space-group information.",
+                    action="Upload a .cif or .ins file.",
+                )
+            )
+    elif primary is None:
+        ext_hint = {
+            "DASH": ".sdi",
+            "GSAS-II": ".gpx",
+            "TOPAS": ".out",
+        }[draft.programme]
+        issues.append(
+            Issue(
+                path="files",
+                severity="error",
+                code="missing_primary",
+                message=f"Choose a {draft.programme} `{ext_hint}` data file to continue.",
+                action=f"Upload a {ext_hint} file or switch programme.",
+            )
+        )
+    if len(primaries) > 1 or (draft.programme == "SHELX" and len(hkls) > 1):
+        issues.append(
+            Issue(
+                path="files",
+                severity="error",
+                code="multiple_primary",
+                message="Only one primary data file can be active for a run. Remove or replace the extra file.",
+                action="Remove the extra data file.",
+            )
+        )
+    if len(cells) > 1 and draft.programme == "SHELX":
+        issues.append(
+            Issue(
+                path="files",
+                severity="error",
+                code="multiple_cell",
+                message="Only one cell/space-group file (.cif or .ins) can be active.",
+                action="Remove the extra .cif/.ins file.",
+            )
+        )
+    if not zmatrices:
+        issues.append(
+            Issue(
+                path="files",
+                severity="error",
+                code="missing_zmatrix",
+                message="Add at least one `.zmatrix` fragment file.",
+                action="Upload a .zmatrix file from DASH.",
+            )
+        )
+
+    gsas_acknowledged = "gsas_pickle" in draft.acknowledgements
+    trust_blocked = False
+    if gsas_files:
+        if not gsas_acknowledged:
+            trust_blocked = True
+            issues.append(
+                Issue(
+                    path="ack.gsas_pickle",
+                    severity="warning",
+                    code="gsas_pickle",
+                    message=(
+                        "GSAS-II `.gpx` files are Python pickle streams: opening one can execute arbitrary code. "
+                        "Only use files from a trusted source."
+                    ),
+                    action="Acknowledge the trust notice to continue, or switch to DASH, TOPAS or SHELX.",
+                    requires_ack=True,
+                    file_id=gsas_files[0].ref.file_id,
+                )
+            )
+        else:
+            issues.append(
+                Issue(
+                    path="ack.gsas_pickle",
+                    severity="info",
+                    code="gsas_pickle_acknowledged",
+                    message="GSAS-II .gpx pickle input acknowledged as trusted for this run.",
+                )
+            )
+
+    h_conflict = False
+    for zm in zmatrices:
+        try:
+            fragment = read_fragment(str(zm.path))
+        except Exception:
+            continue
+        if fragment.H_atom_torsion_defs:
+            h_conflict = True
+            if settings.structure.ignore_H_atoms:
+                if draft.h_torsion_choice is None:
+                    issues.append(
+                        Issue(
+                            path="structure.ignore_H_atoms",
+                            severity="error",
+                            code="h_torsion_conflict",
+                            message=(
+                                f"`{zm.ref.original_name}` defines refinable torsions through hydrogen atoms, "
+                                "but Remove H atoms is on."
+                            ),
+                            action="Include hydrogens for this run, or regenerate the Z-matrix without H-defined torsions.",
+                        )
+                    )
+                elif draft.h_torsion_choice == "cancel":
+                    issues.append(
+                        Issue(
+                            path="structure.ignore_H_atoms",
+                            severity="error",
+                            code="h_torsion_regenerate",
+                            message=(
+                                f"`{zm.ref.original_name}` needs hydrogens to define torsions. Regenerate the Z-matrix "
+                                "with non-hydrogen atoms first (or choose to include hydrogens for this run)."
+                            ),
+                            action="Include hydrogens for this run after regenerating, or switch the choice.",
+                        )
+                    )
+                elif draft.h_torsion_choice == "include_h":
+                    issues.append(
+                        Issue(
+                            path="structure.ignore_H_atoms",
+                            severity="warning",
+                            code="h_torsion_override",
+                            message=(
+                                f"Hydrogens will be included for this run because `{zm.ref.original_name}` "
+                                "defines torsions through H atoms; Remove H atoms is overridden and recorded in provenance."
+                            ),
+                        )
+                    )
+
+    effective_settings = settings
+    h_override = False
+    if h_conflict and settings.structure.ignore_H_atoms and draft.h_torsion_choice == "include_h":
+        effective_settings = settings.model_copy(
+            update={
+                "structure": settings.structure.model_copy(
+                    update={"ignore_H_atoms": False}
+                )
+            }
+        )
+        h_override = True
+
+    display_name, slug = _display_name(
+        draft, primary, cells[0] if draft.programme == "SHELX" and cells else None
+    )
+    preview = preview_backend(effective_settings, probe_devices())
+    _aggregate_checks(effective_settings, draft, draft.programme, preview, issues)
+
+    structure: StructureSummary | None = None
+    fragments: list[dict[str, Any]] = []
+    if not trust_blocked and (primary is not None or draft.programme != "SHELX") and zmatrices:
+        with _staged_resolved(store, resolved) as staged:
+            staged_primary = staged.get(primary.ref.file_id) if primary is not None else None
+            staged_zms = [staged[zm.ref.file_id] for zm in zmatrices if zm.ref.file_id in staged]
+            staged_hkl = staged.get(hkls[0].ref.file_id) if hkls else None
+            staged_cell = (
+                staged.get(cells[0].ref.file_id)
+                if draft.programme == "SHELX" and cells
+                else None
+            )
+            structure, fragments = _parse_structure(
+                draft,
+                effective_settings,
+                slug,
+                staged_primary,
+                staged_zms,
+                staged_hkl,
+                staged_cell,
+                draft.programme,
+                issues,
+            )
+        if structure is not None:
+            structure = structure.model_copy(update={"name": display_name, "slug": slug})
+
+    profile_effective = bool(
+        draft.launch.profile and draft.programme == "DASH" and structure is not None and structure.profile_available
+    )
+    n_selected = structure.reflections_selected if structure is not None else None
+    n_available = structure.reflections_available if structure is not None else None
+    total_particles = int(effective_settings.pso.n_swarms) * int(effective_settings.pso.swarm_size)
+    total_iterations = int(effective_settings.run.n_GALLOP_runs) * int(
+        effective_settings.run.n_GALLOP_iters
+    )
+    restraints = _count_restraints(effective_settings)
+    outputs = [
+        "Per-iteration CIFs",
+        "Best CIF",
+        "Settings and request snapshots",
+        "Manifest and run log",
+        "Results archive (ZIP)",
+    ]
+    if profile_effective:
+        outputs.append("Profile data (observed/calculated/residual)")
+    if effective_settings.optimiser.find_lr:
+        outputs.append("Learning-rate search result")
+    else:
+        outputs.append("Manual learning rate")
+    if draft.launch.save_trajectories:
+        outputs.append("Trajectory flag (animation artifact deferred)")
+    planned: dict[str, Any] = {
+        "total_particles": total_particles,
+        "total_iterations": total_iterations,
+        "n_GALLOP_runs": int(effective_settings.run.n_GALLOP_runs),
+        "n_GALLOP_iters": int(effective_settings.run.n_GALLOP_iters),
+        "n_LO_iters": int(effective_settings.optimiser.n_LO_iters),
+        "swarms": int(effective_settings.pso.n_swarms),
+        "swarm_size": int(effective_settings.pso.swarm_size),
+        "optimiser": effective_settings.optimiser.optim.value,
+        "find_lr": bool(effective_settings.optimiser.find_lr),
+        "lr": float(effective_settings.optimiser.lr),
+        "mult": float(effective_settings.optimiser.mult),
+        "find_lr_auto_mult": bool(effective_settings.optimiser.find_lr_auto_mult),
+        "schedule": effective_settings.optimiser.learning_rate_schedule.value,
+        "seed": int(effective_settings.run.seed),
+        "device": preview.device,
+        "device_setting": effective_settings.run.device,
+        "resolved_backend": preview.resolved,
+        "requested_backend": preview.requested,
+        "reflections_selected": n_selected,
+        "reflections_available": n_available,
+        "reflection_percentage": float(effective_settings.calculation.reflection_percentage),
+        "profile": profile_effective,
+        "profile_requested": bool(draft.launch.profile),
+        "step": int(draft.launch.step),
+        "restraints": restraints,
+        "outputs": outputs,
+        "structure_name": display_name,
+        "slug": slug,
+    }
+    changed = [item["path"] for item in changed_from_default(effective_settings)]
+    has_blocking = any(
+        issue.severity == "error" or issue.requires_ack for issue in issues
+    )
+    validation = ValidationResult(
+        ready=not has_blocking,
+        issues=issues,
+        structure=structure,
+        derived_name=display_name,
+        slug=slug,
+        backend_preview=preview,
+        planned=planned,
+        changed_fields=changed,
+    )
+    return RunPlan(
+        validation=validation,
+        effective_settings=effective_settings,
+        display_name=display_name,
+        slug=slug,
+        programme=draft.programme,
+        source=SOURCE_BY_PROGRAMME[draft.programme],
+        primary=primary,
+        zmatrices=zmatrices,
+        supporting=[item for item in resolved if item.role == "supporting"],
+        hkl=hkls[0] if hkls else None,
+        cell=cells[0] if cells else None,
+        mdb=mdbs[0] if mdbs else None,
+        profile=profile_effective,
+        step=int(draft.launch.step),
+        save_trajectories=bool(draft.launch.save_trajectories),
+        memory_opt=bool(draft.launch.memory_opt),
+        h_torsion_override=h_override,
+    )

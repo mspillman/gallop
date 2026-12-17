@@ -1,0 +1,321 @@
+"""Host capability probing and backend-resolution previews.
+
+Capability decisions stay on the server: the browser only renders the resolved
+preview and validation issues. Resolution mirrors ``Runner._build_metadata``
+using the public backend selector predicates.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import importlib.util
+import os
+import platform
+import sys
+import warnings
+from pathlib import Path
+from typing import Any
+
+import torch
+
+import gallop
+from gallop.config import RunSettings
+from gallop.core import intensities as intensities_core
+from gallop.core.backends import (
+    BackendUnavailableError,
+    compile_unavailable_reason,
+    resolve_chain_backend,
+    resolve_intensity_backend,
+)
+
+from models import BackendPreview, Issue
+from settings_schema import default_settings_dict
+
+
+ENV_PREFIX = "GALLOP_"
+
+
+def _triton_available() -> bool:
+    """Return whether the Triton package can be imported in this environment."""
+    return importlib.util.find_spec("triton") is not None
+
+
+def _triton_version() -> str:
+    """Return the installed Triton version, or 'absent'."""
+    try:
+        return importlib.metadata.version("triton")
+    except importlib.metadata.PackageNotFoundError:
+        return "absent"
+
+
+def probe_devices() -> list[dict[str, Any]]:
+    """Enumerate CUDA devices defensively, returning availability details."""
+    devices: list[dict[str, Any]] = []
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            available = bool(torch.cuda.is_available())
+            count = int(torch.cuda.device_count()) if available else 0
+    except Exception as exc:  # pragma: no cover - defensive driver probe
+        return [
+            {
+                "index": None,
+                "name": "CUDA probe failed",
+                "total_memory_bytes": None,
+                "capability": None,
+                "available": False,
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
+        ]
+    for index in range(count):
+        try:
+            properties = torch.cuda.get_device_properties(index)
+            name = str(torch.cuda.get_device_name(index))
+            memory = int(properties.total_memory)
+            major, minor = torch.cuda.get_device_capability(index)
+            capability = f"sm_{major}{minor}"
+            devices.append(
+                {
+                    "index": index,
+                    "name": name,
+                    "total_memory_bytes": memory,
+                    "capability": capability,
+                    "available": True,
+                    "reason": None,
+                }
+            )
+        except Exception as exc:  # pragma: no cover - defensive driver probe
+            devices.append(
+                {
+                    "index": index,
+                    "name": f"CUDA device {index}",
+                    "total_memory_bytes": None,
+                    "capability": None,
+                    "available": False,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                }
+            )
+    return devices
+
+
+def _resolve_preview_device(
+    settings: RunSettings, devices: list[dict[str, Any]]
+) -> tuple[str | None, str | None]:
+    """Return (device string, error message) for the configured device setting."""
+    available_indices = {
+        int(item["index"])
+        for item in devices
+        if item.get("available") and item.get("index") is not None
+    }
+    requested = settings.run.device
+    if requested == "auto":
+        if available_indices:
+            return f"cuda:{min(available_indices)}", None
+        return "cpu", None
+    if requested == "cpu":
+        return "cpu", None
+    if requested == "multi":
+        division = settings.run.particle_division or []
+        if len(division) < 2:
+            return None, "Multiple GPUs requires at least two selected GPU splits"
+        missing = [gpu for gpu, _weight in division if int(gpu) not in available_indices]
+        if missing:
+            missing_text = ", ".join(f"GPU {gpu}" for gpu in missing)
+            return None, f"{missing_text} is not available on this host"
+        return f"cuda:{int(division[0][0])}", None
+    if requested.startswith("cuda:"):
+        index = int(requested.split(":", 1)[1])
+        if index not in available_indices:
+            return None, f"GPU {index} is not available on this host"
+        return requested, None
+    return None, f"Unsupported device {requested!r}"
+
+
+def preview_backend(
+    settings: RunSettings, devices: list[dict[str, Any]] | None = None
+) -> BackendPreview:
+    """Resolve the requested backend against host capabilities without running."""
+    device_list = devices if devices is not None else probe_devices()
+    device_str, device_error = _resolve_preview_device(settings, device_list)
+    triton_available = _triton_available()
+    compile_reason = compile_unavailable_reason(
+        allow_compile=settings.backend.allow_compile
+    )
+    compile_available = (
+        compile_reason is None and not intensities_core.compilation_disabled()
+    )
+    notes: list[str] = []
+    if device_error is not None:
+        return BackendPreview(
+            requested=str(settings.backend.backend),
+            resolved=None,
+            device=None,
+            fused_available=False,
+            compile_available=compile_available,
+            notes=notes,
+            error=device_error,
+        )
+    assert device_str is not None
+    if not device_str.startswith("cuda"):
+        fused_reason: str | None = "device is not CUDA"
+    elif not triton_available:
+        fused_reason = "Triton kernels are not available"
+    else:
+        fused_reason = None
+    geometry_request: str | None = settings.backend.geometry_backend
+    if geometry_request is None:
+        geometry_request = str(settings.backend.backend)
+    intensity_request: str | None = settings.backend.intensities_backend
+    if intensity_request is None:
+        intensity_request = str(settings.backend.backend)
+    try:
+        geometry_backend = resolve_chain_backend(
+            geometry_request,
+            fused_reason,
+            fused_available=triton_available,
+        )
+    except BackendUnavailableError as exc:
+        notes.append(str(exc))
+        return BackendPreview(
+            requested=str(settings.backend.backend),
+            resolved=None,
+            device=device_str,
+            fused_available=triton_available and fused_reason is None,
+            compile_available=compile_available,
+            notes=notes,
+            error=str(exc),
+        )
+    try:
+        intensity_backend = resolve_intensity_backend(
+            intensity_request,
+            fused_reason,
+            compile_reason,
+            fused_available=triton_available,
+            compile_available=compile_available,
+            is_cuda=device_str.startswith("cuda"),
+        )
+    except BackendUnavailableError as exc:
+        notes.append(str(exc))
+        return BackendPreview(
+            requested=str(settings.backend.backend),
+            resolved=None,
+            geometry_backend=geometry_backend.value,
+            device=device_str,
+            fused_available=triton_available and fused_reason is None,
+            compile_available=compile_available,
+            notes=notes,
+            error=str(exc),
+        )
+    if geometry_backend is intensity_backend:
+        resolved = geometry_backend.value
+    else:
+        resolved = f"{geometry_backend.value}+{intensity_backend.value}"
+    if str(settings.backend.backend) == "auto":
+        if device_str.startswith("cuda") and fused_reason is None:
+            notes.append("Auto resolved to fused Triton kernels on CUDA.")
+        elif device_str.startswith("cuda"):
+            notes.append(f"Auto fell back to reference: {fused_reason}.")
+        else:
+            notes.append("Auto resolved to reference backends on CPU.")
+    if device_str.startswith("cuda") and settings.backend.backend == "compile":
+        notes.append(
+            "Explicit compile on CUDA requires the Inductor/C++ toolchain; the first call has a start-up cost."
+        )
+    if settings.backend.geometry_backend is not None or (
+        settings.backend.intensities_backend is not None
+    ):
+        notes.append("Explicit per-domain backend override in use.")
+    return BackendPreview(
+        requested=str(settings.backend.backend),
+        resolved=resolved,
+        geometry_backend=geometry_backend.value,
+        intensities_backend=intensity_backend.value,
+        device=device_str,
+        fused_available=triton_available and fused_reason is None,
+        compile_available=compile_available,
+        notes=notes,
+        error=None,
+    )
+
+
+def backend_issues(preview: BackendPreview) -> list[Issue]:
+    """Turn a failed backend preview into a blocking field-addressed issue."""
+    if preview.error is None:
+        return []
+    message = preview.error
+    if not message.startswith("GPU ") and "at least two" not in message:
+        message = f"Requested backend is unavailable on this host: {message}. Choose Auto or a supported backend."
+    return [
+        Issue(
+            path="backend.backend" if "backend" in message.lower() else "run.device",
+            severity="error",
+            code="backend_unavailable" if "backend" in message.lower() else "device_unavailable",
+            message=message,
+            action="Use Auto",
+        )
+    ]
+
+
+def env_overrides() -> dict[str, str]:
+    """Return GALLOP_* environment overrides present in the server process."""
+    return {
+        key: value
+        for key, value in sorted(os.environ.items())
+        if key.startswith(ENV_PREFIX)
+    }
+
+
+def gather_system(
+    workspace_root: Path,
+    default_workspace: str,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+) -> dict[str, Any]:
+    """Collect host diagnostics, capability flags and the default backend preview."""
+    devices = probe_devices()
+    default_settings = RunSettings.model_validate(default_settings_dict())
+    default_preview = preview_backend(default_settings, devices)
+    triton_available = _triton_available()
+    return {
+        "app": {
+            "name": "GALLOP UI prototype",
+            "version": gallop.__version__,
+            "prototype_version": "0.1.0",
+        },
+        "runtime": {
+            "python": sys.version.split()[0],
+            "platform": platform.platform(),
+            "torch": torch.__version__,
+            "gallop": gallop.__version__,
+        },
+        "cuda_available": any(item.get("available") for item in devices),
+        "device_count": len([item for item in devices if item.get("available")]),
+        "devices": devices,
+        "triton": {
+            "available": triton_available,
+            "version": _triton_version(),
+        },
+        "compile": {
+            "available": compile_unavailable_reason(allow_compile=True) is None
+            and not intensities_core.compilation_disabled(),
+            "disabled_in_process": intensities_core.compilation_disabled(),
+        },
+        "default_device": default_preview.device,
+        "default_backend": default_preview.model_dump(),
+        "env_overrides": env_overrides(),
+        "workspace_root": str(workspace_root),
+        "default_workspace": default_workspace,
+        "server": {
+            "host": host,
+            "port": port,
+            "loopback": host in {"127.0.0.1", "localhost", "::1"},
+            "bind_host": host,
+        },
+        "prototype_limits": {
+            "local_progress_streaming": False,
+            "lr_sweep_curve": False,
+            "animation_playback": False,
+            "multi_gpu_progress_per_device": False,
+            "remote_auth_token": False,
+        },
+    }

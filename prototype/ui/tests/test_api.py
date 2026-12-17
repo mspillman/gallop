@@ -1,0 +1,488 @@
+"""Contract, validation, safety and real tiny-run tests for the prototype API."""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import gallop
+from helpers import apply_tiny_draft, load_example, make_tiny_settings, poll_run
+
+EXAMPLE_DIR = Path(gallop.__file__).resolve().parent / "example_data"
+
+
+def test_system_metadata_defaults_and_examples(client) -> None:
+    """System, schema metadata, canonical defaults and example catalogue are complete."""
+    health = client.get("/api/v1/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    system = client.get("/api/v1/system")
+    assert system.status_code == 200
+    data = system.json()
+    assert data["app"]["version"]
+    assert data["runtime"]["torch"]
+    assert isinstance(data["devices"], list)
+    assert "default_backend" in data
+    assert data["server"]["loopback"] is True
+    assert data["prototype_limits"]["local_progress_streaming"] is False
+
+    schema = client.get("/api/v1/meta/settings").json()
+    assert [section["id"] for section in schema["sections"]] == [
+        "run",
+        "structure",
+        "calculation",
+        "optimiser",
+        "pso",
+        "backend",
+    ]
+    paths = {field["path"] for section in schema["sections"] for field in section["fields"]}
+    from gallop.config import RunSettings
+
+    expected_leaves: set[str] = set()
+    for section_name, field in RunSettings.model_fields.items():
+        section_type = field.annotation
+        for key in section_type.model_fields:
+            expected_leaves.add(f"{section_name}.{key}")
+    assert paths == expected_leaves, f"schema metadata drift: {expected_leaves ^ paths}"
+    for section in schema["sections"]:
+        for field in section["fields"]:
+            assert field["label"] and field["description"]
+            assert field["level"] in {"standard", "advanced", "expert"}
+
+    default_doc = json.loads(
+        (Path(gallop.__file__).resolve().parent / "user_settings" / "Default.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert schema["defaults"] == default_doc["run_settings"]
+
+    examples = client.get("/api/v1/examples").json()["examples"]
+    names = {item["id"]: item for item in examples}
+    assert set(names) == {"famotidine-form-b", "verapamil-hcl"}
+    fam = names["famotidine-form-b"]
+    assert fam["programme"] == "DASH"
+    assert fam["total_dof"] == 13
+    assert {file["filename"] for file in fam["files"]} >= {
+        "Famotidine.sdi",
+        "Famotidine.hcv",
+        "Famotidine.pik",
+        "Famotidine.tic",
+        "Famotidine.dsl",
+        "FOGVIG03_1.zmatrix",
+    }
+    assert names["verapamil-hcl"]["total_dof"] == 22
+
+
+def test_example_validation_builds_structure_preview(client) -> None:
+    """Loading the Famotidine example yields a ready draft with parsed structure facts."""
+    envelope = load_example(client)
+    draft = envelope["draft"]
+    assert draft["programme"] == "DASH"
+    assert draft["source"] == "example"
+    assert {file["role"] for file in draft["files"]} == {"primary", "supporting", "zmatrix"}
+
+    response = client.post("/api/v1/workspaces/default/validate")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["ready"] is True, result["issues"]
+    assert result["issues"] == []
+    structure = result["structure"]
+    assert structure["space_group_symbol"] == "P 1 21/c 1"
+    assert structure["space_group_number"] == 14
+    assert structure["reflections_available"] == 228
+    assert structure["reflections_selected"] == 228
+    assert structure["profile_available"] is True
+    assert structure["total_dof"] == 13
+    assert structure["wavelength"] == pytest.approx(1.54056)
+    assert structure["cell"]["a"] == pytest.approx(17.76619)
+    assert structure["fragments"][0]["atoms"] == 35
+    assert "C1" in structure["atom_labels"]
+    planned = result["planned"]
+    assert planned["total_particles"] == 10000
+    assert planned["total_iterations"] == 100
+    assert planned["resolved_backend"]
+
+
+def test_empty_draft_blockers_and_invalid_settings(client) -> None:
+    """Missing files, invalid settings and incapable explicit backends produce blocking issues."""
+    envelope = client.get("/api/v1/workspaces/default/draft").json()
+    draft = envelope["draft"]
+    validation = client.post("/api/v1/workspaces/default/validate", json=draft).json()
+    assert validation["ready"] is False
+    codes = {issue["code"] for issue in validation["issues"]}
+    assert "missing_primary" in codes
+    assert "missing_zmatrix" in codes
+
+    load_example(client)
+    envelope = client.get("/api/v1/workspaces/default/draft").json()
+    draft = envelope["draft"]
+
+    # Invalid cross-section constraint: cooldown must be < n_LO_iters for 1cycle.
+    invalid = copy.deepcopy(draft)
+    invalid["settings"]["optimiser"]["n_cooldown"] = 500
+    validation = client.post("/api/v1/workspaces/default/validate", json=invalid).json()
+    assert validation["ready"] is False
+    assert any(
+        issue["path"] == "optimiser.n_cooldown" and issue["severity"] == "error"
+        for issue in validation["issues"]
+    )
+    launch = client.post(
+        "/api/v1/workspaces/default/runs",
+        json={"queue": False, "draft": invalid},
+    )
+    assert launch.status_code == 422
+    assert launch.json()["issues"]
+
+    # Incapable explicit backend on CPU.
+    invalid_backend = copy.deepcopy(draft)
+    invalid_backend["settings"]["run"]["device"] = "cpu"
+    invalid_backend["settings"]["backend"]["backend"] = "fused"
+    validation = client.post("/api/v1/workspaces/default/validate", json=invalid_backend).json()
+    assert validation["ready"] is False
+    assert any(issue["code"] == "backend_unavailable" for issue in validation["issues"])
+
+    # Multi-GPU requires at least two splits and percentages summing to 100.
+    invalid_multi = copy.deepcopy(draft)
+    invalid_multi["settings"]["run"]["device"] = "multi"
+    invalid_multi["settings"]["run"]["particle_division"] = [[0, 100]]
+    validation = client.post("/api/v1/workspaces/default/validate", json=invalid_multi).json()
+    assert validation["ready"] is False
+    assert any(
+        issue["path"] in {"run.device", "run.particle_division"} and issue["severity"] == "error"
+        for issue in validation["issues"]
+    )
+
+    # Non-DASH profile request is a non-blocking warning.
+    topas = copy.deepcopy(draft)
+    topas["programme"] = "TOPAS"
+    topas["launch"]["profile"] = True
+    topas["files"] = []
+    validation = client.post("/api/v1/workspaces/default/validate", json=topas).json()
+    assert any(issue["code"] == "profile_unavailable" for issue in validation["issues"])
+
+
+def test_uploads_presets_documents_import_and_safety(client, workspace_root: Path) -> None:
+    """Uploads, presets, settings docs/import, overwrite guards and path safety behave correctly."""
+    load_example(client)
+
+    # Upload supporting DASH file under a traversal-like original filename.
+    sdi = (EXAMPLE_DIR / "Famotidine.sdi").read_bytes()
+    response = client.post(
+        "/api/v1/workspaces/default/files",
+        data={"programme": "DASH"},
+        files={"file": ("../../Famotidine.hcv", (EXAMPLE_DIR / "Famotidine.hcv").read_bytes(), "application/octet-stream")},
+    )
+    assert response.status_code == 201, response.text
+    stored = response.json()["file"]
+    assert stored["original_name"] == "Famotidine.hcv"
+    assert stored["role"] == "supporting"
+    assert stored["sha256"]
+    uploads_dir = workspace_root / "workspaces" / "default" / "uploads"
+    assert (uploads_dir / f"{stored['file_id']}__Famotidine.hcv").is_file()
+    assert not (workspace_root / "Famotidine.hcv").exists()
+
+    # Unsupported extension is rejected with structured issue.
+    bad = client.post(
+        "/api/v1/workspaces/default/files",
+        data={"programme": "DASH"},
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert bad.status_code == 422
+    assert bad.json()["issues"][0]["code"] == "unsupported_file"
+
+    # GSAS trust notice blocks validation/launch until acknowledged.
+    gpx = client.post(
+        "/api/v1/workspaces/default/files",
+        data={"programme": "GSAS-II"},
+        files={"file": ("project.gpx", b"not a real pickle", "application/octet-stream")},
+    )
+    assert gpx.status_code == 201
+    gpx_ref = gpx.json()["file"]
+    assert gpx_ref["kind"] == "gsas_gpx_pickle"
+    draft_env = client.get("/api/v1/workspaces/default/draft").json()
+    gsas_draft = copy.deepcopy(draft_env["draft"])
+    gsas_draft["programme"] = "GSAS-II"
+    gsas_draft["files"] = [gpx_ref]
+    gsas_draft["acknowledgements"] = []
+    validation = client.post("/api/v1/workspaces/default/validate", json=gsas_draft).json()
+    assert validation["ready"] is False
+    assert any(issue["code"] == "gsas_pickle" and issue["requires_ack"] for issue in validation["issues"])
+
+    # Presets: built-ins exist, user create, overwrite guard, delete, read-only guard.
+    presets = client.get("/api/v1/presets").json()["presets"]
+    assert any(item["id"] == "library-default" for item in presets)
+    assert all(item["changed_count"] >= 0 for item in presets)
+    payload = {
+        "name": "Tiny CPU smoke",
+        "description": "Test preset",
+        "settings": make_tiny_settings(draft_env["draft"]["settings"]),
+        "launch": draft_env["draft"]["launch"],
+        "overwrite": False,
+    }
+    created = client.post("/api/v1/presets", json=payload)
+    assert created.status_code == 201, created.text
+    preset_id = created.json()["id"]
+    assert created.json()["source"] == "user"
+    duplicate = client.post("/api/v1/presets", json=payload)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["code"] == "overwrite_required"
+    payload["overwrite"] = True
+    overwritten = client.post("/api/v1/presets", json=payload)
+    assert overwritten.status_code == 201
+    assert overwritten.json()["id"] == preset_id
+    exported = client.get(f"/api/v1/presets/{preset_id}/export")
+    assert exported.status_code == 200
+    assert exported.json()["schema_version"] == 2
+    assert "attachment" in exported.headers["content-disposition"]
+    assert client.delete("/api/v1/presets/library-default").status_code == 409
+    assert client.delete(f"/api/v1/presets/{preset_id}").status_code == 200
+
+    # Settings documents save/list/export/delete.
+    doc = client.post(
+        "/api/v1/settings/documents",
+        json={
+            "name": "smoke-doc",
+            "settings": make_tiny_settings(draft_env["draft"]["settings"]),
+            "launch": draft_env["draft"]["launch"],
+            "overwrite": False,
+        },
+    )
+    assert doc.status_code == 201, doc.text
+    doc_id = doc.json()["id"]
+    docs = client.get("/api/v1/settings/documents").json()["documents"]
+    assert any(item["id"] == doc_id for item in docs)
+    assert client.get(f"/api/v1/settings/documents/{doc_id}/export").json()["schema_version"] == 2
+    assert client.delete("/api/v1/settings/documents/default").status_code == 409
+    assert client.delete(f"/api/v1/settings/documents/{doc_id}").status_code == 200
+
+    # Legacy settings import migrates ui_state launch options and restraint strings.
+    legacy_document = {
+        "run_settings": make_tiny_settings(draft_env["draft"]["settings"]),
+        "ui_state": {
+            "animate_structure": True,
+            "structure_name": "Legacy structure",
+            "memory_opt": True,
+            "use_distance_restraints": True,
+            "distance_restraints": {"0": "C1, O2, 1.54, 0.5"},
+        },
+    }
+    imported = client.post("/api/v1/settings/import", json={"document": legacy_document})
+    assert imported.status_code == 200, imported.text
+    result = imported.json()
+    assert result["migrated_legacy"] is True
+    assert result["launch"]["save_trajectories"] is True
+    assert result["launch"]["memory_opt"] is True
+    assert result["launch"]["structure_name"] == "Legacy structure"
+    assert result["settings"]["optimiser"]["restraints"][0]["type"] == "distance"
+    assert result["changed_fields"]
+    assert any(issue["code"] == "legacy_settings_migrated" for issue in result["issues"])
+
+    invalid_legacy = copy.deepcopy(legacy_document)
+    invalid_legacy["ui_state"]["distance_restraints"] = {"0": "C1, O2, 1.54"}
+    bad_import = client.post("/api/v1/settings/import", json={"document": invalid_legacy})
+    assert bad_import.status_code == 422
+    assert "requires 4 fields" in bad_import.json()["message"]
+
+    # Path traversal-ish ids are rejected.
+    assert client.get("/api/v1/runs/..%2F..%2Fetc").status_code in {404, 307}
+    assert client.get("/api/v1/workspaces/..%2Fdefault").status_code in {404, 307}
+    assert client.get("/api/v1/workspaces/default/files/zzzzzzzzzzzz").status_code == 404
+    assert client.delete("/api/v1/workspaces/default").status_code == 409
+    assert sdi
+
+
+def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> None:
+    """A tiny real CPU run completes through Runner, streams events and exposes results/downloads."""
+    load_example(client)
+    draft = apply_tiny_draft(client, iterations=2)
+    validation = client.post("/api/v1/workspaces/default/validate", json=draft).json()
+    assert validation["ready"] is True, validation["issues"]
+    assert validation["planned"]["total_particles"] == 50
+
+    launch = client.post("/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft})
+    assert launch.status_code == 201, launch.text
+    run_id = launch.json()["run_id"]
+
+    snapshot = poll_run(client, run_id, timeout=60)
+    assert snapshot["status"] == "completed", snapshot.get("error")
+    assert snapshot["error"] is None
+    assert snapshot["best_chisqd"] == pytest.approx(1748.2279, rel=1e-3)
+    assert snapshot["best_chisqd_with_h"] is not None
+    assert snapshot["profile_chisqd"] is not None
+    assert snapshot["profile_ratio"] is not None
+    assert snapshot["resolved_backend"] == "reference"
+    assert snapshot["device"] == "cpu"
+    assert snapshot["seed"] == 123
+    assert snapshot["best_iteration_index"] == 1
+    assert len(snapshot["series"]) == 2
+    assert snapshot["progress_fraction"] == 1.0
+    assert snapshot["provenance"]["structure"]["space_group_symbol"] == "P 1 21/c 1"
+    assert snapshot["input_hashes"]["FOGVIG03_1.zmatrix"]
+
+    artifact_keys = {item["key"] for item in snapshot["artifacts"]}
+    assert {"cif-0", "cif-1", "best_cif", "archive", "settings", "request", "manifest", "log", "convergence_csv"} <= artifact_keys
+
+    # Artifact downloads and archive contents.
+    best = client.get(f"/api/v1/runs/{run_id}/artifacts/best_cif")
+    assert best.status_code == 200
+    assert "attachment" in best.headers["content-disposition"]
+    best_text = best.text
+    assert "_cell_length_a" in best_text
+    archive = client.get(f"/api/v1/runs/{run_id}/artifacts/archive")
+    assert archive.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as zipped:
+        names = set(zipped.namelist())
+    assert any(name.startswith("cifs/") and name.endswith(".cif") for name in names)
+    assert any(name.endswith("_best.cif") for name in names)
+    assert {"settings.json", "request.json", "manifest.json", "log.txt"} <= names
+    assert any(name.startswith("series/") for name in names)
+    manifest = client.get(f"/api/v1/runs/{run_id}/artifacts/manifest").json()
+    assert manifest["status"] == "completed"
+    assert manifest["input_files"]
+    assert manifest["summary"]["best_chisqd"] == pytest.approx(1748.2279, rel=1e-3)
+    assert "log" in manifest["artifacts"][0]["label"].lower() or manifest["artifacts"]
+
+    # Series endpoints.
+    convergence = client.get(f"/api/v1/runs/{run_id}/series/convergence").json()
+    assert len(convergence["series"]) == 2
+    swarm = client.get(f"/api/v1/runs/{run_id}/series/swarm", params={"index": 0})
+    assert swarm.status_code == 200
+    swarm_data = swarm.json()
+    assert swarm_data["total_particles"] == 50
+    assert len(swarm_data["points"]) == 50
+    assert swarm_data["n_swarms"] == 1
+    profile = client.get(f"/api/v1/runs/{run_id}/series/profile", params={"index": 0})
+    assert profile.status_code == 200
+    profile_data = profile.json()
+    assert profile_data["programme"] == "DASH"
+    assert len(profile_data["x"]) == len(profile_data["observed"]) == len(profile_data["calculated"])
+    assert profile_data["stats"]["profile_chisqd"] > 0
+    structure = client.get(f"/api/v1/runs/{run_id}/structure", params={"hide_h": "true"}).json()
+    assert "_atom_site" in structure["cif"]
+    assert " H " not in structure["cif"].split("_atom_site_type_symbol")[-1].split("loop_")[0] if "_atom_site_type_symbol" in structure["cif"] else True
+    structure_with_h = client.get(f"/api/v1/runs/{run_id}/structure", params={"hide_h": "false"}).json()
+    assert len(structure_with_h["cif"]) >= len(structure["cif"])
+
+    # Event replay includes lifecycle and terminal events in order.
+    events_response = client.get(f"/api/v1/runs/{run_id}/events", params={"after": 0})
+    assert events_response.status_code == 200
+    payloads = []
+    for line in events_response.text.splitlines():
+        if line.startswith("data: "):
+            payloads.append(json.loads(line[len("data: ") :]))
+    types = [item["type"] for item in payloads]
+    assert types[0] == "run.queued"
+    assert "run.started" in types
+    assert types.count("iteration.completed") == 2
+    assert "run.completed" in types
+    assert types[-1] == "run.completed"
+    assert any(item["type"] == "log" for item in payloads)
+    assert any(item["type"] == "iteration.completed" and item["data"]["artifacts"] for item in payloads)
+    assert client.get(f"/api/v1/runs/{run_id}").json()["events_revision"] == len(payloads)
+
+    # Compare with a rerun from the same snapshot (same inputs => compatible).
+    rerun = client.post(f"/api/v1/runs/{run_id}/rerun", json={"queue": False})
+    assert rerun.status_code == 201, rerun.text
+    run2_id = rerun.json()["run_id"]
+    snapshot2 = poll_run(client, run2_id, timeout=60)
+    assert snapshot2["status"] == "completed"
+    compare = client.post("/api/v1/runs/compare", json={"run_ids": [run_id, run2_id]})
+    assert compare.status_code == 200, compare.text
+    comparison = compare.json()
+    assert len(comparison["runs"]) == 2
+    assert len(comparison["metrics"]) == 2
+    assert comparison["compatible_inputs"] is True
+    assert comparison["metrics"][0]["best_chisqd"] == pytest.approx(1748.2279, rel=1e-3)
+    assert isinstance(comparison["settings_diff"], list)
+    assert comparison["notice"] is None
+
+    # Duplicate back to a draft, then delete a finished run.
+    duplicate = client.post(f"/api/v1/runs/{run_id}/duplicate")
+    assert duplicate.status_code == 200, duplicate.text
+    duplicated = duplicate.json()
+    assert duplicated["workspace_id"] == "default"
+    assert duplicated["draft"]["draft"]["settings"]["run"]["n_GALLOP_iters"] == 2
+    assert duplicated["draft"]["draft"]["files"]
+    assert client.delete(f"/api/v1/runs/{run_id}").status_code == 200
+    assert client.get(f"/api/v1/runs/{run_id}").status_code == 404
+    assert any(item["id"] == run2_id for item in client.get("/api/v1/runs").json()["runs"])
+
+
+def test_queue_cancel_and_queued_delete_guard(client) -> None:
+    """Queued/active cancellation works through the supervisor and preserves artifacts."""
+    load_example(client)
+    draft = apply_tiny_draft(client, iterations=12)
+    draft["settings"]["optimiser"]["n_LO_iters"] = 150
+    draft["settings"]["optimiser"]["n_cooldown"] = 20
+    draft["settings"]["optimiser"]["learning_rate_schedule"] = "1cycle"
+    draft["settings"]["pso"]["swarm_size"] = 200
+    envelope = client.get("/api/v1/workspaces/default/draft").json()
+    saved = client.put(
+        "/api/v1/workspaces/default/draft",
+        json={"draft": draft, "expected_version": envelope["version"]},
+    )
+    assert saved.status_code == 200, saved.text
+
+    first = client.post("/api/v1/workspaces/default/runs", json={"queue": False})
+    assert first.status_code == 201, first.text
+    first_id = first.json()["run_id"]
+    second = client.post("/api/v1/workspaces/default/runs", json={"queue": True})
+    assert second.status_code == 201, second.text
+    second_id = second.json()["run_id"]
+    assert second.json()["queued"] is True
+    assert second.json()["position"] == 1
+
+    # Cannot delete an active/queued run.
+    assert client.delete(f"/api/v1/runs/{first_id}").status_code == 409
+
+    # Cancel the queued run immediately.
+    cancelled_queued = client.post(f"/api/v1/runs/{second_id}/cancel")
+    assert cancelled_queued.status_code == 200
+    queued_snapshot = cancelled_queued.json()
+    assert queued_snapshot["status"] == "cancelled"
+    queued_artifacts = {item["key"] for item in queued_snapshot["artifacts"]}
+    assert {"settings", "request", "manifest", "log", "archive"} <= queued_artifacts
+
+    # Cancel the active run; it either cancels cooperatively or after the grace period.
+    cancel = client.post(f"/api/v1/runs/{first_id}/cancel")
+    assert cancel.status_code == 200
+    assert cancel.json()["cancel_requested"] is True or cancel.json()["status"] == "cancelled"
+    final = poll_run(client, first_id, timeout=20)
+    assert final["status"] == "cancelled", final
+    assert final["error"] is None
+    assert final["progress_fraction"] is None or final["progress_fraction"] <= 1.0
+    artifact_keys = {item["key"] for item in final["artifacts"]}
+    assert {"settings", "request", "manifest", "log", "archive"} <= artifact_keys
+    # Idempotent cancel returns the terminal snapshot.
+    again = client.post(f"/api/v1/runs/{first_id}/cancel")
+    assert again.status_code == 200
+    assert again.json()["status"] == "cancelled"
+    # Finished run can be deleted.
+    assert client.delete(f"/api/v1/runs/{first_id}").status_code == 200
+
+
+def test_learning_rate_phase_is_running_and_bounded(client) -> None:
+    """A small run with learning-rate search exercises the distinct LR phase and real result."""
+    load_example(client)
+    draft = apply_tiny_draft(client, iterations=1)
+    draft["settings"]["optimiser"].update(
+        {"find_lr": True, "n_LO_iters": 4, "n_cooldown": 2, "learning_rate_schedule": "1cycle"}
+    )
+    draft["settings"]["pso"].update({"n_swarms": 1, "swarm_size": 40})
+    launch = client.post("/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft})
+    assert launch.status_code == 201, launch.text
+    run_id = launch.json()["run_id"]
+    snapshot = poll_run(client, run_id, timeout=90)
+    assert snapshot["status"] == "completed", snapshot.get("error")
+    assert snapshot["selected_lr"] is not None
+    assert snapshot["selected_lr"] > 0
+    assert snapshot["best_chisqd"] is not None
+    events = client.get(f"/api/v1/runs/{run_id}/events").text
+    assert "learning_rate" in events
+    assert "learning_rate.completed" in events

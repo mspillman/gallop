@@ -1,0 +1,15 @@
+# Prototype-local ignores (node_modules, build output, Python caches, local deps, runtime state)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+backend/.deps/
+backend/__pycache__/
+tests/__pycache__/
+.venv/
+venv/
+var/
+.pytest_cache/
+*.pyc
+*.pyo
+.DS_Store
+coverage/
