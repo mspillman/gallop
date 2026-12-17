@@ -1,6 +1,6 @@
 """Public backend capability and selection interface.
 
-Triton imports live only in the two backend modules, never in this package
+Triton imports live only in the backend modules, never in this package
 initialiser.
 """
 
@@ -18,6 +18,9 @@ from .selector import (
     parse_backend,
     resolve_chain_backend,
     resolve_intensity_backend,
+    resolve_restraint_backend,
+    restraint_capable,
+    restraint_unavailable_reason,
 )
 
 __all__ = [
@@ -34,5 +37,8 @@ __all__ = [
     "parse_backend",
     "resolve_chain_backend",
     "resolve_intensity_backend",
+    "resolve_restraint_backend",
+    "restraint_capable",
+    "restraint_unavailable_reason",
     "run_cache_scope",
 ]

@@ -94,6 +94,7 @@ forbidden_modules =
     triton
 ignore_imports =
     gallop.core.backends.intensities_triton -> triton
+    gallop.core.backends.restraints_triton -> triton
     gallop.core.backends.zmchain_triton -> triton
 
 [importlinter:contract:optim-boundary]
@@ -107,6 +108,7 @@ source_modules =
 forbidden_modules =
     gallop.app
     gallop.core.backends.intensities_triton
+    gallop.core.backends.restraints_triton
     gallop.core.backends.zmchain_triton
     triton
 

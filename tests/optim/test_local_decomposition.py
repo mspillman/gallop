@@ -270,12 +270,15 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
     assert local._prefer_atom_major_layout(inputs, reference_config, None) is False
 
     restriction_configs = [
-        _base_config(use_restraints=True),
-        _base_config(include_PO=True),
-        _base_config(torsion_shadowing=True),
+        _base_config(use_restraints=False, include_PO=True),
+        _base_config(use_restraints=False, torsion_shadowing=True),
     ]
     for config in restriction_configs:
         assert local._prefer_atom_major_layout(inputs, config, None) is False
+    restraint_config = _base_config(
+        use_restraints=True, settings=Settings(backend="auto")
+    )
+    assert local._prefer_atom_major_layout(inputs, restraint_config, None) is True
     assert (
         local._prefer_atom_major_layout(inputs, reference_config, {"dummy": 1}) is False
     )

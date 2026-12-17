@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 
-from gallop.core import chisqd_inputs
+from gallop.core import chisqd_inputs, restraints
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 
@@ -144,13 +145,22 @@ def test_normalise_chisqd_inputs_makes_hkl_contiguous_and_validates_fields(
 
 
 def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
-    """Restraint tensors encode flags, atom indices, field conversions and empty defaults."""
+    """Restraint bundle encodes frozen tensors, active-type flags, field conversions and empty defaults."""
     s = _famotidine(data_dir)
     empty = chisqd_inputs.get_restraint_tensors(s, torch.float32, torch.device("cpu"))
-    assert empty["restrain_d"] is False
-    assert empty["restrain_a"] is False
-    assert empty["restrain_t"] is False
-    assert empty["d_atoms"].shape[0] == 0
+    assert isinstance(empty, restraints.RestraintInputs)
+    assert empty.active_types == frozenset()
+    assert empty.has_restraints is False
+    assert empty.distance_atoms.shape == (0, 2)
+    assert empty.distances.shape == (0,)
+    assert empty.distance_weights.shape == (0,)
+    assert empty.angle_atoms.shape == (0, 4)
+    assert empty.cos_angles.shape == (0,)
+    assert empty.angle_weights.shape == (0,)
+    assert empty.torsion_atoms.shape == (0, 4)
+    assert empty.sin_torsions.shape == (0,)
+    assert empty.cos_torsions.shape == (0,)
+    assert empty.torsion_weights.shape == (0,)
     s.add_restraint(
         {"type": "distance", "atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5}
     )
@@ -179,17 +189,60 @@ def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
     populated = chisqd_inputs.get_restraint_tensors(
         s, torch.float64, torch.device("cpu")
     )
-    assert (
-        populated["restrain_d"] and populated["restrain_a"] and populated["restrain_t"]
+    assert isinstance(populated, restraints.RestraintInputs)
+    assert populated.has_restraints is True
+    assert populated.active_types == frozenset(
+        {
+            restraints.RestraintType.DISTANCE,
+            restraints.RestraintType.ANGLE,
+            restraints.RestraintType.TORSION,
+        }
     )
-    assert populated["d_atoms"].shape == (1, 2)
-    assert populated["distances"][0] == pytest.approx(2.0)
-    assert populated["d_weights"][0] == pytest.approx(0.5)
-    assert populated["a_atoms"].shape == (1, 4)
-    assert populated["cos_angles"][0] == pytest.approx(np.cos(np.deg2rad(109.5)))
-    assert populated["sintorsions"][0] == pytest.approx(0.0, abs=1e-6)
-    assert populated["costorsions"][0] == pytest.approx(-1.0, abs=1e-6)
-    assert populated["lattice_matrix"].dtype == torch.float64
+    assert populated.distance_atoms.shape == (1, 2)
+    assert populated.distances[0] == pytest.approx(2.0)
+    assert populated.distance_weights[0] == pytest.approx(0.5)
+    assert populated.angle_atoms.shape == (1, 4)
+    assert populated.cos_angles[0] == pytest.approx(np.cos(np.deg2rad(109.5)))
+    assert populated.sin_torsions[0] == pytest.approx(0.0, abs=1e-6)
+    assert populated.cos_torsions[0] == pytest.approx(-1.0, abs=1e-6)
+    assert populated.lattice_matrix.dtype == torch.float64
+    with pytest.raises(FrozenInstanceError):
+        populated.lattice_matrix = torch.eye(3, dtype=torch.float64)
+
+
+def test_restraint_bundle_selects_hydrogen_filtered_or_full_indices(
+    data_dir: Path,
+) -> None:
+    """The ignore-H flag switches index selection between hydrogen-filtered and full tables."""
+    filtered = _famotidine(data_dir)
+    full = _famotidine(data_dir)
+    full.ignore_H_atoms = False
+    restraint_spec = {
+        "type": "distance",
+        "atom1": "N4",
+        "atom2": "N2",
+        "value": 3.0,
+        "weight": 0.5,
+    }
+    filtered.add_restraint(restraint_spec)
+    full.add_restraint(restraint_spec)
+    filtered_bundle = chisqd_inputs.get_restraint_tensors(
+        filtered, torch.float32, torch.device("cpu")
+    )
+    full_bundle = chisqd_inputs.get_restraint_tensors(
+        full, torch.float32, torch.device("cpu")
+    )
+    names_no_h = filtered.zmatrices[0].atom_names_no_H
+    names_full = full.zmatrices[0].atom_names
+    assert filtered_bundle.distance_atoms.tolist() == [
+        [names_no_h.index("N4"), names_no_h.index("N2")]
+    ]
+    assert full_bundle.distance_atoms.tolist() == [
+        [names_full.index("N4"), names_full.index("N2")]
+    ]
+    assert (
+        filtered_bundle.distance_atoms.tolist() != full_bundle.distance_atoms.tolist()
+    )
 
 
 def test_po_tensors_shapes_and_cos_sin_relation(data_dir: Path) -> None:

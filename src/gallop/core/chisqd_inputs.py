@@ -18,7 +18,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from gallop.core import scattering
+from gallop.core import restraints, scattering
 from gallop.core.device import resolve_device
 
 logger = logging.getLogger(__name__)
@@ -961,10 +961,44 @@ def get_PO_tensors(
     return cosP_t, sinP_t, factor
 
 
+def _restraint_rows(
+    restraints_list: list[list[float]],
+    columns: int,
+    field: str,
+) -> np.ndarray:
+    """Convert one restraint list to a rectangular float64 array, allowing emptiness."""
+    if len(restraints_list) == 0:
+        return np.empty((0, columns), dtype=np.float64)
+    rows = np.asarray(restraints_list, dtype=np.float64)
+    if rows.ndim != 2 or rows.shape[1] != columns:
+        raise ValueError(f"{field} rows must have {columns} columns")
+    return rows
+
+
+def _restraint_index_tensor(array: np.ndarray, device: torch.device) -> Tensor:
+    """Copy an integer restraint index array into a contiguous long tensor."""
+    return torch.from_numpy(np.ascontiguousarray(array, dtype=np.int64)).to(
+        device=device, dtype=torch.long
+    )
+
+
+def _restraint_value_tensor(
+    array: np.ndarray, dtype: torch.dtype, device: torch.device
+) -> Tensor:
+    """Copy a floating-point restraint array into a contiguous tensor."""
+    return torch.from_numpy(np.ascontiguousarray(array, dtype=np.float64)).to(
+        device=device, dtype=dtype
+    )
+
+
 def get_restraint_tensors(
     Crystal: Any, dtype: torch.dtype, device: torch.device | str
-) -> dict[str, Any]:
-    """Build tensors for active distance, angle and torsion restraints.
+) -> restraints.RestraintInputs:
+    """Build the frozen restraint input bundle for one run.
+
+    Topology and target values are read from the crystal once, filtered for
+    hydrogen atoms when ``Crystal.ignore_H_atoms`` is set, converted to the
+    requested dtype/device, and stored with canonical active-type flags.
 
     Args:
         Crystal: GALLOP structure carrying restraint lists and the lattice.
@@ -972,87 +1006,95 @@ def get_restraint_tensors(
         device: Target device specification.
 
     Returns:
-        Mutable dictionary of restraint tensors and active-type flags, retained
-        until the typed restraint bundle refactor.
+        Frozen :class:`~gallop.core.restraints.RestraintInputs` bundle with
+        well-shaped empty blocks when a restraint family has no rows.
     """
-    device = resolve_device(device)
+    resolved_device = resolve_device(device)
     if Crystal.ignore_H_atoms:
-        distance_restraints = np.array(Crystal.distance_restraints_no_H)
-        angle_restraints = np.array(Crystal.angle_restraints_no_H)
-        torsion_restraints = np.array(Crystal.torsion_restraints_no_H)
+        distance_list = Crystal.distance_restraints_no_H
+        angle_list = Crystal.angle_restraints_no_H
+        torsion_list = Crystal.torsion_restraints_no_H
     else:
-        distance_restraints = np.array(Crystal.distance_restraints)
-        angle_restraints = np.array(Crystal.angle_restraints)
-        torsion_restraints = np.array(Crystal.torsion_restraints)
+        distance_list = Crystal.distance_restraints
+        angle_list = Crystal.angle_restraints
+        torsion_list = Crystal.torsion_restraints
+    distance_rows = _restraint_rows(distance_list, 4, "distance_restraints")
+    angle_rows = _restraint_rows(angle_list, 6, "angle_restraints")
+    torsion_rows = _restraint_rows(torsion_list, 6, "torsion_restraints")
 
-    lattice_matrix = (
-        torch.from_numpy(np.copy(Crystal.lattice.matrix)).type(dtype).to(device)
+    lattice_matrix = torch.from_numpy(
+        np.array(Crystal.lattice.matrix, dtype=np.float64, copy=True)
+    ).to(device=resolved_device, dtype=dtype)
+    distance_atoms = _restraint_index_tensor(
+        distance_rows[:, :2] if len(distance_rows) else np.empty((0, 2)),
+        resolved_device,
     )
-
-    if len(distance_restraints) != 0:
-        restrain_d = True
-        d_atoms = distance_restraints[:, :2]
-        distances = distance_restraints[:, 2]
-        d_weights = distance_restraints[:, 3]
+    distances = _restraint_value_tensor(
+        distance_rows[:, 2] if len(distance_rows) else np.empty((0,)),
+        dtype,
+        resolved_device,
+    )
+    distance_weights = _restraint_value_tensor(
+        distance_rows[:, 3] if len(distance_rows) else np.empty((0,)),
+        dtype,
+        resolved_device,
+    )
+    angle_atoms = _restraint_index_tensor(
+        angle_rows[:, :4] if len(angle_rows) else np.empty((0, 4)),
+        resolved_device,
+    )
+    if len(angle_rows):
+        angle_radians = np.deg2rad(angle_rows[:, 4])
+        cos_angles_values = np.cos(angle_radians)
+        angle_weights_values = angle_rows[:, 5]
     else:
-        restrain_d = False
-        d_atoms = np.array([])
-        distances = np.array([])
-        d_weights = np.array([])
-
-    d_atoms = torch.from_numpy(d_atoms).type(torch.long).to(device)
-    distances = torch.from_numpy(distances).type(dtype).to(device)
-    d_weights = torch.from_numpy(d_weights).type(dtype).to(device)
-
-    if len(angle_restraints) != 0:
-        restrain_a = True
-        a_atoms = angle_restraints[:, :4]
-        cos_angles = np.cos(np.deg2rad(angle_restraints[:, 4]))
-        a_weights = angle_restraints[:, 5]
+        cos_angles_values = np.empty((0,))
+        angle_weights_values = np.empty((0,))
+    cos_angles = _restraint_value_tensor(cos_angles_values, dtype, resolved_device)
+    angle_weights = _restraint_value_tensor(
+        angle_weights_values, dtype, resolved_device
+    )
+    torsion_atoms = _restraint_index_tensor(
+        torsion_rows[:, :4] if len(torsion_rows) else np.empty((0, 4)),
+        resolved_device,
+    )
+    if len(torsion_rows):
+        torsion_radians = np.deg2rad(torsion_rows[:, 4])
+        cos_torsions_values = np.cos(torsion_radians)
+        sin_torsions_values = np.sin(torsion_radians)
+        torsion_weights_values = torsion_rows[:, 5]
     else:
-        restrain_a = False
-        a_atoms = np.array([])
-        cos_angles = np.array([])
-        a_weights = np.array([])
-
-    a_atoms = torch.from_numpy(a_atoms).type(torch.long).to(device)
-    cos_angles = torch.from_numpy(cos_angles).type(dtype).to(device)
-    a_weights = torch.from_numpy(a_weights).type(dtype).to(device)
-
-    if len(torsion_restraints) != 0:
-        restrain_t = True
-        t_atoms = torsion_restraints[:, :4]
-        costorsions = np.cos(np.deg2rad(torsion_restraints[:, 4]))
-        sintorsions = np.sin(np.deg2rad(torsion_restraints[:, 4]))
-        t_weights = torsion_restraints[:, 5]
-    else:
-        restrain_t = False
-        t_atoms = np.array([])
-        costorsions = np.array([])
-        sintorsions = np.array([])
-        t_weights = np.array([])
-
-    t_atoms = torch.from_numpy(t_atoms).type(torch.long).to(device)
-    costorsions = torch.from_numpy(costorsions).type(dtype).to(device)
-    sintorsions = torch.from_numpy(sintorsions).type(dtype).to(device)
-    t_weights = torch.from_numpy(t_weights).type(dtype).to(device)
-
-    return {
-        "lattice_matrix": lattice_matrix,
-        "d_atoms": d_atoms,
-        "distances": distances,
-        "d_weights": d_weights,
-        "a_atoms": a_atoms,
-        "cos_angles": cos_angles,
-        "a_weights": a_weights,
-        "t_atoms": t_atoms,
-        "sintorsions": sintorsions,
-        "costorsions": costorsions,
-        "t_weights": t_weights,
-        "restrain_d": restrain_d,
-        "restrain_a": restrain_a,
-        "restrain_t": restrain_t,
-    }
+        cos_torsions_values = np.empty((0,))
+        sin_torsions_values = np.empty((0,))
+        torsion_weights_values = np.empty((0,))
+    cos_torsions = _restraint_value_tensor(cos_torsions_values, dtype, resolved_device)
+    sin_torsions = _restraint_value_tensor(sin_torsions_values, dtype, resolved_device)
+    torsion_weights = _restraint_value_tensor(
+        torsion_weights_values, dtype, resolved_device
+    )
+    active_types = frozenset(
+        kind
+        for kind, count in (
+            (restraints.RestraintType.DISTANCE, len(distance_rows)),
+            (restraints.RestraintType.ANGLE, len(angle_rows)),
+            (restraints.RestraintType.TORSION, len(torsion_rows)),
+        )
+        if count > 0
+    )
+    return restraints.RestraintInputs(
+        lattice_matrix=lattice_matrix,
+        active_types=active_types,
+        distance_atoms=distance_atoms,
+        distances=distances,
+        distance_weights=distance_weights,
+        angle_atoms=angle_atoms,
+        cos_angles=cos_angles,
+        angle_weights=angle_weights,
+        torsion_atoms=torsion_atoms,
+        sin_torsions=sin_torsions,
+        cos_torsions=cos_torsions,
+        torsion_weights=torsion_weights,
+    )
 
 
 _PROFILE_TENSOR_CACHE_MAX = 4

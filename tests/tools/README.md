@@ -49,6 +49,7 @@ the fused/GPU checks are marked `triton` and run with `pytest -m triton`.
 | `profile_bench.py` | Profile χ² identity timing. |
 | `profile_selex_bench.py` | Selexipag profile identity timing (external data). |
 | `inner_loop_breakdown.py` | Per-stage breakdown of a full iteration. |
+| `profile_restraints.py` | Restraint-pipeline cost breakdown on CPU/CUDA and the written fused-kernel decision (`tests/baselines/restraint_profile.json`). |
 
 ## PSO tools
 
@@ -68,6 +69,7 @@ the fused/GPU checks are marked `triton` and run with `pytest -m triton`.
 | `generate_baselines.py` | Captures the golden fixtures into `tests/fixtures/*.npz` + `tests/baselines/*.json` (reference CPU and fused CUDA; repo-owned data/synthetic CIFs; small N). `--backend/--dataset/--suite`. |
 | `measure_compile_vs_reference.py` | Measures the explicit compile tier against the eager reference on CPU and non-Triton CUDA using packaged Famotidine (fresh subprocess per device; first-call and warm forward/backward timings, relative errors, break-even, compiled callable name and git SHA/dirty-tree provenance); writes `tests/baselines/compile_vs_reference.json` with the CPU-auto-selection rationale. |
 | `compare_baselines.py` | Recomputes the fixtures from current code and checks them against the documented tolerance gates (per backend; CUDA non-determinism safe, no bitwise across runs/devices); exits non-zero on any failure. |
+| `../baselines/restraint_profile.json` | Measured restraint setup/penalty/iteration breakdown and the measurement-gated fused Triton decision (reference eager path remains the CPU/oracle path). |
 
 The fixtures cover: `chain_*` (chain forward + weighted grads,
 fixed-state per-iteration χ² + gradient norms, χ²-identity values/top-50 ranking,

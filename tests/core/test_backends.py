@@ -1643,22 +1643,22 @@ def test_fused_sample_major_output_consumed_by_restraints(
     _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=8)
     coords = geometry.asymmetric_coords(_geometry_bundle(_clone_zm(zm)))
     assert coords.ndim == 3 and coords.shape[2] == 3
-    empty_restraints = {
+    empty_tensors = {
         "lattice_matrix": torch.eye(3, device=coords.device),
-        "d_atoms": torch.empty((0, 2), dtype=torch.long, device=coords.device),
+        "distance_atoms": torch.empty((0, 2), dtype=torch.long, device=coords.device),
         "distances": torch.empty((0,), device=coords.device),
-        "d_weights": torch.empty((0,), device=coords.device),
-        "a_atoms": torch.empty((0, 4), dtype=torch.long, device=coords.device),
+        "distance_weights": torch.empty((0,), device=coords.device),
+        "angle_atoms": torch.empty((0, 4), dtype=torch.long, device=coords.device),
         "cos_angles": torch.empty((0,), device=coords.device),
-        "a_weights": torch.empty((0,), device=coords.device),
-        "t_atoms": torch.empty((0, 4), dtype=torch.long, device=coords.device),
-        "sintorsions": torch.empty((0,), device=coords.device),
-        "costorsions": torch.empty((0,), device=coords.device),
-        "t_weights": torch.empty((0,), device=coords.device),
-        "restrain_d": False,
-        "restrain_a": False,
-        "restrain_t": False,
+        "angle_weights": torch.empty((0,), device=coords.device),
+        "torsion_atoms": torch.empty((0, 4), dtype=torch.long, device=coords.device),
+        "sin_torsions": torch.empty((0,), device=coords.device),
+        "cos_torsions": torch.empty((0,), device=coords.device),
+        "torsion_weights": torch.empty((0,), device=coords.device),
     }
-    penalty = restraints.get_restraint_penalties(coords, **empty_restraints)
+    empty_restraints = restraints.RestraintInputs(
+        active_types=frozenset(), **empty_tensors
+    )
+    penalty = restraints.get_restraint_penalties(coords, empty_restraints)
     assert penalty.shape == (8,)
     assert torch.allclose(penalty, torch.zeros(8, device=coords.device))

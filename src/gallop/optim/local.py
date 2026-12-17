@@ -75,6 +75,7 @@ class _MinimiseConfig:
     step: int
     geometry_backend: backends.Backend | str
     intensity_backend: backends.Backend | str
+    restraint_backend: backends.Backend | str
     allow_compile: bool
     compile_mode: str
     triton_block_s: int
@@ -96,7 +97,8 @@ class _PreparedRun:
     tensors: chisqd_inputs.ChisqdInputs
     torsion_permutations: torch.Tensor | None
     profile_tensors: dict[str, Any] | None
-    restraint_tensors: dict[str, Any] | None
+    restraint_inputs: restraints.RestraintInputs | None
+    prefer_atom_major: bool
     po_tensors: _POTensors | None
     optimizer: Any
 
@@ -395,6 +397,7 @@ def _resolve_config(
         if run_settings.intensities_backend is not None
         else run_settings.backend
     )
+    resolved_restraint_backend = run_settings.backend
     if device is not None:
         resolved_device = resolve_device(device)
     elif run_settings.device == "multi":
@@ -456,6 +459,7 @@ def _resolve_config(
         step=step,
         geometry_backend=resolved_geometry_backend,
         intensity_backend=resolved_intensity_backend,
+        restraint_backend=resolved_restraint_backend,
         allow_compile=run_settings.allow_compile,
         compile_mode=run_settings.compile_mode,
         triton_block_s=run_settings.triton_block_s,
@@ -594,7 +598,7 @@ def _prepare_run(
         )
         effective_internal = internal[:, : int(internal.shape[1] / config.Z_prime)]
 
-    restraint_tensors = (
+    restraint_inputs = (
         chisqd_inputs.get_restraint_tensors(Crystal, config.dtype, config.device)
         if config.use_restraints
         else None
@@ -629,7 +633,8 @@ def _prepare_run(
         tensors=tensors,
         torsion_permutations=torsion_permutations,
         profile_tensors=profile_tensors,
-        restraint_tensors=restraint_tensors,
+        restraint_inputs=restraint_inputs,
+        prefer_atom_major=_prefer_atom_major_layout(tensors, config, profile_tensors),
         po_tensors=po_tensors,
         optimizer=optimizer,
     )
@@ -661,12 +666,7 @@ def _prefer_atom_major_layout(
     profile_tensors: dict[str, Any] | None,
 ) -> bool:
     """Return whether this forward pass can request the fused atom-major layout."""
-    if (
-        profile_tensors is not None
-        or config.use_restraints
-        or config.include_PO
-        or config.torsion_shadowing
-    ):
+    if profile_tensors is not None or config.include_PO or config.torsion_shadowing:
         return False
     if tensors.external is None or tensors.internal is None:
         return False
@@ -763,9 +763,12 @@ def _evaluate_chisqd(
     profile_tensors: dict[str, Any] | None,
     po_tensors: _POTensors | None,
     config: _MinimiseConfig,
+    *,
+    prefer_atom_major: bool | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate chi-squared and asymmetric coordinates for one forward pass."""
-    prefer_atom_major = _prefer_atom_major_layout(tensors, config, profile_tensors)
+    if prefer_atom_major is None:
+        prefer_atom_major = _prefer_atom_major_layout(tensors, config, profile_tensors)
     asymmetric_frac_coords, calculated_intensities = _asymmetric_and_intensities(
         tensors, config, prefer_atom_major
     )
@@ -896,13 +899,18 @@ def _run_forward_optimisation(
             prepared.profile_tensors,
             prepared.po_tensors,
             config,
+            prefer_atom_major=prepared.prefer_atom_major,
         )
 
         if config.use_restraints:
-            if prepared.restraint_tensors is None:
-                raise RuntimeError("restraint tensors were not prepared")
+            if prepared.restraint_inputs is None:
+                raise RuntimeError("restraint inputs were not prepared")
             restraint_penalty: torch.Tensor | int = restraints.get_restraint_penalties(
-                asymmetric_frac_coords, **prepared.restraint_tensors
+                asymmetric_frac_coords,
+                prepared.restraint_inputs,
+                coords_sample_major=not prepared.prefer_atom_major,
+                backend=config.restraint_backend,
+                triton_block_s=config.triton_block_s,
             )
         else:
             restraint_penalty = 0

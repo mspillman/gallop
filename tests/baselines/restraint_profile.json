@@ -1,0 +1,209 @@
+{
+  "measurement": "restraint_pipeline_cost_breakdown",
+  "dataset": "Famotidine",
+  "restraint_counts": {
+    "distance": 20,
+    "angle": 12,
+    "torsion": 8
+  },
+  "n_atoms_asymmetric": 20,
+  "dtype": "float32",
+  "git_sha": "575b7adc6baf86b0f6a003ad39c1547e01d8718b",
+  "python": "3.12.14",
+  "torch": "2.7.1+cu126",
+  "triton": "3.3.1",
+  "cuda_available": true,
+  "devices": {
+    "cpu": {
+      "n_samples": 10000,
+      "setup_once_ms": {
+        "median_ms": 0.0537,
+        "std_ms": 0.0057
+      },
+      "empty_fast_path": {
+        "median_ms": 0.0026,
+        "std_ms": 0.0002,
+        "repeats": 5
+      },
+      "reference_penalty": {
+        "forward": {
+          "median_ms": 9.0578,
+          "std_ms": 0.4137,
+          "repeats": 5
+        },
+        "forward_backward": {
+          "median_ms": 16.4493,
+          "std_ms": 0.1412,
+          "repeats": 5
+        },
+        "backward_derived_ms": 7.3915,
+        "host_enqueue_ms": 16.7206
+      },
+      "fused_penalty": null,
+      "fused_penalty_atom_major": null,
+      "reference_components_forward": {
+        "cartesian_conversion": {
+          "median_ms": 0.8849,
+          "std_ms": 0.0014,
+          "repeats": 5
+        },
+        "distance": {
+          "median_ms": 1.835,
+          "std_ms": 0.0375,
+          "repeats": 5
+        },
+        "angle": {
+          "median_ms": 2.1253,
+          "std_ms": 0.0658,
+          "repeats": 5
+        },
+        "torsion": {
+          "median_ms": 2.4221,
+          "std_ms": 0.1009,
+          "repeats": 5
+        }
+      },
+      "reference_components_forward_backward": {
+        "distance": 4.8689,
+        "angle": 6.0428,
+        "torsion": 6.7743
+      },
+      "layout_conversion": {
+        "sample_to_atom_major_ms": 0.108,
+        "atom_to_sample_major_ms": 0.0415
+      },
+      "iteration_full_forward_backward": {
+        "no_restraints": {
+          "median_ms": 1189.4906,
+          "std_ms": 10.6526,
+          "repeats": 3
+        },
+        "reference_restraints": {
+          "median_ms": 1239.5349,
+          "std_ms": 5.4816,
+          "repeats": 3
+        }
+      },
+      "iteration_loop_ms_per_iteration": {
+        "reference_restraints_with_sync": 1195.467,
+        "fused_restraints_with_sync": null,
+        "fused_restraints_no_sync": null
+      }
+    },
+    "cuda": {
+      "n_samples": 10000,
+      "setup_once_ms": {
+        "median_ms": 0.2016,
+        "std_ms": 0.0213
+      },
+      "empty_fast_path": {
+        "median_ms": 0.0155,
+        "std_ms": 0.0025,
+        "repeats": 20
+      },
+      "reference_penalty": {
+        "forward": {
+          "median_ms": 0.8756,
+          "std_ms": 0.009,
+          "repeats": 20
+        },
+        "forward_backward": {
+          "median_ms": 2.5151,
+          "std_ms": 0.0127,
+          "repeats": 20
+        },
+        "backward_derived_ms": 1.6395,
+        "host_enqueue_ms": 1.7781
+      },
+      "fused_penalty": {
+        "forward": {
+          "median_ms": 0.1015,
+          "std_ms": 0.0042,
+          "repeats": 20
+        },
+        "forward_backward": {
+          "median_ms": 0.3293,
+          "std_ms": 0.049,
+          "repeats": 20
+        },
+        "backward_derived_ms": 0.2278,
+        "host_enqueue_ms": 0.2997
+      },
+      "fused_penalty_atom_major": {
+        "forward": {
+          "median_ms": 0.0752,
+          "std_ms": 0.0643,
+          "repeats": 20
+        },
+        "forward_backward": {
+          "median_ms": 0.2636,
+          "std_ms": 0.0452,
+          "repeats": 20
+        },
+        "backward_derived_ms": 0.1884,
+        "host_enqueue_ms": 0.2314
+      },
+      "reference_components_forward": {
+        "cartesian_conversion": {
+          "median_ms": 0.0714,
+          "std_ms": 0.0044,
+          "repeats": 20
+        },
+        "distance": {
+          "median_ms": 0.3419,
+          "std_ms": 0.0014,
+          "repeats": 20
+        },
+        "angle": {
+          "median_ms": 0.3163,
+          "std_ms": 0.0086,
+          "repeats": 20
+        },
+        "torsion": {
+          "median_ms": 0.2903,
+          "std_ms": 0.0077,
+          "repeats": 20
+        }
+      },
+      "reference_components_forward_backward": {
+        "distance": 0.7391,
+        "angle": 0.8974,
+        "torsion": 1.0333
+      },
+      "layout_conversion": {
+        "sample_to_atom_major_ms": 0.0312,
+        "atom_to_sample_major_ms": 0.0246
+      },
+      "iteration_full_forward_backward": {
+        "no_restraints": {
+          "median_ms": 2.9094,
+          "std_ms": 0.0169,
+          "repeats": 20
+        },
+        "reference_restraints": {
+          "median_ms": 5.2658,
+          "std_ms": 0.0144,
+          "repeats": 20
+        },
+        "fused_restraints": {
+          "median_ms": 3.1657,
+          "std_ms": 0.1525,
+          "repeats": 20
+        }
+      },
+      "iteration_loop_ms_per_iteration": {
+        "reference_restraints_with_sync": 5.654,
+        "fused_restraints_with_sync": 3.474,
+        "fused_restraints_no_sync": 3.263
+      }
+    }
+  },
+  "decision": {
+    "fused_triton_restraint_kernel": "adopted",
+    "restraint_forward_backward_speedup": 7.64,
+    "iteration_saving_ms": 2.18,
+    "iteration_saving_percent": 38.56,
+    "rationale": "The fused forward/backward kernel materially reduces both the restraint penalty cost and the end-to-end local-optimiser loop; the eager reference path remains the CPU/oracle path."
+  },
+  "notes": "Restraint inputs are a frozen bundle built once per run, so the per-iteration dictionary/tensor setup cost is zero. The eager reference path remains the CPU and oracle path; the fused Triton kernels are selected only when the CUDA float32 capability predicate holds. Atom-major coordinates flow directly from the fused chain into the fused restraint kernel, avoiding layout conversion at restraint consumption."
+}

@@ -136,6 +136,70 @@ def resolve_intensity_backend(
 BackendChoice = Backend | Literal["auto"]
 
 
+def resolve_restraint_backend(
+    requested: str | Backend | None,
+    unavailable_reason: str | None,
+    *,
+    fused_available: bool = True,
+) -> Backend:
+    """Resolve a restraint-penalty backend from an explicit request or automatic selection."""
+    explicit = parse_backend(requested)
+    if explicit is Backend.COMPILE:
+        raise BackendUnavailableError(
+            "compile backend is not available for restraint penalties"
+        )
+    if explicit is Backend.FUSED:
+        if unavailable_reason is not None:
+            raise BackendUnavailableError(
+                f"fused restraint backend unavailable: {unavailable_reason}"
+            )
+        if not fused_available:
+            raise BackendUnavailableError(
+                "fused restraint backend unavailable: Triton kernels are not available"
+            )
+        return Backend.FUSED
+    if explicit is Backend.REFERENCE:
+        return Backend.REFERENCE
+    if unavailable_reason is None and fused_available:
+        return Backend.FUSED
+    return Backend.REFERENCE
+
+
+def restraint_unavailable_reason(
+    asymmetric_frac_coords: torch.Tensor,
+    coords_sample_major: bool = True,
+) -> str | None:
+    """Return why the fused restraint path cannot handle this input, or None if capable."""
+    if not torch.is_tensor(asymmetric_frac_coords) or not _is_cuda(
+        asymmetric_frac_coords
+    ):
+        return "coordinates are not on CUDA"
+    if asymmetric_frac_coords.dtype != torch.float32:
+        return f"dtype {asymmetric_frac_coords.dtype} is not float32"
+    if asymmetric_frac_coords.ndim != 3:
+        return "coordinates must be a three-dimensional tensor"
+    if coords_sample_major:
+        if asymmetric_frac_coords.shape[2] != 3:
+            return "coords must be (n_samples, n_atoms, 3)"
+    else:
+        if asymmetric_frac_coords.shape[1] != 3:
+            return "coords must be (n_atoms, 3, n_samples)"
+    return None
+
+
+def restraint_capable(
+    asymmetric_frac_coords: torch.Tensor,
+    coords_sample_major: bool = True,
+) -> bool:
+    """Return whether the fused restraint path can handle the supplied input."""
+    return (
+        restraint_unavailable_reason(
+            asymmetric_frac_coords, coords_sample_major=coords_sample_major
+        )
+        is None
+    )
+
+
 def chain_unavailable_reason(
     external: torch.Tensor,
     internal: torch.Tensor,
