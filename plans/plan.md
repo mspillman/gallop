@@ -544,11 +544,16 @@ logic.
 `Backend` enum, capability predicates encoding today's `Unsupported`
 conditions, `auto` resolution, and `BackendUnavailableError(ValueError)` for
 explicit-but-incapable requests;
-`_COMPILED_SGS` is derived from the branch table, never a second list (D32).
-Env-var reads removed (legacy names deleted, not aliased — §4.2); the frozen
-`Settings` carries the kernel block size; conversion `RunSettings`→`Settings`
-is one function in `api/`. Further errors in the taxonomy: `SGNotSupportedError`,
-`FragmentGeometryError`, `TopologyChangedError` (target §9). The contract also
+*Errata (Phase 8.1/final audit):* `_COMPILED_SGS` and the 22 branch table were
+deleted; the compile tier now compiles the generic traceable expansion for all
+SGs and is auto-selected only on CUDA. Env-var reads removed (legacy names
+deleted, not aliased — §4.2); the frozen `Settings` carries the kernel block
+size; conversion `RunSettings`→`Settings` is one function in `api/`. *Errata:*
+the unused reserved `SGNotSupportedError`, `FragmentGeometryError` and
+`TopologyChangedError` placeholders were deleted in the final audit
+remediation; current exceptions are `GallopError`/`UnknownSourceError` in
+`gallop/errors.py` plus `BackendUnavailableError` in `core/backends/selector.py`.
+The contract also
 freezes the semantic signatures (`calculate_intensities`, `asymmetric_coords`,
 `calc_int_chisqd`, `get_chisqd`) as typed keyword calls — no `*args/**kwargs`;
 `RunSettings` carries no legacy `chisqd_form` switch (identity is canonical;
@@ -947,13 +952,15 @@ Completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NO
 
 1. Phases 0–3 green: CPU-only `pytest -m "not cuda and not slow"` from clean
    checkout with Streamlit absent; GPU/Triton tests skip cleanly.
-2. Every P0 core ID has a test; every core defect row (D1–D18, D20–D22) has a
-   strict-xfail or characterisation pin naming its D-number (D19 is an exempt
-   summary row; D23–D29 are Phase-10/UI; D30–D37 are carried by the DT family,
-   the absence greps, or the deletions they describe); SG 5/88/148 verdicts
-   recorded. Target-document decisions are cited as `T-Dn` (§0 status note):
-   `T-D4` measured in Phase 7, `T-D5` resolved in Phase 8, `T-D38`/`T-D39` per
-   the open questions.
+2. Every P0 core ID has a test; every core defect row is covered by a test pin /
+   characterisation describing the domain behaviour (plan/defect IDs stay in
+   planning docs, not in active code/tests per the standing language rule).
+   *Errata:* the four historical strict-xfail pins were fixed and unpinned in
+   pre-push hardening A1–A3, so the canonical suite has zero xfails; SG 5/88/148
+   verdicts are recorded as fallback-authoritative and all 22 branches were
+   deleted. Target-document decisions are cited as `T-Dn` (§0 status note):
+   `T-D4` measured in Phase 7, `T-D5` resolved in Phase 8, `T-D38` open
+   (provisional PSO defaults), `T-D39` resolved in packaging pins.
 3. Dual-path baselines committed with metadata + regeneration command; no test
    asserts bitwise equality across numerically distinct paths or devices;
    bitwise *is* required where the operation is a pure layout permutation
@@ -968,20 +975,15 @@ Completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NO
    dictionary loaders/adapters or raw-dict parser wrappers).
 6. (Optional) Phase 10: app runs from its new home; UI pins additive only.
 
-## 8. Open questions (for the maintainer)
+## 8. Open questions (for the maintainer) — status updated
 
-1. SG 88/148 authority: branch setting or fallback (testing plan §12.8)? Blocks
-   Phase 8.
-2. D11 single-crystal profile skip: intentional or oversight? Determines assert
-   vs xfail.
-3. Angle-restraint UI format, 5- vs 6-field (D26)? Determines which path is dead.
-4. Settings save location (D27): package dir vs user-writable? Changes behaviour
-   + test.
-5. Real anonymised `.gpx`/TOPAS/SHELX files available? Upgrades parser contract
-   tests to format tests.
-6. jaxtyping/beartype always-on in the loop, or measure-first (§3)? Default
-   proposed: measure in Phase 7, decide in Phase 9.
-7. Coverage: measure-only until core green, then decide a gate?
-8. Triton floor version + supported architectures for CI pinning?
-9. PSO defaults: provisionally keep wrap/quat/Haar/ASU with the q10 clamp and PERM off; revisit after refactor.
-10. CUDA lock bump (cu11→cu12) vs win32 cu118 pin (T-D39)?
+1. SG 88/148 authority: **resolved** — fallback/setting-aware expansion is authoritative for all 22 branches; branches deleted in Phase 8.1.
+2. D11 single-crystal profile skip: **resolved** — kept as intentional and characterised/pinned in tests.
+3. Angle-restraint UI format (D26): **resolved** — six-field format only; degenerate five-field variant deleted.
+4. Settings save location (D27): **resolved** — user-writable platform data directory with packaged `Default.json` fallback.
+5. Real anonymised `.gpx`/TOPAS/SHELX files available? **open/limited** — no external datasets committed; synthetic/repo-owned fixtures only (F33 data coverage remains explicit).
+6. jaxtyping/beartype always-on vs measure-first: **resolved** — measured T-D4 overhead (~26 µs/call) and not enabled at runtime; static typing + explicit boundary validation.
+7. Coverage gate: **resolved** — package-level blocking `fail_under = 80` with dedicated combined CPU+UI coverage CI job (B6); GPU/Triton/slow paths excluded and documented.
+8. Triton floor version + supported architectures: **resolved/pinned** — `triton==3.3.*` / `triton-windows==3.3.*`, validated RTX 2060 sm_75 baseline.
+9. PSO defaults: **provisional/open** — keep wrap/quat/Haar/ASU with q10 clamp and PERM off; revisit after this refactor as separate maintainer work.
+10. CUDA lock bump vs win32 cu118 pin (T-D39): **resolved** — `torch==2.7.1` with cu118 explicit Windows index and universal lock carrying both resolutions.

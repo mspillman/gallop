@@ -606,10 +606,12 @@ contracts, enforced in CI:
 ## 9. Errors, logging, determinism
 
 - Exceptions replace `assert`/`exit()`/`print` for user-facing failures:
-  `UnknownSourceError`, `SGNotSupportedError`, `FragmentGeometryError`,
-  `BackendUnavailableError` (explicit backend + incapable input),
-  `TopologyChangedError` (cache/shape mismatch across iterations — fail loud,
-  never silently recompute).
+  `GallopError`/`UnknownSourceError` (`gallop/errors.py`) and
+  `BackendUnavailableError` (explicit backend + incapable input in
+  `core/backends/selector.py`). *Errata:* the reserved
+  `SGNotSupportedError`, `FragmentGeometryError` and `TopologyChangedError`
+  classes were deleted in the final audit remediation; current code fails loud
+  with explicit `ValueError`/domain errors where appropriate.
 - `logging.getLogger(__name__)` everywhere in `src/gallop` (including
   Streamlit modules — never `print`); one log line per process for backend
   selection at `INFO`, per-call fallbacks at `WARNING`. Promoted CLI tools may
