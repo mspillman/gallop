@@ -3,18 +3,45 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 import torch
 
-from gallop.core import chisqd, chisqd_inputs
+from gallop.core import chisqd, chisqd_inputs, geometry, intensities, restraints
 from gallop.optim import local, seed_everything
 from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 
 N_SAMPLES = 256
+
+
+class _RecordingOptimizer:
+    """Duck-typed optimizer exposing mutable parameter groups and call counters."""
+
+    def __init__(self) -> None:
+        """Create one parameter group awaiting trainable parameters."""
+        self.param_groups: list[dict[str, Any]] = [{"params": [], "lr": 0.02}]
+        self.zero_grad_calls = 0
+        self.step_calls = 0
+
+    def zero_grad(self) -> None:
+        """Clear gradients on all registered parameters and count calls."""
+        self.zero_grad_calls += 1
+        for group in self.param_groups:
+            for param in group["params"]:
+                param.grad = None
+
+    def step(self) -> None:
+        """Apply a fixed gradient step to registered parameters and count calls."""
+        self.step_calls += 1
+        for group in self.param_groups:
+            for param in group["params"]:
+                if param.grad is not None:
+                    with torch.no_grad():
+                        param -= 0.01 * param.grad
 
 
 def _reference_settings() -> Settings:
@@ -77,6 +104,104 @@ def _rel_max(new: np.ndarray, ref: np.ndarray) -> float:
     """Return max absolute error relative to the maximum reference magnitude."""
     scale = max(float(np.max(np.abs(ref))), 1e-30)
     return float(np.max(np.abs(np.asarray(new) - np.asarray(ref))) / scale)
+
+
+def _add_core_restraints(structure: Crystal, *, weight: float = 1.0) -> None:
+    """Add one distance, angle and torsion restraint using atoms in both index tables."""
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "atom1": "C5",
+            "atom2": "N4",
+            "value": 2.0,
+            "weight": weight,
+        }
+    )
+    structure.add_restraint(
+        {
+            "type": "angle",
+            "atom1": "C5",
+            "atom2": "C1",
+            "atom3": "N4",
+            "atom4": "C6",
+            "value": 109.5,
+            "weight": weight,
+        }
+    )
+    structure.add_restraint(
+        {
+            "type": "torsion",
+            "atom1": "C5",
+            "atom2": "C1",
+            "atom3": "N4",
+            "atom4": "C6",
+            "value": 180.0,
+            "weight": weight,
+        }
+    )
+
+
+def _reference_restraint_penalty(
+    structure: Crystal, external: np.ndarray, internal: np.ndarray
+) -> np.ndarray:
+    """Evaluate the reference restraint penalty per sample at fixed degrees of freedom."""
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_samples=external.shape[0],
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=32,
+        verbose=False,
+        requires_grad=False,
+    )
+    with torch.no_grad():
+        coords = geometry.asymmetric_coords(inputs, backend="reference")
+        restraint_tensors = chisqd_inputs.get_restraint_tensors(
+            structure, torch.float32, torch.device("cpu")
+        )
+        penalty = restraints.get_restraint_penalties(coords, **restraint_tensors)
+    return penalty.detach().numpy()
+
+
+def _reference_restrained_objective(
+    structure: Crystal,
+    external: np.ndarray,
+    internal: np.ndarray,
+    restraint_weight_type: str,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, chisqd_inputs.ChisqdInputs]:
+    """Recompute chi-squared, restraint penalty, weighted objective and input graph."""
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_samples=external.shape[0],
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=32,
+        verbose=False,
+        requires_grad=True,
+    )
+    coords = geometry.asymmetric_coords(inputs, backend="reference")
+    calculated = intensities.calculate_intensities(inputs, coords, backend="reference")
+    chi = chisqd.calc_int_chisqd(
+        calculated,
+        inverse_covariance_matrix=inputs.inv_cov,
+        observed_intensities=inputs.observed,
+        chisqd_scale_sum_1_1=inputs.chisqd_scale_sum_1_1,
+    )
+    restraint_tensors = chisqd_inputs.get_restraint_tensors(
+        structure, torch.float32, torch.device("cpu")
+    )
+    penalty = restraints.get_restraint_penalties(coords, **restraint_tensors)
+    if restraint_weight_type == "constant":
+        weighted_penalty = penalty
+    elif restraint_weight_type == "min_chisqd":
+        weighted_penalty = chi.detach().min() * penalty
+    else:
+        weighted_penalty = chi.detach() * penalty
+    return chi, penalty, (chi + weighted_penalty).sum(), inputs
 
 
 def test_minimise_result_contract_and_profile_outputs(_famotidine: Crystal) -> None:
@@ -312,6 +437,139 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
         )
 
 
+def test_minimise_accepts_duck_typed_custom_optimizer(_famotidine: Crystal) -> None:
+    """A custom optimizer exposing param_groups is accepted and stepped by the minimiser."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    optimizer = _RecordingOptimizer()
+    result = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=4,
+        n_reflections=32,
+        n_iterations=2,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        optimizer=optimizer,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert result.chisqd.shape == (4,)
+    assert optimizer.zero_grad_calls == 2
+    assert optimizer.step_calls == 1
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.01)
+    assert len(optimizer.param_groups[0]["params"]) == 2
+    assert not np.allclose(result.external, external)
+    assert not np.allclose(result.internal, internal)
+
+
+def test_minimise_loop_applies_learning_rate_schedules(
+    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The minimiser loop applies one-cycle, inverse-square-root and array schedules each step."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    real_update = local.update_learning_rate
+    recorded: list[tuple[int, str, float, float, float]] = []
+
+    def recording_update(
+        i: int,
+        optimizer: Any,
+        learning_rate: float | np.ndarray | list[float],
+        learning_rate_schedule: str,
+        n_iterations: int,
+        n_cooldown: int,
+        b_bounds_1_cycle: dict[str, float],
+    ) -> float:
+        """Record learning rates around the real schedule update and delegate to it."""
+        before = float(optimizer.param_groups[0]["lr"])
+        value = real_update(
+            i,
+            optimizer,
+            learning_rate,
+            learning_rate_schedule,
+            n_iterations,
+            n_cooldown,
+            b_bounds_1_cycle,
+        )
+        after = float(optimizer.param_groups[0]["lr"])
+        recorded.append((i, learning_rate_schedule, value, before, after))
+        return value
+
+    monkeypatch.setattr(local, "update_learning_rate", recording_update)
+    cases: list[tuple[str, float | list[float], int, int, list[float]]] = [
+        ("1cycle", 0.5, 4, 2, [0.05, 0.5, 0.05, 0.025]),
+        ("sqrt", 0.4, 3, 1, [0.4 / np.sqrt(i + 1.0) for i in range(3)]),
+        ("array", [0.5, 0.4, 0.3, 0.2], 4, 2, [0.5, 0.4, 0.3, 0.2]),
+    ]
+    for schedule, learning_rate, n_iterations, n_cooldown, expected in cases:
+        recorded.clear()
+        result = local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=4,
+            n_reflections=32,
+            n_iterations=n_iterations,
+            n_cooldown=n_cooldown,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule=schedule,
+            learning_rate=learning_rate,
+        )
+        assert result.chisqd.shape == (4,)
+        assert np.isfinite(result.chisqd).all()
+        assert [entry[0] for entry in recorded] == list(range(n_iterations))
+        assert [entry[1] for entry in recorded] == [schedule] * n_iterations
+        assert [entry[2] for entry in recorded] == pytest.approx(expected)
+        assert [entry[4] for entry in recorded] == pytest.approx(expected)
+        initial_rate = (
+            learning_rate[0] if isinstance(learning_rate, list) else learning_rate
+        )
+        assert recorded[0][3] == pytest.approx(float(initial_rate))
+
+
+def test_minimise_unknown_schedule_falls_back_then_raises(
+    _famotidine: Crystal,
+) -> None:
+    """An unknown schedule uses one-cycle on the first iteration and fails on the next."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    optimizer = _RecordingOptimizer()
+    with pytest.raises(ValueError, match="unknown learning-rate schedule"):
+        local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=4,
+            n_reflections=32,
+            n_iterations=4,
+            n_cooldown=2,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            optimizer=optimizer,
+            learning_rate_schedule="mystery",
+            learning_rate=0.5,
+        )
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.05)
+    assert optimizer.zero_grad_calls == 2
+    assert optimizer.step_calls == 1
+
+
 def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
     """H-inclusive chi-squared matches the minimum with H kept and differs when H is ignored."""
     external, internal = _fixed_dofs(_famotidine)
@@ -354,6 +612,276 @@ def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
     assert ignored.best_chisqd_with_h != pytest.approx(
         float(ignored.chisqd.min()), rel=1e-6
     )
+
+
+def test_minimise_restraint_objective_and_gradients(_famotidine: Crystal) -> None:
+    """Active distance, angle and torsion restraints enter the objective and gradients."""
+    _add_core_restraints(_famotidine)
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:16]
+    internal = internal[:16]
+    restrained = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=16,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+        save_loss=True,
+        save_grad=True,
+        restraint_weight_type="constant",
+    )
+    plain = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=16,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+        save_loss=True,
+        save_grad=True,
+        use_restraints=False,
+    )
+    chi, penalty, objective, inputs = _reference_restrained_objective(
+        _famotidine, restrained.external, restrained.internal, "constant"
+    )
+    assert np.all(penalty.detach().numpy() > 0.0)
+    assert restrained.losses is not None and restrained.losses.shape == (1,)
+    assert np.isclose(restrained.losses[0], float(objective.detach()), rtol=1e-6)
+    assert plain.losses is not None and plain.losses.shape == (1,)
+    assert np.isclose(plain.losses[0], float(chi.detach().sum()), rtol=1e-6)
+    assert restrained.losses[0] > plain.losses[0]
+    objective.backward()
+    assert inputs.external is not None and inputs.external.grad is not None
+    assert inputs.internal is not None and inputs.internal.grad is not None
+    assert restrained.gradients is not None and plain.gradients is not None
+    assert _rel_max(inputs.external.grad.numpy(), restrained.gradients[0][0]) <= 1e-5
+    assert _rel_max(inputs.internal.grad.numpy(), restrained.gradients[0][1]) <= 1e-5
+    assert _rel_max(restrained.gradients[0][0], plain.gradients[0][0]) > 0.0
+    assert _rel_max(restrained.gradients[0][1], plain.gradients[0][1]) > 0.0
+
+
+def test_minimise_restraint_weighting_modes_scale_penalty(_famotidine: Crystal) -> None:
+    """Constant, minimum-chi and per-sample-chi restraint weighting compose matching losses."""
+    _add_core_restraints(_famotidine)
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:16]
+    internal = internal[:16]
+    losses: dict[str, float] = {}
+    for weight_type in ("chisqd", "min_chisqd", "constant"):
+        result = local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=16,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule="constant",
+            learning_rate=0.01,
+            save_loss=True,
+            restraint_weight_type=weight_type,
+        )
+        _, _, objective, _ = _reference_restrained_objective(
+            _famotidine, result.external, result.internal, weight_type
+        )
+        assert result.losses is not None and result.losses.shape == (1,)
+        losses[weight_type] = float(result.losses[0])
+        assert np.isclose(losses[weight_type], float(objective.detach()), rtol=1e-6)
+    assert losses["constant"] != pytest.approx(losses["chisqd"])
+    assert losses["min_chisqd"] != pytest.approx(losses["chisqd"])
+    assert losses["constant"] != pytest.approx(losses["min_chisqd"])
+
+
+def test_minimise_active_restraints_reduce_penalty_and_loss(
+    _famotidine: Crystal,
+) -> None:
+    """Optimisation with active restraints lowers both the objective and restraint penalty."""
+    _add_core_restraints(_famotidine)
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:32]
+    internal = internal[:32]
+    initial_penalty = _reference_restraint_penalty(_famotidine, external, internal)
+    result = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=32,
+        n_reflections=32,
+        n_iterations=15,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+        save_loss=True,
+        restraint_weight_type="chisqd",
+    )
+    final_penalty = _reference_restraint_penalty(
+        _famotidine, result.external, result.internal
+    )
+    assert result.losses is not None and result.losses.shape == (15,)
+    assert np.isfinite(result.losses).all()
+    assert float(result.losses[-1]) < float(result.losses[0])
+    assert float(final_penalty.mean()) < float(initial_penalty.mean())
+    assert float(final_penalty.min()) < float(initial_penalty.min())
+
+
+def test_minimise_empty_restraint_lists_match_unrestrained_run(
+    _famotidine: Crystal,
+) -> None:
+    """Explicitly enabling restraints on a crystal without restraints matches the plain path."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:16]
+    internal = internal[:16]
+    results: dict[bool | None, local.RunResult] = {}
+    for use_restraints in (None, False, True):
+        results[use_restraints] = local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=16,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule="constant",
+            learning_rate=0.01,
+            save_loss=True,
+            save_grad=True,
+            use_restraints=use_restraints,
+        )
+    base = results[False]
+    assert base.losses is not None and base.gradients is not None
+    for mode in (None, True):
+        result = results[mode]
+        assert np.array_equal(result.chisqd, base.chisqd)
+        assert result.losses is not None
+        assert np.array_equal(result.losses, base.losses)
+        assert result.gradients is not None
+        assert np.array_equal(result.gradients[0][0], base.gradients[0][0])
+        assert np.array_equal(result.gradients[0][1], base.gradients[0][1])
+
+
+def test_minimise_restraint_indices_follow_ignore_h_setting(
+    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Restraint atom indices follow the no-H or full atom table selected by the crystal flag."""
+    _add_core_restraints(_famotidine)
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    captured: list[dict[str, Any]] = []
+    original = restraints.get_restraint_penalties
+
+    def recording_penalties(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Record restraint tensors and delegate to the reference penalty."""
+        captured.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        local.restraints, "get_restraint_penalties", recording_penalties
+    )
+    for ignore_h in (True, False):
+        _famotidine.ignore_H_atoms = ignore_h
+        local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=4,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule="constant",
+            learning_rate=0.01,
+            use_restraints=True,
+            restraint_weight_type="constant",
+        )
+    assert len(captured) == 2
+    no_h_kwargs, full_kwargs = captured
+    for kwargs in (no_h_kwargs, full_kwargs):
+        assert kwargs["restrain_d"] is True
+        assert kwargs["restrain_a"] is True
+        assert kwargs["restrain_t"] is True
+    assert no_h_kwargs["d_atoms"].tolist() == [[4, 6]]
+    assert no_h_kwargs["a_atoms"].tolist() == [[4, 5, 6, 7]]
+    assert no_h_kwargs["t_atoms"].tolist() == [[4, 5, 6, 7]]
+    assert full_kwargs["d_atoms"].tolist() == [[6, 12]]
+    assert full_kwargs["a_atoms"].tolist() == [[6, 9, 12, 13]]
+    assert full_kwargs["t_atoms"].tolist() == [[6, 9, 12, 13]]
+
+
+def test_minimise_torsion_shadowing_restores_full_internal_width_and_signs(
+    _famotidine: Crystal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shadowed torsions expand back to the full internal width with mapped or acentric signs."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    base = np.repeat(internal[:, :1], 7, axis=1)
+    assert np.all(np.abs(base) > 1e-3)
+    expected_signs = np.ones((4, 7), dtype=np.float32)
+    expected_signs[1, 6] = -1.0
+    expected_signs[2, 5] = -1.0
+    expected_signs[3, 5] = -1.0
+    expected_signs[3, 6] = -1.0
+    for centrosymmetric, mapping in ((True, False), (True, True), (False, False)):
+        monkeypatch.setattr(_famotidine, "centrosymmetric", centrosymmetric)
+        result = local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=4,
+            n_reflections=32,
+            n_iterations=1,
+            n_cooldown=1,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            learning_rate_schedule="constant",
+            learning_rate=0.01,
+            torsion_shadowing=True,
+            Z_prime=7,
+            mapping=mapping,
+        )
+        assert result.internal.shape == internal.shape
+        expected = base if (centrosymmetric and not mapping) else base * expected_signs
+        assert np.allclose(result.internal, expected)
 
 
 def test_minimise_restores_ignore_h_after_post_processing_failure(
