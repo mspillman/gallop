@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import numpy as np
 import pytest
@@ -30,10 +31,10 @@ def test_dash_zmatrix_data_record_validates_and_converts(data_dir: Path) -> None
     assert np.array_equal(fragment.coords, data.coords)
 
 
-def test_gaussian_zmatrix_reader_supports_padding_and_variables(
+def test_gaussian_zmatrix_reader_parses_full_rows_with_variables(
     tmp_path: Path,
 ) -> None:
-    """A synthetic Gaussian Z-matrix with variables parses into a valid fragment."""
+    """A synthetic Gaussian Z-matrix with variables in full rows parses into a valid fragment."""
     path = tmp_path / "gaussian.zmatrix"
     path.write_text(
         "Z-Matrix:\nC 0 0.0 0 0.0 0 0.0\nC 1 R1 1 0.0 0 0.0\nVariables:\nR1 1.5\n"
@@ -185,3 +186,57 @@ def test_gaussian_zmatrix_parser_rejects_malformed_inputs(
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=match):
         read_gaussian_zmatrix(str(path))
+
+
+@pytest.mark.parametrize(
+    ("line", "missing"),
+    [
+        ("C", "bond, angle, torsion"),
+        ("C 3 1.5", "angle, torsion"),
+        ("C 3 1.5 2", "torsion"),
+        ("C 3 1.5 2 109.5", "torsion"),
+    ],
+    ids=["element-only", "no-angle-or-torsion", "no-torsion", "no-torsion-value"],
+)
+def test_gaussian_zmatrix_rejects_short_fourth_atom_row(
+    tmp_path: Path, line: str, missing: str
+) -> None:
+    """A fourth-or-later atom missing connection fields is rejected instead of aliasing an atom."""
+    path = tmp_path / "short_fourth_atom.zmatrix"
+    path.write_text(
+        "Z-Matrix:\n"
+        "C 0 0.0 0 0.0 0 0.0\n"
+        "C 1 1.5 1 90.0 0 0.0\n"
+        "C 2 1.5 2 90.0 1 90.0\n"
+        f"{line}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            f"short_fourth_atom.zmatrix:5: Gaussian Z-matrix atom 4 is missing "
+            f"connection fields: {missing}"
+        ),
+    ):
+        read_gaussian_zmatrix(str(path))
+
+
+def test_gaussian_zmatrix_full_fourth_atom_row_converts_without_aliasing(
+    tmp_path: Path,
+) -> None:
+    """A full-length fourth atom row converts using its explicit connection indices."""
+    path = tmp_path / "full_fourth_atom.zmatrix"
+    path.write_text(
+        "Z-Matrix:\n"
+        "C 0 0.0 0 0.0 0 0.0\n"
+        "C 1 1.5 1 90.0 0 0.0\n"
+        "C 2 1.5 2 90.0 1 90.0\n"
+        "C 3 1.5 2 109.5 1 180.0\n",
+        encoding="utf-8",
+    )
+    fragment = read_fragment(str(path), zmformat="gaussian")
+    assert fragment.bond_connection.tolist() == [-1, 0, 1, 2]
+    assert fragment.angle_connection.tolist() == [-1, 0, 1, 1]
+    assert fragment.torsion_connection.tolist() == [-1, -1, 0, 0]
+    assert fragment.initial_cartesian.shape == (4, 3)
+    assert np.isfinite(fragment.initial_cartesian).all()

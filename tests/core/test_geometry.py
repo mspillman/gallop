@@ -298,8 +298,10 @@ def test_geometry_module_has_no_retired_codegen_writer_helpers() -> None:
     assert not hasattr(geometry, "unrolled_module_writer")
 
 
-def test_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
-    """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
+def test_get_asymmetric_coords_from_numpy_matches_oracle_and_defaults_to_one_sample(
+    data_dir: Path,
+) -> None:
+    """The NumPy wrapper matches the geometry oracle and defaults n_samples to one sample."""
     s = Crystal(name="Fam", ignore_H_atoms=True)
     s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
     add_zmatrix(s, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
@@ -311,22 +313,34 @@ def test_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
         s,
         external,
         internal,
+        n_samples=2,
         device=torch.device("cpu"),
         verbose=False,
         backend="reference",
+    )
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        s,
+        external=external,
+        internal=internal,
+        n_samples=2,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+    )
+    expected = (
+        geometry.asymmetric_coords(inputs, backend="reference").detach().cpu().numpy()
     )
     assert isinstance(out, np.ndarray)
     assert out.shape == (2, 20, 3)
-    assert np.isfinite(out).all()
-    external_one = external[:1]
-    internal_one = internal[:1]
-    single = geometry.get_asymmetric_coords_from_numpy(
+    assert np.allclose(out, expected, atol=1e-6)
+    default_single = geometry.get_asymmetric_coords_from_numpy(
         s,
-        external_one,
-        internal_one,
-        n_samples=1,
+        external[:1],
+        internal[:1],
         device=torch.device("cpu"),
         verbose=False,
         backend="reference",
     )
-    assert single.shape == (1, 20, 3)
+    assert default_single.shape == (1, 20, 3)
+    assert np.allclose(default_single, out[:1], atol=1e-6)

@@ -194,7 +194,26 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
             if fields[0].endswith(":"):
                 continue
             row = list(fields)
+            atom_index = len(zmatrix_rows)
             if len(row) < 7:
+                # Fourth-or-later atoms need all three connection fields;
+                # zero-padding them would become negative Cartesian indices.
+                if atom_index >= 3:
+                    missing_connections = [
+                        field_name
+                        for field_index, field_name in (
+                            (1, "bond"),
+                            (3, "angle"),
+                            (5, "torsion"),
+                        )
+                        if field_index >= len(row)
+                    ]
+                    if missing_connections:
+                        raise ValueError(
+                            f"{filename}:{line_no}: Gaussian Z-matrix atom "
+                            f"{atom_index + 1} is missing connection fields: "
+                            f"{', '.join(missing_connections)}"
+                        )
                 # Field 0 is the element; odd fields are integer connection
                 # indices and even fields are floating-point values.
                 for field_index in range(len(row), 7):

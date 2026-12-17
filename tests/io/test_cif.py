@@ -49,32 +49,20 @@ def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
     assert s.CIF_dw_factors is None
 
 
-def test_get_chisqd_from_cif_matches_manual_pipeline(
-    data_dir: Path,
-    test_data_dir: Path,
-) -> None:
-    """get_chisqd_from_cif matches the explicit CIF-coordinate intensity and chi-squared pipeline."""
-    s = Crystal(name="Famotidine_cif", ignore_H_atoms=True)
-    s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    io_cif.get_CIF_atomic_coords_and_species(
-        s, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
-    )
-    out = chisqd.get_chisqd_from_cif(
-        s,
-        n_reflections=16,
-        include_dw_factors=True,
-        dtype=torch.float64,
-        device=torch.device("cpu"),
-        backend="reference",
-    )
-    assert isinstance(out, np.ndarray)
+def _expected_chisqd_from_cif(
+    crystal: Crystal,
+    *,
+    n_reflections: int,
+    include_dw_factors: bool,
+) -> np.ndarray:
+    """Evaluate the explicit CIF-coordinate intensity and chi-squared reference pipeline."""
     inputs = chisqd_inputs.build_chisqd_inputs(
-        s,
+        crystal,
         device=torch.device("cpu"),
         dtype=torch.float64,
-        n_reflections=16,
+        n_reflections=n_reflections,
         verbose=False,
-        include_dw_factors=True,
+        include_dw_factors=include_dw_factors,
         requires_grad=False,
         from_CIF=True,
     )
@@ -90,16 +78,43 @@ def test_get_chisqd_from_cif_matches_manual_pipeline(
         observed_intensities=inputs.observed,
         chisqd_scale_sum_1_1=inputs.chisqd_scale_sum_1_1,
     )
-    assert np.allclose(out, expected.detach().cpu().numpy(), atol=1e-10)
+    return expected.detach().cpu().numpy()
+
+
+def test_get_chisqd_from_cif_matches_manual_pipeline(
+    data_dir: Path,
+    test_data_dir: Path,
+) -> None:
+    """get_chisqd_from_cif matches the explicit CIF pipeline with and without DW factors."""
+    s = Crystal(name="Famotidine_cif", ignore_H_atoms=True)
+    s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    io_cif.get_CIF_atomic_coords_and_species(
+        s, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
+    )
+    out = chisqd.get_chisqd_from_cif(
+        s,
+        n_reflections=16,
+        include_dw_factors=True,
+        dtype=torch.float64,
+        device=torch.device("cpu"),
+        backend="reference",
+    )
+    assert isinstance(out, np.ndarray)
+    expected = _expected_chisqd_from_cif(s, n_reflections=16, include_dw_factors=True)
+    assert np.allclose(out, expected, atol=1e-10)
     no_dw = chisqd.get_chisqd_from_cif(
         s,
-        n_reflections=8,
+        n_reflections=16,
         include_dw_factors=False,
         dtype=torch.float64,
         device=torch.device("cpu"),
         backend="reference",
     )
-    assert no_dw.shape == out.shape
+    expected_no_dw = _expected_chisqd_from_cif(
+        s, n_reflections=16, include_dw_factors=False
+    )
+    assert np.allclose(no_dw, expected_no_dw, atol=1e-10)
+    assert not np.allclose(no_dw, out, atol=1e-10)
 
 
 def _famotidine_for_save(data_dir: Path) -> Crystal:
@@ -266,9 +281,12 @@ def test_cif_reader_rejects_malformed_cif_and_missing_cell_values(
 
 
 def test_dash_cif_writer_round_trip_is_parseable_by_gemmi(
-    data_dir: Path, tmp_path: Path
+    data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The gemmi result CIF writer produces a parseable document with expected data fields."""
+    monkeypatch.chdir(tmp_path)
     structure = _famotidine_for_save(data_dir)
     from gallop.api.results import RunResult
 
@@ -289,6 +307,8 @@ def test_dash_cif_writer_round_trip_is_parseable_by_gemmi(
         md_factor=np.ones((1, 1), dtype=np.float32),
     )
     output = write_best_result_cif(structure, result, filename_root="gemmi_roundtrip")
+    assert output.exists()
+    assert output.resolve().parent == tmp_path.resolve()
     parsed = io_cif.read_cif_data(str(output))
     assert parsed.space_group_number == structure.sg_number
     assert len(parsed.atom_sites) > 0
