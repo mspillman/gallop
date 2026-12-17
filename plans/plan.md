@@ -753,7 +753,7 @@ on a packaged example, committed with the Phase 1 metadata.
 no `torch.jit` under `gallop/`; no `*args/**kwargs` on core/optim public
 signatures; CPU eager-vs-scripted measurement recorded.
 
-### Phase 8 — Retire the 22 ITA branches (1–2 days; decision recorded 2026-12-16, deletion after 8.2)
+### Phase 8 — Retire the 22 ITA branches (DONE: 8.2 `dc53a24`/`998147d`/`f4280ba`; 8.1 `64990bd`/`575b7ad`/`7bbcdf1`/`40d6529`)
 
 **Maintainer decision (2026-12-16):** the full symmetry-expansion route using
 setting-aware affine matrices is authoritative for **all 22** hard-coded ITA
@@ -765,13 +765,20 @@ discrepancies are setting-resolution cases handled by 8.2. Phase 1 fixtures
 remain the oracle (no one-release window); the SG 5 forbidden-reflection xfail
 flips green and is removed with the deletion; `reconcile_sg.py` remains the
 gate until the branch deletion lands.
-**T-D5 must be resolved in the same change:** the `compile` tier's body *is*
-the 22 branches, and Dynamo cannot trace the scripted fallback helpers, so a
-branch-free body disables the compile tier process-wide. Measure the compile
-tier against `reference` on non-Triton CUDA for one packaged example, then
-either (a) delete the compile tier and its `_COMPILED_SGS` here, or (b) make
-the fallback helpers traceable and compile the fallback. Record the outcome
-with the SG verdicts.
+**T-D5 disposition (DONE):** all 22 branches and `_COMPILED_SGS` are deleted; the
+traceable generic symmetry-expansion body is compiled for every SG, the compile
+tier is retained, and automatic compile selection is restricted to CUDA
+(explicit `backend="compile"` remains CPU-capable). Cold-cache CPU and
+non-Triton CUDA measurements on the clean measured commit `7bbcdf1` are tracked in
+`tests/baselines/compile_vs_reference.json` via
+`tests/tools/measure_compile_vs_reference.py`: CPU warm compile/reference ~0.084
+(~12×) but first call ~6.77 s and break-even ~266 calls plus a C++/Inductor
+toolchain dependency; CUDA warm ratio ~0.343, first call ~3.53 s. Compile
+coverage includes SG 14, SG 5 acentric and SG 48 choice 1 with `requires_grad`
+and weighted gradients, construction/warm failure fallback and Runner metadata
+refresh. The SG 5 forbidden-reflection xfail is removed, and
+`reconcile_sg.py`/`sg_oracle_probe.py` are retired with the deletion record in
+`tests/tools/README.md`.
 *Exit:* all 22 branches (and dead tiers) deleted with the deletion record;
 T-D5 disposition recorded; CPU/Triton/slow/baselines green.
 
@@ -829,7 +836,7 @@ intensity/chisqd equivalence on a non-standard-setting synthetic structure.
 Keep CPU/Triton/slow suites and the 12 existing baselines green; no new
 unadjudicated ITA branch is introduced.
 
-### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days; 9.1 DONE)
+### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days; 9.1 DONE, 9.2 active)
 
 Scattering-table cache + prefix vectorisation (F25) with summation-order
 validation; **restraint pipeline refactor and Triton-integration investigation
@@ -855,7 +862,7 @@ still justifies it; mypy strict flipped to blocking on
 written go/no-go and typed static setup tests (and Triton equivalence gates if
 adopted); strict CI green.
 
-### Phase 10 — App extraction, additive UI pins (1–2 days, droppable; 10.1/10.3 DONE)
+### Phase 10 — App extraction, additive UI pins (1–2 days, droppable; DONE)
 
 Streamlit code to `app/streamlit/` (extracting `streamlit_utils/__init__.py`
 implementations into named modules; initialisers re-export interfaces only),

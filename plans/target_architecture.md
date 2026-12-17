@@ -52,12 +52,14 @@ comment claiming coverage of "(2 and 14)" is stale relative to both the code
 and HANDOVER's all-SG claim; the comment is wrong, not the code. Disposition:
 delete the comment, specify the real capability predicate (§3.1).
 
-**0.3 The `torch.compile` tier is SG-gated and TorchScript-limited.**
-`_COMPILED_SGS` (a frozenset duplicating the 22-branch list) admits only
-dedicated-branch SGs, because Dynamo cannot trace the scripted fallback
-helpers. So **C2/C3 from rev 3 survive in the compile/torchscript tiers** even
-though the Triton tier bypasses them. Any design that deletes the compile tier
-must say where non-Triton CUDA execution goes (answer: TorchScript reference).
+**0.3 The `torch.compile` tier was SG-gated and TorchScript-limited (RESOLVED).**
+Historically `_COMPILED_SGS` admitted only dedicated-branch SGs because Dynamo
+could not trace the scripted fallback helpers. Phase 8.1 deleted the 22 branches
+and `_COMPILED_SGS`, made the generic symmetry-expansion body traceable, and
+moved the retained compile tier onto that body for every SG; automatic compile
+selection is CUDA-only while explicit `backend="compile"` remains available on
+CPU, with the T-D5 measurement tracked in
+`tests/baselines/compile_vs_reference.json`.
 
 **0.4 Two layouts are threaded through kwargs.** `atom_major=True`
 (ZM→Cart emits `(n_atoms, 3, n_samples)`) pairs with
@@ -335,15 +337,14 @@ Failure semantics:
 `asymmetric_coords(bundle, ...) -> Tensor` in `core/geometry.py`; the fused chain in `core/backends/zmchain_triton.py` handles flexible fragments (`dof > 7`, ≥4 atoms, no shadowing-widened internals) **and** rigid fragments (`dof == 7`) via dedicated kernels, with PyTorch fallback for CPU / float64 / grad-requiring / non-sample-invariant inputs. Quaternion normalisation, R construction and the R@Linv matmul are in-register kernel math (shared `_quat_to_A` / `_rigid_grad_epilogue`-style helpers); the transpose quirk (§0.6) is documented at the helper, with a test that fails if the formula is ever "corrected" to the conventional one. Single-atom fragments and concatenation stay shared PyTorch used by **both** tiers (after the rename there is no circular import to dodge). The `Unsupported`-on-first-3-atoms and shadowing conditions become
 predicate clauses with documented reasons.
 
-**Intensities.** Semantic function
+**Intensities (DONE Phase 8.1).** Semantic function
 `calculate_intensities(...)` in `core/intensities.py`. FUSED (the single
-fallback kernel, all SGs) is the default on capable input. The 22 ITA branches
-move verbatim into the reference implementation as
-`_calculate_intensities_body` and are frozen: no edits except the SG-verdict
-gate outcome. `_COMPILED_SGS` is deleted as a separate list — the compile
-tier's admissibility **is** "has a dedicated branch", derived from the same
-source, not a second handwritten set. The compile tier itself is retained for
-now (it is the only accelerated non-Triton CUDA path) under decision D5 below.
+fallback kernel, all SGs) is the default on capable input. All 22 hard-coded
+ITA branches and `_COMPILED_SGS` are deleted; the reference/production path is
+the generic full-cell symmetry expansion for every SG. The compile tier is
+retained on that traceable generic body and is auto-selected only on CUDA
+(explicit `backend="compile"` works on CPU); measurements and rationale live in
+`tests/baselines/compile_vs_reference.json` and `core/backends/selector.py`.
 Non-standard space-group settings (for example DASH `14:b1`/`14:3`) are
 handled by resolving setting-specific symmetry operations and affine matrices
 at the IO/core boundary (pymatgen/spglib setting metadata); the fused kernel
@@ -406,7 +407,7 @@ Rules (all are test-asserted, see the addendum):
 | `GALLOP_*` ambient reads (`os.environ` at call time) | Phase 5: deleted; env reaches config only through `pydantic-settings` (mapping in §4) |
 | `print(...)` dispatch announcements | Phase 3: `logging.getLogger(__name__)` + a `Runner`-level `reporter` callback for UI progress |
 | `atom_major` / `coords_sample_major` stealth kwargs | Phase 6: explicit layout threading (§3.3) |
-| `_COMPILED_SGS` duplicate list | Phase 5: derived from the branch table, single source |
+| `_COMPILED_SGS` duplicate list | DONE (Phase 8.1): deleted with the 22 branches; compile tier now compiles the generic expansion for every SG |
 | `RunResult` legacy key map + `from_legacy_dict`/`to_legacy_dict` | Phase 5.6: deleted; callers consume canonical `RunResult` fields directly |
 | Raw-dict parser adapters (`_crystal_data_from_raw`, wrapper loaders) | DONE (Phase 5.8): deleted; parser classes return validated pydantic `PxrdData` directly |
 | `CrystalData` name and manual `__post_init__` validation farm | DONE (Phase 5.8): renamed `PxrdData` and validated with pydantic at the IO boundary |
