@@ -138,6 +138,46 @@ def test_write_best_result_cif_handles_missing_crystal_source(
     assert path.exists()
 
 
+def test_write_best_result_cif_selects_minimum_chisqd_state_for_metadata_and_po(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """The CIF uses the minimum-chisqd row for comments, profile metadata and PO."""
+    structure = _structure(data_dir)
+    external = np.zeros(
+        (2, structure.total_external_degrees_of_freedom), dtype=np.float32
+    )
+    external[0, structure.total_position_degrees_of_freedom :] = np.array(
+        [1.0, 0.0, 0.0, 0.0]
+    )
+    external[1, structure.total_position_degrees_of_freedom :] = np.array(
+        [0.5, 0.5, 0.0, 0.0]
+    )
+    external[1, 0] = 0.1
+    internal = np.zeros(
+        (2, structure.total_internal_degrees_of_freedom), dtype=np.float32
+    )
+    internal[1, 0] = 0.25
+    result = RunResult(
+        external=external,
+        internal=internal,
+        chisqd=np.array([4.0, 2.0], dtype=np.float32),
+        iteration=0,
+        profile_chisqd=1.23456,
+        po_axis=(0, 0, 1),
+        md_factor=np.array([[0.8], [0.4]], dtype=np.float32),
+    )
+    path = write_best_result_cif(
+        structure, result, n_reflections=16, filename_root=str(tmp_path / "best_row")
+    )
+    text = path.read_text(encoding="utf-8")
+    expected_external = ",".join(list(external[1].astype(str)))
+    expected_internal = ",".join(list(internal[1].astype(str)))
+    assert f"# GALLOP External Coords = {expected_external}" in text
+    assert f"# GALLOP Internal Coords = {expected_internal}" in text
+    assert "# Profile chisqd = 1.235" in text
+    assert "Magnitude = 0.4" in text
+
+
 def test_trajectory_cif_frames_returns_one_parseable_cif_per_frame(
     data_dir: Path, tmp_path: Path
 ) -> None:
@@ -178,6 +218,46 @@ def test_trajectory_cif_frames_returns_one_parseable_cif_per_frame(
         parsed = read_cif_data(str(path))
         assert parsed.space_group_number == structure.sg_number
         assert len(parsed.atom_sites) > 0
+
+
+def test_trajectory_cif_frames_selects_best_final_particle(data_dir: Path) -> None:
+    """Trajectory frames use the particle with the lowest final-frame chisqd."""
+    structure = _structure(data_dir)
+    external = np.zeros(
+        (2, 2, structure.total_external_degrees_of_freedom), dtype=np.float32
+    )
+    external[:, :, structure.total_position_degrees_of_freedom :] = np.array(
+        [1.0, 0.0, 0.0, 0.0]
+    )
+    external[0, 0, 0] = 0.1
+    external[0, 1, 0] = 0.2
+    external[1, 0, 0] = 0.3
+    external[1, 1, 0] = 0.4
+    internal = np.zeros(
+        (2, 2, structure.total_internal_degrees_of_freedom), dtype=np.float32
+    )
+    internal[0, 0, 0] = 0.11
+    internal[0, 1, 0] = 0.22
+    internal[1, 0, 0] = 0.33
+    internal[1, 1, 0] = 0.44
+    chisqd = np.array([[4.0, 3.0], [2.0, 1.0]], dtype=np.float32)
+    result = RunResult(
+        external=external[-1, 1].reshape(1, -1),
+        internal=internal[-1, 1].reshape(1, -1),
+        chisqd=chisqd[-1, 1].reshape(1),
+        iteration=1,
+        trajectories=[
+            (external[0], internal[0], chisqd[0]),
+            (external[1], internal[1], chisqd[1]),
+        ],
+    )
+    frames = trajectory_cif_frames(structure, result, filename_root="best_particle")
+    assert len(frames) == 2
+    for frame_index, frame in enumerate(frames):
+        expected_external = ",".join(list(external[frame_index, 1].astype(str)))
+        expected_internal = ",".join(list(internal[frame_index, 1].astype(str)))
+        assert f"# GALLOP External Coords = {expected_external}" in frame
+        assert f"# GALLOP Internal Coords = {expected_internal}" in frame
 
 
 def _swarm_with_best_state(data_dir: Path) -> Swarm:
