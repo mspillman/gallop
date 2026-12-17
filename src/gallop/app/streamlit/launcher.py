@@ -28,10 +28,15 @@ def main() -> None:
 
     try:
         subprocess.run(command, check=True)
-    except (FileNotFoundError, subprocess.CalledProcessError):
+    except FileNotFoundError:
         logger.error("Error: 'streamlit' command not found.")
         logger.error(
             "Please make sure Streamlit is installed in your environment "
             "(`pip install streamlit`)."
+        )
+        sys.exit(1)
+    except subprocess.CalledProcessError as exc:
+        logger.error(
+            "Error: Streamlit app launch failed with return code %s.", exc.returncode
         )
         sys.exit(1)

@@ -22,7 +22,7 @@ from gallop.io.results import trajectory_cif_frames, write_best_result_cif
 from gallop.report import save_animation_from_trajectory
 
 
-def plot_swarms(chisqd: np.ndarray, run_settings: RunSettings) -> Any:
+def plot_swarms(chisqd: np.ndarray, run_settings: RunSettings) -> None:
     """Plot per-particle chi-squared values grouped by subswarm."""
     st.write("")
     st.write("")
@@ -88,7 +88,7 @@ def plot_structure(
     i: int,
     hide_H: bool = True,
     interval: int = 30,
-) -> Any:
+) -> None:
     """Render the current best structure or trajectory animation in py3Dmol."""
     if hide_H:
         st.write(f"Iteration {i + 1}. H hidden for clarity")
@@ -124,7 +124,7 @@ def plot_structure(
     st.components.v1.html(html, width=600, height=400)
 
 
-def plot_profile(struct: Any, result: RunResult, i: int) -> Any:
+def plot_profile(struct: Any, result: RunResult, i: int) -> None:
     """Plot observed and calculated profiles and residuals when DASH profile data is available."""
     if struct.source.lower() == "dash":
         if struct.ignore_H_atoms:

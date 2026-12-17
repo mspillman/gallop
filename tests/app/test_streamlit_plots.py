@@ -40,6 +40,19 @@ REORDERED_ATOM_SITE_CIF_TEXT = (
     "O1 0.7 O\n"
 )
 
+ONLY_HYDROGEN_ATOM_SITE_CIF_TEXT = (
+    "data_structure\n"
+    "_cell_length_a 5.0\n"
+    "loop_\n"
+    "_atom_site_type_symbol\n"
+    "_atom_site_label\n"
+    "_atom_site_fract_x\n"
+    "_atom_site_fract_y\n"
+    "_atom_site_fract_z\n"
+    "H H1 0.4 0.5 0.6\n"
+    "H H2 0.1 0.2 0.3\n"
+)
+
 
 def test_filter_structure_cif_handles_blank_and_non_atom_records() -> None:
     """Blank lines and non-atom records do not break hydrogen filtering."""
@@ -82,3 +95,11 @@ def test_filter_structure_cif_uses_type_symbol_column_index() -> None:
     ]
     assert labels == ["C1", "O1"]
     assert site_types == ["C", "O"]
+
+
+def test_filter_structure_cif_handles_loop_with_only_hydrogen_rows() -> None:
+    """An atom-site loop containing only hydrogens yields no remaining sites."""
+    filtered = plots.filter_structure_cif(ONLY_HYDROGEN_ATOM_SITE_CIF_TEXT, hide_H=True)
+    block = gemmi.cif.read_string(filtered).sole_block()
+    assert list(block.find_values("_atom_site_type_symbol")) == []
+    assert block.find_pair_item("_cell_length_a") is not None

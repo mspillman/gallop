@@ -322,7 +322,7 @@ def get_download_link(
     ui_state: UIState,
     filename: str,
     struct: Any,
-) -> str:
+) -> None:
     """Append result files to the run archive and render a download link."""
     if i == 0 and run == 0:
         zipObj = ZipFile(zipname, "w")

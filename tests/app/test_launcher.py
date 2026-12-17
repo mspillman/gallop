@@ -37,7 +37,7 @@ def test_launcher_errors_when_streamlit_command_missing(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A missing streamlit executable logs an error and exits non-zero."""
+    """A missing streamlit executable logs the install hint and exits non-zero."""
 
     def fake_run(command: list[str], check: bool = False) -> None:
         """Simulate a missing streamlit executable."""
@@ -49,20 +49,21 @@ def test_launcher_errors_when_streamlit_command_missing(
         launcher.main()
     assert exc.value.code == 1
     assert "streamlit" in caplog.text
+    assert "pip install streamlit" in caplog.text
 
 
-def test_launcher_errors_when_streamlit_module_exits_nonzero(
+def test_launcher_errors_when_streamlit_process_exits_nonzero(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A nonzero streamlit module exit logs the missing-Streamlit error."""
+    """A nonzero streamlit process exit logs a launch failure with its return code."""
     calls: list[list[str]] = []
 
     def failing_run(command: list[str], check: bool = False) -> None:
         """Raise the subprocess error produced by a failed module launch."""
         calls.append(command)
         assert check is True
-        raise subprocess.CalledProcessError(returncode=1, cmd=command)
+        raise subprocess.CalledProcessError(returncode=2, cmd=command)
 
     monkeypatch.setattr(launcher.subprocess, "run", failing_run)
     caplog.set_level("ERROR", logger="gallop.app.streamlit.launcher")
@@ -70,13 +71,15 @@ def test_launcher_errors_when_streamlit_module_exits_nonzero(
         launcher.main()
     assert exc.value.code == 1
     assert calls[0][:4] == [launcher.sys.executable, "-m", "streamlit", "run"]
-    assert "streamlit" in caplog.text
+    assert "launch failed" in caplog.text
+    assert "return code 2" in caplog.text
+    assert "pip install streamlit" not in caplog.text
 
 
-def test_launcher_subprocess_reports_missing_streamlit(
+def test_launcher_subprocess_reports_launch_failure(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    """The real module launch failure path logs an error and exits non-zero."""
+    """The real subprocess launch failure path logs an error and exits non-zero."""
     (tmp_path / "streamlit.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join([str(tmp_path), str(repo_root / "src")])
@@ -89,8 +92,9 @@ def test_launcher_subprocess_reports_missing_streamlit(
         text=True,
     )
     assert result.returncode == 1
-    assert "streamlit" in result.stderr.lower()
-    assert "pip install streamlit" in result.stderr
+    assert "launch failed" in result.stderr
+    assert "return code 1" in result.stderr
+    assert "pip install streamlit" not in result.stderr
 
 
 def test_gallop_ui_entry_point_resolves_to_launcher(repo_root: Path) -> None:
