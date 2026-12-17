@@ -80,14 +80,15 @@ def test_remove_hydrogen_keeps_heavy_atoms_and_remaps_connections(
     assert z.torsion_refinable_no_H.tolist().count(1) == 7
 
 
-@pytest.mark.xfail(
-    reason="hydrogen counts are shifted by one atom when hydrogen atoms are removed",
-    strict=True,
+@pytest.mark.parametrize(
+    "filename",
+    ["FOGVIG03_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
 )
-@pytest.mark.xfail_bug
-def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(data_dir: Path) -> None:
+def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(
+    data_dir: Path, filename: str
+) -> None:
     """Each heavy atom records the number of hydrogens bonded to it."""
-    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z = read_fragment(str(data_dir / filename))
     counts: dict[int, int] = {}
     for element, parent in zip(z.elements, z.bond_connection + 1):
         if element == "H":
@@ -95,6 +96,18 @@ def test_remove_hydrogen_counts_hydrogens_per_heavy_atom(data_dir: Path) -> None
     old_heavy_indices = [i + 1 for i, el in enumerate(z.elements) if el != "H"]
     expected = [counts.get(i, 0) for i in old_heavy_indices]
     assert z.n_H_connected.tolist() == expected
+    assert len(z.n_H_connected) == len(z.elements_no_H)
+    assert sum(expected) == z.elements.count("H")
+
+
+def test_remove_hydrogen_counts_match_specific_famotidine_atoms(
+    data_dir: Path,
+) -> None:
+    """The first Famotidine heavy atoms carry their expected attached-hydrogen counts."""
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    assert z.elements_no_H[:4] == ["S", "C", "C", "C"]
+    assert z.n_H_connected[:4].tolist() == [0, 2, 2, 2]
+    assert int(z.n_H_connected.sum()) == int(z.elements.count("H"))
 
 
 def test_zm_angles_to_radians_does_not_mutate_input() -> None:
@@ -126,21 +139,48 @@ def test_zmatrix_dict_round_trip_preserves_arrays_and_scalars(data_dir: Path) ->
     assert restored.atom_names == z.atom_names
 
 
-@pytest.mark.xfail(
-    reason="numpy integer attributes are not JSON serialisable in to_json",
-    strict=True,
-)
-@pytest.mark.xfail_bug
 def test_zmatrix_json_string_round_trip(data_dir: Path) -> None:
     """The JSON string mode returns parseable JSON that restores the Z-matrix."""
     import json
 
     z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    assert isinstance(z.degrees_of_freedom, np.integer)
     payload = z.to_json(return_json=True)
     assert isinstance(payload, str)
+    parsed = json.loads(payload)
+    assert isinstance(parsed["degrees_of_freedom"][0], int)
     restored = Fragment()
-    restored.from_json(json.loads(payload), is_json=False)
+    restored.from_json(parsed, is_json=False)
     assert restored.elements == z.elements
+    assert restored.elements_no_H == z.elements_no_H
+    assert restored.degrees_of_freedom == z.degrees_of_freedom
+    assert isinstance(restored.degrees_of_freedom, int)
+    assert restored.internal_degrees_of_freedom == z.internal_degrees_of_freedom
+    assert np.array_equal(restored.coords, z.coords)
+    assert np.array_equal(restored.n_H_connected, z.n_H_connected)
+
+
+def test_zmatrix_json_round_trip_preserves_numpy_integer_scalars(
+    data_dir: Path,
+) -> None:
+    """Both serialization modes convert NumPy integer scalars of different widths."""
+    z = read_fragment(str(data_dir / "FOGVIG03_1.zmatrix"))
+    z.degrees_of_freedom = np.int64(14)
+    z.external_degrees_of_freedom = np.int32(7)
+    for return_json in (False, True):
+        payload = z.to_json(return_json=return_json)
+        if return_json:
+            assert isinstance(payload, str)
+            restored = Fragment()
+            restored.from_json(payload, is_json=True)
+        else:
+            assert isinstance(payload, dict)
+            restored = Fragment()
+            restored.from_json(payload, is_json=False)
+        assert restored.degrees_of_freedom == 14
+        assert isinstance(restored.degrees_of_freedom, int)
+        assert restored.external_degrees_of_freedom == 7
+        assert isinstance(restored.external_degrees_of_freedom, int)
 
 
 def test_zmatrix_repr_contains_summary_fields(data_dir: Path) -> None:

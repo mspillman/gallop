@@ -145,6 +145,33 @@ def test_crystal_json_string_omits_profile_tensor_cache() -> None:
     assert np.array_equal(restored.profile, structure.profile)
 
 
+def test_crystal_json_string_round_trip_serialises_numpy_integer_counts(
+    data_dir: Path,
+) -> None:
+    """JSON string mode converts NumPy integer DoF totals and restores the full structure."""
+    structure = _famotidine(data_dir)
+    assert isinstance(structure.total_degrees_of_freedom, np.integer)
+    assert isinstance(structure.total_internal_degrees_of_freedom, np.integer)
+    payload = structure.to_json(return_json=True)
+    assert isinstance(payload, str)
+    parsed = json.loads(payload)
+    assert isinstance(parsed["total_degrees_of_freedom"][0], int)
+    assert isinstance(parsed["total_internal_degrees_of_freedom"][0], int)
+    restored = Crystal()
+    restored.from_json(payload, is_json=True)
+    assert restored.total_degrees_of_freedom == structure.total_degrees_of_freedom
+    assert (
+        restored.total_internal_degrees_of_freedom
+        == structure.total_internal_degrees_of_freedom
+    )
+    assert len(restored.zmatrices) == 1
+    assert (
+        restored.zmatrices[0].degrees_of_freedom
+        == structure.zmatrices[0].degrees_of_freedom
+    )
+    assert np.array_equal(restored.hkl, structure.hkl)
+
+
 def test_crystal_pickle_omits_profile_cache_and_rebuilds_it(data_dir: Path) -> None:
     """Pickling drops the transient profile cache and the restored crystal rebuilds it lazily."""
     structure = _famotidine(data_dir)
@@ -384,13 +411,8 @@ def test_prefix_empty_zmatrix_guard_logs_and_returns_none(
     assert "No Z-matrices have been added" in caplog.text
 
 
-@pytest.mark.xfail(
-    reason="ZM-indexed add_restraint path indexes the Z-matrix object instead of the atom table",
-    strict=True,
-)
-@pytest.mark.xfail_bug
 def test_add_restraint_zm_index_path_documented_behaviour(data_dir: Path) -> None:
-    """Supplying ZM indices should append a distance restraint using 1-based atom indices."""
+    """Supplying ZM indices appends a distance restraint using 1-based atom indices."""
     s = _famotidine(data_dir)
     s.add_restraint(
         {
@@ -403,7 +425,27 @@ def test_add_restraint_zm_index_path_documented_behaviour(data_dir: Path) -> Non
             "weight": 0.5,
         }
     )
-    assert len(s.distance_restraints) == 1
+    assert s.distance_restraints == [[0, 1, 2.0, 0.5]]
+    assert s.distance_restraints_no_H == [[0, 1, 2.0, 0.5]]
+
+
+def test_add_restraint_zm_index_path_honours_zero_indexing(data_dir: Path) -> None:
+    """Zero-based indexing selects the same atoms as the default one-based selectors."""
+    s = _famotidine(data_dir)
+    s.add_restraint(
+        {
+            "type": "distance",
+            "zm1": 0,
+            "atom1": 0,
+            "zm2": 0,
+            "atom2": 1,
+            "value": 2.0,
+            "weight": 0.5,
+        },
+        indexing=0,
+    )
+    assert s.distance_restraints == [[0, 1, 2.0, 0.5]]
+    assert s.distance_restraints_no_H == [[0, 1, 2.0, 0.5]]
 
 
 def test_add_data_single_crystal_source_characterisation(
@@ -533,13 +575,8 @@ def test_add_restraint_atom_names_span_two_zmatrices_and_map_no_h_indices() -> N
     assert structure.distance_restraints_no_H == [[0, 2, 2.0, 0.5]]
 
 
-@pytest.mark.xfail(
-    reason="ZM-filename add_restraint path subscripts a Fragment object",
-    strict=True,
-)
-@pytest.mark.xfail_bug
 def test_add_restraint_zm_filename_path_documented_behaviour(data_dir: Path) -> None:
-    """Supplying Z-matrix filenames should add a distance restraint using 1-based atom indices."""
+    """Supplying Z-matrix filenames adds a distance restraint using 1-based atom indices."""
     structure = _famotidine(data_dir)
     structure.add_restraint(
         {
@@ -552,17 +589,52 @@ def test_add_restraint_zm_filename_path_documented_behaviour(data_dir: Path) -> 
             "weight": 0.5,
         }
     )
-    assert len(structure.distance_restraints) == 1
+    assert structure.distance_restraints == [[0, 1, 2.0, 0.5]]
+    assert structure.distance_restraints_no_H == [[0, 1, 2.0, 0.5]]
 
 
-def test_add_restraint_zm_index_path_current_error(data_dir: Path) -> None:
-    """Integer Z-matrix indices currently error in the zip loop over ZM and atom lists."""
+def test_add_restraint_zm_selectors_map_no_h_indices_across_zmatrices() -> None:
+    """Z-matrix index/filename selectors map local atoms and labels into global tables."""
+    structure = Crystal(ignore_H_atoms=True)
+    structure.zmatrices = [
+        SimpleNamespace(
+            filename="/data/first.zmatrix",
+            elements=["C", "H", "N"],
+            elements_no_H=["C", "N"],
+            atom_names=["C1", "H1", "N1"],
+        ),
+        SimpleNamespace(
+            filename="/data/second.zmatrix",
+            elements=["O", "H"],
+            elements_no_H=["O"],
+            atom_names=["O1", "H2"],
+        ),
+    ]
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "zm1": "first.zmatrix",
+            "atom1": 3,
+            "zm2": 2,
+            "atom2": "O1",
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
+    assert structure.distance_restraints == [[2, 3, 2.0, 0.5]]
+    assert structure.distance_restraints_no_H == [[1, 2, 2.0, 0.5]]
+
+
+def test_add_restraint_zm_selectors_reject_invalid_or_partial_selections(
+    data_dir: Path,
+) -> None:
+    """Out-of-range Z-matrices, unknown filenames and mixed selector use raise errors."""
     structure = _famotidine(data_dir)
-    with pytest.raises(ValueError, match="not enough values to unpack"):
+    with pytest.raises(ValueError, match="out of range"):
         structure.add_restraint(
             {
                 "type": "distance",
-                "zm1": 1,
+                "zm1": 2,
                 "atom1": 1,
                 "zm2": 1,
                 "atom2": 2,
@@ -570,19 +642,25 @@ def test_add_restraint_zm_index_path_current_error(data_dir: Path) -> None:
                 "weight": 0.5,
             }
         )
-
-
-def test_add_restraint_zm_filename_path_current_error(data_dir: Path) -> None:
-    """Z-matrix filenames currently error because a Fragment object is subscripted."""
-    structure = _famotidine(data_dir)
-    with pytest.raises(TypeError, match="not subscriptable"):
+    with pytest.raises(ValueError, match="did not match any loaded Z-matrix"):
         structure.add_restraint(
             {
                 "type": "distance",
-                "zm1": "FOGVIG03_1.zmatrix",
+                "zm1": "missing.zmatrix",
                 "atom1": 1,
-                "zm2": "FOGVIG03_1.zmatrix",
+                "zm2": 1,
                 "atom2": 2,
+                "value": 2.0,
+                "weight": 0.5,
+            }
+        )
+    with pytest.raises(ValueError, match="either specify a Z-matrix for all atoms"):
+        structure.add_restraint(
+            {
+                "type": "distance",
+                "zm1": 1,
+                "atom1": 1,
+                "atom2": "C3",
                 "value": 2.0,
                 "weight": 0.5,
             }

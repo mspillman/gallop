@@ -1,10 +1,11 @@
-# coding: utf-8
 """
 GALLOP Crystal class, used to hold all of the information need for GALLOP SDPD
 attempts.
 """
 
-from typing import Any, cast
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Protocol, cast
 import json
 import logging
 import numpy as np
@@ -14,6 +15,208 @@ import gallop.core.fragments as fragments
 from gallop.core.space_group import ResolvedSpaceGroup, validate_space_group_operations
 
 logger = logging.getLogger(__name__)
+
+_RESTRAINT_ATOM_COUNTS = {"distance": 2, "angle": 4, "torsion": 4}
+
+
+class _RestraintConfig(Protocol):
+    """Structural protocol for validated restraint models from the config boundary."""
+
+    def model_dump(self, *, exclude_none: bool = ...) -> dict[str, Any]:
+        """Return the restraint fields as a dictionary, optionally omitting unset fields."""
+        ...
+
+
+def _restraint_to_dict(
+    restraint: Mapping[str, Any] | _RestraintConfig,
+) -> dict[str, Any]:
+    """Convert a restraint mapping or validated model into a plain specification dict."""
+    if isinstance(restraint, Mapping):
+        return dict(restraint)
+    return restraint.model_dump(exclude_none=True)
+
+
+def _validate_restraint_spec(
+    specification: Mapping[str, Any],
+) -> tuple[str, Any, Any, int]:
+    """Validate required restraint keys and return type, value, weight and atom count."""
+    if "type" not in specification:
+        raise ValueError("You must supply a restraint type")
+    restraint_type = specification["type"]
+    if restraint_type not in ("distance", "angle", "torsion"):
+        raise ValueError('Restraint type must be "distance", "angle" or "torsion"')
+    if "value" not in specification:
+        raise ValueError("You must supply a restraint value")
+    if "weight" not in specification:
+        raise ValueError("You must supply a restraint weight")
+    n_atoms = _RESTRAINT_ATOM_COUNTS[str(restraint_type)]
+    missing_atoms = [
+        f"atom{index + 1}"
+        for index in range(n_atoms)
+        if f"atom{index + 1}" not in specification
+    ]
+    if missing_atoms:
+        raise ValueError(
+            f"A {restraint_type} restraint requires {', '.join(missing_atoms)}"
+        )
+    return (
+        str(restraint_type),
+        specification["value"],
+        specification["weight"],
+        n_atoms,
+    )
+
+
+def _uses_zmatrix_selectors(specification: Mapping[str, Any], n_atoms: int) -> bool:
+    """Return whether all atoms specify a Z-matrix selector, rejecting partial use."""
+    specified: list[bool] = []
+    for index in range(1, n_atoms + 1):
+        selector = specification.get(f"zm{index}")
+        specified.append(
+            selector is not None and not (isinstance(selector, str) and selector == "")
+        )
+    if any(specified) and not all(specified):
+        raise ValueError(
+            "You must either specify a Z-matrix for all atoms or no atoms."
+        )
+    return all(specified)
+
+
+def _resolve_zmatrix_index(
+    zmatrices: list[fragments.Fragment], selector: int | str, indexing: int
+) -> int:
+    """Resolve an integer index or filename selector to a zero-based Z-matrix index."""
+    if isinstance(selector, bool):
+        raise ValueError("Z-matrix selector must be an integer or string")
+    if isinstance(selector, (int, np.integer)):
+        index = int(selector) - indexing
+        if not 0 <= index < len(zmatrices):
+            raise ValueError(
+                f"Z-matrix selector {selector!r} is out of range for "
+                f"{len(zmatrices)} loaded Z-matrix(ies) with indexing={indexing}"
+            )
+        return index
+    if not isinstance(selector, str):
+        raise ValueError("Z-matrix selector must be an integer or string")
+    match_groups = (
+        [index for index, zmat in enumerate(zmatrices) if selector == zmat.filename],
+        [
+            index
+            for index, zmat in enumerate(zmatrices)
+            if Path(zmat.filename).name == selector
+        ],
+        [index for index, zmat in enumerate(zmatrices) if selector in zmat.filename],
+    )
+    for matches in match_groups:
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(
+                f"Z-matrix selector {selector!r} is ambiguous; it matches "
+                f"{len(matches)} loaded Z-matrices"
+            )
+    raise ValueError(
+        f"Z-matrix selector {selector!r} did not match any loaded Z-matrix"
+    )
+
+
+def _resolve_zmatrix_atom_index(
+    zmat: fragments.Fragment, selector: int | str, indexing: int
+) -> int:
+    """Resolve an atom index or label within one Z-matrix to a zero-based local index."""
+    if isinstance(selector, bool):
+        raise ValueError("Atom selector must be an integer index or string label")
+    if isinstance(selector, (int, np.integer)):
+        index = int(selector) - indexing
+        if not 0 <= index < len(zmat.elements):
+            raise ValueError(
+                f"Atom selector {selector!r} is out of range for Z-matrix "
+                f"{zmat.filename!r} with {len(zmat.elements)} atoms"
+            )
+        return index
+    if not isinstance(selector, str):
+        raise ValueError("Atom selector must be an integer index or string label")
+    try:
+        return zmat.atom_names.index(selector)
+    except ValueError as exc:
+        raise ValueError(
+            f"Atom label {selector!r} was not found in Z-matrix {zmat.filename!r}"
+        ) from exc
+
+
+def _resolve_atom_label_indices(
+    zmatrices: list[fragments.Fragment],
+    specification: Mapping[str, Any],
+    n_atoms: int,
+) -> tuple[list[int], list[int]]:
+    """Resolve unique global atom labels to full and no-H atom indices."""
+    all_atom_names: list[str] = []
+    all_atom_names_no_H: list[str] = []
+    for zmat in zmatrices:
+        all_atom_names += zmat.atom_names
+        all_atom_names_no_H += zmat.atom_names_no_H
+    if len(set(all_atom_names)) != len(all_atom_names):
+        raise ValueError(
+            "Not all atoms have unique names! Rename atom labels in "
+            "Z-matrices to use atom-name-only indexing"
+        )
+    atom_idx: list[int] = []
+    atom_idx_no_H: list[int] = []
+    for index in range(n_atoms):
+        selector = specification[f"atom{index + 1}"]
+        if not isinstance(selector, str):
+            raise ValueError(
+                "Atom labels must be strings when no Z-matrix selector is supplied"
+            )
+        try:
+            atom_idx.append(all_atom_names.index(selector))
+        except ValueError as exc:
+            raise ValueError(f"Atom label {selector!r} was not found") from exc
+        try:
+            atom_idx_no_H.append(all_atom_names_no_H.index(selector))
+        except ValueError as exc:
+            raise ValueError(
+                f"Atom label {selector!r} has no non-hydrogen counterpart"
+            ) from exc
+    return atom_idx, atom_idx_no_H
+
+
+def _resolve_zmatrix_indices(
+    zmatrices: list[fragments.Fragment],
+    specification: Mapping[str, Any],
+    n_atoms: int,
+    indexing: int,
+) -> tuple[list[int], list[int]]:
+    """Resolve per-atom Z-matrix selectors and local atoms to global indices."""
+    zm_indices = [
+        _resolve_zmatrix_index(zmatrices, specification[f"zm{index + 1}"], indexing)
+        for index in range(n_atoms)
+    ]
+    full_offsets: list[int] = []
+    no_h_offsets: list[int] = []
+    full_total = 0
+    no_h_total = 0
+    for zmat in zmatrices:
+        full_offsets.append(full_total)
+        no_h_offsets.append(no_h_total)
+        full_total += len(zmat.elements)
+        no_h_total += len(zmat.elements_no_H)
+    atom_idx: list[int] = []
+    atom_idx_no_H: list[int] = []
+    for index, zm_index in enumerate(zm_indices):
+        zmat = zmatrices[zm_index]
+        local_index = _resolve_zmatrix_atom_index(
+            zmat, specification[f"atom{index + 1}"], indexing
+        )
+        if zmat.elements[local_index] == "H":
+            raise ValueError(
+                f"Atom {specification[f'atom{index + 1}']!r} in Z-matrix "
+                f"{zmat.filename!r} is hydrogen and has no non-hydrogen counterpart"
+            )
+        local_no_h = local_index - zmat.elements[:local_index].count("H")
+        atom_idx.append(full_offsets[zm_index] + local_index)
+        atom_idx_no_H.append(no_h_offsets[zm_index] + local_no_h)
+    return atom_idx, atom_idx_no_H
 
 
 class Crystal(object):
@@ -133,9 +336,10 @@ class Crystal(object):
 
     def to_json(self, return_json: bool = True) -> str | dict[str, Any]:
         """
-        Save a structure object to a JSON formatted string. Can then be used to
-        instantiate a structure object from a string (or file). Private
-        transient attributes such as the profile tensor cache are omitted.
+        Save a structure object to a JSON formatted string or dictionary that can
+        be used to instantiate a structure object from a string (or file).
+        Private transient attributes such as the profile tensor cache are
+        omitted, and NumPy integer scalars are converted to Python ``int``.
 
         Args:
             return_json (bool, optional): If True, return a JSON formatted
@@ -158,7 +362,7 @@ class Crystal(object):
             else:
                 if isinstance(v, np.ndarray):
                     dumpable[k] = [v.tolist(), True]
-                elif isinstance(v, np.int32):
+                elif isinstance(v, np.integer):
                     dumpable[k] = [int(v), False]
                 else:
                     dumpable[k] = [v, False]
@@ -376,14 +580,30 @@ class Crystal(object):
             self.zm_torsions = np.array([])
         self.total_dof_calculated = True
 
-    def add_restraint(self, restraint: dict[str, Any], indexing: int = 1) -> None:
+    def add_restraint(
+        self,
+        restraint: Mapping[str, Any] | _RestraintConfig,
+        indexing: int = 1,
+    ) -> None:
         """
         Add a restraint to use during the local optimisation that adds a penalty
         when distances, angles or torsions deviate from a specified value.
-        The atoms involved can be from the same or from different z-matrices,
-        but must be addressed by unique atom labels across the structure. The
-        Z-matrix selector keys (``zm1`` to ``zm4``) are not supported and raise
-        an error when supplied.
+
+        Atoms can be addressed in two ways:
+
+        * **Unique atom labels** (no ``zm`` keys): ``atom1`` to ``atom4`` are
+          unique labels across all Z-matrices and are mapped to global indices in
+          both the full and hydrogen-filtered atom tables.
+        * **Z-matrix selectors** (all ``zm1`` to ``zm4`` supplied): each ``zmN``
+          is either the integer position of a Z-matrix in :attr:`zmatrices`
+          (one-based by default; see ``indexing``) or a filename/filename
+          fragment of a loaded Z-matrix. Atoms are then addressed within that
+          Z-matrix by integer index (respecting ``indexing``) or by atom label.
+          Mixing selector and label addressing across the atoms of one restraint
+          is not allowed.
+
+        The atom indices are appended with ``value`` and ``weight`` and stored
+        in the matching full and no-H restraint list for the restraint type.
 
         e.g. assuming atom1 = N1 and atom2 = Cl1, then the following is
         sufficient:
@@ -392,134 +612,44 @@ class Crystal(object):
                                     "weight": 0.5})
 
         Args:
-            restraint (dict): dictionary to specify the type of restraint to add
-                as well as the atoms involved, the value of the restraint - if
-                distance, should be in Angstroms, if angle or torsion, should
-                be in degrees, and the weight to apply to this restraint.
-                Required keys:
-                    "type" - can be one of distance, angle or torsion
-                    "value" - the numerical value of the expected restraint
-                    "weight" - the weight to assign to this restraint
-                    "atom1" - the first atom involved
-                    "atom2" - the second atom involved
-                Other keys that may be needed:
-                    "atom3" - if specifying an angle or torsion restraint
-                    "atom4" - if specifying an angle or torsion restraint
-            indexing (int, optional): Accepted for signature compatibility; only
-                the unsupported Z-matrix-selector path uses it. Defaults to 1.
+            restraint (Mapping or restraint model): Restraint specification or
+                validated configuration model. Required keys are ``type``
+                (``"distance"``, ``"angle"`` or ``"torsion"``), ``value``
+                (Angstroms for distances, degrees for angles and torsions),
+                ``weight`` and ``atom1``/``atom2`` (plus ``atom3``/``atom4`` for
+                angles and torsions). Optional selector keys are ``zm1`` to
+                ``zm4``.
+            indexing (int, optional): Interpret integer Z-matrix and atom
+                selectors as one-based (``1``, the default Z-matrix convention)
+                or zero-based (``0``). Must be ``0`` or ``1``.
 
+        Raises:
+            ValueError: If required keys are missing, the restraint type is
+                unknown, selectors are partially or ambiguously specified, or an
+                atom or Z-matrix selector cannot be resolved.
         """
-        if hasattr(restraint, "model_dump"):
-            restraint = restraint.model_dump(exclude_none=True)
-        if "type" not in restraint:
-            raise ValueError("You must supply a restraint type")
-        if restraint["type"] not in ["distance", "angle", "torsion"]:
-            raise ValueError('Restraint type must be "distance", "angle" or "torsion"')
-        if "value" not in restraint:
-            raise ValueError("You must supply a restraint value")
-        if "weight" not in restraint:
-            raise ValueError("You must supply a restraint weight")
-        restraint_type = restraint["type"]
-        restraint_value = restraint["value"]
-        restraint_weight = restraint["weight"]
-        n_atoms = {"distance": 2, "angle": 4, "torsion": 4}[restraint_type.lower()]
-        # Now check to see if the ZMs have been specified or if we should use
-        # the atom labels to work out which atoms the restraint should be
-        # applied to. If no ZM names are specified, then append True to zm_check
-        # If names are supplied, they are converted to integer indices for the
-        # ZMs.
-        zm_check = []
-        zms = []
-        for i in range(n_atoms):
-            value = False
-            if "zm" + str(i + 1) in restraint.keys():
-                zm = restraint["zm" + str(i + 1)]
-                if not isinstance(zm, int):
-                    if not isinstance(zm, str):
-                        raise ValueError("zm1 must be integer or string")
-                    if len(zm) != 0:
-                        for j, zmat in enumerate(self.zmatrices):
-                            if zm in zmat.filename:
-                                zm = j + indexing
-                                zms.append(zm)
-                                break
-                    else:
-                        value = True
-            else:
-                value = True
-            zm_check.append(value)
-        if not (all(zm_check) or not any(zm_check)):
-            raise ValueError(
-                "You must either specify a Z-matrix for all atoms or no atoms."
+        if indexing not in (0, 1):
+            raise ValueError("indexing must be 0 or 1")
+        specification = _restraint_to_dict(restraint)
+        restraint_type, restraint_value, restraint_weight, n_atoms = (
+            _validate_restraint_spec(specification)
+        )
+        if _uses_zmatrix_selectors(specification, n_atoms):
+            atom_idx, atom_idx_no_H = _resolve_zmatrix_indices(
+                self.zmatrices, specification, n_atoms, indexing
             )
-        if all(zm_check):
-            all_atom_names = []
-            all_atom_names_no_H = []
-            for zmat in self.zmatrices:
-                all_atom_names += zmat.atom_names
-                all_atom_names_no_H += zmat.atom_names_no_H
-            if len(set(all_atom_names)) != len(all_atom_names):
-                raise ValueError(
-                    "Not all atoms have unique names! Rename atom labels in "
-                    "Z-matrices to use atom-name-only indexing"
-                )
-            atom_idx = []
-            atom_idx_no_H = []
-            for i in range(n_atoms):
-                atom = restraint["atom" + str(i + 1)]
-                atom_idx.append(all_atom_names.index(atom))
-                atom_idx_no_H.append(all_atom_names_no_H.index(atom))
         else:
-            # Now correct to get python zero-indexes if using 1-indexing
-            zms = [x - indexing for x in zms]
-            atoms = []
-            for i, zm in enumerate(zms):
-                if not isinstance(
-                    cast(Any, self.zmatrices[i])[restraint["atom" + str(i + 1)]],
-                    int,
-                ):
-                    raise ValueError("If ZM is supplied, atoms must be integer indices")
-                atoms.append(restraint["atom" + str(i + 1)] - indexing)
-
-            elements: dict[int, list[str]] = {}
-            elements_no_H: dict[int, list[str]] = {}
-            n_atoms_by_zm: dict[int, int] = {}
-            all_elements = []
-            all_elements_no_H = []
-            for i, zmat in enumerate(self.zmatrices):
-                elements[i] = zmat.elements
-                elements_no_H[i] = zmat.elements_no_H
-                n_atoms_by_zm[i] = len(zmat.elements)
-
-                all_elements += zmat.elements
-                all_elements_no_H += zmat.elements_no_H
-
-            atom_idx = []
-            atom_idx_no_H = []
-            # Keep the pinned runtime behaviour of the unsupported ZM-index path.
-            for zmat, atom in cast(Any, zip([zms, atoms])):
-                prev_atoms = 0
-                prev_atoms_no_H = 0
-                for i in range(zmat):
-                    prev_atoms += len(elements[i])
-                    prev_atoms_no_H += len(elements_no_H[i])
-
-                atom_no_H = atom - elements[zmat][:atom].count("H")
-                atom += prev_atoms
-                atom_no_H += prev_atoms_no_H
-
-                atom_idx.append(atom)
-                atom_idx_no_H.append(atom_no_H)
-
-        atom_idx += [restraint_value, restraint_weight]
-        atom_idx_no_H += [restraint_value, restraint_weight]
-
-        if restraint_type.lower() == "distance":
-            self.distance_restraints.append(atom_idx)
-            self.distance_restraints_no_H.append(atom_idx_no_H)
-        elif restraint_type.lower() == "angle":
-            self.angle_restraints.append(atom_idx)
-            self.angle_restraints_no_H.append(atom_idx_no_H)
+            atom_idx, atom_idx_no_H = _resolve_atom_label_indices(
+                self.zmatrices, specification, n_atoms
+            )
+        row: list[Any] = [*atom_idx, restraint_value, restraint_weight]
+        row_no_H: list[Any] = [*atom_idx_no_H, restraint_value, restraint_weight]
+        if restraint_type == "distance":
+            self.distance_restraints.append(row)
+            self.distance_restraints_no_H.append(row_no_H)
+        elif restraint_type == "angle":
+            self.angle_restraints.append(row)
+            self.angle_restraints_no_H.append(row_no_H)
         else:
-            self.torsion_restraints.append(atom_idx)
-            self.torsion_restraints_no_H.append(atom_idx_no_H)
+            self.torsion_restraints.append(row)
+            self.torsion_restraints_no_H.append(row_no_H)

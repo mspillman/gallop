@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Z-matrix fragment representation and internal-coordinate helpers.
 """
@@ -118,16 +117,25 @@ class Fragment(object):
 
     def to_json(self, return_json: bool = True) -> str | dict[str, Any]:
         """
-        Save the Z-matrix to a JSON formatted string
+        Save the Z-matrix to a JSON formatted string or dictionary.
+
+        Arrays are stored as ``[tolist(), True]`` pairs and NumPy integer
+        scalars are converted to Python ``int`` so both return modes can be
+        restored with :meth:`from_json`.
+
+        Args:
+            return_json (bool, optional): If True, return a JSON formatted
+                string, else return a dictionary. Default is True.
 
         Returns:
-            str: JSON formatted string of the Z-matrix object attributes
+            dict or str: JSON-compatible dict or JSON formatted string of the
+                Z-matrix object attributes.
         """
         dumpable: dict[str, Any] = {}
         for k, v in self.__dict__.items():
             if isinstance(v, np.ndarray):
                 dumpable[k] = [v.tolist(), True]
-            elif isinstance(v, np.int32):
+            elif isinstance(v, np.integer):
                 dumpable[k] = [int(v), False]
             else:
                 dumpable[k] = [v, False]
@@ -162,6 +170,11 @@ class Fragment(object):
     def remove_H_from_zm(self) -> None:
         """
         Remove hydrogen atoms from the Z-matrix.
+
+        Heavy atoms keep their original order and connection tables are remapped
+        into the no-H index space. ``n_H_connected`` records, for each remaining
+        heavy atom, how many hydrogen atoms were bonded to it in the original
+        Z-matrix.
         """
         coords_no_H, bond_connection_no_H = [], []
         angle_connection_no_H, torsion_connection_no_H = [], []
@@ -198,7 +211,9 @@ class Fragment(object):
                 atom_names_no_H.append(x[8])
                 occus_no_H.append(x[9])
             if x[0] == "H":
-                n_H_connected[x[5]] += 1
+                parent = int(x[5])
+                if parent > 0:
+                    n_H_connected[parent - 1] += 1
                 j += 1
             i += 1
         old_vs_new_index_array = np.vstack(old_vs_new_index)

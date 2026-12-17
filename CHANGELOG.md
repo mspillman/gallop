@@ -112,15 +112,3 @@ adapters are removed rather than aliased. See the migration table in
   are enforced across active package code, tests and tools.
 - **Documentation:** README examples updated for the current API and a
   migration table added for 0.1.x users; this changelog added.
-
-### Known issues
-
-The 0.2.0 release retains three pre-existing defects, each pinned by a strict
-expected-failure test rather than silently changed:
-
-- `Crystal.add_restraint` supports unique atom-label selection only; supplying
-  Z-matrix index or filename selectors (`zm1`-`zm4`) raises an error.
-- `Fragment.to_json(return_json=True)` fails on NumPy integer attributes; the
-  dict-returning serialization mode round-trips correctly.
-- `Fragment.remove_H_from_zm` shifts the per-atom `n_H_connected` hydrogen
-  counts by one atom.
