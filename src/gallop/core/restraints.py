@@ -486,3 +486,8 @@ def get_restraint_penalties(
     return _reference_restraint_penalties(
         asymmetric_frac_coords, inputs, coords_sample_major=coords_sample_major
     )
+
+
+def fused_disabled() -> bool:
+    """Return whether the fused restraint tier has been disabled for this process."""
+    return bool(_fused_disabled)

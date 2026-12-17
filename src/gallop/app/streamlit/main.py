@@ -97,7 +97,7 @@ elif function == "GALLOP":
             st.stop()
         su.files.remove_uploaded_files(clear_files, uploaded_files)
         if ui_state.memory_opt:
-            su.improve_GPU_memory_use(runner, ui_state)
+            su.improve_GPU_memory_use(runner)
             st.write(
                 "Attempting to reduce GPU memory use at the expense of reduced "
                 "local optimisation speed"

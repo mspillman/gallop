@@ -140,9 +140,10 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
         calls["build_inputs"] = {"struct": struct, **kwargs}
         return "inputs"
 
-    def fake_get_chisqd(inputs: Any) -> str:
-        """Record the chi-squared evaluation input."""
+    def fake_get_chisqd(inputs: Any, **kwargs: Any) -> str:
+        """Record the chi-squared evaluation input and forwarded backend policy."""
         calls["get_chisqd"] = inputs
+        calls["get_chisqd_kwargs"] = kwargs
         return "chisqd"
 
     monkeypatch.setattr(sidebar_ui.optim.swarm, "Swarm", fake_swarm)
@@ -153,21 +154,30 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
     run_settings = RunSettings(
         run={"device": "cpu"},
         calculation={"include_dw_factors": True},
+        backend={
+            "backend": "reference",
+            "geometry_backend": "reference",
+            "intensities_backend": "reference",
+            "allow_compile": False,
+            "compile_mode": "reduce-overhead",
+            "triton_block_s": 64,
+        },
     )
     before = run_settings.model_dump()
+    settings = run_settings_to_settings(run_settings)
     struct = SimpleNamespace(hkl=[0] * 10)
     runner = SimpleNamespace(
         structure=struct,
-        settings=run_settings_to_settings(run_settings),
+        settings=settings,
         device=torch.device("cpu"),
         n_reflections=10,
     )
-    result = sidebar_ui.improve_GPU_memory_use(runner, UIState())
+    result = sidebar_ui.improve_GPU_memory_use(runner)
     assert result is None
     assert calls["swarm"]["Crystal"] is struct
     assert calls["swarm"]["n_particles"] == 1
     assert calls["swarm"]["n_swarms"] == 1
-    assert calls["swarm"]["settings"] == run_settings_to_settings(run_settings)
+    assert calls["swarm"]["settings"] == settings
     assert calls["build_inputs"]["struct"] is struct
     assert calls["build_inputs"]["n_samples"] == 1
     assert calls["build_inputs"]["device"] == torch.device("cpu")
@@ -176,6 +186,14 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
     assert calls["build_inputs"]["requires_grad"] is False
     assert calls["build_inputs"]["include_dw_factors"] is True
     assert calls["get_chisqd"] == "inputs"
+    assert calls["get_chisqd_kwargs"] == {
+        "backend": settings.backend,
+        "geometry_backend": settings.geometry_backend,
+        "intensities_backend": settings.intensities_backend,
+        "allow_compile": False,
+        "compile_mode": "reduce-overhead",
+        "triton_block_s": 64,
+    }
     assert run_settings.model_dump() == before
 
 

@@ -19,6 +19,7 @@ CORE_MODULES = [
     "gallop.config.settings",
     "gallop.errors",
     "gallop.api.results",
+    "gallop.api.metadata",
     "gallop.optim.settings",
     "gallop.io.models",
     "gallop.io.registry",

@@ -484,3 +484,8 @@ def asymmetric_coords(
     if atom_major:
         return result.permute(1, 2, 0).contiguous()
     return result
+
+
+def fused_disabled() -> bool:
+    """Return whether the fused geometry tier has been disabled in this process."""
+    return bool(_fused_disabled)

@@ -18,19 +18,22 @@ from gallop.core import chisqd, chisqd_inputs
 from . import settings
 
 
-def improve_GPU_memory_use(runner: Runner, ui_state: UIState) -> None:
+def improve_GPU_memory_use(runner: Runner) -> None:
     """
-    Warm the active eager chi-squared path with one gradient-free evaluation.
+    Warm the configured chi-squared path with one gradient-free evaluation.
 
     The ``Reduce local optimisation speed to improve GPU memory use`` option
     uses this best-effort warm-up before the run starts: it front-loads kernel
     and tensor-allocation work without building a gradient graph, at a small
-    start-up cost, and does not alter run settings or backend selection.
+    start-up cost, and does not alter run settings or backend selection. The
+    configured backend policy (backend, stage overrides, compile policy, block
+    size) is forwarded so the warm-up matches the run and never triggers
+    compilation when it is disabled.
     """
-    del ui_state
+    settings = runner.settings
     swarm = optim.swarm.Swarm(
         Crystal=runner.structure,
-        settings=runner.settings,
+        settings=settings,
         n_particles=1,
         n_swarms=1,
     )
@@ -44,10 +47,18 @@ def improve_GPU_memory_use(runner: Runner, ui_state: UIState) -> None:
         dtype=torch.float32,
         n_reflections=runner.n_reflections,
         verbose=False,
-        include_dw_factors=runner.settings.include_dw_factors,
+        include_dw_factors=settings.include_dw_factors,
         requires_grad=False,
     )
-    chisqd_result = chisqd.get_chisqd(inputs)
+    chisqd_result = chisqd.get_chisqd(
+        inputs,
+        backend=settings.backend,
+        geometry_backend=settings.geometry_backend,
+        intensities_backend=settings.intensities_backend,
+        allow_compile=settings.allow_compile,
+        compile_mode=settings.compile_mode,
+        triton_block_s=settings.triton_block_s,
+    )
     del inputs, chisqd_result
 
 

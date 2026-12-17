@@ -483,3 +483,96 @@ def test_merge_results_preserves_optional_trajectory_loss_and_gradient_fields() 
     assert merged.trajectories[0][2].tolist() == [5.0, 6.0, 1.0]
     assert merged.metadata["resolved_backend"] == "fused"
     assert merged.metadata["device"] == "cuda:1"
+
+
+def test_run_gpu_worker_reports_compile_and_fused_fallback_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker reports actual fallback backends and flags for disabled fused and compile tiers."""
+
+    def fake_minimise(
+        structure: Any, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a synthetic result after backend fallbacks have occurred."""
+        del structure, kwargs
+        return RunResult(
+            external=external,
+            internal=internal,
+            chisqd=np.ones(external.shape[0]),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(multi_gpu.crystal, "Crystal", lambda: _FakeStructure())
+    monkeypatch.setattr(multi_gpu.optim.local, "minimise", fake_minimise)
+    monkeypatch.setattr(multi_gpu, "triton_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
+    monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
+    settings = Settings(backend="auto", allow_compile=True)
+    config = multi_gpu.WorkerConfig(
+        structure_attributes={"name": "x"},
+        settings=settings,
+        n_reflections=2,
+    )
+    external = np.zeros((2, 1), dtype=np.float32)
+    task = multi_gpu.GpuTask(gpu=0, external=external, internal=external, config=config)
+    result = multi_gpu.run_gpu_worker(task)
+    metadata = result.result.metadata
+    assert metadata["geometry_backend"] == "reference"
+    assert metadata["intensities_backend"] == "reference"
+    assert metadata["resolved_backend"] == "reference"
+    assert metadata["geometry_fused_disabled"] is True
+    assert metadata["intensities_fused_disabled"] is True
+    assert metadata["fused_disabled"] is True
+    assert metadata["restraints_fused_disabled"] is True
+    assert metadata["compile_disabled"] is True
+    assert "fused geometry fallback" in metadata["fallback_note"]
+    assert "fused intensity fallback" in metadata["fallback_note"]
+    assert "fused restraint fallback" in metadata["fallback_note"]
+    assert "compile intensity fallback" in metadata["fallback_note"]
+
+
+def test_merge_results_combines_worker_fallback_flags_and_notes() -> None:
+    """Merging worker results ORs disable flags and deduplicates fallback notes."""
+    first = multi_gpu.GpuResult(
+        gpu=0,
+        result=RunResult(
+            external=np.array([[1.0], [2.0]]),
+            internal=np.array([[3.0], [4.0]]),
+            chisqd=np.array([5.0, 6.0]),
+            iteration=1,
+            metadata={
+                "geometry_backend": "reference",
+                "intensities_backend": "compile",
+                "geometry_fused_disabled": True,
+                "fallback_note": "note a",
+            },
+        ),
+    )
+    second = multi_gpu.GpuResult(
+        gpu=1,
+        result=RunResult(
+            external=np.array([[7.0]]),
+            internal=np.array([[8.0]]),
+            chisqd=np.array([1.0]),
+            iteration=1,
+            metadata={
+                "geometry_backend": "fused",
+                "intensities_backend": "reference",
+                "compile_disabled": True,
+                "fallback_note": "note b; note a",
+            },
+        ),
+    )
+    merged = multi_gpu._merge_results([first, second], iteration=2)
+    assert merged.metadata["geometry_backend"] == "reference"
+    assert merged.metadata["intensities_backend"] == "reference"
+    assert merged.metadata["resolved_backend"] == "reference"
+    assert merged.metadata["geometry_fused_disabled"] is True
+    assert merged.metadata["fused_disabled"] is True
+    assert merged.metadata["compile_disabled"] is True
+    assert merged.metadata["fallback_note"] == "note a; note b"

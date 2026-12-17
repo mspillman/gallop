@@ -62,10 +62,11 @@ def _install_settings_widgets(
     select_overrides = selectboxes or {}
     text_overrides = texts or {}
     multiselect_overrides = multiselects or {}
-    captured: dict[str, list[str]] = {
+    captured: dict[str, Any] = {
         "warnings": [],
         "errors": [],
         "writes": [],
+        "bounds": {},
     }
 
     def fake_tabs(*args: Any, **kwargs: Any) -> tuple[Any, Any]:
@@ -74,11 +75,18 @@ def _install_settings_widgets(
         return _noop_context(), _noop_context()
 
     def fake_number_input(label: str, *args: Any, **kwargs: Any) -> Any:
-        """Return a configured numeric value or the widget default."""
+        """Return a configured numeric value or default after checking widget bounds."""
         del args
-        if label in number_overrides:
-            return number_overrides[label]
-        return kwargs.get("value", 0)
+        default = kwargs.get("value", 0)
+        value = number_overrides.get(label, default)
+        minimum = kwargs.get("min_value")
+        maximum = kwargs.get("max_value")
+        if minimum is not None and value < minimum:
+            raise ValueError(f"{label}: value {value} is below min_value {minimum}")
+        if maximum is not None and value > maximum:
+            raise ValueError(f"{label}: value {value} is above max_value {maximum}")
+        captured["bounds"][label] = (minimum, maximum, value)
+        return value
 
     def fake_checkbox(
         label: str, value: bool = False, *args: Any, **kwargs: Any
@@ -691,6 +699,227 @@ def test_pso_settings_preserves_enabled_frequencies_and_constant_inertia(
     assert run_settings.pso.inertia == 0.55
     assert run_settings.pso.inertia_bounds == (0.4, 0.9)
     assert run_settings.pso.vmax == 0.9
+
+
+@pytest.mark.parametrize("n_lo_iters", [1, 2, 3])
+def test_local_settings_rejects_one_cycle_with_too_few_lo_steps(
+    monkeypatch: pytest.MonkeyPatch, n_lo_iters: int
+) -> None:
+    """The 1cycle schedule clamps small LO runs to a safe minimum with a clear UI error."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": n_lo_iters,
+            "n_cooldown": 0,
+            "learning_rate_schedule": "constant",
+        }
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    captured = _install_settings_widgets(
+        monkeypatch, selectboxes={"Learning rate schedule": "1cycle"}
+    )
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert run_settings.optimiser.learning_rate_schedule.value == "1cycle"
+    assert run_settings.optimiser.n_LO_iters == ui_settings.MIN_ONE_CYCLE_LO_ITERS
+    assert run_settings.optimiser.n_cooldown == ui_settings.MIN_ONE_CYCLE_COOLDOWN
+    assert captured["bounds"]["Cooldown iters"] == (2, 2, 2)
+    assert len(captured["errors"]) == 1
+    assert "1cycle" in captured["errors"][0]
+    assert "4" in captured["errors"][0]
+    RunSettings.model_validate(run_settings.model_dump())
+
+
+def test_local_settings_accepts_four_lo_steps_for_one_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Four LO steps are the smallest run that supports the 1cycle schedule safely."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": ui_settings.MIN_ONE_CYCLE_LO_ITERS,
+            "n_cooldown": ui_settings.MIN_ONE_CYCLE_COOLDOWN,
+            "learning_rate_schedule": "1cycle",
+        }
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    captured = _install_settings_widgets(monkeypatch)
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert captured["errors"] == []
+    assert run_settings.optimiser.n_LO_iters == 4
+    assert run_settings.optimiser.n_cooldown == 2
+    assert captured["bounds"]["Cooldown iters"] == (2, 2, 2)
+
+
+def test_local_settings_clamps_non_one_cycle_cooldown_to_lo_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lowering LO steps under a non-1cycle schedule clamps the retained cooldown."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": 10,
+            "n_cooldown": 5,
+            "learning_rate_schedule": "constant",
+        }
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    _install_settings_widgets(
+        monkeypatch, numbers={"Number of LO steps per GALLOP iteration": 2}
+    )
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert run_settings.optimiser.n_LO_iters == 2
+    assert run_settings.optimiser.n_cooldown == 2
+    RunSettings.model_validate(run_settings.model_dump())
+
+
+def test_local_settings_uses_positive_widget_minima_and_clamps_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Learning rate, multiplication factor and reflection widgets stay in model bounds."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": 10,
+            "n_cooldown": 2,
+            "learning_rate_schedule": "constant",
+            "find_lr": True,
+            "find_lr_auto_mult": False,
+            "mult": 0.001,
+            "lr": 0.00001,
+        },
+        calculation={"reflection_percentage": 0.05},
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    captured = _install_settings_widgets(monkeypatch)
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert captured["bounds"]["Multiplication factor"][0] == 0.01
+    assert captured["bounds"]["Multiplication factor"][2] == 0.01
+    assert captured["bounds"]["% of reflections to include"][2] == 0.1
+    assert run_settings.optimiser.mult == 0.01
+    assert run_settings.optimiser.lr == ui_settings.MIN_POSITIVE_WIDGET_VALUE
+    assert run_settings.calculation.reflection_percentage == 0.1
+
+
+def test_local_settings_learning_rate_widget_requires_positive_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The learning-rate widget uses a positive minimum matching model validation."""
+    loaded_run = RunSettings(
+        optimiser={
+            "n_LO_iters": 10,
+            "n_cooldown": 2,
+            "learning_rate_schedule": "constant",
+            "find_lr": False,
+        }
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=False, device_count=0)
+    captured = _install_settings_widgets(monkeypatch)
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    minimum, maximum, value = captured["bounds"]["Learning rate"]
+    assert minimum == ui_settings.MIN_POSITIVE_WIDGET_VALUE
+    assert maximum is None
+    assert value == pytest.approx(0.05)
+    assert run_settings.optimiser.lr == pytest.approx(0.05)
+    RunSettings.model_validate(run_settings.model_dump())
+
+
+def test_pso_settings_toggling_enabled_defaults_clamps_frequencies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enabling periodic updates with default loaded values clamps to the iteration count."""
+    loaded_run = RunSettings(run={"n_GALLOP_iters": 7})
+    loaded_ui = UIState()
+    captured = _install_settings_widgets(
+        monkeypatch,
+        checkboxes={
+            "Periodic all-swarm global update": True,
+            "Periodically randomise the worst performing particles": True,
+        },
+    )
+    run_settings, _ = ui_settings.pso_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert run_settings.pso.global_update_freq == 7
+    assert run_settings.pso.randomise_freq == 7
+    assert captured["bounds"]["All-swarm global update frequency"][1] == 7
+    assert captured["bounds"]["Randomisation frequency"][1] == 7
+    assert run_settings.pso.randomise_percentage == 0.0
+    RunSettings.model_validate(run_settings.model_dump())
+
+
+def test_pso_settings_clamps_inertia_upper_to_lower_and_positive_vmax_min(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raising the inertia lower bound lifts the upper default and keeps vmax positive."""
+    loaded_run = RunSettings(pso={"inertia_bounds": (0.2, 0.6), "limit_velocity": True})
+    loaded_ui = UIState()
+    captured = _install_settings_widgets(
+        monkeypatch, numbers={"Lower inertia bound": 0.8}
+    )
+    run_settings, _ = ui_settings.pso_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    upper_bounds = captured["bounds"]["Upper inertia bound"]
+    assert upper_bounds == (0.8, None, 0.8)
+    assert run_settings.pso.inertia_bounds == (0.8, 0.8)
+    vmax_bounds = captured["bounds"]["Maximum absolute velocity"]
+    assert vmax_bounds[0] == ui_settings.MIN_POSITIVE_WIDGET_VALUE
+    assert run_settings.pso.vmax > 0.0
+
+
+def test_get_all_settings_toggling_bounded_fields_with_defaults_is_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rendering every panel after enabling bounded options keeps a valid settings model."""
+    loaded_run = RunSettings(run={"n_GALLOP_iters": 1})
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=True, device_count=0)
+    _install_settings_widgets(
+        monkeypatch,
+        checkboxes={
+            "Periodic all-swarm global update": True,
+            "Periodically randomise the worst performing particles": True,
+            "Use torsion shadowing": True,
+            "Limit velocity": True,
+        },
+    )
+    run_settings, _ = ui_settings.get_all_settings(loaded_run, loaded_ui)
+    assert run_settings.pso.global_update_freq == 1
+    assert run_settings.pso.randomise_freq == 1
+    assert run_settings.optimiser.shadow_iters == 1
+    RunSettings.model_validate(run_settings.model_dump())
 
 
 def test_get_all_settings_returns_independent_copy_with_default_widgets(

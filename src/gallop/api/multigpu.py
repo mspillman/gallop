@@ -13,6 +13,11 @@ import torch
 
 from gallop import optim
 from gallop.result import RunResult
+from gallop.api.metadata import (
+    merge_backend_metadata,
+    resolved_backend_metadata,
+    triton_available,
+)
 from gallop.core import crystal
 from gallop.core.device import resolve_device
 from gallop.core.crystal import Crystal
@@ -95,6 +100,13 @@ def run_gpu_worker(task: GpuTask) -> GpuResult:
         verbose=task.config.verbose,
         profile=task.config.profile,
         step=task.config.step,
+    )
+    result.metadata.update(
+        resolved_backend_metadata(
+            task.config.settings,
+            is_cuda=True,
+            triton_available=triton_available(),
+        )
     )
     torch.cuda.empty_cache()
     return GpuResult(gpu=task.gpu, result=result)
@@ -207,9 +219,9 @@ def _merge_results(slices: Sequence[GpuResult], iteration: int) -> RunResult:
                 )
                 merged_trajectories.append([external, internal, chisqd, loss])
             merged.trajectories = merged_trajectories
-    for result in results:
-        if result.metadata:
-            merged.metadata.update(result.metadata)
+    merged.metadata.update(
+        merge_backend_metadata([result.metadata for result in results])
+    )
     return merged
 
 

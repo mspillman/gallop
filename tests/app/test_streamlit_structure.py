@@ -126,9 +126,7 @@ def test_get_name_derives_name_from_selected_program_inputs(
         ("SHELX (experimental)", None, None, None, None, "/data/Only.ins", "Only"),
     ]
     for program, sdi, gpx, out, cif, ins, expected in cases:
-        name = structure.get_name(
-            RunSettings(), UIState(), program, sdi, gpx, out, cif, ins
-        )
+        name = structure.get_name(UIState(), program, sdi, gpx, out, cif, ins)
         assert name == expected
 
 
@@ -136,7 +134,6 @@ def test_get_name_prefers_explicit_name_and_derives_for_placeholder() -> None:
     """An explicit name wins over filenames; placeholder names fall back to derivation."""
     assert (
         structure.get_name(
-            RunSettings(),
             UIState(structure_name="My Structure"),
             "DASH",
             "/data/Verap.sdi",
@@ -149,7 +146,6 @@ def test_get_name_prefers_explicit_name_and_derives_for_placeholder() -> None:
     )
     assert (
         structure.get_name(
-            RunSettings(),
             UIState(structure_name="Enter_structure_name"),
             "DASH",
             "/data/Verap.sdi",
@@ -162,7 +158,6 @@ def test_get_name_prefers_explicit_name_and_derives_for_placeholder() -> None:
     )
     assert (
         structure.get_name(
-            RunSettings(),
             UIState(structure_name=""),
             "DASH",
             "/data/Verap.sdi",
@@ -179,7 +174,6 @@ def test_get_name_requires_shelx_cif_or_ins() -> None:
     """SHELX inputs without either a CIF or INS file raise a clear error."""
     with pytest.raises(ValueError, match="cif or ins"):
         structure.get_name(
-            RunSettings(),
             UIState(),
             "SHELX (experimental)",
             None,

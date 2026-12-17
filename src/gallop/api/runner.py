@@ -14,6 +14,14 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 import torch
 
+from gallop.api.metadata import (
+    COMPILE_FALLBACK_NOTE,
+    FUSED_DISABLED_REASON,
+    GEOMETRY_FUSED_FALLBACK_NOTE,
+    RESTRAINTS_FUSED_FALLBACK_NOTE,
+    backend_disable_state,
+    intensity_fused_fallback_note,
+)
 from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
 from gallop.config.request import RunRequest
@@ -21,6 +29,7 @@ from gallop.core import intensities as intensities_core
 from gallop.core.backends import (
     Backend,
     compile_unavailable_reason,
+    parse_backend,
     resolve_chain_backend,
     resolve_intensity_backend,
     run_cache_scope,
@@ -68,21 +77,18 @@ class LearningRateSearch:
 
 @runtime_checkable
 class Reporter(Protocol):
-    """Progress, local-iteration, learning-rate and warning callbacks for Runner."""
+    """Progress and warning callbacks for Runner.
+
+    Reporters may additionally implement the optional ``local_progress`` and
+    ``learning_rate`` hooks; Runner calls those hooks only when they exist on
+    the supplied reporter object.
+    """
 
     def progress(self, update: ProgressUpdate) -> None:
         """Receive a progress or iteration-completion update."""
 
     def warn(self, message: str) -> None:
         """Receive a non-fatal warning message."""
-
-    def local_progress(
-        self, iteration: int, total_iterations: int, min_chisqd: float
-    ) -> None:
-        """Receive local-optimiser iteration progress for one run or sweep."""
-
-    def learning_rate(self, result: LearningRateSearch) -> None:
-        """Receive the completed learning-rate search results."""
 
 
 class NullReporter:
@@ -255,15 +261,24 @@ class Runner:
             else self.settings.backend
         )
         triton_available = _triton_available()
+        disable_state = backend_disable_state()
         if self.device.type != "cuda":
-            fused_reason: str | None = "device is not CUDA"
+            base_fused_reason: str | None = "device is not CUDA"
         elif not triton_available:
-            fused_reason = "Triton kernels are not available"
+            base_fused_reason = "Triton kernels are not available"
         else:
-            fused_reason = None
+            base_fused_reason = None
+        geometry_fused_reason = base_fused_reason or (
+            FUSED_DISABLED_REASON if disable_state["geometry_fused_disabled"] else None
+        )
+        intensity_fused_reason = base_fused_reason or (
+            FUSED_DISABLED_REASON
+            if disable_state["intensities_fused_disabled"]
+            else None
+        )
         geometry_backend = resolve_chain_backend(
             geometry_request,
-            fused_reason,
+            geometry_fused_reason,
             fused_available=triton_available,
         )
         compile_reason = compile_unavailable_reason(
@@ -272,7 +287,7 @@ class Runner:
         compile_available = not intensities_core.compilation_disabled()
         intensity_backend = resolve_intensity_backend(
             intensity_request,
-            fused_reason,
+            intensity_fused_reason,
             compile_reason,
             fused_available=triton_available,
             compile_available=compile_available,
@@ -300,23 +315,132 @@ class Runner:
             "tolerances": dict(_TOLERANCES),
         }
 
-    def _refresh_metadata(self) -> dict[str, Any]:
-        """Refresh runner metadata for a compile-tier fallback and return a result copy."""
-        if (
-            self.metadata.get("intensities_backend") == Backend.COMPILE.value
-            and intensities_core.compilation_disabled()
+    def _refresh_metadata(
+        self, result_metadata: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Refresh runner metadata for fused or compile fallbacks and return a copy."""
+        reported = dict(result_metadata or {})
+        state = backend_disable_state()
+        reported_fused = bool(
+            reported.get("fused_disabled") or self.metadata.get("fused_disabled")
+        )
+        reported_precise_fused = any(
+            reported.get(flag) is not None
+            for flag in (
+                "geometry_fused_disabled",
+                "intensities_fused_disabled",
+                "restraints_fused_disabled",
+            )
+        )
+        initial_geometry = str(self.metadata.get("geometry_backend"))
+        initial_intensity = str(self.metadata.get("intensities_backend"))
+        reported_geometry = reported.get("geometry_backend")
+        reported_intensity = reported.get("intensities_backend")
+        geometry_backend = str(
+            reported_geometry if reported_geometry is not None else initial_geometry
+        )
+        intensities_backend = str(
+            reported_intensity if reported_intensity is not None else initial_intensity
+        )
+        geometry_was_fused = initial_geometry == Backend.FUSED.value or (
+            reported_geometry == Backend.FUSED.value
+        )
+        intensity_was_fused = initial_intensity == Backend.FUSED.value or (
+            reported_intensity == Backend.FUSED.value
+        )
+        geometry_fused_disabled = bool(
+            state["geometry_fused_disabled"]
+            or self.metadata.get("geometry_fused_disabled")
+            or reported.get("geometry_fused_disabled")
+            or (reported_fused and not reported_precise_fused and geometry_was_fused)
+        )
+        intensities_fused_disabled = bool(
+            state["intensities_fused_disabled"]
+            or self.metadata.get("intensities_fused_disabled")
+            or reported.get("intensities_fused_disabled")
+            or (reported_fused and not reported_precise_fused and intensity_was_fused)
+        )
+        compile_disabled = bool(
+            state["compile_disabled"]
+            or self.metadata.get("compile_disabled")
+            or reported.get("compile_disabled")
+        )
+        notes: list[str] = []
+        existing_note = reported.get("fallback_note") or self.metadata.get(
+            "fallback_note"
+        )
+        if isinstance(existing_note, str) and existing_note:
+            for part in existing_note.split("; "):
+                if part and part not in notes:
+                    notes.append(part)
+        if geometry_fused_disabled and geometry_was_fused:
+            geometry_backend = Backend.REFERENCE.value
+            if GEOMETRY_FUSED_FALLBACK_NOTE not in notes:
+                notes.append(GEOMETRY_FUSED_FALLBACK_NOTE)
+        if intensities_fused_disabled and intensity_was_fused:
+            if intensities_backend == Backend.FUSED.value:
+                if (
+                    self.device.type == "cuda"
+                    and not compile_disabled
+                    and compile_unavailable_reason(self.settings.allow_compile) is None
+                ):
+                    intensities_backend = Backend.COMPILE.value
+                else:
+                    intensities_backend = Backend.REFERENCE.value
+            fused_note = intensity_fused_fallback_note(Backend(intensities_backend))
+            if fused_note not in notes:
+                notes.append(fused_note)
+        compile_was_selected = (
+            initial_intensity == Backend.COMPILE.value
+            or reported_intensity == Backend.COMPILE.value
+            or intensities_backend == Backend.COMPILE.value
+            or (
+                self.device.type == "cuda"
+                and intensities_fused_disabled
+                and (
+                    initial_intensity == Backend.FUSED.value
+                    or reported_intensity == Backend.FUSED.value
+                )
+            )
+        )
+        if compile_disabled and compile_was_selected:
+            intensities_backend = Backend.REFERENCE.value
+            if COMPILE_FALLBACK_NOTE not in notes:
+                notes.append(COMPILE_FALLBACK_NOTE)
+        restraints_fused_disabled = bool(
+            state["restraints_fused_disabled"]
+            or self.metadata.get("restraints_fused_disabled")
+            or reported.get("restraints_fused_disabled")
+        )
+        if restraints_fused_disabled and parse_backend(self.settings.backend) in (
+            None,
+            Backend.FUSED,
         ):
-            geometry_backend = str(self.metadata.get("geometry_backend"))
-            self.metadata["intensities_backend"] = Backend.REFERENCE.value
-            self.metadata["resolved_backend"] = (
-                geometry_backend
-                if geometry_backend == Backend.REFERENCE.value
-                else f"{geometry_backend}+{Backend.REFERENCE.value}"
-            )
-            self.metadata["fallback_note"] = (
-                "compile intensity fallback: the compile tier was disabled after a "
-                "failure; intensities fell back to the eager reference"
-            )
+            if RESTRAINTS_FUSED_FALLBACK_NOTE not in notes:
+                notes.append(RESTRAINTS_FUSED_FALLBACK_NOTE)
+        self.metadata["geometry_backend"] = geometry_backend
+        self.metadata["intensities_backend"] = intensities_backend
+        self.metadata["resolved_backend"] = (
+            geometry_backend
+            if geometry_backend == intensities_backend
+            else f"{geometry_backend}+{intensities_backend}"
+        )
+        if geometry_fused_disabled:
+            self.metadata["geometry_fused_disabled"] = True
+        if intensities_fused_disabled:
+            self.metadata["intensities_fused_disabled"] = True
+        if restraints_fused_disabled:
+            self.metadata["restraints_fused_disabled"] = True
+        if (
+            geometry_fused_disabled
+            or intensities_fused_disabled
+            or restraints_fused_disabled
+        ):
+            self.metadata["fused_disabled"] = True
+        if compile_disabled:
+            self.metadata["compile_disabled"] = True
+        if notes:
+            self.metadata["fallback_note"] = "; ".join(notes)
         return dict(self.metadata)
 
     def _make_swarm(self) -> Swarm:
@@ -354,6 +478,11 @@ class Runner:
         if self.use_multi_gpu and self.settings.particle_division is not None:
             percentage = self.settings.particle_division[0][1] / 100.0
             end = int(np.ceil(len(external) * percentage))
+            if end <= 0:
+                raise ValueError(
+                    "multi-GPU learning-rate search requires a positive particle "
+                    "percentage for the first device split"
+                )
         with run_cache_scope():
             result = local_optimiser.find_learning_rate(
                 self.structure,
@@ -388,14 +517,22 @@ class Runner:
             learning_rate=float(learning_rate),
         )
         self.learning_rate_search = search
-        self.reporter.learning_rate(search)
+        self._report_learning_rate(search)
         return search.learning_rate
+
+    def _report_learning_rate(self, search: LearningRateSearch) -> None:
+        """Forward a completed learning-rate search when the reporter provides the hook."""
+        hook = getattr(self.reporter, "learning_rate", None)
+        if callable(hook):
+            hook(search)
 
     def _report_local_progress(
         self, iteration: int, total_iterations: int, min_chisqd: float
     ) -> None:
-        """Forward one local-optimiser progress sample to the configured reporter."""
-        self.reporter.local_progress(iteration, total_iterations, min_chisqd)
+        """Forward a local-optimiser progress sample when the reporter provides the hook."""
+        hook = getattr(self.reporter, "local_progress", None)
+        if callable(hook):
+            hook(iteration, total_iterations, min_chisqd)
 
     def _optimise_iteration(
         self,
@@ -524,7 +661,7 @@ class Runner:
                             else:
                                 self.reporter.warn(f"Optimisation failed: {exc}")
                             raise
-                        result.metadata.update(self._refresh_metadata())
+                        result.metadata.update(self._refresh_metadata(result.metadata))
                         run_results.append(result)
                         last_result = result
                         self._report(
@@ -546,25 +683,28 @@ class Runner:
                         if self.settings.randomise_worst and (
                             (iteration + 1) % self.settings.randomise_freq == 0
                         ):
-                            best_chisqd = swarm.best_chisqd
-                            velocity = swarm.velocity
-                            if best_chisqd is None or velocity is None:
-                                raise RuntimeError(
-                                    "swarm has no state before randomise-worst"
-                                )
                             percentage = self.settings.randomise_percentage / 100.0
-                            threshold = np.percentile(best_chisqd, 100.0 - percentage)
-                            to_randomise = best_chisqd >= threshold
-                            external[to_randomise] = np.random.uniform(
-                                -1.0, 1.0, size=external[to_randomise].shape
-                            )
-                            internal[to_randomise] = np.random.uniform(
-                                -np.pi,
-                                np.pi,
-                                size=internal[to_randomise].shape,
-                            )
-                            best_chisqd[to_randomise] = np.inf
-                            velocity[to_randomise] *= 0
+                            if percentage > 0.0:
+                                best_chisqd = swarm.best_chisqd
+                                velocity = swarm.velocity
+                                if best_chisqd is None or velocity is None:
+                                    raise RuntimeError(
+                                        "swarm has no state before randomise-worst"
+                                    )
+                                threshold = np.percentile(
+                                    best_chisqd, 100.0 - percentage
+                                )
+                                to_randomise = best_chisqd >= threshold
+                                external[to_randomise] = np.random.uniform(
+                                    -1.0, 1.0, size=external[to_randomise].shape
+                                )
+                                internal[to_randomise] = np.random.uniform(
+                                    -np.pi,
+                                    np.pi,
+                                    size=internal[to_randomise].shape,
+                                )
+                                best_chisqd[to_randomise] = np.inf
+                                velocity[to_randomise] *= 0
                         if (
                             iteration + 1
                         ) == self.settings.shadow_iters and torsion_shadowing:

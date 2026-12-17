@@ -10,7 +10,6 @@ from gallop.config import RunRequest, RunSettings, UIState
 
 
 def get_name(
-    run_settings: RunSettings,
     ui_state: UIState,
     pawley_program: str,
     sdi: str | None,
@@ -20,7 +19,6 @@ def get_name(
     ins: str | None,
 ) -> str:
     """Derive the structure name from UI state or the input filename."""
-    del run_settings
     name = ui_state.structure_name
     if name == "Enter_structure_name" or len(name) == 0:
         if pawley_program == "DASH":
@@ -65,7 +63,7 @@ def build_run_request(
     The UI writes result CIFs explicitly for archiving, so automatic CIF saving
     inside the minimiser is disabled.
     """
-    name = get_name(run_settings, ui_state, pawley_program, sdi, gpx, out, cif, ins)
+    name = get_name(ui_state, pawley_program, sdi, gpx, out, cif, ins)
     percentage_cutoff: float | None = run_settings.calculation.percentage_cutoff
     if pawley_program == "DASH":
         if sdi is None:

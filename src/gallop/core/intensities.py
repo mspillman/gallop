@@ -398,3 +398,8 @@ def calculate_intensities(
 def compilation_disabled() -> bool:
     """Return whether the compile intensity tier has been disabled for this process."""
     return bool(_compile_disabled)
+
+
+def fused_disabled() -> bool:
+    """Return whether the fused intensity tier has been disabled for this process."""
+    return bool(_fused_disabled)

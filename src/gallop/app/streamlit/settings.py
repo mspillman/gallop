@@ -37,6 +37,19 @@ def get_options(value: Any, options: list[Any]) -> list[Any]:
 
 DEFAULT_SETTINGS_FILENAME = "Default.json"
 MEMORY_OPT_LABEL = "Reduce local optimisation speed to improve GPU memory use"
+MIN_ONE_CYCLE_LO_ITERS = 4
+MIN_ONE_CYCLE_COOLDOWN = 2
+MIN_POSITIVE_WIDGET_VALUE = 0.0001
+
+
+def _clamp_int(value: int, minimum: int, maximum: int) -> int:
+    """Clamp an integer widget value into an inclusive range."""
+    return max(minimum, min(int(value), maximum))
+
+
+def _clamp_float(value: float, minimum: float, maximum: float) -> float:
+    """Clamp a floating-point widget value into an inclusive range."""
+    return max(minimum, min(float(value), maximum))
 
 
 def _platform_data_root() -> Path:
@@ -153,34 +166,47 @@ def general_settings(
     with st.sidebar.expander(label="General", expanded=False):
         standard, optional = st.tabs(["Standard", "Optional"])
         with standard:
-            run_settings.run.n_GALLOP_runs = st.number_input(
-                "Total number of GALLOP runs",
-                min_value=1,
-                max_value=None,
-                value=int(loaded_run.run.n_GALLOP_runs),
-                step=1,
-                format=None,
-                key=None,
+            run_settings.run.n_GALLOP_runs = max(
+                1,
+                int(
+                    st.number_input(
+                        "Total number of GALLOP runs",
+                        min_value=1,
+                        max_value=None,
+                        value=int(loaded_run.run.n_GALLOP_runs),
+                        step=1,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
-            run_settings.run.n_GALLOP_iters = st.number_input(
-                "Total number of iterations per run",
-                min_value=1,
-                max_value=None,
-                value=int(loaded_run.run.n_GALLOP_iters),
-                step=1,
-                format=None,
-                key=None,
+            run_settings.run.n_GALLOP_iters = max(
+                1,
+                int(
+                    st.number_input(
+                        "Total number of iterations per run",
+                        min_value=1,
+                        max_value=None,
+                        value=int(loaded_run.run.n_GALLOP_iters),
+                        step=1,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
-            run_settings.run.seed = int(
-                st.number_input(
-                    "Set random seed (integer >= 0), or use -1 to randomise",
-                    min_value=-1,
-                    max_value=None,
-                    value=loaded_run.run.seed,
-                    step=1,
-                    format=None,
-                    key=None,
-                )
+            run_settings.run.seed = max(
+                -1,
+                int(
+                    st.number_input(
+                        "Set random seed (integer >= 0), or use -1 to randomise",
+                        min_value=-1,
+                        max_value=None,
+                        value=loaded_run.run.seed,
+                        step=1,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
             if run_settings.run.seed != -1:
                 st.write(
@@ -211,14 +237,19 @@ def general_settings(
                 "derived from Pawley fit filenames"
             )
             ui_state.structure_name = structure_name.replace(" ", "_")
-            run_settings.structure.temperature = st.number_input(
-                "Data collection temperature / K",
-                min_value=0.0,
-                max_value=None,
-                value=loaded_run.structure.temperature,
-                step=100.0,
-                format=None,
-                key=None,
+            run_settings.structure.temperature = max(
+                0.0,
+                float(
+                    st.number_input(
+                        "Data collection temperature / K",
+                        min_value=0.0,
+                        max_value=None,
+                        value=loaded_run.structure.temperature,
+                        step=100.0,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
             st.caption("(If > 0.0, temp will be added to CIF)")
     return run_settings, ui_state
@@ -240,16 +271,19 @@ def local_settings(
                 [member.value for member in Optimizer],
             )
             run_settings.optimiser.optim = Optimizer(st.selectbox("Algorithm", options))
-            run_settings.optimiser.n_LO_iters = int(
-                st.number_input(
-                    "Number of LO steps per GALLOP iteration",
-                    min_value=1,
-                    max_value=None,
-                    value=loaded_run.optimiser.n_LO_iters,
-                    step=1,
-                    format=None,
-                    key=None,
-                )
+            run_settings.optimiser.n_LO_iters = max(
+                1,
+                int(
+                    st.number_input(
+                        "Number of LO steps per GALLOP iteration",
+                        min_value=1,
+                        max_value=None,
+                        value=loaded_run.optimiser.n_LO_iters,
+                        step=1,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
             run_settings.structure.ignore_H_atoms = st.checkbox(
                 "Remove H atoms for speed",
@@ -301,12 +335,18 @@ def local_settings(
                     division_values.append(
                         (
                             int(name.split(" = ")[0]),
-                            st.number_input(
-                                "Enter % of particles to run on " + name,
-                                min_value=0.0,
-                                max_value=100.0,
-                                value=default_percentage,
-                                step=5.0,
+                            _clamp_float(
+                                st.number_input(
+                                    "Enter % of particles to run on " + name,
+                                    min_value=0.0,
+                                    max_value=100.0,
+                                    value=_clamp_float(
+                                        float(default_percentage), 0.0, 100.0
+                                    ),
+                                    step=5.0,
+                                ),
+                                0.0,
+                                100.0,
                             ),
                         )
                     )
@@ -359,73 +399,122 @@ def local_settings(
                     key=None,
                 )
                 if not find_lr_auto_mult:
-                    mult = st.number_input(
-                        "Multiplication factor",
-                        min_value=0.01,
-                        max_value=None,
-                        value=loaded_run.optimiser.mult,
-                        step=0.01,
-                        format=None,
-                        key=None,
+                    mult = max(
+                        0.01,
+                        float(
+                            st.number_input(
+                                "Multiplication factor",
+                                min_value=0.01,
+                                max_value=None,
+                                value=max(0.01, float(loaded_run.optimiser.mult)),
+                                step=0.01,
+                                format=None,
+                                key=None,
+                            )
+                        ),
                     )
                 else:
-                    mult = loaded_run.optimiser.mult
-                lr = loaded_run.optimiser.lr
+                    mult = max(0.01, float(loaded_run.optimiser.mult))
+                lr = max(MIN_POSITIVE_WIDGET_VALUE, float(loaded_run.optimiser.lr))
             else:
-                lr = st.number_input(
-                    "Learning rate",
-                    min_value=0.000,
-                    max_value=None,
-                    value=loaded_run.optimiser.lr,
-                    step=0.01,
-                    format="%.4f",
-                    key=None,
+                lr = max(
+                    MIN_POSITIVE_WIDGET_VALUE,
+                    float(
+                        st.number_input(
+                            "Learning rate",
+                            min_value=MIN_POSITIVE_WIDGET_VALUE,
+                            max_value=None,
+                            value=max(
+                                MIN_POSITIVE_WIDGET_VALUE,
+                                float(loaded_run.optimiser.lr),
+                            ),
+                            step=0.01,
+                            format="%.4f",
+                            key=None,
+                        )
+                    ),
                 )
                 find_lr_auto_mult = loaded_run.optimiser.find_lr_auto_mult
-                mult = loaded_run.optimiser.mult
+                mult = max(0.01, float(loaded_run.optimiser.mult))
             options = get_options(
                 loaded_run.optimiser.learning_rate_schedule.value,
                 ["1cycle", "sqrt", "constant"],
             )
             learning_rate_schedule = st.selectbox("Learning rate schedule", options)
+            n_LO_iters = int(run_settings.optimiser.n_LO_iters)
             if learning_rate_schedule == "1cycle":
-                max_cooldown = max(2, int(run_settings.optimiser.n_LO_iters) - 1)
-                n_cooldown = int(
-                    st.number_input(
-                        "Cooldown iters",
-                        min_value=2,
-                        max_value=max_cooldown,
-                        value=min(int(loaded_run.optimiser.n_cooldown), max_cooldown),
-                        step=1,
-                        format=None,
-                        key=None,
+                if n_LO_iters < MIN_ONE_CYCLE_LO_ITERS:
+                    st.error(
+                        "The 1cycle learning-rate schedule requires at least "
+                        f"{MIN_ONE_CYCLE_LO_ITERS} LO steps per GALLOP iteration "
+                        f"(including at least {MIN_ONE_CYCLE_COOLDOWN} cooldown "
+                        "iterations); using "
+                        f"{MIN_ONE_CYCLE_LO_ITERS} LO steps for this schedule."
                     )
+                    n_LO_iters = MIN_ONE_CYCLE_LO_ITERS
+                    run_settings.optimiser.n_LO_iters = n_LO_iters
+                min_cooldown = MIN_ONE_CYCLE_COOLDOWN
+                max_cooldown = n_LO_iters - MIN_ONE_CYCLE_COOLDOWN
+                n_cooldown = _clamp_int(
+                    int(
+                        st.number_input(
+                            "Cooldown iters",
+                            min_value=min_cooldown,
+                            max_value=max_cooldown,
+                            value=_clamp_int(
+                                int(loaded_run.optimiser.n_cooldown),
+                                min_cooldown,
+                                max_cooldown,
+                            ),
+                            step=1,
+                            format=None,
+                            key=None,
+                        )
+                    ),
+                    min_cooldown,
+                    max_cooldown,
                 )
             else:
-                n_cooldown = loaded_run.optimiser.n_cooldown
+                n_cooldown = _clamp_int(
+                    int(loaded_run.optimiser.n_cooldown), 0, n_LO_iters
+                )
 
             options = get_options(
                 loaded_run.optimiser.loss.value, ["sum", "xlogx", "sse"]
             )
             loss = st.selectbox("Loss function to minimise", options)
-            reflection_percentage = st.number_input(
-                "% of reflections to include",
-                min_value=0.1,
-                max_value=100.0,
-                value=loaded_run.calculation.reflection_percentage,
-                step=10.0,
-                format=None,
-                key=None,
+            reflection_percentage = _clamp_float(
+                st.number_input(
+                    "% of reflections to include",
+                    min_value=0.1,
+                    max_value=100.0,
+                    value=_clamp_float(
+                        float(loaded_run.calculation.reflection_percentage),
+                        0.1,
+                        100.0,
+                    ),
+                    step=10.0,
+                    format=None,
+                    key=None,
+                ),
+                0.1,
+                100.0,
             )
 
-            percentage_cutoff = st.number_input(
-                "% correlation to ignore",
-                min_value=0.0,
-                max_value=100.0,
-                value=loaded_run.calculation.percentage_cutoff,
-                step=20.0,
-                format=None,
-                key=None,
+            percentage_cutoff = _clamp_float(
+                st.number_input(
+                    "% correlation to ignore",
+                    min_value=0.0,
+                    max_value=100.0,
+                    value=_clamp_float(
+                        float(loaded_run.calculation.percentage_cutoff), 0.0, 100.0
+                    ),
+                    step=20.0,
+                    format=None,
+                    key=None,
+                ),
+                0.0,
+                100.0,
             )
             include_dw_factors = st.checkbox(
                 "Include DW factors in chisqd calcs",
@@ -441,27 +530,39 @@ def local_settings(
                 "Use torsion shadowing", value=loaded_run.optimiser.torsion_shadowing
             )
             if torsion_shadowing:
-                Z_prime = int(
-                    st.number_input(
-                        "Enter Z' of structure",
-                        min_value=1,
-                        max_value=None,
-                        value=int(loaded_run.optimiser.Z_prime),
-                        step=1,
-                        format=None,
-                        key=None,
-                    )
+                Z_prime = max(
+                    1,
+                    int(
+                        st.number_input(
+                            "Enter Z' of structure",
+                            min_value=1,
+                            max_value=None,
+                            value=max(1, int(loaded_run.optimiser.Z_prime)),
+                            step=1,
+                            format=None,
+                            key=None,
+                        )
+                    ),
                 )
-                shadow_iters = int(
-                    st.number_input(
-                        "Number of shadowing iterations",
-                        min_value=0,
-                        max_value=int(run_settings.run.n_GALLOP_iters),
-                        value=int(loaded_run.optimiser.shadow_iters),
-                        step=1,
-                        format=None,
-                        key=None,
-                    )
+                n_GALLOP_iters = int(run_settings.run.n_GALLOP_iters)
+                shadow_iters = _clamp_int(
+                    int(
+                        st.number_input(
+                            "Number of shadowing iterations",
+                            min_value=0,
+                            max_value=n_GALLOP_iters,
+                            value=_clamp_int(
+                                int(loaded_run.optimiser.shadow_iters),
+                                0,
+                                n_GALLOP_iters,
+                            ),
+                            step=1,
+                            format=None,
+                            key=None,
+                        )
+                    ),
+                    0,
+                    n_GALLOP_iters,
                 )
             else:
                 Z_prime = loaded_run.optimiser.Z_prime
@@ -616,27 +717,33 @@ def pso_settings(
     with st.sidebar.expander(label="Particle Swarm", expanded=False):
         standard, advanced = st.tabs(["Standard", "Advanced"])
         with standard:
-            run_settings.pso.n_swarms = int(
-                st.number_input(
-                    "Number of swarms",
-                    min_value=1,
-                    max_value=None,
-                    value=loaded_run.pso.n_swarms,
-                    step=1,
-                    format=None,
-                    key=None,
-                )
+            run_settings.pso.n_swarms = max(
+                1,
+                int(
+                    st.number_input(
+                        "Number of swarms",
+                        min_value=1,
+                        max_value=None,
+                        value=max(1, int(loaded_run.pso.n_swarms)),
+                        step=1,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
-            run_settings.pso.swarm_size = int(
-                st.number_input(
-                    "Number of particles per swarm",
-                    min_value=1,
-                    max_value=None,
-                    value=loaded_run.pso.swarm_size,
-                    step=100,
-                    format=None,
-                    key=None,
-                )
+            run_settings.pso.swarm_size = max(
+                1,
+                int(
+                    st.number_input(
+                        "Number of particles per swarm",
+                        min_value=1,
+                        max_value=None,
+                        value=max(1, int(loaded_run.pso.swarm_size)),
+                        step=100,
+                        format=None,
+                        key=None,
+                    )
+                ),
             )
             st.write(
                 "Total particles =",
@@ -647,68 +754,99 @@ def pso_settings(
                 value=loaded_run.pso.global_update,
                 key=None,
             )
+            n_GALLOP_iters = int(run_settings.run.n_GALLOP_iters)
             if run_settings.pso.global_update:
-                run_settings.pso.global_update_freq = int(
-                    st.number_input(
-                        "All-swarm global update frequency",
-                        min_value=1,
-                        max_value=int(run_settings.run.n_GALLOP_iters),
-                        value=int(loaded_run.pso.global_update_freq),
-                        step=1,
-                        format=None,
-                        key=None,
-                    )
+                run_settings.pso.global_update_freq = _clamp_int(
+                    int(
+                        st.number_input(
+                            "All-swarm global update frequency",
+                            min_value=1,
+                            max_value=n_GALLOP_iters,
+                            value=_clamp_int(
+                                int(loaded_run.pso.global_update_freq),
+                                1,
+                                n_GALLOP_iters,
+                            ),
+                            step=1,
+                            format=None,
+                            key=None,
+                        )
+                    ),
+                    1,
+                    n_GALLOP_iters,
                 )
             else:
-                run_settings.pso.global_update_freq = int(
-                    run_settings.run.n_GALLOP_iters
-                )
+                run_settings.pso.global_update_freq = n_GALLOP_iters
             run_settings.pso.randomise_worst = st.checkbox(
                 "Periodically randomise the worst performing particles",
                 value=loaded_run.pso.randomise_worst,
                 key=None,
             )
             if run_settings.pso.randomise_worst:
-                run_settings.pso.randomise_percentage = st.number_input(
-                    "Percentage of worst performing particles to randomise",
-                    min_value=0.0,
-                    max_value=100.0,
-                    value=float(loaded_run.pso.randomise_percentage),
-                    step=10.0,
-                    format=None,
-                    key=None,
-                )
-                run_settings.pso.randomise_freq = int(
+                run_settings.pso.randomise_percentage = _clamp_float(
                     st.number_input(
-                        "Randomisation frequency",
-                        min_value=1,
-                        max_value=int(run_settings.run.n_GALLOP_iters),
-                        value=int(loaded_run.pso.randomise_freq),
-                        step=1,
+                        "Percentage of worst performing particles to randomise",
+                        min_value=0.0,
+                        max_value=100.0,
+                        value=_clamp_float(
+                            float(loaded_run.pso.randomise_percentage), 0.0, 100.0
+                        ),
+                        step=10.0,
                         format=None,
                         key=None,
-                    )
+                    ),
+                    0.0,
+                    100.0,
+                )
+                run_settings.pso.randomise_freq = _clamp_int(
+                    int(
+                        st.number_input(
+                            "Randomisation frequency",
+                            min_value=1,
+                            max_value=n_GALLOP_iters,
+                            value=_clamp_int(
+                                int(loaded_run.pso.randomise_freq),
+                                1,
+                                n_GALLOP_iters,
+                            ),
+                            step=1,
+                            format=None,
+                            key=None,
+                        )
+                    ),
+                    1,
+                    n_GALLOP_iters,
                 )
 
             else:
                 run_settings.pso.randomise_percentage = (
                     loaded_run.pso.randomise_percentage
                 )
-                run_settings.pso.randomise_freq = run_settings.run.n_GALLOP_iters + 1
+                run_settings.pso.randomise_freq = n_GALLOP_iters + 1
         with advanced:
-            c1 = st.number_input(
-                "c1 (social component)",
-                min_value=0.0,
-                max_value=None,
-                value=loaded_run.pso.c1,
-                step=0.1,
+            c1 = max(
+                0.0,
+                float(
+                    st.number_input(
+                        "c1 (social component)",
+                        min_value=0.0,
+                        max_value=None,
+                        value=max(0.0, float(loaded_run.pso.c1)),
+                        step=0.1,
+                    )
+                ),
             )
-            c2 = st.number_input(
-                "c2 (cognitive component)",
-                min_value=0.0,
-                max_value=None,
-                value=loaded_run.pso.c2,
-                step=0.1,
+            c2 = max(
+                0.0,
+                float(
+                    st.number_input(
+                        "c2 (cognitive component)",
+                        min_value=0.0,
+                        max_value=None,
+                        value=max(0.0, float(loaded_run.pso.c2)),
+                        step=0.1,
+                    )
+                ),
             )
             options = get_options(
                 loaded_run.pso.inertia_type.value,
@@ -716,46 +854,69 @@ def pso_settings(
             )
             inertia_type = st.selectbox("Inertia type", options)
             if inertia_type == "constant":
-                inertia = st.number_input(
-                    "Inertia",
-                    min_value=0.0,
-                    max_value=None,
-                    value=loaded_run.pso.inertia,
-                    step=0.01,
-                    format=None,
-                    key=None,
+                inertia = max(
+                    0.0,
+                    float(
+                        st.number_input(
+                            "Inertia",
+                            min_value=0.0,
+                            max_value=None,
+                            value=max(0.0, float(loaded_run.pso.inertia)),
+                            step=0.01,
+                            format=None,
+                            key=None,
+                        )
+                    ),
                 )
                 inertia_bounds = loaded_run.pso.inertia_bounds
             else:
-                lower = st.number_input(
-                    "Lower inertia bound",
-                    min_value=0.0,
-                    max_value=None,
-                    value=loaded_run.pso.inertia_bounds[0],
-                    step=0.05,
+                lower = max(
+                    0.0,
+                    float(
+                        st.number_input(
+                            "Lower inertia bound",
+                            min_value=0.0,
+                            max_value=None,
+                            value=max(0.0, float(loaded_run.pso.inertia_bounds[0])),
+                            step=0.05,
+                        )
+                    ),
                 )
-                upper = st.number_input(
-                    "Upper inertia bound",
-                    min_value=lower,
-                    max_value=None,
-                    value=loaded_run.pso.inertia_bounds[1],
-                    step=0.05,
+                upper = max(
+                    lower,
+                    float(
+                        st.number_input(
+                            "Upper inertia bound",
+                            min_value=lower,
+                            max_value=None,
+                            value=max(lower, float(loaded_run.pso.inertia_bounds[1])),
+                            step=0.05,
+                        )
+                    ),
                 )
                 inertia_bounds = (lower, upper)
-                inertia = loaded_run.pso.inertia
+                inertia = max(0.0, float(loaded_run.pso.inertia))
             limit_velocity = st.checkbox(
                 "Limit velocity", value=loaded_run.pso.limit_velocity, key=None
             )
             if limit_velocity:
-                vmax = st.number_input(
-                    "Maximum absolute velocity",
-                    min_value=0.0,
-                    max_value=None,
-                    value=loaded_run.pso.vmax,
-                    step=0.05,
+                vmax = max(
+                    MIN_POSITIVE_WIDGET_VALUE,
+                    float(
+                        st.number_input(
+                            "Maximum absolute velocity",
+                            min_value=MIN_POSITIVE_WIDGET_VALUE,
+                            max_value=None,
+                            value=max(
+                                MIN_POSITIVE_WIDGET_VALUE,
+                                float(loaded_run.pso.vmax),
+                            ),
+                            step=0.05,
+                        )
+                    ),
                 )
             else:
-                vmax = loaded_run.pso.vmax
+                vmax = max(MIN_POSITIVE_WIDGET_VALUE, float(loaded_run.pso.vmax))
     run_settings.pso.c1 = c1
     run_settings.pso.c2 = c2
     run_settings.pso.inertia_type = InertiaType(inertia_type)

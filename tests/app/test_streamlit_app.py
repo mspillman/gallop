@@ -20,7 +20,6 @@ import streamlit as st  # noqa: E402
 from gallop import optim  # noqa: E402
 from gallop.api import runner as runner_module  # noqa: E402
 from gallop.app.streamlit import settings as ui_settings  # noqa: E402
-from gallop.core import crystal  # noqa: E402
 from gallop.core.backends import active_run_cache  # noqa: E402
 
 
@@ -144,6 +143,56 @@ def test_app_renders_gallop_panel_and_previous_results_browser(
     )
 
 
+def test_app_toggling_bounded_options_with_defaults_stays_valid(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Enabling PSO and shadowing options with tiny defaults clamps to valid bounds."""
+    del app_cwd
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+    app = AppTest.from_file(str(app_path), default_timeout=30)
+    app.run()
+    assert not app.exception
+    _find_checkbox(
+        app, "Periodically randomise the worst performing particles"
+    ).set_value(True)
+    _find_checkbox(app, "Periodic all-swarm global update").set_value(True)
+    _find_checkbox(app, "Use torsion shadowing").set_value(True)
+    app.run()
+    assert not app.exception
+    assert _find_number_input(app, "Randomisation frequency").value == 1
+    assert _find_number_input(app, "All-swarm global update frequency").value == 1
+    assert _find_number_input(app, "Number of shadowing iterations").value == 1
+    _find_checkbox(app, "Limit velocity").set_value(False)
+    app.run()
+    assert not app.exception
+    _find_checkbox(app, "Limit velocity").set_value(True)
+    app.run()
+    assert not app.exception
+    assert _find_number_input(app, "Maximum absolute velocity").proto.min > 0
+
+
+def test_app_reports_small_one_cycle_lo_steps_without_exception(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Selecting too few LO steps for 1cycle displays a UI error instead of crashing."""
+    del app_cwd
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+    app = AppTest.from_file(str(app_path), default_timeout=30)
+    app.run()
+    assert not app.exception
+    _find_number_input(app, "Number of LO steps per GALLOP iteration").set_value(2)
+    app.run()
+    assert not app.exception
+    errors = [str(element.value) for element in app.error]
+    assert any("1cycle" in error for error in errors)
+
+
 def test_app_solve_without_zmatrices_shows_message_and_skips_structure(
     repo_root: Path,
     app_cwd: Path,
@@ -163,7 +212,7 @@ def test_app_solve_without_zmatrices_shows_message_and_skips_structure(
             constructed.append(True)
             raise AssertionError("Crystal should not be constructed")
 
-    monkeypatch.setattr(crystal, "Crystal", GuardCrystal)
+    monkeypatch.setattr(runner_module, "Crystal", GuardCrystal)
     app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
     app = AppTest.from_file(str(app_path), default_timeout=30)
     app.run()

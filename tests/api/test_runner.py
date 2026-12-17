@@ -84,6 +84,23 @@ class _RecordingReporter:
         self.learning_rate_results.append(result)
 
 
+class _MinimalReporter:
+    """Reporter implementing only the required progress and warning hooks."""
+
+    def __init__(self) -> None:
+        """Create empty update and warning lists."""
+        self.updates: list[Any] = []
+        self.warnings: list[str] = []
+
+    def progress(self, update: Any) -> None:
+        """Record one progress update."""
+        self.updates.append(update)
+
+    def warn(self, message: str) -> None:
+        """Record one warning message."""
+        self.warnings.append(message)
+
+
 def test_runner_executes_loop_reports_updates_and_records_metadata(
     data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -843,3 +860,321 @@ def test_runner_passes_local_progress_callback_to_minimise(
     )
     runner.run()
     assert reporter.local_progress_updates == [(1, 1, 0.5)]
+
+
+def test_runner_accepts_minimal_reporter_without_optional_hooks(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reporter with only progress and warn hooks completes search and minimise calls."""
+    _FakeSwarm.instances.clear()
+
+    def fake_find_lr(
+        structure: Any, **kwargs: Any
+    ) -> tuple[np.ndarray, np.ndarray, float, float]:
+        """Invoke the local progress callback and return a fixed search result."""
+        del structure
+        kwargs["progress_callback"](1, 1, 0.5)
+        return np.array([-2.0, -1.0]), np.array([4.0, 2.0]), 0.75, 0.01
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Invoke the local progress callback and return a typed result."""
+        del structure
+        kwargs["progress_callback"](1, 1, 0.25)
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(
+        runner_module.local_optimiser, "find_learning_rate", fake_find_lr
+    )
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    reporter = _MinimalReporter()
+    assert isinstance(reporter, runner_module.Reporter)
+    runner = Runner(
+        _request(
+            data_dir,
+            optimiser={"find_lr": True, "find_lr_auto_mult": True},
+            pso={"swarm_size": 4, "n_swarms": 1},
+        ),
+        reporter=reporter,
+    )
+    result = runner.run()
+    assert isinstance(result, RunResult)
+    assert runner.learning_rate == pytest.approx(0.01)
+    assert len(reporter.updates) == 2
+    assert reporter.warnings == []
+
+
+def test_runner_randomise_worst_zero_percentage_is_a_noop(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A zero randomise percentage leaves particle scores and velocities untouched."""
+    _FakeSwarm.instances.clear()
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a typed result without altering swarm state."""
+        del structure, external, internal, kwargs
+        return RunResult(
+            external=np.zeros((4, 1), dtype=np.float32),
+            internal=np.zeros((4, 1), dtype=np.float32),
+            chisqd=np.ones(4, dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    request = _request(
+        data_dir,
+        run={"n_GALLOP_iters": 1},
+        pso={
+            "swarm_size": 4,
+            "n_swarms": 1,
+            "randomise_worst": True,
+            "randomise_freq": 1,
+            "randomise_percentage": 0.0,
+        },
+    )
+    runner = Runner(request)
+    runner.run()
+    swarm = _FakeSwarm.instances[-1]
+    assert np.all(np.isfinite(swarm.best_chisqd))
+    assert np.all(swarm.velocity == 1)
+
+
+def test_runner_randomise_worst_selects_only_worst_percentage(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A positive percentage randomises exactly the worst particle fraction."""
+    _FakeSwarm.instances.clear()
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a typed result without altering swarm state."""
+        del structure, external, internal, kwargs
+        return RunResult(
+            external=np.zeros((4, 1), dtype=np.float32),
+            internal=np.zeros((4, 1), dtype=np.float32),
+            chisqd=np.ones(4, dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    request = _request(
+        data_dir,
+        run={"n_GALLOP_iters": 1},
+        pso={
+            "swarm_size": 4,
+            "n_swarms": 1,
+            "randomise_worst": True,
+            "randomise_freq": 1,
+            "randomise_percentage": 25.0,
+        },
+    )
+    runner = Runner(request)
+    runner.run()
+    swarm = _FakeSwarm.instances[-1]
+    assert np.isfinite(swarm.best_chisqd[:3]).all()
+    assert np.isinf(swarm.best_chisqd[3])
+    assert swarm.velocity[:3].tolist() == [[1.0], [1.0], [1.0]]
+    assert swarm.velocity[3].tolist() == [0.0]
+
+
+def test_runner_rejects_zero_first_particle_split_for_learning_rate(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A zero-particle first GPU split cannot run a multi-GPU learning-rate search."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    called: list[bool] = []
+
+    def fail_find_lr(*args: Any, **kwargs: Any) -> Any:
+        """Fail if the search is attempted with no particles."""
+        del args, kwargs
+        called.append(True)
+        raise AssertionError("learning-rate search should not be called")
+
+    monkeypatch.setattr(
+        runner_module.local_optimiser, "find_learning_rate", fail_find_lr
+    )
+    settings = _settings(
+        run={
+            "device": "multi",
+            "particle_division": [[0, 0.0], [1, 100.0]],
+        },
+        optimiser={"find_lr": True, "find_lr_auto_mult": True},
+        pso={"swarm_size": 4, "n_swarms": 1},
+    )
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+        )
+    )
+    assert runner.use_multi_gpu is True
+    with pytest.raises(ValueError, match="positive particle percentage"):
+        runner._find_learning_rate(np.zeros((4, 1)), np.zeros((4, 1)))
+    assert called == []
+
+
+def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Disabled fused geometry and intensity tiers fall back to reference in metadata."""
+    _FakeSwarm.instances.clear()
+    monkeypatch.setattr(runner_module, "_triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Disable fused core tiers mid-run and return a typed result."""
+        del structure, kwargs
+        monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
+        monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
+        monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    request = _request(
+        data_dir,
+        run={"device": "cuda:0"},
+        backend={"backend": "auto", "allow_compile": False},
+        pso={"swarm_size": 4, "n_swarms": 1},
+    )
+    runner = Runner(request)
+    assert runner.metadata["geometry_backend"] == "fused"
+    assert runner.metadata["intensities_backend"] == "fused"
+    result = runner.run()
+    assert result.metadata["geometry_backend"] == "reference"
+    assert result.metadata["intensities_backend"] == "reference"
+    assert result.metadata["resolved_backend"] == "reference"
+    assert result.metadata["fused_disabled"] is True
+    assert "fused geometry fallback" in result.metadata["fallback_note"]
+    assert "fused intensity fallback" in result.metadata["fallback_note"]
+    assert "fused restraint fallback" in result.metadata["fallback_note"]
+    assert result.metadata["restraints_fused_disabled"] is True
+    assert runner.metadata["intensities_backend"] == "reference"
+
+
+def test_runner_reflects_multigpu_worker_fallback_metadata(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Metadata reported by a multi-GPU worker updates the parent result and runner."""
+    _FakeSwarm.instances.clear()
+    monkeypatch.setattr(runner_module, "_triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+
+    class _FakePool:
+        """Pool stub implementing the lifecycle used by Runner."""
+
+        def close(self) -> None:
+            """Mark the pool closed."""
+            pass
+
+        def join(self) -> None:
+            """Mark the pool joined."""
+            pass
+
+    class _FakeContext:
+        """Spawn context stub returning the fake pool."""
+
+        def Pool(self, processes: int) -> _FakePool:
+            """Ignore the process count and return a fake pool."""
+            del processes
+            return _FakePool()
+
+    worker_note = (
+        "fused geometry fallback: the fused ZM->Cart kernels were disabled after "
+        "a failure; geometry fell back to the reference implementation"
+    )
+
+    def fake_dispatch(
+        self: Any,
+        iteration: int,
+        structure: Any,
+        external: np.ndarray,
+        internal: np.ndarray,
+        settings: Settings,
+        *,
+        pool: Any = None,
+        start_time: float | None = None,
+    ) -> RunResult:
+        """Return a result carrying worker fallback metadata."""
+        del self, structure, settings, pool, start_time
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=iteration,
+            metadata={
+                "geometry_backend": "reference",
+                "intensities_backend": "reference",
+                "resolved_backend": "reference",
+                "geometry_fused_disabled": True,
+                "compile_disabled": True,
+                "fallback_note": worker_note,
+            },
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.mp, "get_context", lambda _method: _FakeContext())
+    monkeypatch.setattr(runner_module.MultiGpuBackend, "minimise", fake_dispatch)
+    settings = _settings(
+        run={
+            "device": "multi",
+            "particle_division": [[0, 50.0], [1, 50.0]],
+        },
+        backend={
+            "backend": "auto",
+            "intensities_backend": "compile",
+            "allow_compile": True,
+        },
+        pso={"swarm_size": 4, "n_swarms": 1},
+    )
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+        )
+    )
+    assert runner.metadata["geometry_backend"] == "fused"
+    assert runner.metadata["intensities_backend"] == "compile"
+    result = runner.run()
+    assert result.metadata["geometry_backend"] == "reference"
+    assert result.metadata["intensities_backend"] == "reference"
+    assert result.metadata["resolved_backend"] == "reference"
+    assert result.metadata["fused_disabled"] is True
+    assert result.metadata["compile_disabled"] is True
+    assert "fused geometry fallback" in result.metadata["fallback_note"]
+    assert "compile intensity fallback" in result.metadata["fallback_note"]
+    assert runner.metadata["geometry_backend"] == "reference"
