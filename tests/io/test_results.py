@@ -169,6 +169,7 @@ def test_write_best_result_cif_selects_minimum_chisqd_state_for_metadata_and_po(
     path = write_best_result_cif(
         structure, result, n_reflections=16, filename_root=str(tmp_path / "best_row")
     )
+    assert path.name == "best_row_0001_2.000_chisqd_16_refs.cif"
     text = path.read_text(encoding="utf-8")
     expected_external = ",".join(list(external[1].astype(str)))
     expected_internal = ",".join(list(internal[1].astype(str)))
@@ -240,7 +241,7 @@ def test_trajectory_cif_frames_selects_best_final_particle(data_dir: Path) -> No
     internal[0, 1, 0] = 0.22
     internal[1, 0, 0] = 0.33
     internal[1, 1, 0] = 0.44
-    chisqd = np.array([[4.0, 3.0], [2.0, 1.0]], dtype=np.float32)
+    chisqd = np.array([[1.0, 3.0], [2.0, 1.0]], dtype=np.float32)
     result = RunResult(
         external=external[-1, 1].reshape(1, -1),
         internal=internal[-1, 1].reshape(1, -1),
