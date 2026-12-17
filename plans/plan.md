@@ -775,7 +775,7 @@ with the SG verdicts.
 *Exit:* all 22 branches (and dead tiers) deleted with the deletion record;
 T-D5 disposition recorded; CPU/Triton/slow/baselines green.
 
-### Phase 8.2 — Non-standard space-group settings (after Phase 7.3; prerequisite to Phase 8.1 branch deletion)
+### Phase 8.2 — Non-standard space-group settings (DONE, `dc53a24`/`998147d`/`f4280ba`; prerequisite to Phase 8.1 branch deletion)
 
 **Goal.** Support non-standard space-group settings end to end, starting with
 DASH `.sdi` inputs that encode an IT number plus setting (for example
@@ -829,7 +829,7 @@ intensity/chisqd equivalence on a non-standard-setting synthetic structure.
 Keep CPU/Triton/slow suites and the 12 existing baselines green; no new
 unadjudicated ITA branch is introduced.
 
-### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days)
+### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days; 9.1 DONE)
 
 Scattering-table cache + prefix vectorisation (F25) with summation-order
 validation; **restraint pipeline refactor and Triton-integration investigation
@@ -855,7 +855,7 @@ still justifies it; mypy strict flipped to blocking on
 written go/no-go and typed static setup tests (and Triton equivalence gates if
 adopted); strict CI green.
 
-### Phase 10 — App extraction, additive UI pins (1–2 days, droppable)
+### Phase 10 — App extraction, additive UI pins (1–2 days, droppable; 10.1/10.3 DONE)
 
 Streamlit code to `app/streamlit/` (extracting `streamlit_utils/__init__.py`
 implementations into named modules; initialisers re-export interfaces only),
