@@ -371,7 +371,7 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
     expanded = intensities.get_symmetry_equivalent_points(
-        coords, inputs.nsamples_ones, inputs.affine
+        coords, torch.ones_like(coords[..., :1]), inputs.affine
     )
     oracle = intensities.intensities_from_full_cell_contents(
         expanded, inputs.hkl, inputs.prefix_full, inputs.centrosymmetric
@@ -422,7 +422,7 @@ def test_origin_choice_settings_reference_intensities_match_expansion(
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
     expanded = intensities.get_symmetry_equivalent_points(
-        coords, inputs.nsamples_ones, inputs.affine
+        coords, torch.ones_like(coords[..., :1]), inputs.affine
     )
     oracle = intensities.intensities_from_full_cell_contents(
         expanded, inputs.hkl, inputs.prefix_full, False

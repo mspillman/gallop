@@ -224,6 +224,7 @@ class Runner:
             compile_reason,
             fused_available=triton_available,
             compile_available=compile_available,
+            is_cuda=self.device.type == "cuda",
         )
         if geometry_backend is intensity_backend:
             resolved_backend = geometry_backend.value

@@ -73,7 +73,10 @@ for i, z in enumerate(s.zmatrices):
         f"  fragment {i}: {z.filename.split('/')[-1]} atoms_no_H={len(z.elements_no_H)} "
         f"refinable_torsions={len(z.torsion_refinable_indices_no_H)}"
     )
-print(f"  asymmetric atoms (no H) = {inputs.nsamples_ones.shape[1]}")
+print(
+    f"  asymmetric atoms (no H) = "
+    f"{inputs.prefix_full.shape[1] // inputs.affine.shape[0]}"
+)
 
 
 def build(stage: str) -> tuple[Callable[[], Any] | Callable[[], None], Any]:

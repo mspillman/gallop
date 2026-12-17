@@ -31,6 +31,11 @@ def _is_cuda(tensor: torch.Tensor) -> bool:
     return bool(tensor.is_cuda)
 
 
+def is_cuda_tensor(tensor: torch.Tensor) -> bool:
+    """Return whether a tensor is on a CUDA device via the capability test seam."""
+    return _is_cuda(tensor)
+
+
 def parse_backend(value: str | Backend | None) -> Backend | None:
     """Parse an explicit backend name; None or 'auto' requests automatic selection."""
     if value is None or value == "auto":
@@ -80,8 +85,16 @@ def resolve_intensity_backend(
     *,
     fused_available: bool = True,
     compile_available: bool = True,
+    is_cuda: bool = False,
 ) -> Backend:
-    """Resolve an intensity backend over the fused, compile and reference tiers."""
+    """Resolve an intensity backend over the fused, compile and reference tiers.
+
+    Explicit requests are validated against the capability reasons for that
+    tier. Automatic selection tries fused, then compile, then reference. The
+    compile tier is only selected automatically for CUDA inputs because
+    compilation on CPU costs seconds of first-call latency while explicit
+    ``compile`` requests remain available on any device.
+    """
     explicit = parse_backend(requested)
     if explicit is Backend.FUSED:
         if fused_unavailable_reason is not None:
@@ -107,7 +120,7 @@ def resolve_intensity_backend(
         return Backend.REFERENCE
     if fused_unavailable_reason is None and fused_available:
         return Backend.FUSED
-    if compile_unavailable_reason is None and compile_available:
+    if is_cuda and compile_unavailable_reason is None and compile_available:
         return Backend.COMPILE
     return Backend.REFERENCE
 
@@ -256,7 +269,7 @@ def intensities_unavailable_reason(
     if intensity_calc_prefix_fs.dtype != torch.float32:
         return f"full-cell prefix dtype {intensity_calc_prefix_fs.dtype} is not float32"
     if intensity_calc_prefix_fs.ndim != 2:
-        return "full-cell prefix must be (n_cell, n_refl)"
+        return "full-cell prefix must be (n_refl, n_cell)"
     if not torch.is_tensor(affine_matrices) or not _is_cuda(affine_matrices):
         return "affine matrices are not on CUDA"
     if affine_matrices.dtype != torch.float32:
@@ -290,7 +303,12 @@ def intensities_capable(
 
 
 def compile_unavailable_reason(allow_compile: bool = True) -> str | None:
-    """Return why the compile intensity tier cannot handle this request, or None if capable."""
+    """Return why the compile intensity tier cannot handle this request, or None if capable.
+
+    Capability is device-agnostic because explicit ``compile`` requests work on
+    CPU and CUDA; automatic selection additionally requires CUDA input in
+    :func:`resolve_intensity_backend`.
+    """
     if not allow_compile:
         return "compilation is disabled"
     return None

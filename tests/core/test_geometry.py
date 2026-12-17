@@ -221,20 +221,17 @@ def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
     """Wrap mixed-fragment geometry test tensors in a minimal typed input bundle."""
     external = tensors["external"]
     assert isinstance(external, torch.Tensor)
-    n_samples = int(external.shape[0])
     return chisqd_inputs.ChisqdInputs(
         external=external,
         internal=tensors["internal"],  # type: ignore[arg-type]
         hkl=torch.zeros((3, 1)),
         prefix_full=torch.ones((1, 1)),
-        prefix_asym=None,
         affine=torch.eye(4).unsqueeze(0),
         lattice_inv=tensors["lattice_inv_matrix"],  # type: ignore[arg-type]
         observed=torch.zeros(1),
         inv_cov=torch.eye(1),
         chisqd_scale_sum_1_1=torch.zeros(1),
         centrosymmetric=True,
-        nsamples_ones=torch.ones((n_samples, 1, 1)),
         position=tuple(
             torch.tensor(item, dtype=torch.long) for item in tensors["position"]
         ),  # type: ignore[arg-type]

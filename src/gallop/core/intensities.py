@@ -162,14 +162,16 @@ def apply_MD_PO_correction(
 # space-group-specific branches: the same traceable PyTorch operations serve
 # every space group and every setting. On non-Triton CUDA the compiled body is
 # substantially faster than the eager reference, so the compile tier compiles
-# this generic expansion path for every space group. Compilation is controlled
-# by the explicit allow_compile and compile_mode arguments resolved from
-# Settings.
+# this generic expansion path for every space group. Automatic selection only
+# chooses the compile tier for CUDA inputs; explicit backend="compile" still
+# runs on CPU. Compilation is controlled by the explicit allow_compile and
+# compile_mode arguments resolved from Settings.
 # ---------------------------------------------------------------------------
 
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
 
 _compiled_intensities = None
+_compiled_mode: str | None = None
 _compile_warmed = False
 _compile_disabled = False
 _triton_unavailable_announced = False
@@ -204,7 +206,8 @@ def calculate_intensities(
             Non-sample-major coordinates are consumed directly only by the
             fused Triton path; lower tiers receive a contiguous permuted copy.
         backend: Explicit backend name or ``None``/"auto" for automatic
-            selection.
+            selection. Automatic selection only chooses the compile tier for
+            CUDA inputs; an explicit ``"compile"`` request works on CPU too.
         allow_compile: Whether the compile tier may be used.
         compile_mode: ``torch.compile`` mode for the compile tier.
 
@@ -217,7 +220,7 @@ def calculate_intensities(
         backends.BackendUnavailableError: If an explicitly requested backend
             cannot handle the input.
     """
-    global _compiled_intensities
+    global _compiled_intensities, _compiled_mode
     global _compile_warmed, _compile_disabled
     global _triton_unavailable_announced, _fused_disabled
 
@@ -232,6 +235,7 @@ def calculate_intensities(
             f"unsupported compile_mode {compile_mode!r}; choose one of: {allowed}"
         )
     requested_backend = backends.parse_backend(backend)
+    is_cuda_input = backends.is_cuda_tensor(asymmetric_frac_coords)
     fused_reason = backends.intensities_unavailable_reason(
         asymmetric_frac_coords,
         hkl,
@@ -247,6 +251,7 @@ def calculate_intensities(
         fused_reason,
         compile_reason,
         compile_available=not _compile_disabled,
+        is_cuda=is_cuda_input,
     )
     want_triton = resolved is backends.Backend.FUSED
     want_compile = resolved is backends.Backend.COMPILE
@@ -307,7 +312,9 @@ def calculate_intensities(
         and requested_backend is None
         and not want_triton
     ):
-        want_compile = compile_reason is None and not _compile_disabled
+        want_compile = (
+            is_cuda_input and compile_reason is None and not _compile_disabled
+        )
 
     if coords_sample_major:
         coords = asymmetric_frac_coords
@@ -316,10 +323,13 @@ def calculate_intensities(
         coords = asymmetric_frac_coords.permute(2, 0, 1).contiguous()
 
     if want_compile and not _compile_disabled:
-        if _compiled_intensities is None:
+        recompiled = False
+        if _compiled_intensities is None or _compiled_mode != compile_mode:
             _compiled_intensities = torch.compile(
                 _intensities_from_symmetry_expansion, mode=compile_mode, dynamic=False
             )
+            _compiled_mode = compile_mode
+            recompiled = True
         body_args = (
             coords,
             hkl,
@@ -327,26 +337,28 @@ def calculate_intensities(
             affine_matrices,
             centrosymmetric,
         )
-        if _compile_warmed:
-            return _compiled_intensities(*body_args)
-        # First call: trace it. If Dynamo cannot handle it, disable compilation
-        # for the rest of the process rather than failing a live run.
+        # Every compiled call, including warm calls, is guarded: a tracing or
+        # runtime failure disables compilation for the rest of the process and
+        # falls back to the eager reference rather than failing a live run.
         try:
             out = _compiled_intensities(*body_args)
         except Exception as exc:
             _compile_disabled = True
+            stage = "trace" if recompiled or not _compile_warmed else "run"
             logger.warning(
-                "torch.compile for intensities failed to trace (%s: %s); "
+                "torch.compile for intensities failed to %s (%s: %s); "
                 "using the eager reference implementation",
+                stage,
                 type(exc).__name__,
                 str(exc)[:200],
             )
         else:
-            _compile_warmed = True
-            logger.info(
-                "using torch.compile for the intensity calculation (mode %s)",
-                compile_mode,
-            )
+            if not _compile_warmed:
+                _compile_warmed = True
+                logger.info(
+                    "using torch.compile for the intensity calculation (mode %s)",
+                    compile_mode,
+                )
             return out
 
     return _intensities_from_symmetry_expansion(

@@ -29,7 +29,6 @@ def test_zm_related_tensors_shapes_indices_and_dtypes(data_dir: Path) -> None:
         s, n_samples=6, dtype=torch.float64, device=torch.device("cpu")
     )
     assert isinstance(tensors, chisqd_inputs.ZmTensors)
-    assert tensors.nsamples_ones.shape == (6, 20, 1)
     assert tensors.position[0].tolist() == [0, 1, 2]
     assert tensors.rotation[0].tolist() == [3, 4, 5, 6]
     assert tensors.torsion[0].tolist() == list(range(7))
@@ -110,6 +109,7 @@ def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(
     assert inputs.prefix_full.shape[0] == 12
     assert inputs.observed.shape == (12,)
     assert inputs.external.requires_grad is False
+    assert inputs.n_samples == 5
     assert inputs.layout is chisqd_inputs.Layout.SAMPLE_MAJOR
     with pytest.raises(ValueError):
         empty = Crystal()

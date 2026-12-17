@@ -132,7 +132,7 @@ class ResolvedSpaceGroup:
         Supplied ``int_number``, ``hall_number``, ``is_standard``, ``symbol``,
         ``point_group``, ``hall_symbol`` and ``choice`` values must agree with
         the operations and are rejected when inconsistent, so a tampered record
-        cannot select the wrong standard-setting intensity branch.
+        cannot be accepted with mismatched space-group metadata.
         """
         raw_operations = data.get("symmetry_operations")
         if not isinstance(raw_operations, (list, tuple)) or len(raw_operations) == 0:

@@ -66,6 +66,7 @@ the fused/GPU checks are marked `triton` and run with `pytest -m triton`.
 | Tool | Purpose |
 |---|---|
 | `generate_baselines.py` | Captures the golden fixtures into `tests/fixtures/*.npz` + `tests/baselines/*.json` (reference CPU and fused CUDA; repo-owned data/synthetic CIFs; small N). `--backend/--dataset/--suite`. |
+| `measure_compile_vs_reference.py` | Measures the explicit compile tier against the eager reference on CPU and non-Triton CUDA using packaged Famotidine (fresh subprocess per device; first-call and warm forward/backward timings, relative errors); writes `tests/baselines/compile_vs_reference.json`. |
 | `compare_baselines.py` | Recomputes the fixtures from current code and checks them against the documented tolerance gates (per backend; CUDA non-determinism safe, no bitwise across runs/devices); exits non-zero on any failure. |
 
 The fixtures cover: `chain_*` (chain forward + weighted grads,

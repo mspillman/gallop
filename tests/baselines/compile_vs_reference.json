@@ -1,0 +1,103 @@
+{
+  "compile_mode": "default",
+  "dataset": "Famotidine",
+  "devices": {
+    "cpu": {
+      "compile_mode": "default",
+      "cuda_arch": "cpu",
+      "device": "cpu",
+      "device_name": "x86_64",
+      "dtype": "float32",
+      "example": "Famotidine",
+      "first_call": {
+        "bwd_ms": 1505.1232,
+        "fwd_bwd_ms": 5652.2387,
+        "fwd_ms": 4147.1156,
+        "rel_error_grad_coords": 2.6001229338123107e-07,
+        "rel_error_intensities": 3.480547437903771e-07
+      },
+      "n_reflections": 64,
+      "n_samples": 1024,
+      "reference": {
+        "first_call": {
+          "bwd_ms": 41.1565,
+          "fwd_bwd_ms": 52.9933,
+          "fwd_ms": 11.8369
+        },
+        "warm": {
+          "bwd_ms": 20.742,
+          "fwd_bwd_ms": 30.9179,
+          "fwd_ms": 10.2362
+        }
+      },
+      "tier": "CPU (explicit reference and compile backends)",
+      "warm": {
+        "bwd_ms": 1.2228,
+        "fwd_bwd_ms": 2.3737,
+        "fwd_ms": 1.1511,
+        "rel_error_grad_coords": 2.6001229338123107e-07,
+        "rel_error_intensities": 3.480547437903771e-07
+      },
+      "warm_compile_over_reference_ratio": {
+        "bwd": 0.059,
+        "fwd": 0.1125,
+        "fwd_bwd": 0.0768
+      }
+    },
+    "cuda": {
+      "compile_mode": "default",
+      "cuda_arch": "sm_75",
+      "device": "cuda",
+      "device_name": "NVIDIA GeForce RTX 2060",
+      "dtype": "float32",
+      "example": "Famotidine",
+      "first_call": {
+        "bwd_ms": 399.9421,
+        "fwd_bwd_ms": 3263.2816,
+        "fwd_ms": 2863.3395,
+        "rel_error_grad_coords": 1.3000619176155963e-07,
+        "rel_error_intensities": 4.350684297379713e-07
+      },
+      "n_reflections": 64,
+      "n_samples": 1024,
+      "reference": {
+        "first_call": {
+          "bwd_ms": 11.9876,
+          "fwd_bwd_ms": 21.3481,
+          "fwd_ms": 9.3605
+        },
+        "warm": {
+          "bwd_ms": 1.2015,
+          "fwd_bwd_ms": 2.0539,
+          "fwd_ms": 0.853
+        }
+      },
+      "tier": "non-Triton CUDA (explicit reference and compile backends)",
+      "warm": {
+        "bwd_ms": 0.4076,
+        "fwd_bwd_ms": 0.7375,
+        "fwd_ms": 0.3294,
+        "rel_error_grad_coords": 1.3000619176155963e-07,
+        "rel_error_intensities": 4.350684297379713e-07
+      },
+      "warm_compile_over_reference_ratio": {
+        "bwd": 0.3392,
+        "fwd": 0.3862,
+        "fwd_bwd": 0.3591
+      }
+    }
+  },
+  "dtype": "float32",
+  "example": "Famotidine",
+  "git_sha": "0f0630b0ea6abd17554cb07e532e1655735b0c11",
+  "measurement": "compile_vs_reference_first_call_and_warm",
+  "n_reflections": 64,
+  "n_samples": 1024,
+  "note": "Indicative measurements, not CI gates. Uses the packaged Famotidine example only. CPU automatic selection uses the eager reference; the compile tier is measured with an explicit backend request on both devices. CUDA measurements use the explicit non-Triton reference and compile tiers.",
+  "platform": "Linux-7.0.0-31-generic-x86_64-with-glibc2.39",
+  "protocol": "fresh subprocess per device; first call includes torch.compile tracing/compilation; warm timings are medians over 15 calls after 3 warmup calls; separate forward and backward timings; non-uniform grad_out with zero and negative entries; CUDA synchronised; relative error is max|compile-reference|/max|reference|",
+  "python": "3.12.14",
+  "seed": 1234,
+  "torch_version": "2.7.1+cu126",
+  "triton_version": "3.3.1"
+}

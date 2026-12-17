@@ -60,7 +60,6 @@ class Unsupported(Exception):
 
 
 TWO_PI = tl.constexpr(6.283185307179586)
-PI = tl.constexpr(3.141592653589793)
 
 
 # Triton resolves annotations during kernel code generation. Annotate JIT

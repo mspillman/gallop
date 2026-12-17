@@ -2,10 +2,11 @@
 
 Every space group is evaluated by expanding the asymmetric unit through its
 setting-aware affine matrices and computing the full-cell structure factor.
-The 22 space groups that previously had dedicated International Tables branches,
-together with a few groups that never had branches, are checked against an
-independent full-cell oracle, and systematically absent SG 5 reflections must
-be zero.
+The 25-space-group parameterised check exercises the generic expansion and the
+explicit expansion/full-cell composition as a self-consistency regression over
+the groups that previously had dedicated International Tables branches.
+Independent checks use a NumPy structure-factor oracle and a NumPy expansion
+over resolved operations, including SG 88, SG 148 and non-standard settings.
 """
 
 from __future__ import annotations
@@ -54,24 +55,21 @@ N_SAMPLES = 2
 REL_GATE = 1e-10
 
 
-def _calc_intensities(
+def _make_inputs(
     coords: torch.Tensor,
     hkl: torch.Tensor,
     full_prefix: torch.Tensor,
-    ones: torch.Tensor,
     affine: torch.Tensor,
     centric: bool,
-    backend: str = "reference",
-) -> torch.Tensor:
-    """Evaluate the intensity path for explicit tensors and an explicit backend."""
+) -> chisqd_inputs.ChisqdInputs:
+    """Build a minimal typed input bundle for explicit intensity tensors."""
     n_samples = int(coords.shape[0])
     n_reflections = int(hkl.shape[1])
-    inputs = chisqd_inputs.ChisqdInputs(
+    return chisqd_inputs.ChisqdInputs(
         external=torch.zeros((n_samples, 1), dtype=coords.dtype, device=coords.device),
         internal=torch.zeros((n_samples, 1), dtype=coords.dtype, device=coords.device),
         hkl=hkl,
         prefix_full=full_prefix,
-        prefix_asym=None,
         affine=affine,
         lattice_inv=torch.eye(3, dtype=coords.dtype, device=coords.device),
         observed=torch.zeros(n_reflections, dtype=coords.dtype, device=coords.device),
@@ -80,7 +78,6 @@ def _calc_intensities(
             n_reflections, dtype=coords.dtype, device=coords.device
         ),
         centrosymmetric=centric,
-        nsamples_ones=ones,
         position=(),
         rotation=(),
         torsion=(),
@@ -92,13 +89,39 @@ def _calc_intensities(
         torsion_refinable_indices=(),
         init_cart_coords=(),
     )
-    return I.calculate_intensities(inputs, coords, backend=backend)
+
+
+def _calc_intensities(
+    coords: torch.Tensor,
+    hkl: torch.Tensor,
+    full_prefix: torch.Tensor,
+    affine: torch.Tensor,
+    centric: bool,
+    backend: str = "reference",
+) -> torch.Tensor:
+    """Evaluate the intensity path for explicit tensors and an explicit backend."""
+    return I.calculate_intensities(
+        _make_inputs(coords, hkl, full_prefix, affine, centric),
+        coords,
+        backend=backend,
+    )
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
     """Return max|a-b| divided by max|b|."""
     scale = float(b.abs().max().item())
     return float((a - b).abs().max().item() / max(scale, 1e-30))
+
+
+def _nonuniform_grad_output(
+    shape: tuple[int, ...], dtype: torch.dtype, device: torch.device
+) -> torch.Tensor:
+    """Return a non-uniform upstream gradient containing zero and negative entries."""
+    count = int(np.prod(shape))
+    values = torch.linspace(-1.0, 1.0, steps=count, dtype=dtype, device=device)
+    values = values.reshape(shape).clone()
+    values.view(-1)[0] = 0.0
+    return values
 
 
 def _compatible_lattice(space_group: ResolvedSpaceGroup) -> Lattice:
@@ -163,9 +186,16 @@ class _SyntheticZM:
         self.occus_no_H = np.ones(len(elements), dtype=float)
 
 
-def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict[str, Any]:
-    """Build one synthetic structure and the full-cell prefix for a space group."""
-    space_group = resolve_space_group(it_number=sg_number)
+def _sg_case(
+    sg_number: int,
+    hkl_pool: np.ndarray | None = None,
+    *,
+    setting: str | None = None,
+    n_samples: int = N_SAMPLES,
+    max_reflections: int | None = None,
+) -> dict[str, Any]:
+    """Build one synthetic structure and the full-cell prefix for a space-group setting."""
+    space_group = resolve_space_group(it_number=sg_number, setting=setting)
     lattice = _compatible_lattice(space_group)
     from gallop.core.crystal import Crystal
 
@@ -181,6 +211,8 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict[str, An
         rng_hkl = np.random.default_rng(2024 + sg_number)
         hkl_pool = rng_hkl.integers(-6, 7, size=(500, 3)).astype(float)
         hkl_pool = hkl_pool[~np.all(hkl_pool == 0, axis=1)]
+    if max_reflections is not None:
+        hkl_pool = hkl_pool[:max_reflections]
     st.hkl = hkl_pool
 
     rng = np.random.default_rng(1000 + sg_number)
@@ -197,22 +229,23 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict[str, An
         return torch.as_tensor(np.asarray(np_arr), dtype=dtype)
 
     n_ops = len(space_group.symmetry_ops)
-    coords = np.tile(frac, (N_SAMPLES, 1, 1))
-    ones = np.ones((N_SAMPLES, N_ATOMS, 1), dtype=np.float64)
+    coords = np.tile(frac, (n_samples, 1, 1))
     allowed = _allowed_mask(hkl_pool, space_group)
     return dict(
         sg=sg_number,
+        setting=setting,
         symbol=space_group.symbol,
         structure=st,
         hkl=hkl_pool,
         coords=coords,
+        full_prefix=full_prefix,
+        affine=st.affine_matrices,
         n_ops=n_ops,
         allowed=allowed,
         args=(
             tensor(coords),
             tensor(hkl_pool.T),
             tensor(full_prefix),
-            tensor(ones),
             tensor(st.affine_matrices),
             intensity_centric,
         ),
@@ -220,24 +253,98 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict[str, An
     )
 
 
-def _reference_and_expansion(case: dict[str, Any]) -> tuple[Any, Any]:
-    """Evaluate the reference path and the independent full-cell expansion."""
-    coords, hkl, full_prefix, ones, affine, centric = case["args"]
-    reference = _calc_intensities(
-        coords, hkl, full_prefix, ones, affine, centric, backend="reference"
+def _numpy_generic_expansion_oracle(
+    coords: np.ndarray,
+    hkl: np.ndarray,
+    full_prefix: np.ndarray,
+    affine: np.ndarray,
+    centrosymmetric: bool,
+) -> np.ndarray:
+    """Expand resolved operations and evaluate intensities with plain NumPy.
+
+    Args:
+        coords: Asymmetric fractional coordinates of shape
+            ``(n_samples, n_atoms, 3)``.
+        hkl: Miller indices of shape ``(3, n_reflections)``.
+        full_prefix: Full-cell scattering prefix of shape
+            ``(n_reflections, n_symops * n_atoms)`` in operator-major order.
+        affine: Setting-aware affine matrices of shape ``(n_symops, 4, 4)``.
+        centrosymmetric: Whether the sine structure-factor sum vanishes.
+
+    Returns:
+        Intensities of shape ``(n_samples, n_reflections)``.
+    """
+    n_samples, n_atoms, _ = coords.shape
+    n_ops = affine.shape[0]
+    homogeneous = np.concatenate(
+        [coords, np.ones((n_samples, n_atoms, 1), dtype=coords.dtype)], axis=-1
     )
-    expanded = I.get_symmetry_equivalent_points(coords, ones, affine)
-    oracle = I.intensities_from_full_cell_contents(expanded, hkl, full_prefix, centric)
-    return reference, oracle
+    expanded = np.einsum("naj,oij->noai", homogeneous, affine[:, :3, :])
+    cell = expanded.reshape(n_samples, n_ops * n_atoms, 3)
+    phase = 2.0 * np.pi * np.einsum("ir,nai->nar", hkl, cell)
+    real_part = np.einsum("ra,nar->nr", full_prefix, np.cos(phase))
+    intensities = real_part**2
+    if not centrosymmetric:
+        imag_part = np.einsum("ra,nar->nr", full_prefix, np.sin(phase))
+        intensities = intensities + imag_part**2
+    return intensities
+
+
+def _reference_and_expanded_full_cell(
+    case: dict[str, Any],
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Evaluate the reference body and the explicit expansion/full-cell composition.
+
+    Both sides use the package expansion and full-cell helpers, so this is a
+    self-consistency check rather than an independent oracle.
+    """
+    coords, hkl, full_prefix, affine, centric = case["args"]
+    reference = _calc_intensities(
+        coords, hkl, full_prefix, affine, centric, backend="reference"
+    )
+    expanded = I.get_symmetry_equivalent_points(
+        coords, torch.ones_like(coords[..., :1]), affine
+    )
+    expanded_full_cell = I.intensities_from_full_cell_contents(
+        expanded, hkl, full_prefix, centric
+    )
+    return reference, expanded_full_cell
 
 
 @pytest.mark.parametrize("sg", ALL_COVERAGE_SGS, ids=lambda s: f"SG{s}")
-def test_generic_expansion_matches_full_cell_oracle_for_all_space_groups(
+def test_generic_expansion_reference_matches_expanded_full_cell_self_consistency(
     sg: int,
 ) -> None:
-    """Every space group uses the generic expansion and matches the full-cell oracle."""
+    """The reference body agrees with the explicit expansion/full-cell composition for all covered groups."""
     case = _sg_case(sg)
-    reference, oracle = _reference_and_expansion(case)
+    reference, expanded_full_cell = _reference_and_expanded_full_cell(case)
+    assert reference.shape == expanded_full_cell.shape
+    assert _relative_max_error(reference, expanded_full_cell) <= REL_GATE
+
+
+@pytest.mark.parametrize(
+    ("sg_number", "setting"),
+    [(5, None), (14, None), (48, "1"), (88, None), (148, None)],
+    ids=["SG5", "SG14", "SG48-choice1", "SG88", "SG148"],
+)
+def test_generic_expansion_matches_independent_numpy_oracle(
+    sg_number: int, setting: str | None
+) -> None:
+    """The reference body matches an independent NumPy expansion over resolved operations."""
+    case = _sg_case(sg_number, setting=setting)
+    coords, hkl, full_prefix, affine, centric = case["args"]
+    reference = _calc_intensities(
+        coords, hkl, full_prefix, affine, centric, backend="reference"
+    )
+    oracle = torch.from_numpy(
+        _numpy_generic_expansion_oracle(
+            case["coords"],
+            case["hkl"].T,
+            case["full_prefix"],
+            case["affine"],
+            centric,
+        )
+    )
     assert reference.shape == oracle.shape
     assert _relative_max_error(reference, oracle) <= REL_GATE
 
@@ -247,9 +354,12 @@ def test_intensity_sg5_systematic_absences_are_zero() -> None:
     case = _sg_case(5)
     mask = case["allowed"]
     assert mask.any()
-    reference, oracle = _reference_and_expansion(case)
+    reference, expanded_full_cell = _reference_and_expanded_full_cell(case)
     allowed = torch.from_numpy(mask)
-    assert _relative_max_error(reference[:, allowed], oracle[:, allowed]) <= REL_GATE
+    assert (
+        _relative_max_error(reference[:, allowed], expanded_full_cell[:, allowed])
+        <= REL_GATE
+    )
     forbidden = ~mask
     assert forbidden.any()
     assert (
@@ -264,19 +374,19 @@ def test_fused_matches_reference_for_setting_resolved_space_groups(sg: int) -> N
     case = _sg_case(sg)
     device = torch.device("cuda")
     dtype = torch.float32
-    coords, hkl, full_prefix, ones, affine, centric = (
+    coords, hkl, full_prefix, affine, centric = (
         *(
             tensor.to(device=device, dtype=dtype).contiguous()
-            for tensor in case["args"][:5]
+            for tensor in case["args"][:4]
         ),
-        case["args"][5],
+        case["args"][4],
     )
     mask = torch.from_numpy(case["allowed"]).to(device=device)
     reference = _calc_intensities(
-        coords, hkl, full_prefix, ones, affine, centric, backend="reference"
+        coords, hkl, full_prefix, affine, centric, backend="reference"
     )
     fused = _calc_intensities(
-        coords, hkl, full_prefix, ones, affine, centric, backend="fused"
+        coords, hkl, full_prefix, affine, centric, backend="fused"
     )
     assert _relative_max_error(fused[:, mask], reference[:, mask]) <= 2e-4
 
@@ -338,17 +448,17 @@ def test_full_cell_intensities_match_numpy_structure_factor(
 def test_calculate_intensities_physical_invariances() -> None:
     """Translation, atom permutation and occupancy scaling transform intensities as expected."""
     case = _sg_case(14)
-    coords, hkl, full_prefix, ones, affine, centric = [
+    coords, hkl, full_prefix, affine, centric = [
         value.clone() if isinstance(value, torch.Tensor) else value
         for value in case["args"]
     ]
     reference = _calc_intensities(
-        coords, hkl, full_prefix, ones, affine, centric, backend="reference"
+        coords, hkl, full_prefix, affine, centric, backend="reference"
     )
     translated = coords + torch.tensor([1.0, -2.0, 3.0], dtype=coords.dtype)
     assert torch.allclose(
         _calc_intensities(
-            translated, hkl, full_prefix, ones, affine, centric, backend="reference"
+            translated, hkl, full_prefix, affine, centric, backend="reference"
         ),
         reference,
         atol=1e-10,
@@ -366,7 +476,6 @@ def test_calculate_intensities_physical_invariances() -> None:
             permuted_coords,
             hkl,
             permuted_prefix,
-            ones,
             affine,
             centric,
             backend="reference",
@@ -378,16 +487,63 @@ def test_calculate_intensities_physical_invariances() -> None:
         coords,
         hkl,
         2.0 * full_prefix,
-        ones,
         affine,
         centric,
         backend="reference",
     )
     assert torch.allclose(doubled, 4.0 * reference, atol=1e-10)
     single = _calc_intensities(
-        coords[:1], hkl, full_prefix, ones[:1], affine, centric, backend="reference"
+        coords[:1], hkl, full_prefix, affine, centric, backend="reference"
     )
     assert torch.allclose(single[0], reference[0], atol=1e-10)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("sg_number", "setting"),
+    [(14, None), (5, None), (48, "1")],
+    ids=["SG14", "SG5", "SG48-choice1"],
+)
+def test_compile_tier_matches_reference_forward_and_weighted_gradients(
+    sg_number: int,
+    setting: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compiled forward and weighted gradients match reference for centric, acentric and origin-choice settings."""
+    device = torch.device("cpu")
+    case = _sg_case(sg_number, setting=setting, max_reflections=32)
+    coords, hkl, full_prefix, affine, centric = [
+        value.to(device=device, dtype=torch.float32).contiguous()
+        if isinstance(value, torch.Tensor)
+        else value
+        for value in case["args"]
+    ]
+    expected_centric = {(14, None): True, (5, None): False, (48, "1"): False}
+    assert centric is expected_centric[(sg_number, setting)]
+    inputs = _make_inputs(coords, hkl, full_prefix, affine, centric)
+    monkeypatch.setattr(I, "_compiled_intensities", None)
+    monkeypatch.setattr(I, "_compiled_mode", None)
+    monkeypatch.setattr(I, "_compile_warmed", False)
+    monkeypatch.setattr(I, "_compile_disabled", False)
+
+    compile_leaf = coords.detach().clone().requires_grad_(True)
+    reference_leaf = coords.detach().clone().requires_grad_(True)
+    compiled = I.calculate_intensities(inputs, compile_leaf, backend="compile")
+    reference = I.calculate_intensities(inputs, reference_leaf, backend="reference")
+    assert not I.compilation_disabled()
+    assert compiled.requires_grad
+    assert _relative_max_error(compiled, reference) <= 2e-4
+
+    grad_out = _nonuniform_grad_output(
+        tuple(compiled.shape), compiled.dtype, compiled.device
+    )
+    assert bool((grad_out == 0).any().item())
+    assert bool((grad_out < 0).any().item())
+    compiled_grad = torch.autograd.grad((compiled * grad_out).sum(), compile_leaf)[0]
+    reference_grad = torch.autograd.grad((reference * grad_out).sum(), reference_leaf)[
+        0
+    ]
+    assert _relative_max_error(compiled_grad, reference_grad) <= 1e-5
 
 
 def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -> None:
@@ -410,12 +566,11 @@ def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -
 def test_calculate_intensities_zero_scattering_prefix_is_zero() -> None:
     """A zero scattering prefix yields zero intensities."""
     case = _sg_case(1)
-    coords, hkl, full_prefix, ones, affine, centric = case["args"]
+    coords, hkl, full_prefix, affine, centric = case["args"]
     out = _calc_intensities(
         coords,
         hkl,
         torch.zeros_like(full_prefix),
-        ones,
         affine,
         centric,
         backend="reference",

@@ -353,6 +353,42 @@ def test_runner_warns_on_hydrogen_torsion_and_applies_restraints(
     assert len(runner.structure.distance_restraints) == 1
 
 
+def test_runner_cpu_auto_backend_resolves_reference_without_compiling(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default automatic CPU backend resolves to reference and never calls torch.compile."""
+    monkeypatch.chdir(tmp_path)
+    compile_calls: list[str] = []
+
+    def unexpected_compile(*args: Any, **kwargs: Any) -> Any:
+        """Record and fail if CPU automatic selection attempts to compile."""
+        del args, kwargs
+        compile_calls.append("compile")
+        raise AssertionError("CPU automatic selection must not compile")
+
+    monkeypatch.setattr(torch, "compile", unexpected_compile)
+    settings = _settings(
+        backend={"backend": "auto", "allow_compile": True},
+        pso={"n_swarms": 1, "swarm_size": 16},
+    )
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+            save_trajectories=False,
+        )
+    )
+    assert runner.metadata["geometry_backend"] == "reference"
+    assert runner.metadata["intensities_backend"] == "reference"
+    assert runner.metadata["resolved_backend"] == "reference"
+    result = runner.run()
+    assert result.chisqd.shape == (16,)
+    assert compile_calls == []
+
+
 def test_runner_rejects_explicit_fused_backend_on_cpu(data_dir: Path) -> None:
     """An explicit fused backend that cannot run on CPU fails during Runner setup."""
     request = RunRequest(

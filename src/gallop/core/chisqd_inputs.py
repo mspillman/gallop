@@ -45,7 +45,6 @@ class ZmTensors:
     torsion_connection: tuple[Tensor, ...]
     torsion_refinable_indices: tuple[Tensor, ...]
     init_cart_coords: tuple[Tensor | None, ...]
-    nsamples_ones: Tensor
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +72,6 @@ class ChisqdInputs:
             ``(3, n_reflections)`` on the working device/dtype.
         prefix_full: Full-cell atomic scattering prefix of shape
             ``(n_reflections, n_cell_atoms)``.
-        prefix_asym: Asymmetric-unit scattering prefix of shape
-            ``(n_reflections, n_asym_atoms)``, or ``None`` when unavailable.
         affine: Space-group affine matrices of shape ``(n_ops, 4, 4)``.
         lattice_inv: Inverse lattice matrix of shape ``(3, 3)``.
         observed: Observed intensities of shape ``(n_reflections,)``.
@@ -88,8 +85,6 @@ class ChisqdInputs:
             identically.  Crystallographic centrosymmetry alone is not enough:
             origin-choice settings with a fractional inversion translation must
             pass ``False`` so both cosine and sine terms are evaluated.
-        nsamples_ones: Ones tensor of shape ``(n_samples, n_atoms, 1)`` used when
-            appending homogeneous coordinates for explicit symmetry expansion.
         position: Per-fragment position index tensors into ``external``.
         rotation: Per-fragment quaternion index tensors into ``external``.
         torsion: Per-fragment torsion index tensors into ``internal``.
@@ -110,14 +105,12 @@ class ChisqdInputs:
     internal: Tensor | None
     hkl: Tensor
     prefix_full: Tensor
-    prefix_asym: Tensor | None
     affine: Tensor
     lattice_inv: Tensor
     observed: Tensor
     inv_cov: Tensor
     chisqd_scale_sum_1_1: Tensor
     centrosymmetric: bool
-    nsamples_ones: Tensor
     position: tuple[Tensor, ...]
     rotation: tuple[Tensor, ...]
     torsion: tuple[Tensor, ...]
@@ -147,8 +140,10 @@ class ChisqdInputs:
         if self.external is not None:
             return int(self.external.shape[0])
         if self.asymmetric_frac_coords is not None:
-            return int(self.nsamples_ones.shape[0])
-        return int(self.nsamples_ones.shape[0])
+            return int(self.asymmetric_frac_coords.shape[0])
+        raise ValueError(
+            "chisqd inputs must carry external or asymmetric fractional coordinates"
+        )
 
 
 def _require(condition: bool, field: str, message: str) -> None:
@@ -269,21 +264,6 @@ def normalise_chisqd_inputs(
         "prefix_full",
         "reflection count must match hkl",
     )
-    prefix_asym = (
-        None
-        if inputs.prefix_asym is None
-        else _normalise_float_tensor(
-            inputs.prefix_asym, "prefix_asym", target_dtype, target_device
-        )
-    )
-    if prefix_asym is not None:
-        _require(prefix_asym.ndim == 2, "prefix_asym", "must be two-dimensional")
-        _require(
-            prefix_asym.shape[0] == n_reflections,
-            "prefix_asym",
-            "reflection count must match hkl",
-        )
-
     affine = _normalise_float_tensor(
         inputs.affine, "affine", target_dtype, target_device
     )
@@ -319,12 +299,6 @@ def normalise_chisqd_inputs(
         "shape must match hkl",
     )
 
-    nsamples_ones = _normalise_float_tensor(
-        inputs.nsamples_ones, "nsamples_ones", target_dtype, target_device
-    )
-    _require(nsamples_ones.ndim == 3, "nsamples_ones", "must be three-dimensional")
-    _require(nsamples_ones.shape[2] == 1, "nsamples_ones", "last dimension must be 1")
-
     asymmetric_frac_coords = (
         None
         if inputs.asymmetric_frac_coords is None
@@ -341,23 +315,12 @@ def normalise_chisqd_inputs(
             "asymmetric_frac_coords",
             "must have shape (n_samples, n_atoms, 3)",
         )
-        _require(
-            nsamples_ones.shape[1] == asymmetric_frac_coords.shape[1],
-            "nsamples_ones",
-            "atom count must match asymmetric_frac_coords",
-        )
     else:
         _require(
             external is not None and internal is not None,
             "external/internal",
             "required for the Z-matrix path",
         )
-        if external is not None:
-            _require(
-                nsamples_ones.shape[0] == external.shape[0],
-                "nsamples_ones",
-                "sample count must match external",
-            )
 
     def _index_tuple(name: str, values: tuple[Tensor, ...]) -> tuple[Tensor, ...]:
         """Normalise a tuple of fragment index tensors."""
@@ -424,26 +387,17 @@ def normalise_chisqd_inputs(
             name,
             "fragment count must match zmatrices_degrees_of_freedom",
         )
-    if external is not None:
-        _require(
-            nsamples_ones.shape[0] == external.shape[0],
-            "nsamples_ones",
-            "sample count must match external",
-        )
-
     return replace(
         inputs,
         external=external,
         internal=internal,
         hkl=hkl,
         prefix_full=prefix_full,
-        prefix_asym=prefix_asym,
         affine=affine,
         lattice_inv=lattice_inv,
         observed=observed,
         inv_cov=inv_cov,
         chisqd_scale_sum_1_1=scale_sum,
-        nsamples_ones=nsamples_ones,
         position=position,
         rotation=rotation,
         torsion=torsion,
@@ -500,7 +454,6 @@ def get_zm_related_tensors(
     angle_connection: list[Tensor] = []
     torsion_connection: list[Tensor] = []
     init_cart_coords: list[Tensor | None] = []
-    n_atoms_asymmetric = 0
 
     for i, zm in enumerate(Crystal.zmatrices):
         if i == 0:
@@ -581,7 +534,6 @@ def get_zm_related_tensors(
             torsion_connection.append(
                 torch.from_numpy(zm.torsion_connection_no_H).type(torch.long).to(device)
             )
-            n_atoms_asymmetric += int(zm.coords_no_H.shape[0])
         else:
             bond_connection.append(
                 torch.from_numpy(zm.bond_connection).type(torch.long).to(device)
@@ -592,7 +544,6 @@ def get_zm_related_tensors(
             torsion_connection.append(
                 torch.from_numpy(zm.torsion_connection).type(torch.long).to(device)
             )
-            n_atoms_asymmetric += int(zm.coords.shape[0])
 
     # The external input layout is pos_zm_1..pos_zm_n, rot_zm_1..rot_zm_n.
     max_position = _block_max(position_indices)
@@ -608,7 +559,6 @@ def get_zm_related_tensors(
     zm_torsion_indices = [
         torch.from_numpy(t).type(torch.long).to(device) for t in torsion_indices
     ]
-    nsamples_ones = torch.ones(n_samples, n_atoms_asymmetric, 1).type(dtype).to(device)
 
     return ZmTensors(
         position=tuple(zm_position_indices),
@@ -621,7 +571,6 @@ def get_zm_related_tensors(
         torsion_connection=tuple(torsion_connection),
         torsion_refinable_indices=tuple(torsion_refinable_indices),
         init_cart_coords=tuple(init_cart_coords),
-        nsamples_ones=nsamples_ones,
     )
 
 
@@ -761,8 +710,7 @@ def build_chisqd_inputs(
         Crystal: Class containing the PXRD data and Z-matrices.
         external: External DoF array/tensor, or ``None`` to sample randomly.
         internal: Internal DoF array/tensor, or ``None`` to sample randomly.
-        n_samples: Sample count used when coordinates or ``nsamples_ones`` are
-            generated.
+        n_samples: Sample count used when random coordinates are generated.
         device: Device specification resolved through
             :func:`gallop.core.device.resolve_device`; ``None`` selects CUDA
             when available and CPU otherwise.
@@ -877,28 +825,19 @@ def build_chisqd_inputs(
             .to(resolved_device)
             .contiguous()
         )
-        nsamples_ones = (
-            torch.ones(asymmetric_frac_coords.shape[0], n_atoms_asymmetric, 1)
-            .type(resolved_dtype)
-            .to(resolved_device)
-            .contiguous()
-        )
-    else:
-        assert zm_tensors is not None
-        nsamples_ones = zm_tensors.nsamples_ones
 
-    asymm_prefix = scattering.generate_intensity_calculation_prefix(
-        Crystal,
-        debye_waller_factors=dw_factors,
-        just_asymmetric=True,
-        from_cif=from_CIF,
-    )
-    if asymm_prefix is None:
-        raise ValueError("intensity calculation prefix could not be generated")
     if from_CIF:
         # The CIF prefix builder returns the asymmetric-unit columns; expand
         # them over the setting's affine operations in the same op-major order
-        # used by get_symmetry_equivalent_points for the full-cell prefix.
+        # used by the symmetry expansion for the full-cell prefix.
+        asymm_prefix = scattering.generate_intensity_calculation_prefix(
+            Crystal,
+            debye_waller_factors=dw_factors,
+            just_asymmetric=True,
+            from_cif=True,
+        )
+        if asymm_prefix is None:
+            raise ValueError("intensity calculation prefix could not be generated")
         n_ops = int(np.asarray(Crystal.affine_matrices).shape[0])
         full_prefix = np.tile(asymm_prefix, (1, n_ops))
     else:
@@ -911,15 +850,8 @@ def build_chisqd_inputs(
         if full_prefix is None:
             raise ValueError("intensity calculation prefix could not be generated")
     full_prefix = full_prefix[:n_reflections_resolved]
-    asymm_prefix = asymm_prefix[:n_reflections_resolved]
     prefix_full = (
         torch.from_numpy(np.ascontiguousarray(full_prefix))
-        .type(resolved_dtype)
-        .to(resolved_device)
-        .contiguous()
-    )
-    prefix_asym = (
-        torch.from_numpy(np.ascontiguousarray(asymm_prefix))
         .type(resolved_dtype)
         .to(resolved_device)
         .contiguous()
@@ -956,14 +888,12 @@ def build_chisqd_inputs(
         internal=internal_tensor,
         hkl=reflection_tensors.hkl,
         prefix_full=prefix_full,
-        prefix_asym=prefix_asym,
         affine=reflection_tensors.affine,
         lattice_inv=reflection_tensors.lattice_inv,
         observed=reflection_tensors.observed,
         inv_cov=reflection_tensors.inv_cov,
         chisqd_scale_sum_1_1=reflection_tensors.chisqd_scale_sum_1_1,
         centrosymmetric=intensity_centrosymmetric,
-        nsamples_ones=nsamples_ones,
         position=position,
         rotation=rotation,
         torsion=torsion,
