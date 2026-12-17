@@ -836,7 +836,7 @@ intensity/chisqd equivalence on a non-standard-setting synthetic structure.
 Keep CPU/Triton/slow suites and the 12 existing baselines green; no new
 unadjudicated ITA branch is introduced.
 
-### Phase 9 — Remaining performance, restraint integration + typing lock (2–3 days; 9.1/9.2 DONE, 9.3 pending)
+### Phase 9 — Remaining performance, restraint integration + typing lock (DONE: 9.1/9.2/9.3 complete)
 
 Scattering-table cache + prefix vectorisation (F25) with summation-order
 validation; **restraint pipeline refactor and Triton-integration investigation
