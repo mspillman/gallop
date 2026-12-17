@@ -19,6 +19,7 @@ from pydantic_settings import (
 
 from gallop.config.restraints import Restraint
 from gallop.core.backends.selector import Backend
+from gallop.optim.schedules import validate_one_cycle_window
 
 ENV_PREFIX = "GALLOP_"
 
@@ -297,14 +298,11 @@ class RunSettings(BaseSettings):
         """Validate constraints that span the run and optimiser sections."""
         if self.optimiser.n_cooldown > self.optimiser.n_LO_iters:
             raise ValueError("optimiser.n_cooldown cannot exceed optimiser.n_LO_iters")
-        if self.optimiser.learning_rate_schedule is LearningRateSchedule.ONE_CYCLE and (
-            self.optimiser.n_cooldown < 1
-            or self.optimiser.n_LO_iters - self.optimiser.n_cooldown < 2
-        ):
-            raise ValueError(
-                "optimiser.n_cooldown must be at least 1 and leave at least 2 "
-                "iterations outside cooldown for the 1cycle learning-rate schedule"
-            )
+        validate_one_cycle_window(
+            self.optimiser.learning_rate_schedule.value,
+            self.optimiser.n_LO_iters,
+            self.optimiser.n_cooldown,
+        )
         if self.run.device == "multi" and not self.run.particle_division:
             raise ValueError("run.device 'multi' requires run.particle_division")
         return self

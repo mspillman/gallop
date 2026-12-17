@@ -8,9 +8,13 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
+from pydantic import ValidationError
 
+from gallop.config.settings import RunSettings
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
+from gallop.core import geometry
+from gallop.core.backends import selector as backend_selector
 from gallop.optim import (
     local,
     local_config,
@@ -339,6 +343,8 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
         "chain_unavailable_reason",
         lambda inputs: None,
     )
+    monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
+    monkeypatch.setattr(geometry, "_fused_disabled", False)
     inputs = _bundle()
     auto_config = _base_config(settings=Settings(backend="auto"))
     assert local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is True
@@ -367,6 +373,40 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
             inputs, reference_config, {"dummy": 1}
         )
         is False
+    )
+
+
+def test_prefer_atom_major_layout_falls_back_without_available_fused_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic layout selection follows Triton availability, runtime disable and input refusal."""
+    monkeypatch.setattr(
+        local_preparation.backends,
+        "chain_unavailable_reason",
+        lambda inputs: None,
+    )
+    monkeypatch.setattr(backend_selector, "triton_available", lambda: False)
+    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    inputs = _bundle()
+    auto_config = _base_config(settings=Settings(backend="auto"))
+    assert (
+        local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is False
+    )
+
+    monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
+    monkeypatch.setattr(geometry, "_fused_disabled", True)
+    assert (
+        local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is False
+    )
+
+    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    monkeypatch.setattr(
+        local_preparation.backends,
+        "chain_unavailable_reason",
+        lambda inputs: "external tensor is not on CUDA",
+    )
+    assert (
+        local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is False
     )
 
 
@@ -417,6 +457,8 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
         "chain_unavailable_reason",
         lambda inputs: None,
     )
+    monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
+    monkeypatch.setattr(geometry, "_fused_disabled", False)
     monkeypatch.setattr(local_loop.geometry, "asymmetric_coords", fake_coords)
     monkeypatch.setattr(
         local_loop.intensities, "calculate_intensities", fake_intensities
@@ -563,3 +605,109 @@ def test_dash_profile_fields_ignores_missing_crystal_source() -> None:
     local_postprocess.dash_profile_fields(crystal, result, torch.ones((1, 2)))
     assert result.profile_chisqd is None
     assert result.calculated_profile is None
+
+
+def test_verbose_progress_reports_one_based_best_iteration(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verbose progress reports the best improvement at its 1-based iteration number."""
+    values = iter([10.0, 12.0, 5.0])
+
+    def fake_evaluate(
+        tensors: chisqd_inputs.ChisqdInputs,
+        profile_tensors: dict[str, Any] | None,
+        po_tensors: local_preparation.POTensors | None,
+        config: MinimiseConfig,
+        *,
+        prefer_atom_major: bool | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the next scripted chi-squared value with grad enabled and dummy coordinates."""
+        del tensors, profile_tensors, po_tensors, config, prefer_atom_major
+        value = next(values)
+        return (
+            torch.tensor([value], requires_grad=True),
+            torch.zeros((1, 1, 3)),
+        )
+
+    monkeypatch.setattr(local_loop, "evaluate_chisqd", fake_evaluate)
+    config = _base_config(
+        n_iterations=3,
+        n_cooldown=1,
+        learning_rate_schedule="constant",
+        learning_rate=0.02,
+        check_min=2,
+        verbose=True,
+        print_every=1,
+    )
+    external = torch.zeros((1, 1), requires_grad=True)
+    internal = torch.zeros((1, 1), requires_grad=True)
+    prepared = local_preparation.PreparedRun(
+        tensors=_bundle(external=external, internal=internal),
+        torsion_permutations=None,
+        profile_tensors=None,
+        restraint_inputs=None,
+        prefer_atom_major=False,
+        po_tensors=None,
+        optimizer=torch.optim.SGD([external, internal], lr=0.02),
+    )
+    caplog.set_level("INFO", logger="gallop.optim.local_loop")
+    forward = local_loop.run_forward_optimisation(config, prepared)
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 3
+    assert "Best 10.0 in iter 0001" in messages[0]
+    assert "Best 10.0 in iter 0001" in messages[1]
+    assert "Best 5.0 in iter 0003" in messages[2]
+    assert np.allclose(forward.result.chisqd, np.array([5.0]))
+
+
+@pytest.mark.parametrize(
+    ("n_iterations", "n_cooldown", "valid"),
+    [
+        (3, 1, True),
+        (4, 1, True),
+        (5, 1, True),
+        (10, 8, True),
+        (5, 0, False),
+        (5, 4, False),
+        (2, 1, False),
+        (3, 0, False),
+        (5, 5, False),
+        (2, 2, False),
+    ],
+)
+def test_one_cycle_window_validation_agrees_between_settings_and_local_config(
+    n_iterations: int, n_cooldown: int, valid: bool
+) -> None:
+    """Settings validation and local-config resolution accept and reject the same 1cycle windows."""
+    settings_error: str | None = None
+    try:
+        RunSettings(
+            optimiser={
+                "n_LO_iters": n_iterations,
+                "n_cooldown": n_cooldown,
+                "learning_rate_schedule": "1cycle",
+            }
+        )
+    except ValidationError as exc:
+        settings_error = str(exc)
+
+    local_error: str | None = None
+    try:
+        _base_config(
+            n_iterations=n_iterations,
+            n_cooldown=n_cooldown,
+            learning_rate_schedule="1cycle",
+        )
+    except ValueError as exc:
+        local_error = str(exc)
+
+    assert (settings_error is None) is valid
+    assert (local_error is None) is valid
+    assert (settings_error is None) == (local_error is None)
+    if not valid:
+        assert settings_error is not None
+        assert local_error is not None
+        shared_message = "n_cooldown >= 1 and at least 2 iterations outside cooldown"
+        assert shared_message in settings_error
+        assert shared_message in local_error

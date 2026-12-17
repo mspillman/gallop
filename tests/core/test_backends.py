@@ -330,6 +330,39 @@ def test_backend_resolution_order_and_explicit_errors() -> None:
         )
 
 
+def test_chain_capability_resolution_includes_triton_availability_and_disabled_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chain auto-selection requires Triton and an enabled fused path; explicit fused surfaces unavailability."""
+    monkeypatch.setattr(backends, "triton_available", lambda: True)
+    assert backends.resolve_chain_capability(None, None) is backends.Backend.FUSED
+    assert (
+        backends.resolve_chain_capability(None, "external tensor is not on CUDA")
+        is backends.Backend.REFERENCE
+    )
+    assert (
+        backends.resolve_chain_capability(None, None, fused_disabled=True)
+        is backends.Backend.REFERENCE
+    )
+    assert (
+        backends.resolve_chain_capability("fused", None, fused_disabled=True)
+        is backends.Backend.FUSED
+    )
+    with pytest.raises(
+        backends.BackendUnavailableError, match="external tensor is not on CUDA"
+    ):
+        backends.resolve_chain_capability(
+            "fused", "external tensor is not on CUDA", fused_disabled=True
+        )
+
+    monkeypatch.setattr(backends, "triton_available", lambda: False)
+    assert backends.resolve_chain_capability(None, None) is backends.Backend.REFERENCE
+    with pytest.raises(
+        backends.BackendUnavailableError, match="Triton kernels are not available"
+    ):
+        backends.resolve_chain_capability("fused", None)
+
+
 def test_compile_capability_predicate_is_space_group_agnostic() -> None:
     """The compile tier accepts every space group when compilation is enabled."""
     assert backends.compile_capable()
@@ -513,6 +546,7 @@ def test_chain_dispatch_routes_auto_and_explicit_backends(
         return reference_sentinel
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
+    monkeypatch.setattr(backends, "triton_available", lambda: True)
     fake_module = SimpleNamespace(
         get_asymmetric_coords=fake_fused, Unsupported=FakeUnsupported
     )
@@ -635,6 +669,7 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
         return reference_sentinel
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
+    monkeypatch.setattr(backends, "triton_available", lambda: True)
     monkeypatch.setattr(geometry, "_fused_disabled", False)
     monkeypatch.setattr(geometry, "_triton_unavailable_announced", False)
     monkeypatch.setattr(intensities, "_fused_disabled", False)

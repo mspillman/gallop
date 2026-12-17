@@ -46,6 +46,7 @@ def best_particle_reference(
         include_dw_factors=model.include_dw_factors,
         requires_grad=False,
         device=resolve_device("cpu"),
+        dtype=model.dtype,
         verbose=False,
     )
 

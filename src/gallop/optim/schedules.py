@@ -14,12 +14,41 @@ DEFAULT_UPPER_BETA1 = 0.95
 DEFAULT_LOWER_BETA1 = 0.85
 DEFAULT_UPPER_BETA2 = 0.9
 DEFAULT_LOWER_BETA2 = 0.9
+MIN_ONE_CYCLE_COOLDOWN = 1
+MIN_ONE_CYCLE_WARMUP_ITERATIONS = 2
 DEFAULT_ONE_CYCLE_BOUNDS: dict[str, float] = {
     "upperb1": DEFAULT_UPPER_BETA1,
     "lowb1": DEFAULT_LOWER_BETA1,
     "upperb2": DEFAULT_UPPER_BETA2,
     "lowb2": DEFAULT_LOWER_BETA2,
 }
+
+
+def validate_one_cycle_window(
+    schedule: str, n_iterations: int, n_cooldown: int
+) -> None:
+    """Validate the shared 1cycle cooldown window for one schedule configuration.
+
+    Other schedules are unaffected. For the 1cycle schedule the cooldown length
+    must be at least :data:`MIN_ONE_CYCLE_COOLDOWN` and at least
+    :data:`MIN_ONE_CYCLE_WARMUP_ITERATIONS` iterations must remain outside
+    cooldown.
+
+    Raises:
+        ValueError: If the 1cycle cooldown window is invalid.
+    """
+    if str(schedule).lower() != "1cycle":
+        return
+    if (
+        n_cooldown < MIN_ONE_CYCLE_COOLDOWN
+        or n_iterations - n_cooldown < MIN_ONE_CYCLE_WARMUP_ITERATIONS
+    ):
+        raise ValueError(
+            "1cycle learning-rate schedule requires "
+            f"n_cooldown >= {MIN_ONE_CYCLE_COOLDOWN} and at least "
+            f"{MIN_ONE_CYCLE_WARMUP_ITERATIONS} iterations outside cooldown, got "
+            f"n_iterations={n_iterations}, n_cooldown={n_cooldown}"
+        )
 
 
 def adjust_lr_1_over_sqrt(

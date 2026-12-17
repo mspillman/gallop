@@ -409,6 +409,77 @@ def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
     assert torch.allclose(direct, manual, atol=1e-10)
 
 
+def test_get_chisqd_layout_matches_chain_backend_availability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """get_chisqd requests atom-major coordinates only when the fused chain backend is available."""
+    geometry_calls: list[dict[str, Any]] = []
+    intensity_calls: list[dict[str, Any]] = []
+
+    def fake_asym(inputs: object, **kwargs: Any) -> torch.Tensor:
+        """Record geometry kwargs and return dummy sample-major coordinates."""
+        del inputs
+        geometry_calls.append(kwargs)
+        return torch.zeros((2, 1, 3), dtype=torch.float32)
+
+    def fake_intensities(
+        inputs: object, asymmetric_frac_coords: torch.Tensor, **kwargs: Any
+    ) -> torch.Tensor:
+        """Record intensity kwargs and return dummy calculated intensities."""
+        del inputs, asymmetric_frac_coords
+        intensity_calls.append(kwargs)
+        return torch.ones((2, 3), dtype=torch.float32)
+
+    monkeypatch.setattr(chisqd.geometry, "asymmetric_coords", fake_asym)
+    monkeypatch.setattr(chisqd.intensities, "calculate_intensities", fake_intensities)
+    monkeypatch.setattr(
+        chisqd.backends, "chain_unavailable_reason", lambda inputs: None
+    )
+    inputs = chisqd_inputs.ChisqdInputs(
+        external=torch.zeros((2, 1), dtype=torch.float32),
+        internal=torch.zeros((2, 1), dtype=torch.float32),
+        hkl=torch.zeros((3, 3), dtype=torch.float32),
+        prefix_full=torch.ones((3, 1), dtype=torch.float32),
+        affine=torch.eye(4, dtype=torch.float32).unsqueeze(0),
+        lattice_inv=torch.eye(3, dtype=torch.float32),
+        observed=torch.ones(3, dtype=torch.float32),
+        inv_cov=torch.eye(3, dtype=torch.float32),
+        chisqd_scale_sum_1_1=torch.ones(3, dtype=torch.float32),
+        centrosymmetric=True,
+        position=(),
+        rotation=(),
+        torsion=(),
+        initial_D2=(),
+        zmatrices_degrees_of_freedom=(),
+        bond_connection=(),
+        angle_connection=(),
+        torsion_connection=(),
+        torsion_refinable_indices=(),
+        init_cart_coords=(),
+    )
+
+    monkeypatch.setattr(chisqd.backends, "triton_available", lambda: True)
+    monkeypatch.setattr(chisqd.geometry, "_fused_disabled", False)
+    chisqd.get_chisqd(inputs, backend="auto")
+    assert geometry_calls[-1]["atom_major"] is True
+    assert intensity_calls[-1]["coords_sample_major"] is False
+
+    geometry_calls.clear()
+    intensity_calls.clear()
+    monkeypatch.setattr(chisqd.backends, "triton_available", lambda: False)
+    chisqd.get_chisqd(inputs, backend="auto")
+    assert geometry_calls[-1]["atom_major"] is False
+    assert intensity_calls[-1]["coords_sample_major"] is True
+
+    geometry_calls.clear()
+    intensity_calls.clear()
+    monkeypatch.setattr(chisqd.backends, "triton_available", lambda: True)
+    monkeypatch.setattr(chisqd.geometry, "_fused_disabled", True)
+    chisqd.get_chisqd(inputs, backend="auto")
+    assert geometry_calls[-1]["atom_major"] is False
+    assert intensity_calls[-1]["coords_sample_major"] is True
+
+
 def test_profile_chisqd_closed_form_oracle() -> None:
     """calc_prof_chisqd matches an independent NumPy evaluation of the profile formula."""
     calculated = torch.tensor([[1.0, 2.0], [3.0, 1.0]], dtype=torch.float64)

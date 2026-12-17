@@ -8,6 +8,7 @@ GPU by replacing `_is_cuda`.
 
 from __future__ import annotations
 
+import importlib.util
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
@@ -29,6 +30,10 @@ class BackendUnavailableError(ValueError):
     """Raised when an explicitly requested backend cannot handle the input."""
 
 
+TRITON_UNAVAILABLE_REASON = "Triton kernels are not available"
+FUSED_DISABLED_REASON = "fused kernels disabled after an earlier failure"
+
+
 def _is_cuda(tensor: torch.Tensor) -> bool:
     """Return whether a tensor is on a CUDA device (indirection for CPU tests)."""
     return bool(tensor.is_cuda)
@@ -37,6 +42,11 @@ def _is_cuda(tensor: torch.Tensor) -> bool:
 def is_cuda_tensor(tensor: torch.Tensor) -> bool:
     """Return whether a tensor is on a CUDA device via the capability test seam."""
     return _is_cuda(tensor)
+
+
+def triton_available() -> bool:
+    """Return whether a Triton package can be imported in this environment."""
+    return importlib.util.find_spec("triton") is not None
 
 
 def parse_backend(value: str | Backend | None) -> Backend | None:
@@ -79,6 +89,31 @@ def resolve_chain_backend(
     if unavailable_reason is None and fused_available:
         return Backend.FUSED
     return Backend.REFERENCE
+
+
+def resolve_chain_capability(
+    requested: str | Backend | None,
+    unavailable_reason: str | None,
+    *,
+    fused_disabled: bool = False,
+) -> Backend:
+    """Resolve a ZM-to-Cart backend from input, Triton and runtime-disable capabilities.
+
+    Automatic selection requires an input capable of the fused path, an importable
+    Triton package and no earlier runtime disable. Explicit requests use the same
+    Triton availability fact; ``fused_disabled`` only suppresses automatic
+    selection so an explicit fused request still reports its unavailable
+    condition or attempts the kernel.
+    """
+    installed = triton_available()
+    explicit = parse_backend(requested)
+    reason = unavailable_reason
+    if explicit is None and reason is None:
+        if not installed:
+            reason = TRITON_UNAVAILABLE_REASON
+        elif fused_disabled:
+            reason = FUSED_DISABLED_REASON
+    return resolve_chain_backend(requested, reason, fused_available=installed)
 
 
 def resolve_intensity_backend(

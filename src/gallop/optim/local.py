@@ -238,8 +238,8 @@ def minimise(
             Defaults to the configured settings value.
         b_bounds_1_cycle (dict, optional): Used in the 1cycle learning rate
             policy to set the upper and lower beta values. If set to None,
-            then the default bounds are used:
-            {"upperb1":0.95, "lowb1":0.85, "upperb2":0.9, "lowb2":0.9}
+            then the shared defaults in
+            :data:`gallop.optim.schedules.DEFAULT_ONE_CYCLE_BOUNDS` are used.
         check_min (int, optional):  The number of iterations after which the
             best value of chisqd obtained so far is checked. Defaults to 1.
         optimizer (str or torch-compatible optimizer): Either a string or a

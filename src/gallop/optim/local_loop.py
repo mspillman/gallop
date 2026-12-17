@@ -293,12 +293,11 @@ def run_forward_optimisation(
         if output.save_loss:
             losses.append(loss_value.detach().cpu().numpy())
         min_chisqd = float(torch.min(chisqd).item())
-        if step_index == 0:
+        if step_index == 0 or (
+            step_index % optimiser.check_min == 0 and min_chisqd < best_value
+        ):
             best_value = min_chisqd
-            best_iteration = 1
-        elif step_index % optimiser.check_min == 0 and min_chisqd < best_value:
-            best_value = min_chisqd
-            best_iteration = step_index
+            best_iteration = iteration
         if output.verbose:
             log_iteration(
                 config,

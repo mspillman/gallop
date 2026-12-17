@@ -14,8 +14,9 @@ import numpy as np
 import torch
 import torch_optimizer as t_optim
 
-from gallop.core import backends
+import gallop.core.backends.selector as backends
 from gallop.core import chisqd_inputs
+from gallop.core import geometry
 from gallop.core import restraints
 from gallop.optim.local_config import MinimiseConfig
 
@@ -295,7 +296,9 @@ def prefer_atom_major_layout(
     if tensors.external is None or tensors.internal is None:
         return False
     unavailable_reason = backends.chain_unavailable_reason(tensors)
-    resolved = backends.resolve_chain_backend(
-        config.backend.geometry_backend, unavailable_reason
+    resolved = backends.resolve_chain_capability(
+        config.backend.geometry_backend,
+        unavailable_reason,
+        fused_disabled=geometry._fused_disabled,
     )
     return resolved is backends.Backend.FUSED

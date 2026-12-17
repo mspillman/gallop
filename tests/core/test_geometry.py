@@ -265,6 +265,20 @@ def test_asymmetric_coords_mixed_fragment_types() -> None:
     assert torch.isfinite(out[:, 3:, :]).all()
 
 
+def test_reference_atom_major_coords_equal_permuted_sample_major_view() -> None:
+    """Reference atom-major coordinates are the contiguous (1, 2, 0) permutation of sample-major output."""
+    tensors = _mixed_fragment_tensors(2)
+    bundle = _bundle(tensors)
+    sample_major = geometry.asymmetric_coords(bundle, backend="reference")
+    atom_major = geometry.asymmetric_coords(
+        bundle, backend="reference", atom_major=True
+    )
+    expected = sample_major.permute(1, 2, 0).contiguous()
+    assert atom_major.shape == (sample_major.shape[1], 3, sample_major.shape[0])
+    assert atom_major.is_contiguous()
+    assert torch.equal(atom_major, expected)
+
+
 def test_asymmetric_coords_fragment_dof_edges() -> None:
     """Degree-of-freedom tags route to translation, rigid-body and flexible paths; invalid tags translate."""
     base = _mixed_fragment_tensors(2)

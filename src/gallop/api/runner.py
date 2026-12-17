@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.metadata
-import importlib.util
 import logging
 import multiprocessing as mp
 import time
@@ -28,11 +27,13 @@ from gallop.config.request import RunRequest
 from gallop.core import intensities as intensities_core
 from gallop.core.backends import (
     Backend,
+    TRITON_UNAVAILABLE_REASON,
     compile_unavailable_reason,
     parse_backend,
-    resolve_chain_backend,
+    resolve_chain_capability,
     resolve_intensity_backend,
     run_cache_scope,
+    triton_available,
 )
 from gallop.core.crystal import Crystal
 from gallop.core.device import resolve_device
@@ -123,11 +124,6 @@ def is_out_of_memory_error(exc: BaseException) -> bool:
     return isinstance(exc, torch.cuda.OutOfMemoryError) or (
         "out of memory" in str(exc).lower()
     )
-
-
-def _triton_available() -> bool:
-    """Return whether a Triton package can be imported in this environment."""
-    return importlib.util.find_spec("triton") is not None
 
 
 def _triton_version() -> str:
@@ -260,26 +256,23 @@ class Runner:
             if self.settings.intensities_backend is not None
             else self.settings.backend
         )
-        triton_available = _triton_available()
+        has_triton = triton_available()
         disable_state = backend_disable_state()
         if self.device.type != "cuda":
             base_fused_reason: str | None = "device is not CUDA"
-        elif not triton_available:
-            base_fused_reason = "Triton kernels are not available"
+        elif not has_triton:
+            base_fused_reason = TRITON_UNAVAILABLE_REASON
         else:
             base_fused_reason = None
-        geometry_fused_reason = base_fused_reason or (
-            FUSED_DISABLED_REASON if disable_state["geometry_fused_disabled"] else None
+        geometry_backend = resolve_chain_capability(
+            geometry_request,
+            base_fused_reason,
+            fused_disabled=bool(disable_state["geometry_fused_disabled"]),
         )
         intensity_fused_reason = base_fused_reason or (
             FUSED_DISABLED_REASON
             if disable_state["intensities_fused_disabled"]
             else None
-        )
-        geometry_backend = resolve_chain_backend(
-            geometry_request,
-            geometry_fused_reason,
-            fused_available=triton_available,
         )
         compile_reason = compile_unavailable_reason(
             allow_compile=self.settings.allow_compile
@@ -289,7 +282,7 @@ class Runner:
             intensity_request,
             intensity_fused_reason,
             compile_reason,
-            fused_available=triton_available,
+            fused_available=has_triton,
             compile_available=compile_available,
             is_cuda=self.device.type == "cuda",
         )

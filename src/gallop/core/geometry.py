@@ -340,9 +340,9 @@ def asymmetric_coords(
         raise ValueError("triton_block_s must be positive")
     reason = backends.chain_unavailable_reason(inputs)
     explicit_backend = backends.parse_backend(backend)
-    if explicit_backend is None and _fused_disabled:
-        reason = reason or "fused kernels disabled after an earlier failure"
-    resolved = backends.resolve_chain_backend(backend, reason)
+    resolved = backends.resolve_chain_capability(
+        backend, reason, fused_disabled=_fused_disabled
+    )
     use_triton = resolved is backends.Backend.FUSED
     if use_triton:
         _triton_impl: Any = None

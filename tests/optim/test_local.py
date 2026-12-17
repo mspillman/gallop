@@ -1175,6 +1175,49 @@ def test_minimise_postprocessing_honours_reflection_and_dw_options(
     )
 
 
+@pytest.mark.parametrize(
+    "dtype", [torch.float32, torch.float64], ids=["float32", "float64"]
+)
+def test_minimise_best_particle_reference_uses_configured_dtype(
+    _famotidine: Crystal,
+    dtype: torch.dtype,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Best-particle reference recomputation passes the configured model dtype to input construction."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4].astype(np.float64 if dtype is torch.float64 else np.float32)
+    internal = internal[:4].astype(np.float64 if dtype is torch.float64 else np.float32)
+    seen_dtypes: list[torch.dtype | None] = []
+    original_build = chisqd_inputs.build_chisqd_inputs
+
+    def recording_build(*args: Any, **kwargs: Any) -> chisqd_inputs.ChisqdInputs:
+        """Record the requested input dtype and delegate to the real builder."""
+        seen_dtypes.append(kwargs.get("dtype"))
+        return original_build(*args, **kwargs)
+
+    monkeypatch.setattr(chisqd_inputs, "build_chisqd_inputs", recording_build)
+    result = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=4,
+        n_reflections=8,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=dtype,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert len(seen_dtypes) == 2
+    assert all(seen_dtype is dtype for seen_dtype in seen_dtypes)
+    assert result.best_chisqd_with_h is not None
+    assert np.isfinite(result.best_chisqd_with_h)
+
+
 def test_minimise_does_not_mutate_input_degree_arrays(
     _famotidine: Crystal,
 ) -> None:

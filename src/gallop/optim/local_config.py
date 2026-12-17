@@ -16,7 +16,10 @@ import torch
 
 from gallop.core import backends
 from gallop.core.device import resolve_device
-from gallop.optim.schedules import DEFAULT_ONE_CYCLE_BOUNDS
+from gallop.optim.schedules import (
+    DEFAULT_ONE_CYCLE_BOUNDS,
+    validate_one_cycle_window,
+)
 from gallop.optim.settings import Settings
 
 LearningRateValue = float | np.ndarray | Sequence[float]
@@ -165,20 +168,6 @@ def _resolve_restraint_flag(crystal: Any, explicit: bool | None) -> bool:
     )
 
 
-def _validate_one_cycle_window(
-    schedule: str, n_iterations: int, n_cooldown: int
-) -> None:
-    """Validate the 1cycle cooldown window before any optimisation step runs."""
-    if str(schedule).lower() == "1cycle" and (
-        n_cooldown < 1 or n_iterations - n_cooldown < 2
-    ):
-        raise ValueError(
-            "1cycle learning-rate schedule requires n_cooldown >= 1 and at least "
-            "2 iterations outside cooldown, got "
-            f"n_iterations={n_iterations}, n_cooldown={n_cooldown}"
-        )
-
-
 def resolve_config(
     crystal: Any,
     settings: Settings,
@@ -212,7 +201,7 @@ def resolve_config(
         if overrides.learning_rate_schedule is None
         else overrides.learning_rate_schedule
     )
-    _validate_one_cycle_window(schedule, n_iterations, n_cooldown)
+    validate_one_cycle_window(schedule, n_iterations, n_cooldown)
     learning_rate = (
         settings.lr if overrides.learning_rate is None else overrides.learning_rate
     )

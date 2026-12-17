@@ -276,7 +276,9 @@ def get_chisqd(
         if inputs.external is None or inputs.internal is None:
             raise ValueError("geometry requires external and internal coordinates")
         reason = backends.chain_unavailable_reason(inputs)
-        resolved_geometry = backends.resolve_chain_backend(geometry_choice, reason)
+        resolved_geometry = backends.resolve_chain_capability(
+            geometry_choice, reason, fused_disabled=geometry._fused_disabled
+        )
         use_atom_major = resolved_geometry is backends.Backend.FUSED
     asymmetric_frac_coords = _geometry_from_inputs(
         inputs,
