@@ -309,7 +309,7 @@ def get_zipname(struct: Any, run_settings: RunSettings, run: int) -> tuple[str, 
     if not os.path.exists(os.path.join("GALLOP_results", date)):
         os.mkdir(os.path.join("GALLOP_results", date))
     zipname = os.path.join("GALLOP_results", date, zipname)
-    filename = zipname.split(date)[1].strip("\\").strip("_")
+    filename = os.path.basename(zipname)
     return zipname, filename
 
 

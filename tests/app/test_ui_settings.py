@@ -453,6 +453,37 @@ def test_local_settings_maps_multiple_gpus_to_particle_division(
     assert captured["errors"] == []
 
 
+def test_local_settings_reports_invalid_particle_division_without_raising(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Percentages summing away from 100 display an error and preserve prior settings."""
+    loaded_run = RunSettings(
+        run={
+            "device": "multi",
+            "particle_division": [[0, 60.0], [1, 40.0]],
+        },
+        optimiser={"n_LO_iters": 10, "n_cooldown": 2},
+    )
+    loaded_ui = UIState()
+    _configure_cuda(monkeypatch, available=True, device_count=2)
+    captured = _install_settings_widgets(
+        monkeypatch,
+        numbers={
+            "Enter % of particles to run on 0 = GPU0": 60.0,
+            "Enter % of particles to run on 1 = GPU1": 20.0,
+        },
+    )
+    run_settings, _ = ui_settings.local_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert captured["errors"] == ["Percentages do not sum to 100 %"]
+    assert run_settings.run.device == "multi"
+    assert run_settings.run.particle_division == [(0, 60.0), (1, 40.0)]
+
+
 def test_local_settings_parses_comma_separated_po_axis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

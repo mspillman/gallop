@@ -312,10 +312,11 @@ def local_settings(
                             ),
                         )
                     )
-                run_settings.run.particle_division = division_values
                 if abs(sum(item[1] for item in division_values) - 100.0) > 1e-6:
                     st.error("Percentages do not sum to 100 %")
-                run_settings.run.device = "multi"
+                else:
+                    run_settings.run.particle_division = division_values
+                    run_settings.run.device = "multi"
             else:
                 run_settings.run.particle_division = None
                 if selected_device == "Auto":

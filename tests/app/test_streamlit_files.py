@@ -373,7 +373,8 @@ def test_get_zipname_creates_dated_directory_and_compact_filename(
     expected_name = "MyStructure_run_1_14-05_2_swarms_50_particles_Adam.zip"
     assert Path(zipname).parent == Path("GALLOP_results") / "2026-Jan-02"
     assert Path(zipname).name == expected_name
-    assert Path(filename).name == expected_name
+    assert filename == expected_name
+    assert not filename.startswith(("/", "\\"))
     assert " " not in filename
     assert Path(zipname).parent.is_dir()
 
