@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import ntpath
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -338,10 +339,8 @@ def test_remove_uploaded_files_deletes_files_and_falls_back_to_underscored_name(
     assert (app_cwd / "kept.sdi").exists()
 
 
-def test_get_zipname_creates_dated_directory_and_compact_filename(
-    monkeypatch: pytest.MonkeyPatch, app_cwd: Path
-) -> None:
-    """Archive names strip spaces, use run+1, swarms, particles and optimiser name."""
+def _install_fake_archive_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Patch the files clock with fixed time and date values for archive names."""
 
     class _FakeDateTime:
         """Fake datetime class returning a fixed clock time."""
@@ -364,6 +363,13 @@ def test_get_zipname_creates_dated_directory_and_compact_filename(
         "datetime",
         SimpleNamespace(datetime=_FakeDateTime, date=_FakeDate),
     )
+
+
+def test_get_zipname_creates_dated_directory_and_compact_filename(
+    monkeypatch: pytest.MonkeyPatch, app_cwd: Path
+) -> None:
+    """Archive names strip spaces, use run+1, swarms, particles and optimiser name."""
+    _install_fake_archive_clock(monkeypatch)
     struct = SimpleNamespace(name="My Structure")
     run_settings = RunSettings(
         pso={"n_swarms": 2, "swarm_size": 50},
@@ -377,6 +383,53 @@ def test_get_zipname_creates_dated_directory_and_compact_filename(
     assert not filename.startswith(("/", "\\"))
     assert " " not in filename
     assert Path(zipname).parent.is_dir()
+
+
+def test_get_zipname_uses_basename_for_windows_style_archive_path(
+    monkeypatch: pytest.MonkeyPatch, app_cwd: Path
+) -> None:
+    """A Windows-style archive path yields only the basename as its filename."""
+    del app_cwd
+    _install_fake_archive_clock(monkeypatch)
+    real_os = ui_files.os
+
+    class _WindowsPath:
+        """Path proxy applying Windows-style join and basename semantics."""
+
+        def __init__(self, base: Any) -> None:
+            """Store the wrapped path module."""
+            self._base = base
+
+        def __getattr__(self, name: str) -> Any:
+            """Delegate other path attributes to the wrapped module."""
+            return getattr(self._base, name)
+
+        join = staticmethod(ntpath.join)
+        basename = staticmethod(ntpath.basename)
+
+    class _WindowsPathOS:
+        """OS proxy whose path facade applies Windows-style archive names."""
+
+        def __init__(self, base: Any) -> None:
+            """Store the wrapped os module and build the path facade."""
+            self._base = base
+            self.path = _WindowsPath(base.path)
+
+        def __getattr__(self, name: str) -> Any:
+            """Delegate non-path attributes to the wrapped os module."""
+            return getattr(self._base, name)
+
+    monkeypatch.setattr(ui_files, "os", _WindowsPathOS(real_os))
+    struct = SimpleNamespace(name="My Structure")
+    run_settings = RunSettings(
+        pso={"n_swarms": 2, "swarm_size": 50},
+        optimiser={"optim": "Adam"},
+    )
+    zipname, filename = ui_files.get_zipname(struct, run_settings, run=0)
+    expected_name = "MyStructure_run_1_14-05_2_swarms_50_particles_Adam.zip"
+    assert zipname == ntpath.join("GALLOP_results", "2026-Jan-02", expected_name)
+    assert filename == expected_name
+    assert "\\" not in filename
 
 
 def test_get_download_link_archives_first_result_and_appends_later_results(

@@ -176,6 +176,27 @@ def _attribute_chain(node: ast.AST) -> list[str] | None:
     return None
 
 
+def _settings_section_aliases(tree: ast.AST, run_roots: set[str]) -> dict[str, str]:
+    """Map local variable names assigned directly from a run settings section."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if not isinstance(target, ast.Name):
+            continue
+        chain = _attribute_chain(value)
+        if chain is None or len(chain) != 2:
+            continue
+        root, section = chain
+        if root in run_roots and section in _SECTION_MODELS:
+            aliases[target.id] = section
+    return aliases
+
+
 def test_ui_warning_uses_streamlit_single_message_api(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -249,7 +270,7 @@ def test_field_section_map_and_labels_cover_every_typed_field() -> None:
 
 
 def test_ui_modules_only_read_declared_settings_fields(repo_root: Path) -> None:
-    """Settings attribute accesses in UI modules resolve against the typed models."""
+    """Settings field accesses, including section aliases, match the typed models."""
     run_roots = {"run_settings", "loaded_run"}
     ui_roots = {"ui_state", "loaded_ui"}
     allowed_model_methods = {"model_copy", "model_dump"}
@@ -257,6 +278,7 @@ def test_ui_modules_only_read_declared_settings_fields(repo_root: Path) -> None:
     app_directory = repo_root / "src" / "gallop" / "app" / "streamlit"
     for path in sorted(app_directory.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        aliases = _settings_section_aliases(tree, run_roots)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Attribute):
                 continue
@@ -282,6 +304,13 @@ def test_ui_modules_only_read_declared_settings_fields(repo_root: Path) -> None:
                     and first not in allowed_model_methods
                 ):
                     problems.append(f"{path.name}: unknown UI state field {first!r}")
+            elif root in aliases:
+                section = aliases[root]
+                if first not in _SECTION_MODELS[section].model_fields:
+                    problems.append(
+                        f"{path.name}: unknown field {section}.{first} "
+                        f"via alias {root!r}"
+                    )
     assert not problems, "Undeclared settings fields:\n" + "\n".join(problems)
 
 
@@ -431,17 +460,21 @@ def test_local_settings_maps_device_options_to_run_device(
 def test_local_settings_maps_multiple_gpus_to_particle_division(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The multiple-GPU device keeps the selected GPU indices and percentages."""
+    """Selecting multiple GPUs maps selected indices and widget percentages to settings."""
     loaded_run = RunSettings(
-        run={
-            "device": "multi",
-            "particle_division": [[0, 60.0], [1, 40.0]],
-        },
+        run={"device": "auto"},
         optimiser={"n_LO_iters": 10, "n_cooldown": 2},
     )
     loaded_ui = UIState()
     _configure_cuda(monkeypatch, available=True, device_count=2)
-    captured = _install_settings_widgets(monkeypatch)
+    captured = _install_settings_widgets(
+        monkeypatch,
+        selectboxes={"Device to perform LO": "Multiple GPUs"},
+        numbers={
+            "Enter % of particles to run on 0 = GPU0": 70.0,
+            "Enter % of particles to run on 1 = GPU1": 30.0,
+        },
+    )
     run_settings, _ = ui_settings.local_settings(
         loaded_run.model_copy(deep=True),
         loaded_ui.model_copy(deep=True),
@@ -449,7 +482,7 @@ def test_local_settings_maps_multiple_gpus_to_particle_division(
         loaded_ui,
     )
     assert run_settings.run.device == "multi"
-    assert run_settings.run.particle_division == [(0, 60.0), (1, 40.0)]
+    assert run_settings.run.particle_division == [(0, 70.0), (1, 30.0)]
     assert captured["errors"] == []
 
 

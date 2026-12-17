@@ -42,3 +42,30 @@ jobs:
         run: uv sync --frozen
       - name: Import gemmi-backed IO and gallop
         run: uv run --frozen python -c "import gemmi, gallop, gallop.io.cif, gallop.io.zmatrix; print(gemmi.__version__, gallop.__version__)"
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install CPU and UI dependencies
+        run: uv sync --frozen --extra ui
+      - name: UI test suite
+        run: uv run --frozen pytest tests/app -m "ui and not slow"
+
+  ui-slow:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install CPU and UI dependencies
+        run: uv sync --frozen --extra ui
+      - name: Slow UI example run
+        run: uv run --frozen pytest tests/app -m "slow and ui"
