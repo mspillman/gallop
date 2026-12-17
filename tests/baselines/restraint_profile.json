@@ -5,7 +5,7 @@
   "sensitivity_workload": "low",
   "dtype": "float32",
   "n_atoms_asymmetric": 20,
-  "git_sha": "5260523b97bf61259a5468792489216f959922a7",
+  "git_sha": "e6c66fec84caa217fef21018080a544c438ab56f",
   "git_dirty": false,
   "git_status": [],
   "git_diff_sha256": null,
@@ -19,18 +19,18 @@
   },
   "triton_kernels": {
     "module": "gallop.core.backends.restraints_triton",
-    "source_sha256": "97b3d602cc642a9d70a1a017a51d1dc7c64499d1c1c04e14cd7a59373e27b304",
+    "source_sha256": "245f5200a88eee6d85dd3ff1b73c3bc93a91b93f50ee245d1267d42bb11f54df",
     "kernels": {
       "forward": {
         "name": "_restraint_forward_kernel",
         "entry_point": "_restraint_forward_kernel",
         "module": "gallop.core.backends.restraints_triton",
-        "jit_hash": "8cd2b33e2629e352b40e294cba50a674a5f96a77df3fde7346b79d4de90084bf126",
+        "jit_hash": "0a10b37576d7cf5c02ffafa5e2f050224503a94cd1c365e216d338ade9cbc71b127",
         "compiled": [
           {
             "device_index": 0,
             "name": "_restraint_forward_kernel",
-            "hash": "c5f459129ca2cdffafbc8809ef10e08e6a12c65bac33b29aa0fbb7784757fe5d",
+            "hash": "008cedf8d0bc795c133d6992a56e9c15ab874df8fc38bcf832ed21060bfb576e",
             "arch": "sm75",
             "backend": "cuda",
             "n_regs": 53,
@@ -39,7 +39,7 @@
           {
             "device_index": 0,
             "name": "_restraint_forward_kernel",
-            "hash": "f02f796316d5d7efb7e4a6573a34d3bdc02a690865574c7091ebf1e6f376a88c",
+            "hash": "5dc04e58d1c710628888d6fa3ff50165751dd540185cf9341d64940003a07113",
             "arch": "sm75",
             "backend": "cuda",
             "n_regs": 46,
@@ -51,12 +51,12 @@
         "name": "_restraint_backward_kernel",
         "entry_point": "_restraint_backward_kernel",
         "module": "gallop.core.backends.restraints_triton",
-        "jit_hash": "823a9ab332814496879f76e852b36f6f6b56fc9508ca2b6cd2545bc25579c45f389",
+        "jit_hash": "0d17d16b8773a49f55980aab3d59460a6d3c86cee0b1e10af25fa1f6955647ba390",
         "compiled": [
           {
             "device_index": 0,
             "name": "_restraint_backward_kernel",
-            "hash": "84cdce6248cb28604341e26f613423fa139745ce1b3464d76b83dde19f58e8b8",
+            "hash": "4931e55799d21bc9be426e15eccc5c469f1fdb9d89dbe06be5724c10c43f767e",
             "arch": "sm75",
             "backend": "cuda",
             "n_regs": 64,
@@ -65,7 +65,7 @@
           {
             "device_index": 0,
             "name": "_restraint_backward_kernel",
-            "hash": "fd7ac74eaf08f9d67a07ecfb71e87a02cd6c5bab97c7adbb1625f969256bbcfe",
+            "hash": "ae0bfb53eb91509a68ad2dc536d66cbf7dfada00cc902fa9355bcb87d1d7514e",
             "arch": "sm75",
             "backend": "cuda",
             "n_regs": 64,
@@ -111,76 +111,76 @@
         "cpu": {
           "n_samples": 10000,
           "setup_once_ms": {
-            "median_ms": 0.1141,
-            "std_ms": 0.0076
+            "median_ms": 0.114,
+            "std_ms": 0.0067
           },
           "empty_fast_path": {
-            "median_ms": 0.0026,
+            "median_ms": 0.0028,
             "std_ms": 0.0003,
             "repeats": 5
           },
           "reference_penalty": {
             "forward": {
-              "median_ms": 8.4595,
-              "std_ms": 0.5409,
+              "median_ms": 8.6191,
+              "std_ms": 0.1928,
               "repeats": 5
             },
             "forward_backward": {
-              "median_ms": 15.7485,
-              "std_ms": 0.8531,
+              "median_ms": 16.9938,
+              "std_ms": 1.0587,
               "repeats": 5
             },
-            "backward_derived_ms": 7.289,
-            "host_enqueue_ms": 16.3855
+            "backward_derived_ms": 8.3747,
+            "host_enqueue_ms": 16.325
           },
           "fused_penalty": null,
           "fused_penalty_atom_major": null,
           "fused_vs_reference_accuracy": null,
           "reference_components_forward": {
             "cartesian_conversion": {
-              "median_ms": 0.6496,
-              "std_ms": 0.0044,
+              "median_ms": 0.6433,
+              "std_ms": 0.0046,
               "repeats": 5
             },
             "distance": {
-              "median_ms": 1.8195,
-              "std_ms": 0.0434,
+              "median_ms": 1.8092,
+              "std_ms": 0.0472,
               "repeats": 5
             },
             "angle": {
-              "median_ms": 2.1492,
-              "std_ms": 0.0393,
+              "median_ms": 2.4004,
+              "std_ms": 0.1669,
               "repeats": 5
             },
             "torsion": {
-              "median_ms": 2.4207,
-              "std_ms": 0.0768,
+              "median_ms": 2.4047,
+              "std_ms": 0.0541,
               "repeats": 5
             }
           },
           "reference_components_forward_backward": {
-            "distance": 4.8663,
-            "angle": 6.2229,
-            "torsion": 6.821
+            "distance": 4.8903,
+            "angle": 6.0463,
+            "torsion": 6.6856
           },
           "layout_conversion": {
-            "sample_to_atom_major_ms": 0.1058,
-            "atom_to_sample_major_ms": 0.0406
+            "sample_to_atom_major_ms": 0.0888,
+            "atom_to_sample_major_ms": 0.0429
           },
           "iteration_full_forward_backward": {
             "no_restraints": {
-              "median_ms": 1221.826,
-              "std_ms": 4.7117,
+              "median_ms": 1205.1639,
+              "std_ms": 11.9776,
               "repeats": 3
             },
             "reference_restraints": {
-              "median_ms": 1222.0076,
-              "std_ms": 3.7978,
+              "median_ms": 1217.1932,
+              "std_ms": 5.9438,
               "repeats": 3
             }
           },
           "iteration_loop_ms_per_iteration": {
-            "reference_restraints_with_sync": 1212.271,
+            "reference_restraints_with_sync": 1204.095,
             "fused_restraints_with_sync": null,
             "fused_restraints_no_sync": null
           }
@@ -188,55 +188,55 @@
         "cuda": {
           "n_samples": 10000,
           "setup_once_ms": {
-            "median_ms": 0.4364,
-            "std_ms": 0.0473
+            "median_ms": 0.4373,
+            "std_ms": 0.0458
           },
           "empty_fast_path": {
-            "median_ms": 0.0154,
-            "std_ms": 0.0021,
+            "median_ms": 0.0164,
+            "std_ms": 0.0026,
             "repeats": 20
           },
           "reference_penalty": {
             "forward": {
-              "median_ms": 0.8748,
-              "std_ms": 0.0085,
+              "median_ms": 0.8625,
+              "std_ms": 0.0102,
               "repeats": 20
             },
             "forward_backward": {
-              "median_ms": 2.5166,
-              "std_ms": 0.0142,
+              "median_ms": 2.5164,
+              "std_ms": 0.0135,
               "repeats": 20
             },
-            "backward_derived_ms": 1.6418,
-            "host_enqueue_ms": 1.7691
+            "backward_derived_ms": 1.6539,
+            "host_enqueue_ms": 1.6535
           },
           "fused_penalty": {
             "forward": {
-              "median_ms": 0.1045,
-              "std_ms": 0.0043,
+              "median_ms": 0.1079,
+              "std_ms": 0.0045,
               "repeats": 20
             },
             "forward_backward": {
-              "median_ms": 0.3295,
-              "std_ms": 0.0341,
+              "median_ms": 0.3286,
+              "std_ms": 0.0377,
               "repeats": 20
             },
-            "backward_derived_ms": 0.225,
-            "host_enqueue_ms": 0.2836
+            "backward_derived_ms": 0.2207,
+            "host_enqueue_ms": 0.2961
           },
           "fused_penalty_atom_major": {
             "forward": {
-              "median_ms": 0.0801,
-              "std_ms": 0.0769,
+              "median_ms": 0.0815,
+              "std_ms": 0.0034,
               "repeats": 20
             },
             "forward_backward": {
-              "median_ms": 0.2646,
-              "std_ms": 0.0011,
+              "median_ms": 0.2744,
+              "std_ms": 0.0369,
               "repeats": 20
             },
-            "backward_derived_ms": 0.1845,
-            "host_enqueue_ms": 0.2342
+            "backward_derived_ms": 0.1929,
+            "host_enqueue_ms": 0.253
           },
           "fused_vs_reference_accuracy": {
             "gradient_output": "non-uniform linspace(-1.2, 0.9) across samples with zero first entry",
@@ -257,56 +257,56 @@
           },
           "reference_components_forward": {
             "cartesian_conversion": {
-              "median_ms": 0.1022,
-              "std_ms": 0.004,
+              "median_ms": 0.1019,
+              "std_ms": 0.0033,
               "repeats": 20
             },
             "distance": {
-              "median_ms": 0.3402,
-              "std_ms": 0.0093,
+              "median_ms": 0.3318,
+              "std_ms": 0.0084,
               "repeats": 20
             },
             "angle": {
-              "median_ms": 0.3684,
-              "std_ms": 0.0092,
+              "median_ms": 0.3673,
+              "std_ms": 0.0089,
               "repeats": 20
             },
             "torsion": {
-              "median_ms": 0.3625,
-              "std_ms": 0.0091,
+              "median_ms": 0.3626,
+              "std_ms": 0.0094,
               "repeats": 20
             }
           },
           "reference_components_forward_backward": {
-            "distance": 0.8064,
-            "angle": 1.0123,
-            "torsion": 1.0553
+            "distance": 0.7537,
+            "angle": 1.0097,
+            "torsion": 1.0537
           },
           "layout_conversion": {
-            "sample_to_atom_major_ms": 0.0348,
-            "atom_to_sample_major_ms": 0.0312
+            "sample_to_atom_major_ms": 0.035,
+            "atom_to_sample_major_ms": 0.0311
           },
           "iteration_full_forward_backward": {
             "no_restraints": {
-              "median_ms": 3.6384,
-              "std_ms": 0.0234,
+              "median_ms": 3.6485,
+              "std_ms": 0.0084,
               "repeats": 20
             },
             "reference_restraints": {
-              "median_ms": 6.2488,
-              "std_ms": 0.13,
+              "median_ms": 6.2732,
+              "std_ms": 0.0085,
               "repeats": 20
             },
             "fused_restraints": {
-              "median_ms": 3.9229,
-              "std_ms": 0.0089,
+              "median_ms": 3.9356,
+              "std_ms": 0.0088,
               "repeats": 20
             }
           },
           "iteration_loop_ms_per_iteration": {
-            "reference_restraints_with_sync": 6.704,
-            "fused_restraints_with_sync": 4.15,
-            "fused_restraints_no_sync": 4.051
+            "reference_restraints_with_sync": 6.689,
+            "fused_restraints_with_sync": 4.157,
+            "fused_restraints_no_sync": 4.086
           }
         }
       }
@@ -323,76 +323,76 @@
         "cpu": {
           "n_samples": 10000,
           "setup_once_ms": {
-            "median_ms": 0.1112,
-            "std_ms": 0.007
+            "median_ms": 0.108,
+            "std_ms": 0.0078
           },
           "empty_fast_path": {
-            "median_ms": 0.0025,
-            "std_ms": 0.0001,
+            "median_ms": 0.0024,
+            "std_ms": 0.0002,
             "repeats": 5
           },
           "reference_penalty": {
             "forward": {
-              "median_ms": 1.9001,
-              "std_ms": 0.0088,
+              "median_ms": 1.8987,
+              "std_ms": 0.0268,
               "repeats": 5
             },
             "forward_backward": {
-              "median_ms": 5.2916,
-              "std_ms": 0.073,
+              "median_ms": 5.3446,
+              "std_ms": 0.1702,
               "repeats": 5
             },
-            "backward_derived_ms": 3.3915,
-            "host_enqueue_ms": 5.2156
+            "backward_derived_ms": 3.4459,
+            "host_enqueue_ms": 5.1282
           },
           "fused_penalty": null,
           "fused_penalty_atom_major": null,
           "fused_vs_reference_accuracy": null,
           "reference_components_forward": {
             "cartesian_conversion": {
-              "median_ms": 0.653,
-              "std_ms": 0.0067,
+              "median_ms": 0.6465,
+              "std_ms": 0.0051,
               "repeats": 5
             },
             "distance": {
-              "median_ms": 0.9282,
-              "std_ms": 0.0047,
+              "median_ms": 0.9609,
+              "std_ms": 0.0051,
               "repeats": 5
             },
             "angle": {
-              "median_ms": 0.9811,
-              "std_ms": 0.0016,
+              "median_ms": 0.9902,
+              "std_ms": 0.0037,
               "repeats": 5
             },
             "torsion": {
-              "median_ms": 1.303,
-              "std_ms": 0.0884,
+              "median_ms": 1.2496,
+              "std_ms": 0.0364,
               "repeats": 5
             }
           },
           "reference_components_forward_backward": {
-            "distance": 2.3972,
-            "angle": 2.7046,
-            "torsion": 3.4477
+            "distance": 2.3871,
+            "angle": 2.7142,
+            "torsion": 3.478
           },
           "layout_conversion": {
-            "sample_to_atom_major_ms": 0.1225,
-            "atom_to_sample_major_ms": 0.0387
+            "sample_to_atom_major_ms": 0.1322,
+            "atom_to_sample_major_ms": 0.0409
           },
           "iteration_full_forward_backward": {
             "no_restraints": {
-              "median_ms": 1193.3631,
-              "std_ms": 4.3223,
+              "median_ms": 1188.0788,
+              "std_ms": 3.6249,
               "repeats": 3
             },
             "reference_restraints": {
-              "median_ms": 1190.4348,
-              "std_ms": 2.0627,
+              "median_ms": 1184.058,
+              "std_ms": 1.5834,
               "repeats": 3
             }
           },
           "iteration_loop_ms_per_iteration": {
-            "reference_restraints_with_sync": 1193.188,
+            "reference_restraints_with_sync": 1193.664,
             "fused_restraints_with_sync": null,
             "fused_restraints_no_sync": null
           }
@@ -400,55 +400,55 @@
         "cuda": {
           "n_samples": 10000,
           "setup_once_ms": {
-            "median_ms": 0.4579,
-            "std_ms": 0.0599
+            "median_ms": 0.4363,
+            "std_ms": 0.0692
           },
           "empty_fast_path": {
-            "median_ms": 0.0144,
-            "std_ms": 0.0015,
+            "median_ms": 0.0148,
+            "std_ms": 0.0024,
             "repeats": 20
           },
           "reference_penalty": {
             "forward": {
-              "median_ms": 0.4988,
-              "std_ms": 0.0074,
+              "median_ms": 0.5028,
+              "std_ms": 0.008,
               "repeats": 20
             },
             "forward_backward": {
-              "median_ms": 1.7908,
-              "std_ms": 0.0978,
+              "median_ms": 1.7817,
+              "std_ms": 0.0942,
               "repeats": 20
             },
-            "backward_derived_ms": 1.292,
-            "host_enqueue_ms": 1.7069
+            "backward_derived_ms": 1.2789,
+            "host_enqueue_ms": 1.7262
           },
           "fused_penalty": {
             "forward": {
-              "median_ms": 0.1115,
+              "median_ms": 0.1196,
               "std_ms": 0.0074,
               "repeats": 20
             },
             "forward_backward": {
               "median_ms": 0.3147,
-              "std_ms": 0.0265,
+              "std_ms": 0.0091,
               "repeats": 20
             },
-            "backward_derived_ms": 0.2032,
-            "host_enqueue_ms": 0.2807
+            "backward_derived_ms": 0.1951,
+            "host_enqueue_ms": 0.2813
           },
           "fused_penalty_atom_major": {
             "forward": {
-              "median_ms": 0.0734,
-              "std_ms": 0.0028,
+              "median_ms": 0.0761,
+              "std_ms": 0.0034,
               "repeats": 20
             },
             "forward_backward": {
-              "median_ms": 0.2513,
-              "std_ms": 0.0065,
+              "median_ms": 0.254,
+              "std_ms": 0.0053,
               "repeats": 20
             },
             "backward_derived_ms": 0.1779,
-            "host_enqueue_ms": 0.2386
+            "host_enqueue_ms": 0.2404
           },
           "fused_vs_reference_accuracy": {
             "gradient_output": "non-uniform linspace(-1.2, 0.9) across samples with zero first entry",
@@ -469,56 +469,56 @@
           },
           "reference_components_forward": {
             "cartesian_conversion": {
-              "median_ms": 0.1015,
-              "std_ms": 0.0035,
+              "median_ms": 0.1014,
+              "std_ms": 0.0039,
               "repeats": 20
             },
             "distance": {
-              "median_ms": 0.1598,
-              "std_ms": 0.0083,
+              "median_ms": 0.1611,
+              "std_ms": 0.0094,
               "repeats": 20
             },
             "angle": {
-              "median_ms": 0.2049,
-              "std_ms": 0.0036,
+              "median_ms": 0.2055,
+              "std_ms": 0.0044,
               "repeats": 20
             },
             "torsion": {
-              "median_ms": 0.2686,
-              "std_ms": 0.005,
+              "median_ms": 0.2693,
+              "std_ms": 0.0077,
               "repeats": 20
             }
           },
           "reference_components_forward_backward": {
-            "distance": 0.4746,
-            "angle": 0.7026,
-            "torsion": 1.0384
+            "distance": 0.4752,
+            "angle": 0.7168,
+            "torsion": 1.082
           },
           "layout_conversion": {
-            "sample_to_atom_major_ms": 0.0352,
-            "atom_to_sample_major_ms": 0.0311
+            "sample_to_atom_major_ms": 0.0349,
+            "atom_to_sample_major_ms": 0.0313
           },
           "iteration_full_forward_backward": {
             "no_restraints": {
-              "median_ms": 3.6188,
-              "std_ms": 0.0102,
+              "median_ms": 3.6332,
+              "std_ms": 0.2335,
               "repeats": 20
             },
             "reference_restraints": {
-              "median_ms": 4.6965,
-              "std_ms": 0.2196,
+              "median_ms": 4.7043,
+              "std_ms": 0.0107,
               "repeats": 20
             },
             "fused_restraints": {
-              "median_ms": 3.6877,
-              "std_ms": 0.0098,
+              "median_ms": 3.6999,
+              "std_ms": 0.1338,
               "repeats": 20
             }
           },
           "iteration_loop_ms_per_iteration": {
-            "reference_restraints_with_sync": 4.926,
-            "fused_restraints_with_sync": 3.958,
-            "fused_restraints_no_sync": 3.812
+            "reference_restraints_with_sync": 4.942,
+            "fused_restraints_with_sync": 3.968,
+            "fused_restraints_no_sync": 3.869
           }
         }
       }
@@ -548,11 +548,11 @@
       "low_count_loop_saving_percent": true
     },
     "failed_checks": [],
-    "restraint_forward_backward_speedup": 7.64,
-    "iteration_saving_ms": 2.554,
-    "iteration_saving_percent": 38.1,
-    "low_count_iteration_saving_ms": 0.968,
-    "low_count_iteration_saving_percent": 19.65,
+    "restraint_forward_backward_speedup": 7.66,
+    "iteration_saving_ms": 2.532,
+    "iteration_saving_percent": 37.85,
+    "low_count_iteration_saving_ms": 0.974,
+    "low_count_iteration_saving_percent": 19.71,
     "rationale": "Fused restraint penalty and end-to-end loop savings meet the documented materiality thresholds, fused-vs-reference forward and weighted-gradient errors are within the oracle tolerance, and the low-count sensitivity arm does not regress; the eager reference path remains the CPU/oracle path."
   },
   "notes": "Restraint inputs are a frozen bundle built once per run, so the per-iteration dictionary/tensor setup cost is zero. The eager reference path remains the CPU and oracle path; the fused Triton kernels are selected only when the CUDA float32 capability predicate holds. Atom-major coordinates flow directly from the fused chain into the fused restraint kernel, avoiding layout conversion at restraint consumption. The decision is derived in code from decision_thresholds: accuracy floors are evaluated on the high-count realistic workload, while the low-count sensitivity arm gates only end-to-end loop non-regression because its small mean|reference| penalty denominator amplifies fixed float32 absolute error in mean-denominated relative error."
