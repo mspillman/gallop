@@ -153,6 +153,28 @@ def test_nonstandard_settings_match_spglib_affine_matrices(
     )
 
 
+def test_single_setting_group_normalises_numeric_setting_choice() -> None:
+    """A single-setting group keeps an empty canonical choice for numeric setting tokens."""
+    default = resolve_space_group(it_number=2)
+    numeric = resolve_space_group(it_number=2, setting="1")
+    suffixed = resolve_space_group(hermann_mauguin="P -1:1")
+    assert default.choice == ""
+    assert numeric.choice == ""
+    assert suffixed.choice == ""
+    assert numeric.hall_number == default.hall_number == 2
+    assert numeric == default
+    assert suffixed == default
+    assert ResolvedSpaceGroup.from_dict(numeric.as_dict()) == default
+
+    crystal = _synthetic_cif_crystal(2, "1", (10.0, 11.0, 12.0, 90.0, 90.0, 90.0))
+    assert crystal.space_group == default
+    restored = Crystal()
+    restored.from_json(crystal.to_json(return_json=False), is_json=False)
+    assert restored.space_group == default
+    assert restored.space_group is not None
+    assert restored.space_group.choice == ""
+
+
 @pytest.mark.parametrize(
     ("sg_number", "setting", "cell"),
     _ORIGIN_CHOICE_CASES,
@@ -701,6 +723,10 @@ def test_from_dict_rejects_inconsistent_space_group_metadata() -> None:
     tampered_choice["choice"] = "b1"
     with pytest.raises(ValueError, match="choice"):
         ResolvedSpaceGroup.from_dict(tampered_choice)
+    missing_number = dict(data)
+    del missing_number["int_number"]
+    with pytest.raises(ValueError, match="int_number"):
+        ResolvedSpaceGroup.from_dict(missing_number)
 
 
 def test_build_chisqd_inputs_defaults_to_generic_path_without_resolved_setting() -> (

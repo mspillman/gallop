@@ -38,9 +38,9 @@ class ResolvedSpaceGroup:
             database, so resolved settings always carry a Hall number.
         hall_symbol: Hall symbol of the resolved setting, when available.
         choice: Canonical spglib setting choice (for example ``"b1"``,
-            ``"b3"``, ``"H"``, ``"R"`` or an origin-choice number), or the raw
-            setting token when it was supplied explicitly.  Empty when the
-            space group has a single setting.
+            ``"b3"``, ``"H"``, ``"R"`` or an origin-choice number).  Empty
+            when the space group has a single setting, regardless of how the
+            setting was supplied.
         is_standard: Whether the resolved setting is the default International
             Tables setting for ``int_number``.
     """
@@ -151,6 +151,8 @@ class ResolvedSpaceGroup:
             claimed_symbol=data.get("symbol"),
             claimed_point_group=data.get("point_group"),
         )
+        if "int_number" not in data:
+            raise ValueError("resolved space group metadata requires int_number")
         claimed_int_number = int(data["int_number"])
         if claimed_int_number != entry.number:
             raise ValueError(
@@ -866,7 +868,7 @@ def resolve_space_group(
         symmetry_ops=operations,
         hall_number=entry.hall_number,
         hall_symbol=entry.hall_symbol,
-        choice=entry.choice if entry.choice else (settings[0] if settings else ""),
+        choice=entry.choice,
         is_standard=entry.hall_number == standard_hall,
     )
 

@@ -10,8 +10,8 @@ Run from the repository root:
 Method
 ------
 For each space group:
-  * affine matrices come from pymatgen SpaceGroup.from_int_number(n) — the same
-    source Crystal.get_affine_matrices() uses;
+  * affine matrices come from pymatgen SpaceGroup.from_int_number(n), matching
+    the standard-setting operations resolved by Crystal.get_affine_matrices();
   * asymmetric coordinates and scattering factors are random (3 atoms), so the
     International Tables equations are isolated from prefix generation;
   * the full-cell prefix is built in the op-major / atom-minor order that
