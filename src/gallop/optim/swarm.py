@@ -68,7 +68,7 @@ class Swarm(object):
             n_particles (int, optional): The number of particles to optimise.
                 Defaults to 10000.
             n_swarms (int, optional): The number of independent swarms which
-                are represented by the n_particles. Defaults to 20.
+                are represented by the n_particles. Defaults to 10.
             particle_best_position (numpy array, optional): the best position
                 on the hypersurface obtained by each particle. Defaults to None.
             best_chisqd (numpy array, optional): The best chisqd obtained by each

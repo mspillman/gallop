@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 from pymatgen.core import Lattice, Structure as PmgStructure
 
 import gallop
 from gallop.io.models import DataSource, PxrdData
-from gallop.core import scattering
+from gallop.core import chisqd_inputs, scattering
 from gallop.core.crystal import Crystal
 from gallop.core.space_group import resolve_space_group
 from gallop.io.zmatrix import add_zmatrix
@@ -99,6 +101,71 @@ def test_structure_dict_round_trip_and_derived_space_group(data_dir: Path) -> No
     assert restored.zmatrices[0].elements_no_H == s.zmatrices[0].elements_no_H
     assert np.array_equal(restored.zmatrices[0].coords_no_H, s.zmatrices[0].coords_no_H)
     assert restored.space_group == s.space_group
+
+
+def test_crystal_json_omits_profile_tensor_cache_and_round_trips(
+    data_dir: Path,
+) -> None:
+    """A populated profile tensor cache is not serialized by Crystal.to_json."""
+    structure = _famotidine(data_dir)
+    chisqd_inputs.get_profile_tensors(structure, 1, torch.float32, torch.device("cpu"))
+    assert "_profile_tensor_cache" in structure.__dict__
+    dump = structure.to_json(return_json=False)
+    assert isinstance(dump, dict)
+    assert all(not key.startswith("_") for key in dump)
+    assert "_profile_tensor_cache" not in dump
+    restored = Crystal()
+    restored.from_json(dump, is_json=False)
+    assert restored.name == structure.name
+    assert restored.sg_number == structure.sg_number
+    assert restored.lattice == structure.lattice
+    assert np.array_equal(restored.hkl, structure.hkl)
+    assert np.array_equal(restored.profile, structure.profile)
+    assert np.array_equal(restored.baseline_peaks, structure.baseline_peaks)
+    assert np.array_equal(restored.n_contributing_peaks, structure.n_contributing_peaks)
+
+
+def test_crystal_json_string_omits_profile_tensor_cache() -> None:
+    """JSON string serialization ignores private transient profile cache state."""
+    structure = Crystal(name="Profile_cache_only")
+    structure.lattice = Lattice.cubic(10.0)
+    structure.space_group = resolve_space_group(it_number=1)
+    structure.profile = np.zeros((2, 3), dtype=np.float64)
+    structure._profile_tensor_cache = {
+        "key": ({"tensor": torch.ones(2)}, structure.profile, structure.profile)
+    }
+    payload = structure.to_json(return_json=True)
+    assert isinstance(payload, str)
+    parsed = json.loads(payload)
+    assert "_profile_tensor_cache" not in parsed
+    restored = Crystal()
+    restored.from_json(payload, is_json=True)
+    assert restored.name == structure.name
+    assert restored.lattice == structure.lattice
+    assert np.array_equal(restored.profile, structure.profile)
+
+
+def test_crystal_pickle_omits_profile_cache_and_rebuilds_it(data_dir: Path) -> None:
+    """Pickling drops the transient profile cache and the restored crystal rebuilds it lazily."""
+    structure = _famotidine(data_dir)
+    cached = chisqd_inputs.get_profile_tensors(
+        structure, 1, torch.float32, torch.device("cpu")
+    )
+    assert "_profile_tensor_cache" in structure.__dict__
+    restored = pickle.loads(pickle.dumps(structure))
+    assert "_profile_tensor_cache" not in restored.__dict__
+    assert restored.name == structure.name
+    assert np.array_equal(restored.profile, structure.profile)
+    assert np.array_equal(restored.hkl, structure.hkl)
+    first = chisqd_inputs.get_profile_tensors(
+        restored, 1, torch.float32, torch.device("cpu")
+    )
+    assert "_profile_tensor_cache" in restored.__dict__
+    second = chisqd_inputs.get_profile_tensors(
+        restored, 1, torch.float32, torch.device("cpu")
+    )
+    assert first is second
+    assert torch.allclose(first["M"], cached["M"])
 
 
 def test_expansion_prefix_and_degrees_of_freedom(data_dir: Path) -> None:

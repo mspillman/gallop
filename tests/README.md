@@ -15,8 +15,9 @@ The canonical local/CI CPU command is:
 uv run pytest -m "not cuda and not slow"
 ```
 
-The scaffold uses `--import-mode=importlib` so mirrored directories may repeat
-basenames as the suite grows. Current tests use unique basenames. `tests/conftest.py`
+The scaffold uses `--import-mode=importlib`, so mirrored directories may repeat
+basenames (for example `tests/core/test_restraints.py` and
+`tests/optim/test_restraints.py`) without import-module collisions. `tests/conftest.py`
 inserts this checkout (`src/`) at `sys.path[0]` and fails loudly if `gallop` resolves outside the repository
 (the shared virtualenv's editable install currently points at the main
 checkout). `norecursedirs` and `collect_ignore` exclude `tests/tools`.

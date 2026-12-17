@@ -23,13 +23,13 @@ def improve_GPU_memory_use(
     struct: Any, run_settings: RunSettings, ui_state: UIState
 ) -> None:
     """
-    This function improves the use of GPU memory, at the expense of worse
-    performance in terms of number of chisqd evaluations per second.
-    This works by initialising the JIT compilation to optimise for gradient-free
-    chisqd calcs, which slows down the backward pass used to find the gradients,
-    but reduces the memory requirements a little. Doesn't result in massive
-    benefits so not really recommended unless you really need an extra few
-    particles.
+    Warm the active eager PyTorch or Triton chi-squared path with one
+    gradient-free evaluation before a run.
+
+    The UI exposes this legacy option as a best-effort memory/speed trade-off:
+    it front-loads backend kernel and tensor-allocation work without building a
+    gradient graph, then releases the temporary inputs afterwards. It does not
+    modify the run settings or select a different compilation tier.
     """
     del ui_state
     swarm = optim.swarm.Swarm(

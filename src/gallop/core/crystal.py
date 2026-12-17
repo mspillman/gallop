@@ -125,10 +125,17 @@ class Crystal(object):
         """Return the structure name for display."""
         return self.name
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Return picklable state without the transient profile tensor cache."""
+        state = dict(self.__dict__)
+        state.pop("_profile_tensor_cache", None)
+        return state
+
     def to_json(self, return_json: bool = True) -> str | dict[str, Any]:
         """
         Save a structure object to a JSON formatted string. Can then be used to
-        instantiate a structure object from a string (or file)
+        instantiate a structure object from a string (or file). Private
+        transient attributes such as the profile tensor cache are omitted.
 
         Args:
             return_json (bool, optional): If True, return a JSON formatted
@@ -139,6 +146,8 @@ class Crystal(object):
         """
         dumpable: dict[str, Any] = {}
         for k, v in self.__dict__.items():
+            if k.startswith("_"):
+                continue
             if k in ["zmatrices", "lattice", "space_group"]:
                 if k == "zmatrices":
                     dumpable[k] = [zm.to_json(return_json=return_json) for zm in v]
@@ -371,43 +380,22 @@ class Crystal(object):
         """
         Add a restraint to use during the local optimisation that adds a penalty
         when distances, angles or torsions deviate from a specified value.
-        The atoms involved can be from the same or from different z-matrices.
-        The associated ZMs can be supplied as integers referencing the index of
-        the zmatrix in the Crystal.zmatrices list, or can be the filenames of
-        the zmatrices of interest.
-        Alternatively, if all of the atoms in the structure have unique atom
-        labels, then the zmatrix labels are not needed.
+        The atoms involved can be from the same or from different z-matrices,
+        but must be addressed by unique atom labels across the structure. The
+        Z-matrix selector keys (``zm1`` to ``zm4``) are not supported and raise
+        an error when supplied.
 
-        e.g. a distance restraint for atom4 in zmatrix_1.zmatrix and atom8 in
-            zmatrix_3.zmatrix, with a distance of 3.0 A and weighting of 50 %
-            (i.e. 0.5) can be added via:
-                Crystal.add_restraint({"type" : "distance",
-                                        "zm1":"zmatrix_1.zmatrix", "atom1":4,
-                                        "zm2":"zmatrix_2.zmatrix", "atom2":8,
-                                        "value":3, "weight":0.5})
-            Or, assuming that the zmatrices were added sequentially starting
-            with zmatrix_1.zmatrix:
-                Crystal.add_restraint({"type":"distance", "zm1":1, "atom1":4,
-                                        "zm2":3, "atom2":8,"value":3.0,
-                                        "weight":0.5})
-
-        Alternative and recommended method:
-
-            If all of the atoms have unique labels, and assuming atom1 = N1 and
-            atom2 = Cl1, then the following is sufficient:
-                Crystal.add_restraint("type":"distance", "atom1":"N1",
-                                        "atom2":"Cl1", "value":3.0, "weight":0.5)
-
-        Users can change between 0- and 1-indexing. Default is 1-index to match
-        the indexing given in the z-matrices.
-
+        e.g. assuming atom1 = N1 and atom2 = Cl1, then the following is
+        sufficient:
+            Crystal.add_restraint({"type": "distance", "atom1": "N1",
+                                    "atom2": "Cl1", "value": 3.0,
+                                    "weight": 0.5})
 
         Args:
             restraint (dict): dictionary to specify the type of restraint to add
-                as well as the atoms involved, zmatrices (as described above),
-                the value of the restraint - if distance, should be in Angstroms,
-                if angle or torsion, should be in degrees, and the weight to
-                apply to this restraint, expressed as a percentage.
+                as well as the atoms involved, the value of the restraint - if
+                distance, should be in Angstroms, if angle or torsion, should
+                be in degrees, and the weight to apply to this restraint.
                 Required keys:
                     "type" - can be one of distance, angle or torsion
                     "value" - the numerical value of the expected restraint
@@ -417,11 +405,8 @@ class Crystal(object):
                 Other keys that may be needed:
                     "atom3" - if specifying an angle or torsion restraint
                     "atom4" - if specifying an angle or torsion restraint
-                    "zm1" to "zm4" - if specifying the zmatrices to index the
-                                        atoms involved.
-            indexing (int, optional): Use python 0-indexing (i.e. first atom in
-                zmatrix = 0) or normal 1-indexing (i.e. first atom in zmatrix
-                has index 1). Defaults to 1.
+            indexing (int, optional): Accepted for signature compatibility; only
+                the unsupported Z-matrix-selector path uses it. Defaults to 1.
 
         """
         if hasattr(restraint, "model_dump"):

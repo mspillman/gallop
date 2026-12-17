@@ -51,9 +51,13 @@ adapters are removed rather than aliased. See the migration table in
   `fused`, capability predicates, hard errors for incapable explicit requests).
   Automatic compilation only selects the compile tier on CUDA; an explicit
   `"compile"` request remains available on CPU. `compile_mode` accepts
-  `"default"` and `"reduce-overhead"`. Construction or launch failures fall
-  back safely under automatic selection and surface errors under explicit
-  selection.
+  `"default"` and `"reduce-overhead"`. Explicit `"compile"` or `"fused"`
+  requests raise `BackendUnavailableError` when the requested tier is
+  incapable or disabled. Automatic selection falls back safely on capability
+  or runtime failures; a compile-tier construction, trace or warm failure
+  disables compilation for the process and falls back to the eager reference
+  with a warning even under an explicit `"compile"` request, while runtime
+  failures under an explicit `"fused"` request are re-raised.
 - **Restraints:** restraints are compiled once per run into the frozen
   `RestraintInputs` bundle (`gallop.core.restraints`) with hydrogen-filtered
   and full index tables, an empty-restraint fast path, and atomic
@@ -84,8 +88,10 @@ adapters are removed rather than aliased. See the migration table in
 - **Particle swarm:** angles-as-angles representation with quaternion
   canonicalisation and tangent projection, Haar-uniform initialisation,
   space-group minimal-image matching, optional identical-fragment permutation
-  matching and a 10% velocity clamp for quaternion components. The defaults are documented on
-  `RunSettings`/`ParticleSwarmSettings`.
+  matching and wrapped velocity clamping at `pso_clamp_frac` of the periodic
+  span for translations and torsions and `2 * pso_clamp_frac` (20% at the
+  default `pso_clamp_frac=0.10`) for quaternion components. The defaults are
+  documented on `RunSettings`/`ParticleSwarmSettings`.
 
 ### Configuration, packaging and tooling
 
@@ -106,3 +112,15 @@ adapters are removed rather than aliased. See the migration table in
   are enforced across active package code, tests and tools.
 - **Documentation:** README examples updated for the current API and a
   migration table added for 0.1.x users; this changelog added.
+
+### Known issues
+
+The 0.2.0 release retains three pre-existing defects, each pinned by a strict
+expected-failure test rather than silently changed:
+
+- `Crystal.add_restraint` supports unique atom-label selection only; supplying
+  Z-matrix index or filename selectors (`zm1`-`zm4`) raises an error.
+- `Fragment.to_json(return_json=True)` fails on NumPy integer attributes; the
+  dict-returning serialization mode round-trips correctly.
+- `Fragment.remove_H_from_zm` shifts the per-atom `n_H_connected` hydrogen
+  counts by one atom.

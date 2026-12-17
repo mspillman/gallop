@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -1689,6 +1690,38 @@ def test_restraint_profile_baseline_artifact_records_provenance_thresholds_and_e
         assert decision["failed_checks"] == []
     if decision["fused_triton_restraint_kernel"] == "no-go":
         assert decision["failed_checks"]
+
+
+def test_restraint_profile_artifact_pins_kernel_source_and_identifiers(
+    repo_root: Path,
+    baselines_dir: Path,
+) -> None:
+    """The tracked restraint profile matches the shipped Triton source digest and kernel identifiers."""
+    path = baselines_dir / "restraint_profile.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    source_path = (
+        repo_root / "src" / "gallop" / "core" / "backends" / "restraints_triton.py"
+    )
+    kernels = data["triton_kernels"]
+    assert kernels["module"] == "gallop.core.backends.restraints_triton"
+    assert (
+        kernels["source_sha256"] == hashlib.sha256(source_path.read_bytes()).hexdigest()
+    )
+    for label, kernel_name in (
+        ("forward", "_restraint_forward_kernel"),
+        ("backward", "_restraint_backward_kernel"),
+    ):
+        entry = kernels["kernels"][label]
+        assert entry["name"] == kernel_name
+        assert entry["entry_point"] == kernel_name
+        assert entry["module"] == "gallop.core.backends.restraints_triton"
+        assert isinstance(entry["jit_hash"], str) and entry["jit_hash"]
+        assert entry["compiled"]
+        for compiled in entry["compiled"]:
+            assert compiled["name"] == kernel_name
+            assert compiled["arch"]
+            assert compiled["backend"]
+            assert isinstance(compiled["hash"], str) and len(compiled["hash"]) == 64
 
 
 @pytest.mark.triton

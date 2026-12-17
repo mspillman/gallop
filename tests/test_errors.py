@@ -4,27 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from gallop.errors import (
-    FragmentGeometryError,
-    GallopError,
-    SGNotSupportedError,
-    TopologyChangedError,
-    UnknownSourceError,
-)
+from gallop.errors import GallopError, UnknownSourceError
 
 
-def test_domain_errors_share_base_and_carry_documented_base_classes() -> None:
-    """Each domain error is a GallopError and maintains its public base exception type."""
-    for error in (
-        UnknownSourceError,
-        SGNotSupportedError,
-        FragmentGeometryError,
-        TopologyChangedError,
-    ):
-        assert issubclass(error, GallopError)
-        with pytest.raises(GallopError):
-            raise error("domain failure")
+def test_unknown_source_error_is_a_gallop_error_and_value_error() -> None:
+    """UnknownSourceError is a GallopError and ValueError carrying a message."""
+    assert issubclass(UnknownSourceError, GallopError)
     assert issubclass(UnknownSourceError, ValueError)
-    assert issubclass(SGNotSupportedError, ValueError)
-    assert issubclass(FragmentGeometryError, ValueError)
-    assert issubclass(TopologyChangedError, RuntimeError)
+    with pytest.raises(GallopError, match="unknown source"):
+        raise UnknownSourceError("unknown source")

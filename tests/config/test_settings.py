@@ -154,7 +154,6 @@ def test_run_settings_env_prefix_binds_flat_section_fields(
     monkeypatch.setenv("GALLOP_LOSS", "xlogx")
     monkeypatch.setenv("GALLOP_PO_AXIS", "1, 0, 0")
     monkeypatch.setenv("GALLOP_PSO_PERM", "1")
-    monkeypatch.setenv("GALLOP_TRITON", "0")
     settings = RunSettings()
     assert settings.backend.backend is Backend.REFERENCE
     assert settings.backend.triton_block_s == 64
@@ -311,9 +310,28 @@ def test_save_settings_document_revalidates_mutated_models(tmp_path: Path) -> No
 def test_legacy_pydantic_settings_env_names_are_ignored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Removed legacy GALLOP_* names do not bind any settings field."""
+    """Removed legacy GALLOP_* names leave every settings default unchanged."""
     monkeypatch.setenv("GALLOP_TRITON", "0")
     monkeypatch.setenv("GALLOP_TRITON_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_COMPILE_INTENSITIES", "0")
     monkeypatch.setenv("GALLOP_CHISQD_IDENTITY", "0")
-    assert RunSettings() == RunSettings()
+    settings = RunSettings()
+    assert settings.backend.backend == "auto"
+    assert settings.backend.geometry_backend is None
+    assert settings.backend.intensities_backend is None
+    assert settings.backend.triton_block_s == 128
+    assert settings.backend.allow_compile is True
+    assert settings.backend.compile_mode == "default"
+    assert settings.pso.pso_representation == "angles"
+    assert settings.pso.pso_quat_correct is True
+    assert settings.pso.pso_haar_init is True
+    assert settings.pso.pso_asu is True
+    assert settings.pso.pso_perm is False
+    assert settings.pso.pso_clamp_frac == pytest.approx(0.10)
+    assert settings.optimiser.optim.value == "Adam"
+    assert settings.optimiser.loss.value == "sum"
+    assert settings.optimiser.n_LO_iters == 500
+    assert settings.optimiser.n_cooldown == 100
+    assert settings.optimiser.restraints == []
+    assert settings.run.device == "auto"
+    assert settings.run.n_GALLOP_iters == 100
