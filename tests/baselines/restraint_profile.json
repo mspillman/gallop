@@ -1,209 +1,559 @@
 {
   "measurement": "restraint_pipeline_cost_breakdown",
   "dataset": "Famotidine",
-  "restraint_counts": {
-    "distance": 20,
-    "angle": 12,
-    "torsion": 8
-  },
-  "n_atoms_asymmetric": 20,
+  "primary_workload": "high",
+  "sensitivity_workload": "low",
   "dtype": "float32",
-  "git_sha": "575b7adc6baf86b0f6a003ad39c1547e01d8718b",
+  "n_atoms_asymmetric": 20,
+  "git_sha": "13f5763951aaa3e73313b5d2a003ae7e5ec4499a",
+  "git_dirty": false,
+  "git_status": [],
+  "git_diff_sha256": null,
   "python": "3.12.14",
   "torch": "2.7.1+cu126",
   "triton": "3.3.1",
   "cuda_available": true,
-  "devices": {
-    "cpu": {
-      "n_samples": 10000,
-      "setup_once_ms": {
-        "median_ms": 0.0537,
-        "std_ms": 0.0057
+  "cuda_device": {
+    "name": "NVIDIA GeForce RTX 2060",
+    "capability": "sm75"
+  },
+  "triton_kernels": {
+    "module": "gallop.core.backends.restraints_triton",
+    "source_sha256": "2d8f08191d3c806a343804eae1b4de09103eee97d0c77e30065bb2c703662d8a",
+    "kernels": {
+      "forward": {
+        "name": "_restraint_forward_kernel",
+        "entry_point": "_restraint_forward_kernel",
+        "module": "gallop.core.backends.restraints_triton",
+        "jit_hash": "8cd2b33e2629e352b40e294cba50a674a5f96a77df3fde7346b79d4de90084bf126",
+        "compiled": [
+          {
+            "device_index": 0,
+            "name": "_restraint_forward_kernel",
+            "hash": "c5f459129ca2cdffafbc8809ef10e08e6a12c65bac33b29aa0fbb7784757fe5d",
+            "arch": "sm75",
+            "backend": "cuda",
+            "n_regs": 53,
+            "n_spills": 0
+          },
+          {
+            "device_index": 0,
+            "name": "_restraint_forward_kernel",
+            "hash": "f02f796316d5d7efb7e4a6573a34d3bdc02a690865574c7091ebf1e6f376a88c",
+            "arch": "sm75",
+            "backend": "cuda",
+            "n_regs": 46,
+            "n_spills": 0
+          }
+        ]
       },
-      "empty_fast_path": {
-        "median_ms": 0.0026,
-        "std_ms": 0.0002,
-        "repeats": 5
-      },
-      "reference_penalty": {
-        "forward": {
-          "median_ms": 9.0578,
-          "std_ms": 0.4137,
-          "repeats": 5
-        },
-        "forward_backward": {
-          "median_ms": 16.4493,
-          "std_ms": 0.1412,
-          "repeats": 5
-        },
-        "backward_derived_ms": 7.3915,
-        "host_enqueue_ms": 16.7206
-      },
-      "fused_penalty": null,
-      "fused_penalty_atom_major": null,
-      "reference_components_forward": {
-        "cartesian_conversion": {
-          "median_ms": 0.8849,
-          "std_ms": 0.0014,
-          "repeats": 5
-        },
-        "distance": {
-          "median_ms": 1.835,
-          "std_ms": 0.0375,
-          "repeats": 5
-        },
-        "angle": {
-          "median_ms": 2.1253,
-          "std_ms": 0.0658,
-          "repeats": 5
-        },
-        "torsion": {
-          "median_ms": 2.4221,
-          "std_ms": 0.1009,
-          "repeats": 5
-        }
-      },
-      "reference_components_forward_backward": {
-        "distance": 4.8689,
-        "angle": 6.0428,
-        "torsion": 6.7743
-      },
-      "layout_conversion": {
-        "sample_to_atom_major_ms": 0.108,
-        "atom_to_sample_major_ms": 0.0415
-      },
-      "iteration_full_forward_backward": {
-        "no_restraints": {
-          "median_ms": 1189.4906,
-          "std_ms": 10.6526,
-          "repeats": 3
-        },
-        "reference_restraints": {
-          "median_ms": 1239.5349,
-          "std_ms": 5.4816,
-          "repeats": 3
-        }
-      },
-      "iteration_loop_ms_per_iteration": {
-        "reference_restraints_with_sync": 1195.467,
-        "fused_restraints_with_sync": null,
-        "fused_restraints_no_sync": null
+      "backward": {
+        "name": "_restraint_backward_kernel",
+        "entry_point": "_restraint_backward_kernel",
+        "module": "gallop.core.backends.restraints_triton",
+        "jit_hash": "acc247451868564b7aa07434db2d8301367d27fcf8029904c368af0f3c195217389",
+        "compiled": [
+          {
+            "device_index": 0,
+            "name": "_restraint_backward_kernel",
+            "hash": "be72fb1a4c14df892b09727a3dfc6a2e64aae19585167251b3e082a8084202d0",
+            "arch": "sm75",
+            "backend": "cuda",
+            "n_regs": 64,
+            "n_spills": 0
+          },
+          {
+            "device_index": 0,
+            "name": "_restraint_backward_kernel",
+            "hash": "d3c2ff3b3fcc395dd878ff0c33402a3fb20d4c68fbe0e770a4534ef80517a957",
+            "arch": "sm75",
+            "backend": "cuda",
+            "n_regs": 64,
+            "n_spills": 0
+          }
+        ]
       }
     },
-    "cuda": {
-      "n_samples": 10000,
-      "setup_once_ms": {
-        "median_ms": 0.2016,
-        "std_ms": 0.0213
+    "triton_target": "GPUTarget(backend='cuda', arch=75, warp_size=32)"
+  },
+  "decision_thresholds": {
+    "values": {
+      "min_penalty_forward_backward_speedup": 2.0,
+      "min_high_count_loop_saving_ms": 0.25,
+      "min_high_count_loop_saving_percent": 10.0,
+      "max_forward_error_over_max_ref": 5e-05,
+      "max_forward_error_over_mean_ref": 5e-05,
+      "max_gradient_error_over_max_ref": 5e-05,
+      "max_gradient_error_over_mean_ref": 5e-05,
+      "min_low_count_loop_saving_percent": 0.0
+    },
+    "descriptions": {
+      "min_penalty_forward_backward_speedup": "minimum fused/reference penalty forward+backward speedup on the high-count workload",
+      "min_high_count_loop_saving_ms": "minimum merged end-to-end loop saving per iteration on the high-count workload",
+      "min_high_count_loop_saving_percent": "minimum merged end-to-end loop saving percentage on the high-count workload",
+      "max_forward_error_over_max_ref": "maximum high-count fused-vs-reference forward error divided by max|reference|",
+      "max_forward_error_over_mean_ref": "maximum high-count fused-vs-reference forward error divided by mean|reference|",
+      "max_gradient_error_over_max_ref": "maximum high-count fused-vs-reference weighted-gradient error divided by max|reference|",
+      "max_gradient_error_over_mean_ref": "maximum high-count fused-vs-reference weighted-gradient error divided by mean|reference|",
+      "min_low_count_loop_saving_percent": "minimum end-to-end loop saving percentage on the low-count sensitivity workload"
+    }
+  },
+  "workloads": {
+    "high": {
+      "description": "realistic restraint workload (20 distance, 12 angle, 8 torsion)",
+      "restraint_counts": {
+        "distance": 20,
+        "angle": 12,
+        "torsion": 8
       },
-      "empty_fast_path": {
-        "median_ms": 0.0155,
-        "std_ms": 0.0025,
-        "repeats": 20
-      },
-      "reference_penalty": {
-        "forward": {
-          "median_ms": 0.8756,
-          "std_ms": 0.009,
-          "repeats": 20
+      "n_atoms_asymmetric": 20,
+      "devices": {
+        "cpu": {
+          "n_samples": 10000,
+          "setup_once_ms": {
+            "median_ms": 0.1442,
+            "std_ms": 0.0068
+          },
+          "empty_fast_path": {
+            "median_ms": 0.0039,
+            "std_ms": 0.0003,
+            "repeats": 5
+          },
+          "reference_penalty": {
+            "forward": {
+              "median_ms": 9.9069,
+              "std_ms": 0.6193,
+              "repeats": 5
+            },
+            "forward_backward": {
+              "median_ms": 18.283,
+              "std_ms": 0.844,
+              "repeats": 5
+            },
+            "backward_derived_ms": 8.3761,
+            "host_enqueue_ms": 19.1336
+          },
+          "fused_penalty": null,
+          "fused_penalty_atom_major": null,
+          "fused_vs_reference_accuracy": null,
+          "reference_components_forward": {
+            "cartesian_conversion": {
+              "median_ms": 0.9112,
+              "std_ms": 0.0105,
+              "repeats": 5
+            },
+            "distance": {
+              "median_ms": 1.9728,
+              "std_ms": 0.0125,
+              "repeats": 5
+            },
+            "angle": {
+              "median_ms": 2.3797,
+              "std_ms": 0.0614,
+              "repeats": 5
+            },
+            "torsion": {
+              "median_ms": 2.7257,
+              "std_ms": 0.0654,
+              "repeats": 5
+            }
+          },
+          "reference_components_forward_backward": {
+            "distance": 5.4027,
+            "angle": 7.2987,
+            "torsion": 7.9346
+          },
+          "layout_conversion": {
+            "sample_to_atom_major_ms": 0.1532,
+            "atom_to_sample_major_ms": 0.0596
+          },
+          "iteration_full_forward_backward": {
+            "no_restraints": {
+              "median_ms": 1336.9993,
+              "std_ms": 4.2798,
+              "repeats": 3
+            },
+            "reference_restraints": {
+              "median_ms": 1334.2525,
+              "std_ms": 2.5025,
+              "repeats": 3
+            }
+          },
+          "iteration_loop_ms_per_iteration": {
+            "reference_restraints_with_sync": 1335.602,
+            "fused_restraints_with_sync": null,
+            "fused_restraints_no_sync": null
+          }
         },
-        "forward_backward": {
-          "median_ms": 2.5151,
-          "std_ms": 0.0127,
-          "repeats": 20
-        },
-        "backward_derived_ms": 1.6395,
-        "host_enqueue_ms": 1.7781
-      },
-      "fused_penalty": {
-        "forward": {
-          "median_ms": 0.1015,
-          "std_ms": 0.0042,
-          "repeats": 20
-        },
-        "forward_backward": {
-          "median_ms": 0.3293,
-          "std_ms": 0.049,
-          "repeats": 20
-        },
-        "backward_derived_ms": 0.2278,
-        "host_enqueue_ms": 0.2997
-      },
-      "fused_penalty_atom_major": {
-        "forward": {
-          "median_ms": 0.0752,
-          "std_ms": 0.0643,
-          "repeats": 20
-        },
-        "forward_backward": {
-          "median_ms": 0.2636,
-          "std_ms": 0.0452,
-          "repeats": 20
-        },
-        "backward_derived_ms": 0.1884,
-        "host_enqueue_ms": 0.2314
-      },
-      "reference_components_forward": {
-        "cartesian_conversion": {
-          "median_ms": 0.0714,
-          "std_ms": 0.0044,
-          "repeats": 20
-        },
-        "distance": {
-          "median_ms": 0.3419,
-          "std_ms": 0.0014,
-          "repeats": 20
-        },
-        "angle": {
-          "median_ms": 0.3163,
-          "std_ms": 0.0086,
-          "repeats": 20
-        },
-        "torsion": {
-          "median_ms": 0.2903,
-          "std_ms": 0.0077,
-          "repeats": 20
+        "cuda": {
+          "n_samples": 10000,
+          "setup_once_ms": {
+            "median_ms": 0.4235,
+            "std_ms": 0.0458
+          },
+          "empty_fast_path": {
+            "median_ms": 0.0156,
+            "std_ms": 0.0025,
+            "repeats": 20
+          },
+          "reference_penalty": {
+            "forward": {
+              "median_ms": 1.0036,
+              "std_ms": 0.2665,
+              "repeats": 20
+            },
+            "forward_backward": {
+              "median_ms": 2.6887,
+              "std_ms": 0.3813,
+              "repeats": 20
+            },
+            "backward_derived_ms": 1.6851,
+            "host_enqueue_ms": 2.6624
+          },
+          "fused_penalty": {
+            "forward": {
+              "median_ms": 0.2355,
+              "std_ms": 0.019,
+              "repeats": 20
+            },
+            "forward_backward": {
+              "median_ms": 0.6384,
+              "std_ms": 0.1639,
+              "repeats": 20
+            },
+            "backward_derived_ms": 0.4029,
+            "host_enqueue_ms": 0.6041
+          },
+          "fused_penalty_atom_major": {
+            "forward": {
+              "median_ms": 0.2141,
+              "std_ms": 0.0037,
+              "repeats": 20
+            },
+            "forward_backward": {
+              "median_ms": 0.5244,
+              "std_ms": 0.0174,
+              "repeats": 20
+            },
+            "backward_derived_ms": 0.3103,
+            "host_enqueue_ms": 0.517
+          },
+          "fused_vs_reference_accuracy": {
+            "gradient_output": "non-uniform linspace(-1.2, 0.9) across samples with zero first entry",
+            "forward": {
+              "max_abs_error": 0.000183105469,
+              "max_abs_reference": 394.131713867188,
+              "mean_abs_reference": 153.517459910774,
+              "error_over_max_abs_reference": 4.645793837633222e-07,
+              "error_over_mean_abs_reference": 1.1927338353332747e-06
+            },
+            "weighted_gradient": {
+              "max_abs_error": 0.000457763672,
+              "max_abs_reference": 694.637329101562,
+              "mean_abs_reference": 21.065918422677,
+              "error_over_max_abs_reference": 6.589966486066438e-07,
+              "error_over_mean_abs_reference": 2.173006002825025e-05
+            }
+          },
+          "reference_components_forward": {
+            "cartesian_conversion": {
+              "median_ms": 0.072,
+              "std_ms": 0.004,
+              "repeats": 20
+            },
+            "distance": {
+              "median_ms": 0.3935,
+              "std_ms": 0.0094,
+              "repeats": 20
+            },
+            "angle": {
+              "median_ms": 0.362,
+              "std_ms": 0.01,
+              "repeats": 20
+            },
+            "torsion": {
+              "median_ms": 0.3376,
+              "std_ms": 0.0111,
+              "repeats": 20
+            }
+          },
+          "reference_components_forward_backward": {
+            "distance": 0.8751,
+            "angle": 0.9724,
+            "torsion": 1.1362
+          },
+          "layout_conversion": {
+            "sample_to_atom_major_ms": 0.031,
+            "atom_to_sample_major_ms": 0.0248
+          },
+          "iteration_full_forward_backward": {
+            "no_restraints": {
+              "median_ms": 2.9075,
+              "std_ms": 0.0642,
+              "repeats": 20
+            },
+            "reference_restraints": {
+              "median_ms": 5.4574,
+              "std_ms": 0.361,
+              "repeats": 20
+            },
+            "fused_restraints": {
+              "median_ms": 3.4785,
+              "std_ms": 0.2792,
+              "repeats": 20
+            }
+          },
+          "iteration_loop_ms_per_iteration": {
+            "reference_restraints_with_sync": 6.067,
+            "fused_restraints_with_sync": 3.828,
+            "fused_restraints_no_sync": 3.681
+          }
         }
+      }
+    },
+    "low": {
+      "description": "low-count sensitivity workload (2 distance, 1 angle, 1 torsion)",
+      "restraint_counts": {
+        "distance": 2,
+        "angle": 1,
+        "torsion": 1
       },
-      "reference_components_forward_backward": {
-        "distance": 0.7391,
-        "angle": 0.8974,
-        "torsion": 1.0333
-      },
-      "layout_conversion": {
-        "sample_to_atom_major_ms": 0.0312,
-        "atom_to_sample_major_ms": 0.0246
-      },
-      "iteration_full_forward_backward": {
-        "no_restraints": {
-          "median_ms": 2.9094,
-          "std_ms": 0.0169,
-          "repeats": 20
+      "n_atoms_asymmetric": 20,
+      "devices": {
+        "cpu": {
+          "n_samples": 10000,
+          "setup_once_ms": {
+            "median_ms": 0.1312,
+            "std_ms": 0.0074
+          },
+          "empty_fast_path": {
+            "median_ms": 0.0035,
+            "std_ms": 0.0001,
+            "repeats": 5
+          },
+          "reference_penalty": {
+            "forward": {
+              "median_ms": 2.9424,
+              "std_ms": 0.2312,
+              "repeats": 5
+            },
+            "forward_backward": {
+              "median_ms": 5.7726,
+              "std_ms": 0.1573,
+              "repeats": 5
+            },
+            "backward_derived_ms": 2.8302,
+            "host_enqueue_ms": 5.6044
+          },
+          "fused_penalty": null,
+          "fused_penalty_atom_major": null,
+          "fused_vs_reference_accuracy": null,
+          "reference_components_forward": {
+            "cartesian_conversion": {
+              "median_ms": 0.9183,
+              "std_ms": 0.0212,
+              "repeats": 5
+            },
+            "distance": {
+              "median_ms": 1.0895,
+              "std_ms": 0.0113,
+              "repeats": 5
+            },
+            "angle": {
+              "median_ms": 1.0552,
+              "std_ms": 0.0099,
+              "repeats": 5
+            },
+            "torsion": {
+              "median_ms": 1.5133,
+              "std_ms": 0.2332,
+              "repeats": 5
+            }
+          },
+          "reference_components_forward_backward": {
+            "distance": 2.644,
+            "angle": 3.2508,
+            "torsion": 3.7707
+          },
+          "layout_conversion": {
+            "sample_to_atom_major_ms": 0.175,
+            "atom_to_sample_major_ms": 0.0627
+          },
+          "iteration_full_forward_backward": {
+            "no_restraints": {
+              "median_ms": 1349.8558,
+              "std_ms": 17.4161,
+              "repeats": 3
+            },
+            "reference_restraints": {
+              "median_ms": 1339.6737,
+              "std_ms": 27.3073,
+              "repeats": 3
+            }
+          },
+          "iteration_loop_ms_per_iteration": {
+            "reference_restraints_with_sync": 1341.394,
+            "fused_restraints_with_sync": null,
+            "fused_restraints_no_sync": null
+          }
         },
-        "reference_restraints": {
-          "median_ms": 5.2658,
-          "std_ms": 0.0144,
-          "repeats": 20
-        },
-        "fused_restraints": {
-          "median_ms": 3.1657,
-          "std_ms": 0.1525,
-          "repeats": 20
+        "cuda": {
+          "n_samples": 10000,
+          "setup_once_ms": {
+            "median_ms": 0.4158,
+            "std_ms": 0.2337
+          },
+          "empty_fast_path": {
+            "median_ms": 0.0036,
+            "std_ms": 0.0792,
+            "repeats": 20
+          },
+          "reference_penalty": {
+            "forward": {
+              "median_ms": 0.6244,
+              "std_ms": 0.0625,
+              "repeats": 20
+            },
+            "forward_backward": {
+              "median_ms": 1.8014,
+              "std_ms": 0.0976,
+              "repeats": 20
+            },
+            "backward_derived_ms": 1.177,
+            "host_enqueue_ms": 1.7858
+          },
+          "fused_penalty": {
+            "forward": {
+              "median_ms": 0.2327,
+              "std_ms": 0.004,
+              "repeats": 20
+            },
+            "forward_backward": {
+              "median_ms": 0.4403,
+              "std_ms": 0.0052,
+              "repeats": 20
+            },
+            "backward_derived_ms": 0.2076,
+            "host_enqueue_ms": 0.4246
+          },
+          "fused_penalty_atom_major": {
+            "forward": {
+              "median_ms": 0.2073,
+              "std_ms": 0.0032,
+              "repeats": 20
+            },
+            "forward_backward": {
+              "median_ms": 0.3992,
+              "std_ms": 0.0078,
+              "repeats": 20
+            },
+            "backward_derived_ms": 0.1919,
+            "host_enqueue_ms": 0.3879
+          },
+          "fused_vs_reference_accuracy": {
+            "gradient_output": "non-uniform linspace(-1.2, 0.9) across samples with zero first entry",
+            "forward": {
+              "max_abs_error": 3.814697e-06,
+              "max_abs_reference": 8.371477127075,
+              "mean_abs_reference": 4.348629347652,
+              "error_over_max_abs_reference": 4.556779177341871e-07,
+              "error_over_mean_abs_reference": 8.772183050469767e-07
+            },
+            "weighted_gradient": {
+              "max_abs_error": 0.000225067139,
+              "max_abs_reference": 100.675155639648,
+              "mean_abs_reference": 1.131275711183,
+              "error_over_max_abs_reference": 2.2355777574108647e-06,
+              "error_over_mean_abs_reference": 0.00019894985497080408
+            }
+          },
+          "reference_components_forward": {
+            "cartesian_conversion": {
+              "median_ms": 0.0748,
+              "std_ms": 0.0038,
+              "repeats": 20
+            },
+            "distance": {
+              "median_ms": 0.2106,
+              "std_ms": 0.0992,
+              "repeats": 20
+            },
+            "angle": {
+              "median_ms": 0.254,
+              "std_ms": 0.0033,
+              "repeats": 20
+            },
+            "torsion": {
+              "median_ms": 0.3167,
+              "std_ms": 0.0048,
+              "repeats": 20
+            }
+          },
+          "reference_components_forward_backward": {
+            "distance": 0.5268,
+            "angle": 0.7458,
+            "torsion": 1.0179
+          },
+          "layout_conversion": {
+            "sample_to_atom_major_ms": 0.031,
+            "atom_to_sample_major_ms": 0.0252
+          },
+          "iteration_full_forward_backward": {
+            "no_restraints": {
+              "median_ms": 2.9879,
+              "std_ms": 0.2224,
+              "repeats": 20
+            },
+            "reference_restraints": {
+              "median_ms": 4.885,
+              "std_ms": 0.2404,
+              "repeats": 20
+            },
+            "fused_restraints": {
+              "median_ms": 3.4036,
+              "std_ms": 0.2396,
+              "repeats": 20
+            }
+          },
+          "iteration_loop_ms_per_iteration": {
+            "reference_restraints_with_sync": 5.163,
+            "fused_restraints_with_sync": 3.706,
+            "fused_restraints_no_sync": 3.685
+          }
         }
-      },
-      "iteration_loop_ms_per_iteration": {
-        "reference_restraints_with_sync": 5.654,
-        "fused_restraints_with_sync": 3.474,
-        "fused_restraints_no_sync": 3.263
       }
     }
   },
   "decision": {
     "fused_triton_restraint_kernel": "adopted",
-    "restraint_forward_backward_speedup": 7.64,
-    "iteration_saving_ms": 2.18,
-    "iteration_saving_percent": 38.56,
-    "rationale": "The fused forward/backward kernel materially reduces both the restraint penalty cost and the end-to-end local-optimiser loop; the eager reference path remains the CPU/oracle path."
+    "thresholds": {
+      "min_penalty_forward_backward_speedup": 2.0,
+      "min_high_count_loop_saving_ms": 0.25,
+      "min_high_count_loop_saving_percent": 10.0,
+      "max_forward_error_over_max_ref": 5e-05,
+      "max_forward_error_over_mean_ref": 5e-05,
+      "max_gradient_error_over_max_ref": 5e-05,
+      "max_gradient_error_over_mean_ref": 5e-05,
+      "min_low_count_loop_saving_percent": 0.0
+    },
+    "accuracy_threshold_workload": "high",
+    "checks": {
+      "penalty_forward_backward_speedup": true,
+      "high_count_loop_saving_ms": true,
+      "high_count_loop_saving_percent": true,
+      "forward_error_over_max_ref": true,
+      "forward_error_over_mean_ref": true,
+      "gradient_error_over_max_ref": true,
+      "gradient_error_over_mean_ref": true,
+      "low_count_loop_saving_percent": true
+    },
+    "failed_checks": [],
+    "restraint_forward_backward_speedup": 4.21,
+    "iteration_saving_ms": 2.239,
+    "iteration_saving_percent": 36.9,
+    "low_count_iteration_saving_ms": 1.457,
+    "low_count_iteration_saving_percent": 28.22,
+    "rationale": "Fused restraint penalty and end-to-end loop savings meet the documented materiality thresholds, fused-vs-reference forward and weighted-gradient errors are within the oracle tolerance, and the low-count sensitivity arm does not regress; the eager reference path remains the CPU/oracle path."
   },
-  "notes": "Restraint inputs are a frozen bundle built once per run, so the per-iteration dictionary/tensor setup cost is zero. The eager reference path remains the CPU and oracle path; the fused Triton kernels are selected only when the CUDA float32 capability predicate holds. Atom-major coordinates flow directly from the fused chain into the fused restraint kernel, avoiding layout conversion at restraint consumption."
+  "notes": "Restraint inputs are a frozen bundle built once per run, so the per-iteration dictionary/tensor setup cost is zero. The eager reference path remains the CPU and oracle path; the fused Triton kernels are selected only when the CUDA float32 capability predicate holds. Atom-major coordinates flow directly from the fused chain into the fused restraint kernel, avoiding layout conversion at restraint consumption. The decision is derived in code from decision_thresholds over the high-count realistic workload and the low-count sensitivity arm."
 }
