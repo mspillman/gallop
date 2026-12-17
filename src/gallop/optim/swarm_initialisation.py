@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from scipy.stats import gaussian_kde, qmc
@@ -19,8 +19,7 @@ from gallop.optim.swarm_representation import DofCounts
 
 logger = logging.getLogger(__name__)
 
-_MDB_ROW_WIDTH = 18
-_LBUB_ROW_WIDTH = 19
+_MDB_BIN_COUNT = 18
 _LBUB_START_ANGLE = "-180.00000"
 
 
@@ -53,16 +52,16 @@ def haar_quaternions(rng: np.random.Generator, n: int) -> np.ndarray:
 def read_mdb_distributions(mdb_path: Any) -> np.ndarray:
     """Parse torsion-angle histogram rows from a DASH ``.dbf`` MDB file.
 
-    Blank and malformed lines are skipped with a warning so that the returned
-    integer array is rectangular; mixed-width rows are zero-padded to the
-    widest parsed row.
+    All rows use one 18-bin histogram convention: MDB rows contribute their
+    final 18 integer bin counts and valid LBUB rows contribute a uniform
+    18-bin histogram. Blank and malformed lines are skipped with a warning.
 
     Args:
         mdb_path: Path to the DASH ``.dbf`` file.
 
     Returns:
-        Rectangular integer array of histogram rows, or shape ``(0, 0)`` when
-        no valid rows are present.
+        Integer array of shape ``(n_rows, 18)``, or shape ``(0, 0)`` when no
+        valid rows are present.
     """
     distributions: list[list[int]] = []
     with open(mdb_path, encoding="utf-8") as dbf:
@@ -76,7 +75,7 @@ def read_mdb_distributions(mdb_path: Any) -> np.ndarray:
                 continue
             marker = tokens[1]
             if marker == "MDB":
-                if len(tokens) < _MDB_ROW_WIDTH + 2:
+                if len(tokens) < _MDB_BIN_COUNT + 2:
                     logger.warning(
                         "Skipping short MDB row at line %d in %s",
                         line_number,
@@ -85,7 +84,7 @@ def read_mdb_distributions(mdb_path: Any) -> np.ndarray:
                     continue
                 try:
                     distributions.append(
-                        [int(value) for value in tokens[-_MDB_ROW_WIDTH:]]
+                        [int(value) for value in tokens[-_MDB_BIN_COUNT:]]
                     )
                 except ValueError:
                     logger.warning(
@@ -101,15 +100,9 @@ def read_mdb_distributions(mdb_path: Any) -> np.ndarray:
                         mdb_path,
                     )
                     continue
-                distributions.append([10] * _LBUB_ROW_WIDTH)
+                distributions.append([10] * _MDB_BIN_COUNT)
     if not distributions:
         return np.empty((0, 0), dtype=int)
-    width = max(len(row) for row in distributions)
-    if any(len(row) != width for row in distributions):
-        logger.warning(
-            "MDB rows have inconsistent widths; padding shorter rows with zeros"
-        )
-        distributions = [row + [0] * (width - len(row)) for row in distributions]
     return np.array(distributions, dtype=int)
 
 
@@ -158,17 +151,35 @@ def _sample_uniform_subswarm(
     return rand_ext, rand_int
 
 
+def _mdb_bin_centres(n_bins: int) -> np.ndarray:
+    """Return centres of ``n_bins`` equal-width histogram bins spanning [0, pi]."""
+    if n_bins <= 0:
+        return np.empty(0, dtype=float)
+    bin_width = np.pi / n_bins
+    return cast(np.ndarray, (np.arange(n_bins, dtype=float) + 0.5) * bin_width)
+
+
 def _resample_torsions_with_mdb(
     internal: np.ndarray, distributions: np.ndarray
 ) -> np.ndarray:
-    """Resample torsion columns from per-torsion MDB kernel density estimates."""
-    bins = np.linspace(0, np.pi, distributions.shape[1])
+    """Resample torsion columns from per-torsion MDB kernel density estimates.
+
+    Each histogram column is a bin centre on the half-circle ``[0, pi]``; the
+    synthetic observations spread across that bin's full equal width.
+    """
+    n_bins = distributions.shape[1]
+    bin_centres = _mdb_bin_centres(n_bins)
+    half_bin_width = np.pi / (2 * n_bins) if n_bins else 0.0
     kdes = []
     for torsion in distributions:
         angle_samples = []
         for i, t in enumerate(torsion):
             if t > 0:
-                observed = np.linspace(bins[i] - (np.pi / 36), bins[i] + np.pi / 36, t)
+                observed = np.linspace(
+                    bin_centres[i] - half_bin_width,
+                    bin_centres[i] + half_bin_width,
+                    t,
+                )
                 angle_samples.append(np.hstack([observed, -1 * observed]))
         samples = np.hstack(angle_samples)
         sin_cos_samples = np.vstack((np.sin(samples), np.cos(samples)))
@@ -179,6 +190,8 @@ def _resample_torsions_with_mdb(
             logger.warning("Not enough MDBs for the number of torsions.")
         else:
             logger.warning("Too many MDBs for the number of torsions.")
+        return internal
+    if not kdes:
         return internal
     new_internal = []
     for kde in kdes:

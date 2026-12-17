@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from gallop.optim.swarm_initialisation import (
+    _mdb_bin_centres,
     haar_quaternions,
     read_mdb_distributions,
     sample_initial_positions,
@@ -85,7 +86,7 @@ def test_read_mdb_distributions_parses_mdb_rows(tmp_path: Path) -> None:
     lbub_file = tmp_path / "lbub.dbf"
     lbub_file.write_text("X LBUB -180.00000 " + " ".join(["0"] * 17) + "\n")
     lbub = read_mdb_distributions(lbub_file)
-    assert lbub.shape == (1, 19)
+    assert lbub.shape == (1, 18)
     assert np.all(lbub == 10)
 
 
@@ -106,13 +107,13 @@ def test_read_mdb_distributions_skips_malformed_and_empty_rows(
     )
     with caplog.at_level(logging.WARNING):
         distributions = read_mdb_distributions(mdb_file)
-    assert distributions.shape == (2, 19)
-    assert distributions[0, :18].tolist() == [4] * 18
-    assert distributions[0, 18] == 0
-    assert distributions[1].tolist() == [10] * 19
+    assert distributions.shape == (2, 18)
+    assert distributions[0].tolist() == [4] * 18
+    assert distributions[1].tolist() == [10] * 18
     assert "Skipping short MDB row" in caplog.text
     assert "Skipping malformed LBUB row" in caplog.text
     assert "Skipping non-integer MDB row" in caplog.text
+    assert "padding" not in caplog.text
 
 
 def test_read_mdb_distributions_returns_empty_rectangular_array(
@@ -123,6 +124,34 @@ def test_read_mdb_distributions_returns_empty_rectangular_array(
     empty_file.write_text("\nnot-a-row\n", encoding="utf-8")
     distributions = read_mdb_distributions(empty_file)
     assert distributions.shape == (0, 0)
+
+
+def test_mdb_bin_centres_span_half_circle_with_equal_width() -> None:
+    """The 18-bin histogram convention places centres at half-bin offsets from 0 to pi."""
+    centres = _mdb_bin_centres(18)
+    expected = (np.arange(18, dtype=float) + 0.5) * (np.pi / 18)
+    assert centres.shape == (18,)
+    assert np.allclose(centres, expected)
+    assert np.allclose(np.diff(centres), np.pi / 18)
+    assert centres[0] == pytest.approx(np.pi / 36)
+    assert centres[-1] == pytest.approx(np.pi - np.pi / 36)
+    assert _mdb_bin_centres(0).shape == (0,)
+
+
+def test_sampling_torsion_free_with_empty_mdb_distributions_returns_internal() -> None:
+    """Empty distributions with no torsions return unchanged empty internal columns."""
+    counts = DofCounts(n_pos=1, n_rot=0, n_tors=0)
+    empty = np.empty((0, 0), dtype=int)
+    samples = sample_initial_positions(
+        counts,
+        n_particles=4,
+        n_swarms=1,
+        method="uniform",
+        haar_init=False,
+        distributions=empty,
+    )
+    assert samples.internal.shape == (4, 0)
+    assert samples.distributions is empty
 
 
 def test_sampling_resamples_torsions_with_mdb_and_warns_on_mismatch(

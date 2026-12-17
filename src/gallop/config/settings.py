@@ -295,11 +295,11 @@ class RunSettings(BaseSettings):
             raise ValueError("optimiser.n_cooldown cannot exceed optimiser.n_LO_iters")
         if self.optimiser.learning_rate_schedule is LearningRateSchedule.ONE_CYCLE and (
             self.optimiser.n_cooldown < 2
-            or self.optimiser.n_cooldown >= self.optimiser.n_LO_iters
+            or self.optimiser.n_LO_iters - self.optimiser.n_cooldown < 2
         ):
             raise ValueError(
-                "optimiser.n_cooldown must be at least 2 and less than "
-                "n_LO_iters for the 1cycle learning-rate schedule"
+                "optimiser.n_cooldown must be at least 2 and leave at least 2 "
+                "iterations outside cooldown for the 1cycle learning-rate schedule"
             )
         if self.run.device == "multi" and not self.run.particle_division:
             raise ValueError("run.device 'multi' requires run.particle_division")

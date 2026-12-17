@@ -196,13 +196,13 @@ def _get_asymmetric_coords_reference(
             corresponding to rotation for each zmatrix
         torsion (List): List of lists, containing the indices of external
             corresponding to torsions for each zmatrix
+        initial_D2 (List): List of tensors of shape (n_samples, n_atoms) for
+            each flexible zmatrix. Needed for internal -> Cartesian
         zmatrices_degrees_of_freedom (List): List of integers, describing the
             number of degrees of freedom for each zmatrix.
             Note that rotations are considered to require 4 DoF due to the use
             of quaternions. This is in contrast to normally reported values,
             where Euler angles are usually considered instead.
-        initial_D2 (List): List of tensors of shape (n_samples, n_atoms) for
-            each flexible zmatrix. Needed for internal -> Cartesian
         bond_connection (List): List of tensors of shape (n_samples, n_atoms)
             for each flexible zmatrix. Needed for internal -> Cartesian
         angle_connection (List): List of tensors of shape (n_samples, n_atoms)
@@ -217,8 +217,8 @@ def _get_asymmetric_coords_reference(
             of the Z-matrices. Needed for rigid-body ZMs.
 
     Returns:
-        Tensor: Tensor of shape (n_samples, n_atoms_asymmetric), which is the
-                fractional coordinates of all atoms in the asymmetric_unit
+        Tensor: Fractional coordinates of all atoms in the asymmetric unit with
+            shape ``(n_samples, n_atoms, 3)``.
     """
     asymmetric_unit = []
     for i, zm_dof in enumerate(zmatrices_degrees_of_freedom):

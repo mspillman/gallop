@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any, cast
 
 import numpy as np
@@ -87,7 +88,7 @@ def adjust_lr_1_cycle(
 def update_learning_rate(
     i: int,
     optimizer: Any,
-    learning_rate: float | np.ndarray | list[float],
+    learning_rate: float | np.ndarray | Sequence[float],
     learning_rate_schedule: str,
     n_iterations: int,
     n_cooldown: int,
@@ -98,8 +99,8 @@ def update_learning_rate(
     Args:
         i: Zero-based optimisation iteration index.
         optimizer: PyTorch-compatible optimizer with mutable parameter groups.
-        learning_rate: Scalar rate or per-iteration array for the ``array``
-            schedule.
+        learning_rate: Scalar rate or per-iteration array/sequence of rates for
+            the ``array`` schedule.
         learning_rate_schedule: One of ``1cycle``, ``sqrt``, ``constant`` or
             ``array`` (case-insensitive).
         n_iterations: Total number of optimiser iterations.
@@ -110,7 +111,8 @@ def update_learning_rate(
         Current learning rate.
 
     Raises:
-        ValueError: If the schedule is unknown or the rate array is empty.
+        ValueError: If the schedule is unknown, the ``array`` schedule is given
+            a non-sequence rate, or the rate array is empty.
     """
     schedule = learning_rate_schedule.lower()
     if schedule not in {"1cycle", "sqrt", "constant", "array"}:
@@ -136,7 +138,19 @@ def update_learning_rate(
         else:
             lr = scalar_rate
     else:
-        array_rate = cast(np.ndarray | list[float], learning_rate)
+        is_scalar_array = isinstance(learning_rate, np.ndarray) and (
+            learning_rate.ndim == 0
+        )
+        if (
+            is_scalar_array
+            or isinstance(learning_rate, (str, bytes, bytearray))
+            or not isinstance(learning_rate, (np.ndarray, Sequence))
+        ):
+            raise ValueError(
+                "learning-rate schedule 'array' requires a sequence of rates "
+                f"(list, tuple or 1-D numpy array), got {type(learning_rate).__name__}"
+            )
+        array_rate = learning_rate
         if len(array_rate) == 0:
             raise ValueError("Learning-rate array must not be empty")
         if i >= len(array_rate):

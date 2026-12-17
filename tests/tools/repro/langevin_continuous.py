@@ -186,7 +186,7 @@ def run(with_noise, anneal, reheat):
         ext.grad = None
         intn.grad = None
         ch = chisqd.get_chisqd(**tensors)
-        L = local.get_loss(ch, 0, "xlogx", "min_chi2")
+        L = local.get_loss(ch, 0, "xlogx", "min_chisqd")
         L.backward()
 
         with torch.no_grad():

@@ -155,7 +155,7 @@ def _require(condition: bool, field: str, message: str) -> None:
 def _normalise_float_tensor(
     tensor: Any, field: str, dtype: torch.dtype, device: torch.device
 ) -> Tensor:
-    """Validate and coerces a floating-point tensor to contiguous dtype/device."""
+    """Validate and coerce a floating-point tensor to contiguous dtype/device."""
     _require(isinstance(tensor, Tensor), field, "expected a torch.Tensor")
     assert isinstance(tensor, Tensor)
     _require(tensor.is_floating_point(), field, "expected a floating-point tensor")

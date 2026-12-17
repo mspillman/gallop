@@ -60,11 +60,13 @@ def test_one_cycle_schedule_matches_piecewise_formula_and_updates_groups() -> No
 
 
 def test_one_cycle_updates_first_two_betas_in_long_beta_groups() -> None:
-    """Parameter groups with more than two betas update entries 0 and 1 without clobbering entry 1."""
+    """Parameter groups with more than two betas update entries 0 and 1 without clobbering entry 2."""
     optimizer = _FakeOptimizer()
-    optimizer.param_groups[0]["betas"] = [0.9, 0.999, 0.5]
-    schedules.adjust_lr_1_cycle(optimizer, 1, 0.01, 1.0, 4, 10)
-    assert optimizer.param_groups[0]["betas"] == pytest.approx([0.9, 0.9, 0.5])
+    for group in optimizer.param_groups:
+        group["betas"] = [0.9, 0.999, 0.5]
+    schedules.adjust_lr_1_cycle(optimizer, 0, 0.01, 1.0, 4, 10)
+    for group in optimizer.param_groups:
+        assert group["betas"] == pytest.approx([0.95, 0.9, 0.5])
 
 
 def test_one_cycle_rejects_degenerate_final_window() -> None:
@@ -127,6 +129,27 @@ def test_update_learning_rate_empty_array_raises() -> None:
         schedules.update_learning_rate(0, optimizer, [], "array", 5, 1, {})
 
 
+def test_update_learning_rate_array_schedule_requires_sequence() -> None:
+    """Scalar or otherwise non-sequence rates fail clearly for the array schedule."""
+    optimizer = _FakeOptimizer()
+    for invalid in (0.05, 3, "0.1", np.array(0.1)):
+        with pytest.raises(ValueError, match="requires a sequence of rates"):
+            schedules.update_learning_rate(
+                0,
+                optimizer,
+                invalid,
+                "array",
+                5,
+                1,
+                {},  # type: ignore[arg-type]
+            )
+    assert schedules.update_learning_rate(
+        0, optimizer, (0.3, 0.2), "array", 5, 1, {}
+    ) == pytest.approx(0.3)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.3)
+    assert optimizer.param_groups[1]["lr"] == pytest.approx(0.3)
+
+
 def test_get_loss_string_and_callable_variants() -> None:
     """Loss composition matches analytic formulas for string names and callables."""
     chisqd = torch.tensor([1.0, 2.0, 4.0], requires_grad=True)
@@ -169,6 +192,17 @@ def test_get_loss_restraint_weight_detaches_chi_scale() -> None:
     assert penalty.grad is not None
     assert torch.allclose(chisqd.grad, torch.ones(2))
     assert torch.allclose(penalty.grad, torch.tensor([1.0, 1.0]))
+
+
+@pytest.mark.parametrize(
+    "weight_type", ["MIN_CHISQD", "Constant", "min", "chisqd_extra", "chi"]
+)
+def test_get_loss_rejects_noncanonical_restraint_weight_names(weight_type: str) -> None:
+    """Restraint weight types match exact canonical names, not substrings or case variants."""
+    chisqd = torch.tensor([1.0, 2.0])
+    penalty = torch.tensor([0.5, 0.5])
+    with pytest.raises(ValueError, match="unknown restraint weight type"):
+        local.get_loss(chisqd, penalty, "sum", weight_type)
 
 
 @pytest.mark.parametrize("weight_type", ["constant", "chisqd", "min_chisqd"])

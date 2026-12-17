@@ -223,7 +223,18 @@ def test_initial_learning_rate_selects_array_or_scalar_entry() -> None:
     assert local._initial_learning_rate(np.array([0.3, 0.1]), "Array") == pytest.approx(
         0.3
     )
+    assert local._initial_learning_rate((0.4, 0.2), "array") == pytest.approx(0.4)
     assert local._initial_learning_rate(0.05, "constant") == pytest.approx(0.05)
+
+
+def test_initial_learning_rate_rejects_scalar_and_empty_array_schedule() -> None:
+    """The array schedule requires a non-empty sequence of rates during setup."""
+    with pytest.raises(ValueError, match="requires a sequence of rates"):
+        local._initial_learning_rate(0.05, "array")
+    with pytest.raises(ValueError, match="requires a sequence of rates"):
+        local._initial_learning_rate(np.array(0.05), "array")
+    with pytest.raises(ValueError, match="must not be empty"):
+        local._initial_learning_rate([], "array")
 
 
 def test_should_report_matches_progress_interval_rules() -> None:
@@ -450,13 +461,14 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
 
 
 def test_get_loss_rejects_unknown_loss_and_weight_names() -> None:
-    """Invalid loss and restraint-weight names fail with clear ValueErrors."""
+    """Invalid loss and non-canonical restraint-weight names fail with clear ValueErrors."""
     chisqd = torch.tensor([1.0, 2.0], requires_grad=True)
     penalty = torch.tensor([0.5, 0.5])
     with pytest.raises(ValueError, match="unknown loss"):
         local.get_loss(chisqd, penalty, "mystery", "constant")
-    with pytest.raises(ValueError, match="unknown restraint weight type"):
-        local.get_loss(chisqd, penalty, "sum", "mystery")
+    for invalid_weight in ("mystery", "MIN_CHISQD", "Constant", "min", "chisqd_extra"):
+        with pytest.raises(ValueError, match="unknown restraint weight type"):
+            local.get_loss(chisqd, penalty, "sum", invalid_weight)
 
 
 def test_dash_profile_fields_ignores_missing_crystal_source() -> None:

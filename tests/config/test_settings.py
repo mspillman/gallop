@@ -289,7 +289,15 @@ def test_run_settings_rejects_crashing_schedule_and_multi_device_states() -> Non
     with pytest.raises(ValidationError, match="n_cooldown"):
         RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 1})
     with pytest.raises(ValidationError, match="n_cooldown"):
+        RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 4})
+    with pytest.raises(ValidationError, match="n_cooldown"):
         RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 5})
+    valid = RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 3})
+    assert valid.optimiser.n_LO_iters - valid.optimiser.n_cooldown == 2
+    non_cycle = RunSettings(
+        optimiser={"n_LO_iters": 5, "n_cooldown": 4, "learning_rate_schedule": "sqrt"}
+    )
+    assert non_cycle.optimiser.n_cooldown == 4
     with pytest.raises(ValidationError, match="particle_division"):
         RunSettings(run={"device": "multi"})
     settings = RunSettings()

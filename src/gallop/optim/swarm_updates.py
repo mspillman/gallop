@@ -72,8 +72,13 @@ def _ranked_inertia_values(
     *,
     reverse: bool = False,
 ) -> np.ndarray:
-    """Assign linearly ranked inertia values between the configured bounds."""
-    ranks = np.argsort(1 / best_chisqd if reverse else best_chisqd) + 1
+    """Assign linearly ranked inertia values between the configured bounds.
+
+    Reverse ranking orders by ``-best_chisqd`` rather than its reciprocal so
+    zero, infinite and NaN chi-squared values are ordered without a
+    divide-by-zero warning.
+    """
+    ranks = np.argsort(-best_chisqd if reverse else best_chisqd) + 1
     values = (
         inertia_bounds[0]
         + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
@@ -82,7 +87,7 @@ def _ranked_inertia_values(
 
 
 def resolve_inertia(
-    inertia: str | float | np.ndarray,
+    inertia: str | float | int | np.integer[Any] | np.floating[Any] | np.ndarray,
     best_chisqd: np.ndarray,
     inertia_bounds: tuple[float, float],
     n_particles: int,
@@ -92,6 +97,8 @@ def resolve_inertia(
     Args:
         inertia: Explicit scalar or array inertia, or one of the named
             strategies ``random``, ``ranked``, ``r_ranked`` or ``ranked_all``.
+            Numeric scalars (``int``, ``float`` or NumPy integer/floating
+            values, excluding ``bool``) resolve to a Python ``float``.
         best_chisqd: Per-particle best chi-squared values used for ranking.
         inertia_bounds: Lower and upper inertia bounds for named strategies.
         n_particles: Particle count used for random inertia draws.
@@ -101,11 +108,21 @@ def resolve_inertia(
         inertia array for named strategies.
 
     Raises:
-        ValueError: If ``inertia`` is an unknown strategy name or the
-            ``constant`` strategy name is supplied without a numeric value.
+        ValueError: If ``inertia`` is an unknown strategy name, a non-string
+            non-numeric value, or the ``constant`` strategy name is supplied
+            without a numeric value.
     """
-    if isinstance(inertia, float) or isinstance(inertia, np.ndarray):
+    if isinstance(inertia, np.ndarray):
         return inertia
+    if isinstance(inertia, (int, float, np.integer, np.floating)) and not isinstance(
+        inertia, (bool, np.bool_)
+    ):
+        return float(inertia)
+    if not isinstance(inertia, str):
+        raise ValueError(
+            f"unknown inertia value {inertia!r}; choose one of: "
+            "random, ranked, r_ranked, ranked_all, or pass a numeric value"
+        )
     strategy = inertia.lower()
     if strategy == "random":
         return np.random.uniform(
@@ -171,11 +188,13 @@ def compute_velocity_update(
 def select_global_best(
     particle_best_pos: np.ndarray, best_chisqd: np.ndarray
 ) -> np.ndarray:
-    """Return the single particle best position with the lowest chi-squared."""
-    global_best_pos = particle_best_pos[best_chisqd == best_chisqd.min()]
-    if global_best_pos.shape[0] > 1:
-        return cast(np.ndarray, global_best_pos[0])
-    return cast(np.ndarray, global_best_pos)
+    """Return the first particle best position with the lowest chi-squared.
+
+    The selected position has shape ``(n_dof,)`` whether the minimum is unique
+    or tied, matching one row of ``particle_best_pos``.
+    """
+    best_index = int(np.argmin(best_chisqd))
+    return cast(np.ndarray, particle_best_pos[best_index])
 
 
 def update_velocity_step(

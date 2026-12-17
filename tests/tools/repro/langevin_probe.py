@@ -200,7 +200,7 @@ def run_manual(with_noise, anneal, reheat):
             ext.grad = None
             intn.grad = None
             ch = chisqd.get_chisqd(**tensors)
-            L = local.get_loss(ch, 0, LOSS, "min_chi2")
+            L = local.get_loss(ch, 0, LOSS, "min_chisqd")
             L.backward()
 
             gstep = cycle * STEPS + step

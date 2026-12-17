@@ -13,7 +13,7 @@ import copy
 import inspect
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 import torch
@@ -134,17 +134,21 @@ def _weighted_restraint_penalty(
     restraint_penalty: torch.Tensor | int,
     restraint_weight_type: str,
 ) -> torch.Tensor | int:
-    """Scale restraint weights relative to the detached chi-squared when requested."""
+    """Scale restraint weights relative to the detached chi-squared when requested.
+
+    Raises:
+        ValueError: If ``restraint_weight_type`` is not one of the canonical
+            values ``chisqd``, ``min_chisqd`` or ``constant``.
+    """
     if restraint_weight_type == "constant":
         return restraint_penalty
-    weight_key = restraint_weight_type.lower()
-    if "chisqd" not in weight_key:
+    if restraint_weight_type not in {"chisqd", "min_chisqd"}:
         raise ValueError(
             f"unknown restraint weight type {restraint_weight_type!r}; "
             "choose one of: chisqd, min_chisqd, constant"
         )
     with torch.no_grad():
-        if "min" in weight_key:
+        if restraint_weight_type == "min_chisqd":
             scale = chisqd.min()
         else:
             scale = chisqd.clone().detach()
@@ -517,13 +521,30 @@ def _build_torsion_permutations(
 
 
 def _initial_learning_rate(
-    learning_rate: float | np.ndarray | list[float], learning_rate_schedule: str
+    learning_rate: float | np.ndarray | Sequence[float], learning_rate_schedule: str
 ) -> float:
-    """Return the initial learning rate for a scalar or array schedule."""
+    """Return the initial learning rate for a scalar or array schedule.
+
+    Raises:
+        ValueError: If the ``array`` schedule is given a non-sequence rate or an
+            empty sequence.
+    """
     if learning_rate_schedule.lower() == "array":
-        if isinstance(learning_rate, (np.ndarray, list)):
-            return float(learning_rate[0])
-        return float(learning_rate)
+        is_scalar_array = isinstance(learning_rate, np.ndarray) and (
+            learning_rate.ndim == 0
+        )
+        if (
+            is_scalar_array
+            or isinstance(learning_rate, (str, bytes, bytearray))
+            or not isinstance(learning_rate, (np.ndarray, Sequence))
+        ):
+            raise ValueError(
+                "learning-rate schedule 'array' requires a sequence of rates "
+                f"(list, tuple or 1-D numpy array), got {type(learning_rate).__name__}"
+            )
+        if len(learning_rate) == 0:
+            raise ValueError("Learning-rate array must not be empty")
+        return float(learning_rate[0])
     return float(cast(float, learning_rate))
 
 
@@ -1229,7 +1250,7 @@ def minimise(
             Defaults to "1cycle".
         learning_rate (Float or array, optional):   Depends on
             learning_rate_schedule. If float, then this is the initial learning
-            rate used with the decay schedule. If an array, then the learing
+            rate used with the decay schedule. If an array, then the learning
             rate will be read from the array at each iteration.
             Defaults to 0.05.
         b_bounds_1_cycle (dict, optional): Used in the 1cycle learning rate
@@ -1254,7 +1275,7 @@ def minimise(
         loss (str or function, optional):   Pytorch requires a scalar to
             determine the gradients so the series of chisqd values obtained from
             the n_samples must be combined through some function before the
-            gradient is determined. Different functions can be used to scaled
+            gradient is determined. Different functions can be used to scale
             the gradients in different ways. This may be advantageous if there
             is a significant difference in the magnitude of the gradient when
             chisqd is large vs when it is small. If string, must be one of:
@@ -1268,8 +1289,11 @@ def minimise(
                 xlogx   -   sum(chisqd * log(chisqd)). The gradient for each
                             independent run will be the derivative of chisqd (wrt
                             DoF) multiplied by log(chisqd) + 1.
-            If a function, this function must must take as input a pytorch
-            tensor and return a scalar.
+            If a callable, it must accept either ``(chisqd, weighted_penalty)``
+            or ``(chisqd,)`` and return a scalar pytorch tensor. Callables
+            accepting two positional arguments (or ``*args``) receive the
+            weighted restraint penalty as the second argument; single-argument
+            callables receive only the chisqd tensor.
             Defaults to "sum".
         start_time (time.time(), optional): The start time of a run or set of
             runs. Useful in full GALLOP runs, but if set to None then the start
