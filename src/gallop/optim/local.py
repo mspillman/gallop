@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """Local optimisation stages, loss composition and learning-rate search.
 
 The public ``minimise`` entry point resolves configuration, prepares tensors and

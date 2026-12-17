@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """
 Calculates additional (weighted) penalties for distances, angles and torsions.
 """

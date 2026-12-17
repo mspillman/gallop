@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """
 Provides functions for calculating chi-squared given a set of external and
 internal degrees of freedom.

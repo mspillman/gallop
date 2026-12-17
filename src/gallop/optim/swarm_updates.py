@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """PSO velocity, position, best and reset updates.
 
 The update rules operate on the swarm's mutable state and delegate layout and

@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """Asymmetric-unit (space-group) canonicalisation of swarm placements.
 
 The structural DoF are per fragment: a fractional translation, a quaternion

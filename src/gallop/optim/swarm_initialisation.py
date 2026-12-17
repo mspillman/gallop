@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """Initial particle sampling for the swarm optimiser.
 
 Sampling owns the seeded Latin-hypercube layout, Haar-uniform quaternion

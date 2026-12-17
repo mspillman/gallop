@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """Particle-swarm coordinator used by the GALLOP optimiser.
 
 ``Swarm`` keeps the mutable particle state and the public PSO methods. The

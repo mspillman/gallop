@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """Permutation (S_k) invariance for exactly-identical fragments.
 
 The space-group minimal-image comparison accounts for replacing each fragment

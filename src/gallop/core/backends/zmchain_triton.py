@@ -1,6 +1,4 @@
 # coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """
 Fused Triton kernels for the Z-matrix -> Cartesian (NeRF) chain.
 
