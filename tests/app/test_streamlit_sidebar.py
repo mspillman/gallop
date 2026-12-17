@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
+import torch
 
+from gallop.api.results import run_settings_to_settings
 from gallop.config import RunSettings, UIState
 
 pytest.importorskip("streamlit")
@@ -19,6 +26,26 @@ from gallop.app.streamlit import sidebar_ui  # noqa: E402
 
 
 pytestmark = pytest.mark.ui
+
+
+@contextmanager
+def _noop_context(*args: Any, **kwargs: Any) -> Iterator[None]:
+    """Act as a Streamlit context manager without rendering."""
+    del args, kwargs
+    yield
+
+
+class _NoopColumn:
+    """Reusable column stand-in supporting repeated context entry."""
+
+    def __enter__(self) -> _NoopColumn:
+        """Enter the column context."""
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        """Exit the column context without suppressing exceptions."""
+        del exc_type, exc, tb
+        return None
 
 
 def test_reset_app_state_clears_session_and_reruns(
@@ -91,3 +118,157 @@ def test_app_reset_clears_session_state(
     assert app.sidebar.radio[0].value == "GALLOP"
     assert not (app_cwd / "reset.py").exists()
     assert not (app_cwd / "reset.bat").exists()
+
+
+def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The memory-saving pass builds one particle on the resolved device without grad."""
+    calls: dict[str, Any] = {}
+    external = np.zeros((1, 2))
+    internal = np.zeros((1, 1))
+
+    def fake_swarm(**kwargs: Any) -> Any:
+        """Record Swarm construction and return an object producing initial positions."""
+        calls["swarm"] = kwargs
+        return SimpleNamespace(
+            get_initial_positions=lambda method="latin", MDB=None: (external, internal)
+        )
+
+    def fake_build_inputs(struct: Any, **kwargs: Any) -> str:
+        """Record tensor-input construction arguments."""
+        calls["build_inputs"] = {"struct": struct, **kwargs}
+        return "inputs"
+
+    def fake_get_chisqd(inputs: Any) -> str:
+        """Record the chi-squared evaluation input."""
+        calls["get_chisqd"] = inputs
+        return "chisqd"
+
+    monkeypatch.setattr(sidebar_ui.optim.swarm, "Swarm", fake_swarm)
+    monkeypatch.setattr(
+        sidebar_ui.chisqd_inputs, "build_chisqd_inputs", fake_build_inputs
+    )
+    monkeypatch.setattr(sidebar_ui.chisqd, "get_chisqd", fake_get_chisqd)
+    run_settings = RunSettings(
+        run={"device": "cpu"},
+        calculation={"include_dw_factors": True},
+    )
+    before = run_settings.model_dump()
+    struct = SimpleNamespace(hkl=[0] * 10)
+    result = sidebar_ui.improve_GPU_memory_use(struct, run_settings, UIState())
+    assert result is None
+    assert calls["swarm"]["Crystal"] is struct
+    assert calls["swarm"]["n_particles"] == 1
+    assert calls["swarm"]["n_swarms"] == 1
+    assert calls["swarm"]["settings"] == run_settings_to_settings(run_settings)
+    assert calls["build_inputs"]["struct"] is struct
+    assert calls["build_inputs"]["n_samples"] == 1
+    assert calls["build_inputs"]["device"] == torch.device("cpu")
+    assert calls["build_inputs"]["dtype"] == torch.float32
+    assert calls["build_inputs"]["n_reflections"] == 10
+    assert calls["build_inputs"]["requires_grad"] is False
+    assert calls["build_inputs"]["include_dw_factors"] is True
+    assert calls["get_chisqd"] == "inputs"
+    assert run_settings.model_dump() == before
+
+
+def test_display_info_renders_tables_and_maps_dof_and_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Info tables show optimiser parameters, resolution, cell and adjusted DoF totals."""
+    expanders: list[str] = []
+    tables: list[Any] = []
+
+    def record_expander(label: str, expanded: bool = False) -> Any:
+        """Record one info expander label."""
+        del expanded
+        expanders.append(label)
+        return _noop_context()
+
+    def fake_columns(*args: Any) -> tuple[_NoopColumn, _NoopColumn]:
+        """Return two reusable columns."""
+        del args
+        return _NoopColumn(), _NoopColumn()
+
+    monkeypatch.setattr(sidebar_ui.st, "markdown", lambda *args: None)
+    monkeypatch.setattr(sidebar_ui.st, "columns", fake_columns)
+    monkeypatch.setattr(sidebar_ui.st, "expander", record_expander)
+    monkeypatch.setattr(sidebar_ui.st, "table", lambda frame: tables.append(frame))
+    run_settings = RunSettings(
+        run={"device": "cpu"},
+        pso={"n_swarms": 2, "swarm_size": 5},
+        calculation={"reflection_percentage": 50.0},
+    )
+    structure = SimpleNamespace(
+        wavelength=1.5418,
+        dspacing=np.array([4.0, 2.0, 1.0, 0.5]),
+        space_group=SimpleNamespace(symbol="P 1"),
+        lattice=SimpleNamespace(
+            a=5.0, b=6.0, c=7.0, alpha=90.0, beta=90.0, gamma=90.0, volume=210.0
+        ),
+        zmatrices=[
+            SimpleNamespace(
+                filename="/data/zm1.zmatrix",
+                degrees_of_freedom=7,
+                rotation_degrees_of_freedom=4,
+            ),
+            SimpleNamespace(
+                filename="zm2.zmatrix",
+                degrees_of_freedom=5,
+                rotation_degrees_of_freedom=3,
+            ),
+        ],
+    )
+    sidebar_ui.display_info(structure, run_settings, 2, "DASH")
+    assert expanders == [
+        "GALLOP parameters used",
+        "Data",
+        "Unit Cell",
+        "Degrees of freedom",
+    ]
+    assert len(tables) == 4
+    parameter_values = tables[0].values.ravel().tolist()
+    data_values = tables[1].values.ravel().tolist()
+    dof_values = tables[3].values.ravel().tolist()
+    assert "cpu" in parameter_values
+    assert "2.0" in data_values
+    assert "6" in dof_values
+    assert "5" in dof_values
+    assert "11" in dof_values
+    assert "zm1.zmatrix" in dof_values
+
+
+def test_display_info_auto_device_uses_cuda_name_when_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Auto device label reports the active CUDA device name when CUDA is available."""
+    tables: list[Any] = []
+
+    def fake_columns(*args: Any) -> tuple[_NoopColumn, _NoopColumn]:
+        """Return two reusable columns."""
+        del args
+        return _NoopColumn(), _NoopColumn()
+
+    def fake_get_device_name(index: int) -> str:
+        """Return a deterministic GPU name."""
+        del index
+        return "0 = NVIDIA Test"
+
+    monkeypatch.setattr(sidebar_ui.st, "markdown", lambda *args: None)
+    monkeypatch.setattr(sidebar_ui.st, "columns", fake_columns)
+    monkeypatch.setattr(sidebar_ui.st, "expander", _noop_context)
+    monkeypatch.setattr(sidebar_ui.st, "table", lambda frame: tables.append(frame))
+    monkeypatch.setattr(sidebar_ui.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(sidebar_ui.torch.cuda, "get_device_name", fake_get_device_name)
+    structure = SimpleNamespace(
+        wavelength=1.5418,
+        dspacing=np.array([4.0, 2.0]),
+        space_group=SimpleNamespace(symbol="P 1"),
+        lattice=SimpleNamespace(
+            a=5.0, b=6.0, c=7.0, alpha=90.0, beta=90.0, gamma=90.0, volume=210.0
+        ),
+        zmatrices=[],
+    )
+    sidebar_ui.display_info(structure, RunSettings(), 2, "DASH")
+    assert "NVIDIA Test" in tables[0].values.ravel().tolist()

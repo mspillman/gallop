@@ -195,3 +195,36 @@ def test_save_settings_reports_error_when_write_fails(
 
     assert len(messages) == 1
     assert messages[0].startswith("Could not save settings to Custom.json:")
+
+
+def test_load_settings_prefers_user_saved_default_over_packaged_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A user-saved Default.json shadows the read-only packaged default document."""
+    monkeypatch.setattr(ui_settings, "_platform_data_root", lambda: tmp_path)
+    directory = ui_settings.user_settings_dir()
+    directory.mkdir(parents=True)
+    saved_run = RunSettings(run={"n_GALLOP_iters": 31})
+    saved_ui = UIState(memory_opt=True)
+    save_settings_document(directory / "Default.json", saved_run, saved_ui)
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(ui_settings.st.sidebar, "expander", _noop_context)
+    monkeypatch.setattr(ui_settings.st, "form", _noop_context)
+
+    def choose_default(label: str, options: list[str], key: str) -> str:
+        """Record offered options and choose the first offered document."""
+        del label, key
+        captured["options"] = options
+        return options[0]
+
+    monkeypatch.setattr(ui_settings.st, "selectbox", choose_default)
+    monkeypatch.setattr(ui_settings.st, "form_submit_button", lambda *a, **k: False)
+    messages: list[str] = []
+    monkeypatch.setattr(ui_settings.st, "success", messages.append)
+    monkeypatch.setattr(ui_settings.st, "error", messages.append)
+
+    run_settings, ui_state, filename = ui_settings.load_settings()
+    assert (run_settings, ui_state) == (saved_run, saved_ui)
+    assert filename == "Default.json"
+    assert captured["options"] == ["Default.json"]
+    assert messages == ["Loaded settings from Default.json"]
