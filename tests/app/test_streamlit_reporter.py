@@ -14,6 +14,7 @@ import pytest
 from types import SimpleNamespace
 from zipfile import ZipFile
 
+from gallop.api.metadata import FALLBACK_NOTE_SEPARATOR
 from gallop.api.runner import LearningRateSearch, ProgressUpdate
 from gallop.config import RunSettings, UIState
 from gallop.result import RunResult
@@ -269,9 +270,14 @@ def _install_reporter_widgets(
     return captured
 
 
-def _sample_result(iteration: int = 0, fallback_note: str | None = None) -> RunResult:
+def _sample_result(
+    iteration: int = 0,
+    fallback_note: str | list[str] | None = None,
+) -> RunResult:
     """Build a minimal typed result for reporter finish assertions."""
-    metadata = {} if fallback_note is None else {"fallback_note": fallback_note}
+    metadata: dict[str, Any] = (
+        {} if fallback_note is None else {"fallback_note": fallback_note}
+    )
     return RunResult(
         external=np.zeros((1, 1), dtype=np.float32),
         internal=np.zeros((1, 1), dtype=np.float32),
@@ -385,6 +391,75 @@ def test_progress_begin_finish_tracks_placeholders_cif_and_fallback_dedupe(
     assert len(captured["placeholders"]) == 8
     assert saved_settings == [str(app_cwd / "TestStructure_GALLOP_Settings.json")]
     assert captured["placeholders"][5].texts == ["GALLOP iteration 1"]
+
+
+@pytest.mark.parametrize(
+    "fallback_payload",
+    [
+        FALLBACK_NOTE_SEPARATOR.join(["first note", "second note"]),
+        ["first note", "second note"],
+    ],
+)
+def test_progress_finish_renders_each_fallback_note_as_separate_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    app_cwd: Path,
+    fallback_payload: str | list[str],
+) -> None:
+    """Joined or list fallback notes each render as their own warning once."""
+    captured = _install_reporter_widgets(monkeypatch)
+    monkeypatch.setattr(reporter_module, "save_settings_document", lambda *args: None)
+    monkeypatch.setattr(
+        reporter_module.files,
+        "get_zipname",
+        lambda structure, run_settings, run_index: (
+            "GALLOP_results/test.zip",
+            "test.zip",
+        ),
+    )
+    monkeypatch.setattr(reporter_module.files, "get_download_link", lambda *args: None)
+    cif_path = app_cwd / "result_chisqd_1.cif"
+
+    def fake_cif(
+        structure: Any,
+        result: RunResult,
+        start_time: float,
+        n_reflections: int,
+    ) -> Path:
+        """Write the result CIF and return its explicit path."""
+        del structure, result, start_time, n_reflections
+        cif_path.write_text("cif", encoding="utf-8")
+        return cif_path
+
+    monkeypatch.setattr(reporter_module, "write_best_result_cif", fake_cif)
+    reporter = StreamlitReporter(RunSettings(optimiser={"find_lr": False}), UIState())
+    runner = SimpleNamespace(
+        structure=SimpleNamespace(name="TestStructure"),
+        use_multi_gpu=False,
+        n_reflections=2,
+    )
+    reporter.attach_runner(runner)  # type: ignore[arg-type]
+    reporter.progress(
+        ProgressUpdate(
+            run_index=0,
+            total_runs=1,
+            iteration=0,
+            total_iterations=1,
+            message="Run 1 of 1, GALLOP iteration 1 of 1",
+        )
+    )
+    finish = ProgressUpdate(
+        run_index=0,
+        total_runs=1,
+        iteration=0,
+        total_iterations=1,
+        message="Run 1 of 1, GALLOP iteration 1 of 1",
+        result=_sample_result(fallback_note=fallback_payload),
+        elapsed_seconds=1.0,
+    )
+    reporter.progress(finish)
+    assert captured["warnings"] == ["first note", "second note"]
+    reporter.progress(finish)
+    assert captured["warnings"] == ["first note", "second note"]
 
 
 def test_progress_finish_archives_explicit_cif_and_animation_html(

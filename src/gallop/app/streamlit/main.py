@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 GALLOP web app, built with Streamlit.
 """
@@ -70,26 +69,31 @@ elif function == "GALLOP":
 
         st.text("")
         st.text("")
-        request = su.structure.build_run_request(
-            run_settings,
-            ui_state,
-            pawley_program,
-            sdi,
-            gpx,
-            out,
-            cif,
-            ins,
-            hkl,
-            zms,
-            use_profile=use_profile,
-            step=step,
-            dbf=dbf,
-        )
-        if request.name is not None:
-            ui_state.structure_name = request.name
-        reporter = su.reporter.StreamlitReporter(run_settings, ui_state)
-        runner = Runner(request, reporter=reporter)
-        reporter.attach_runner(runner)
+        try:
+            request = su.structure.build_run_request(
+                run_settings,
+                ui_state,
+                pawley_program,
+                sdi,
+                gpx,
+                out,
+                cif,
+                ins,
+                hkl,
+                zms,
+                use_profile=use_profile,
+                step=step,
+                dbf=dbf,
+            )
+            if request.name is not None:
+                ui_state.structure_name = request.name
+            reporter = su.reporter.StreamlitReporter(run_settings, ui_state)
+            runner = Runner(request, reporter=reporter)
+            reporter.attach_runner(runner)
+        except (OSError, ValueError) as exc:
+            st.error("A configuration error occurred:")
+            st.text(str(exc))
+            st.stop()
         try:
             su.structure.apply_ui_restraints(runner.structure, ui_state)
         except ValueError as exc:

@@ -80,7 +80,7 @@ def adjust_lr_1_cycle(
         iteration: Current optimiser iteration index.
         low: Initial learning rate.
         high: Maximum learning rate.
-        final: Number of cooldown iterations at the end of the run.
+        final: Number of iterations outside the cooldown phase.
         num_iterations: Total number of optimiser iterations.
         upperb1: Maximum beta1 / momentum value.
         lowb1: Minimum beta1 / momentum value.
@@ -150,7 +150,8 @@ def update_learning_rate(
         learning_rate_schedule: One of ``1cycle``, ``sqrt``, ``constant`` or
             ``array`` (case-insensitive).
         n_iterations: Total number of optimiser iterations.
-        n_cooldown: Number of one-cycle cooldown iterations at the end.
+        n_cooldown: Number of one-cycle cooldown iterations at the end,
+            after ``n_iterations - n_cooldown`` iterations outside cooldown.
         b_bounds_1_cycle: Beta bounds forwarded to the one-cycle schedule.
 
     Returns:
@@ -158,7 +159,8 @@ def update_learning_rate(
 
     Raises:
         ValueError: If the schedule is unknown, the ``array`` schedule is given
-            a non-sequence rate, or the rate array is empty.
+            a non-sequence rate or an empty array, or the ``1cycle`` window
+            leaves fewer than two iterations outside cooldown.
     """
     schedule = learning_rate_schedule.lower()
     if schedule not in {"1cycle", "sqrt", "constant", "array"}:
@@ -170,6 +172,12 @@ def update_learning_rate(
     if schedule in {"1cycle", "sqrt", "constant"}:
         scalar_rate = cast(float, learning_rate)
         if schedule == "1cycle":
+            if n_cooldown < 1 or n_iterations - n_cooldown < 2:
+                raise ValueError(
+                    "1cycle learning-rate schedule requires n_cooldown >= 1 and "
+                    "at least 2 iterations outside cooldown, got "
+                    f"n_iterations={n_iterations}, n_cooldown={n_cooldown}"
+                )
             lr = adjust_lr_1_cycle(
                 optimizer,
                 i,

@@ -242,3 +242,87 @@ def test_combine_and_split_fallback_notes_round_trip() -> None:
         GEOMETRY_FUSED_FALLBACK_NOTE,
         RESTRAINTS_FUSED_FALLBACK_NOTE,
     ]
+
+
+def test_resolved_backend_metadata_suppresses_fused_notes_on_cpu() -> None:
+    """Process-wide fused disable flags emit no fused notes on non-CUDA runs."""
+    settings = Settings(
+        backend="auto", allow_compile=True, restraints=(dict(_RESTRAINT),)
+    )
+    metadata = resolved_backend_metadata(
+        settings,
+        is_cuda=False,
+        triton_available=True,
+        disable_state=_ALL_DISABLED,
+    )
+    assert metadata["resolved_backend"] == "reference"
+    assert metadata["geometry_fused_disabled"] is True
+    assert metadata["intensities_fused_disabled"] is True
+    assert metadata["restraints_fused_disabled"] is True
+    assert "fallback_note" not in metadata
+
+
+def test_resolved_backend_metadata_suppresses_fused_notes_without_triton() -> None:
+    """Process-wide fused disable flags emit no fused notes when Triton is unavailable."""
+    settings = Settings(
+        backend="auto", allow_compile=True, restraints=(dict(_RESTRAINT),)
+    )
+    metadata = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=False,
+        disable_state={
+            "geometry_fused_disabled": True,
+            "intensities_fused_disabled": True,
+            "restraints_fused_disabled": True,
+            "compile_disabled": False,
+        },
+    )
+    assert metadata["geometry_backend"] == "reference"
+    assert metadata["intensities_backend"] == "compile"
+    assert metadata["resolved_backend"] == "reference+compile"
+    assert "fallback_note" not in metadata
+
+
+def test_resolved_backend_metadata_omits_compile_note_when_allow_compile_is_false() -> (
+    None
+):
+    """A disabled compile tier emits no note when compilation is not permitted."""
+    settings = Settings(backend="auto", allow_compile=False)
+    metadata = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=True,
+        disable_state={
+            "geometry_fused_disabled": True,
+            "intensities_fused_disabled": True,
+            "compile_disabled": True,
+        },
+    )
+    assert metadata["resolved_backend"] == "reference"
+    assert metadata["fallback_note"] == FALLBACK_NOTE_SEPARATOR.join(
+        [
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+            intensity_fused_fallback_note(Backend.REFERENCE),
+        ]
+    )
+    assert COMPILE_FALLBACK_NOTE not in metadata["fallback_note"]
+
+
+def test_resolved_backend_metadata_omits_explicit_compile_note_when_unavailable() -> (
+    None
+):
+    """An explicit compile request that cannot compile emits no compile fallback note."""
+    settings = Settings(
+        backend=Backend.REFERENCE,
+        intensities_backend=Backend.COMPILE,
+        allow_compile=False,
+    )
+    metadata = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=True,
+        disable_state={"compile_disabled": True},
+    )
+    assert metadata["intensities_backend"] == "reference"
+    assert "fallback_note" not in metadata

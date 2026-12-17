@@ -174,6 +174,41 @@ def test_build_tasks_preserves_cumulative_ceil_overflow_clipping() -> None:
     assert [task.external.shape[0] for task in tasks] == [4, 4, 2]
 
 
+def test_build_tasks_keeps_ui_default_thirds_non_empty_with_three_particles() -> None:
+    """Equal UI default thirds assign one particle to each device when three are available."""
+    devices = tuple((index, 100.0 / 3.0) for index in range(3))
+    backend = multi_gpu.MultiGpuBackend(devices=devices)
+    external = np.arange(3, dtype=np.float32).reshape(3, 1)
+    tasks = backend.build_tasks(
+        _SerialisableStructure(), external, external, _settings()
+    )
+    assert [task.external.shape[0] for task in tasks] == [1, 1, 1]
+    assert np.array_equal(np.concatenate([task.external for task in tasks]), external)
+
+
+def test_build_tasks_quarter_split_keeps_all_six_particles_assigned() -> None:
+    """Four 25 percent splits keep every task non-empty across six particles."""
+    backend = multi_gpu.MultiGpuBackend(
+        devices=((0, 25.0), (1, 25.0), (2, 25.0), (3, 25.0))
+    )
+    external = np.arange(6, dtype=np.float32).reshape(6, 1)
+    tasks = backend.build_tasks(
+        _SerialisableStructure(), external, external, _settings()
+    )
+    assert [task.external.shape[0] for task in tasks] == [2, 2, 1, 1]
+    assert np.array_equal(np.concatenate([task.external for task in tasks]), external)
+
+
+def test_build_tasks_rejects_fewer_particles_than_devices() -> None:
+    """A split with fewer particles than devices fails with a clear error."""
+    backend = multi_gpu.MultiGpuBackend(
+        devices=((0, 100.0 / 3.0), (1, 100.0 / 3.0), (2, 100.0 / 3.0))
+    )
+    external = np.zeros((2, 1), dtype=np.float32)
+    with pytest.raises(ValueError, match="at least 3"):
+        backend.build_tasks(_SerialisableStructure(), external, external, _settings())
+
+
 def test_backend_minimise_maps_tasks_uses_pool_and_merges_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -441,6 +476,14 @@ def test_multi_gpu_backend_rejects_incomplete_device_weights() -> None:
         multi_gpu.MultiGpuBackend(devices=((0, 120.0), (1, -20.0)))
     with pytest.raises(ValueError, match="positive"):
         multi_gpu.MultiGpuBackend(devices=((0, 0.0), (1, 100.0)))
+
+
+def test_multi_gpu_backend_rejects_non_finite_device_weights() -> None:
+    """NaN and infinite device weights fail validation instead of passing the sum check."""
+    with pytest.raises(ValueError, match="finite"):
+        multi_gpu.MultiGpuBackend(devices=((0, float("nan")), (1, float("nan"))))
+    with pytest.raises(ValueError, match="finite"):
+        multi_gpu.MultiGpuBackend(devices=((0, float("inf")), (1, float("nan"))))
 
 
 def test_merge_results_preserves_optional_trajectory_loss_and_gradient_fields() -> None:

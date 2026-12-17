@@ -198,30 +198,40 @@ def _backend_metadata_from_state(
     )
     geometry_explicit = parse_backend(geometry_request)
     intensity_explicit = parse_backend(intensity_request)
+    fused_available = is_cuda and triton_available
+    compile_available = (
+        compile_unavailable_reason(allow_compile=settings.allow_compile) is None
+    )
     notes: list[str] = []
     if (
-        state["geometry_fused_disabled"]
+        fused_available
+        and state["geometry_fused_disabled"]
         and geometry_explicit in (None, Backend.FUSED)
         and geometry_backend is not Backend.FUSED
     ):
         notes.append(GEOMETRY_FUSED_FALLBACK_NOTE)
     if (
-        state["intensities_fused_disabled"]
+        fused_available
+        and state["intensities_fused_disabled"]
         and intensity_explicit in (None, Backend.FUSED)
         and intensity_backend is not Backend.FUSED
     ):
         notes.append(intensity_fused_fallback_note(intensity_backend))
     restraint_explicit = parse_backend(settings.backend)
     if (
-        state["restraints_fused_disabled"]
+        fused_available
+        and state["restraints_fused_disabled"]
         and restraint_explicit in (None, Backend.FUSED)
         and has_restraints
     ):
         notes.append(RESTRAINTS_FUSED_FALLBACK_NOTE)
-    compile_possible = intensity_explicit is Backend.COMPILE or (
-        intensity_explicit is None
-        and is_cuda
-        and intensity_backend is not Backend.FUSED
+    compile_possible = compile_available and (
+        intensity_explicit is Backend.COMPILE
+        or (
+            intensity_explicit is None
+            and is_cuda
+            and intensity_backend is not Backend.FUSED
+        )
     )
     if (
         state["compile_disabled"]

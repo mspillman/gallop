@@ -20,6 +20,7 @@ import streamlit as st  # noqa: E402
 from gallop import optim  # noqa: E402
 from gallop.api import runner as runner_module  # noqa: E402
 from gallop.app.streamlit import settings as ui_settings  # noqa: E402
+from gallop.app.streamlit import structure as streamlit_structure  # noqa: E402
 from gallop.core.backends import active_run_cache  # noqa: E402
 
 
@@ -258,6 +259,101 @@ def test_app_example_run_produces_download_archive_on_cpu(
     assert "download='" in download_links[0]
     assert "Famotidine_run_1_" in download_links[0]
     assert ".zip'" in download_links[0]
+
+
+def test_app_reports_missing_data_file_as_configuration_error(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A missing input data file displays configuration guidance instead of crashing."""
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+    original_build = streamlit_structure.build_run_request
+
+    def build_with_missing_file(*args: Any, **kwargs: Any) -> Any:
+        """Return a valid request whose data file path does not exist."""
+        request = original_build(*args, **kwargs)
+        return request.model_copy(update={"data_file": str(tmp_path / "missing.sdi")})
+
+    monkeypatch.setattr(
+        streamlit_structure, "build_run_request", build_with_missing_file
+    )
+    app = AppTest.from_file(str(app_path), default_timeout=60)
+    app.run()
+    _set_example_tiny_configuration(app)
+    solve_buttons = [button for button in app.button if button.label == "Solve"]
+    solve_buttons[0].click()
+    app.run(timeout=60)
+    assert not app.exception
+    errors = [str(element.value) for element in app.error]
+    assert "A configuration error occurred:" in errors
+    texts = [str(element.value) for element in app.text]
+    assert any("missing.sdi" in item for item in texts)
+    assert not list(app_cwd.glob("GALLOP_results/*/*.zip"))
+
+
+@pytest.mark.parametrize(
+    ("device", "backend", "expected_fragment"),
+    [
+        ("cuda:0", "auto", "CUDA"),
+        ("cpu", "fused", "fused"),
+    ],
+)
+def test_app_reports_runner_setup_validation_errors_without_propagating(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    device: str,
+    backend: str,
+    expected_fragment: str,
+) -> None:
+    """Device and backend validation errors during Runner setup render cleanly."""
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+    invalid_settings = RunSettings(
+        run={"n_GALLOP_runs": 1, "n_GALLOP_iters": 1, "device": device},
+        optimiser={
+            "n_LO_iters": 100,
+            "n_cooldown": 2,
+            "find_lr": False,
+            "optim": "Adam",
+            "loss": "sum",
+            "learning_rate_schedule": "1cycle",
+        },
+        pso={
+            "n_swarms": 1,
+            "swarm_size": 1,
+            "global_update": False,
+            "randomise_worst": False,
+            "inertia_type": "ranked",
+        },
+        backend={"backend": backend, "allow_compile": False},
+    )
+
+    def fake_get_all_settings(
+        loaded_run: RunSettings, loaded_ui: UIState
+    ) -> tuple[RunSettings, UIState]:
+        """Return the invalid settings regardless of widget defaults."""
+        del loaded_run, loaded_ui
+        return invalid_settings, UIState()
+
+    monkeypatch.setattr(ui_settings, "get_all_settings", fake_get_all_settings)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
+    app = AppTest.from_file(str(app_path), default_timeout=60)
+    app.run()
+    _find_radio(app, "Upload files or select from examples").set_value("Use examples")
+    app.run()
+    solve_buttons = [button for button in app.button if button.label == "Solve"]
+    solve_buttons[0].click()
+    app.run(timeout=60)
+    assert not app.exception
+    errors = [str(element.value) for element in app.error]
+    assert "A configuration error occurred:" in errors
+    texts = [str(element.value) for element in app.text]
+    assert any(expected_fragment in item for item in texts)
+    assert not list(app_cwd.glob("GALLOP_results/*/*.zip"))
 
 
 def test_app_reports_native_cuda_oom_error_without_propagating(

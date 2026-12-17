@@ -1297,6 +1297,114 @@ def test_runner_restraint_fused_disable_without_restraints_omits_note(
     assert "fallback_note" not in result.metadata
 
 
+@pytest.mark.parametrize(
+    (
+        "reported",
+        "expected_resolved",
+        "expected_flag",
+        "unexpected_flag",
+        "expected_note",
+    ),
+    [
+        (
+            {
+                "fused_disabled": True,
+                "geometry_backend": "reference",
+                "intensities_backend": "fused",
+            },
+            "reference+fused",
+            "geometry_fused_disabled",
+            "intensities_fused_disabled",
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+        ),
+        (
+            {
+                "fused_disabled": True,
+                "geometry_backend": "reference",
+                "intensities_backend": "reference",
+            },
+            "reference",
+            "intensities_fused_disabled",
+            "restraints_fused_disabled",
+            FALLBACK_NOTE_SEPARATOR.join(
+                [
+                    GEOMETRY_FUSED_FALLBACK_NOTE,
+                    intensity_fused_fallback_note(Backend.REFERENCE),
+                ]
+            ),
+        ),
+        (
+            {
+                "fused_disabled": True,
+                "restraints_fused_disabled": True,
+                "geometry_backend": "reference",
+                "intensities_backend": "fused",
+            },
+            "reference+fused",
+            "geometry_fused_disabled",
+            "intensities_fused_disabled",
+            GEOMETRY_FUSED_FALLBACK_NOTE,
+        ),
+    ],
+)
+def test_runner_legacy_umbrella_metadata_infers_only_unfused_stages(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reported: dict[str, Any],
+    expected_resolved: str,
+    expected_flag: str,
+    unexpected_flag: str,
+    expected_note: str,
+) -> None:
+    """Legacy umbrella metadata infers only stages whose reported backend is not fused."""
+    _FakeSwarm.instances.clear()
+    monkeypatch.setattr(runner_module, "_triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
+    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+
+    def fake_minimise(
+        structure: Any,
+        *,
+        external: np.ndarray,
+        internal: np.ndarray,
+        run: int,
+        **kwargs: Any,
+    ) -> RunResult:
+        """Return a typed result carrying the legacy metadata payload."""
+        del structure, kwargs
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=run,
+            metadata=dict(reported),
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    runner = Runner(
+        _request(
+            data_dir,
+            run={"device": "cuda:0"},
+            backend={"backend": "auto", "allow_compile": False},
+            pso={"swarm_size": 4, "n_swarms": 1},
+        )
+    )
+    assert runner.metadata["resolved_backend"] == "fused"
+    assert "fallback_note" not in runner.metadata
+    result = runner.run()
+    assert result.metadata["resolved_backend"] == expected_resolved
+    assert result.metadata[expected_flag] is True
+    assert unexpected_flag not in result.metadata
+    assert result.metadata["fallback_note"] == expected_note
+    assert runner.metadata["resolved_backend"] == expected_resolved
+    assert runner.metadata["fallback_note"] == expected_note
+
+
 def test_runner_reflects_multigpu_worker_fallback_metadata(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Provides functions for the web app focussed on user settings
 """
@@ -40,9 +39,9 @@ def get_options(value: _Option, options: list[_Option]) -> list[_Option]:
 
 DEFAULT_SETTINGS_FILENAME = "Default.json"
 MEMORY_OPT_LABEL = "Reduce local optimisation speed to improve GPU memory use"
-MIN_ONE_CYCLE_LO_ITERS = 3
 MIN_ONE_CYCLE_COOLDOWN = 1
-MIN_ONE_CYCLE_WARMUP_ITERS = 2
+MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS = 2
+MIN_ONE_CYCLE_LO_ITERS = MIN_ONE_CYCLE_COOLDOWN + MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS
 MIN_POSITIVE_WIDGET_VALUE = 0.0001
 
 
@@ -452,15 +451,16 @@ def local_settings(
                 if n_LO_iters < MIN_ONE_CYCLE_LO_ITERS:
                     st.error(
                         "The 1cycle learning-rate schedule requires at least "
+                        f"{MIN_ONE_CYCLE_COOLDOWN} cooldown iteration and at "
+                        f"least {MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS} iterations "
+                        "outside cooldown; using "
                         f"{MIN_ONE_CYCLE_LO_ITERS} LO steps per GALLOP iteration "
-                        f"(including at least {MIN_ONE_CYCLE_COOLDOWN} cooldown "
-                        "iteration(s)); using "
-                        f"{MIN_ONE_CYCLE_LO_ITERS} LO steps for this schedule."
+                        "for this schedule."
                     )
                     n_LO_iters = MIN_ONE_CYCLE_LO_ITERS
                     run_settings.optimiser.n_LO_iters = n_LO_iters
                 min_cooldown = MIN_ONE_CYCLE_COOLDOWN
-                max_cooldown = n_LO_iters - MIN_ONE_CYCLE_WARMUP_ITERS
+                max_cooldown = n_LO_iters - MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS
                 n_cooldown = _clamp_int(
                     int(
                         st.number_input(

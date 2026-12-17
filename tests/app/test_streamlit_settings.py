@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -174,6 +175,63 @@ def test_load_settings_reports_error_for_corrupt_document(
     assert filename == "Broken.json"
     assert len(messages) == 1
     assert messages[0].startswith("Could not load settings from Broken.json:")
+
+
+@pytest.mark.parametrize(
+    ("run_settings", "expected_fragment"),
+    [
+        (
+            {
+                "run": {
+                    "device": "multi",
+                    "particle_division": [[0, 0.0], [1, 100.0]],
+                }
+            },
+            "positive",
+        ),
+        (
+            {
+                "optimiser": {
+                    "n_LO_iters": 1,
+                    "n_cooldown": 1,
+                    "learning_rate_schedule": "1cycle",
+                }
+            },
+            "n_cooldown",
+        ),
+    ],
+)
+def test_load_settings_reports_out_of_contract_legacy_document(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    run_settings: dict[str, Any],
+    expected_fragment: str,
+) -> None:
+    """A syntactically valid document violating current contracts reports an error."""
+    monkeypatch.setattr(ui_settings, "_platform_data_root", lambda: tmp_path)
+    directory = ui_settings.user_settings_dir()
+    directory.mkdir(parents=True)
+    document = {"run_settings": run_settings, "ui_state": {}}
+    (directory / "Legacy.json").write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(ui_settings.st.sidebar, "expander", _noop_context)
+    monkeypatch.setattr(ui_settings.st, "form", _noop_context)
+    monkeypatch.setattr(
+        ui_settings.st,
+        "selectbox",
+        lambda label, options, key: "Legacy.json",
+    )
+    monkeypatch.setattr(ui_settings.st, "form_submit_button", lambda *a, **k: False)
+    messages: list[str] = []
+    monkeypatch.setattr(ui_settings.st, "success", messages.append)
+    monkeypatch.setattr(ui_settings.st, "error", messages.append)
+
+    run_model, ui_state, filename = ui_settings.load_settings()
+
+    assert (run_model, ui_state) == (RunSettings(), UIState())
+    assert filename == "Legacy.json"
+    assert len(messages) == 1
+    assert messages[0].startswith("Could not load settings from Legacy.json:")
+    assert expected_fragment in messages[0]
 
 
 def test_save_settings_reports_error_when_write_fails(

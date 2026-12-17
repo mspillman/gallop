@@ -152,6 +152,22 @@ def test_run_settings_rejects_nested_unknown_and_invalid_values(
         RunSettings.from_json_file(invalid_shape)
 
 
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [[0, float("nan")], [1, float("nan")]],
+        [[0, float("inf")], [1, 0.0]],
+        [[0, float("-inf")], [1, float("inf")]],
+    ],
+)
+def test_run_settings_rejects_non_finite_particle_division_weights(
+    weights: list[list[float]],
+) -> None:
+    """Non-finite particle_division weights fail validation instead of passing positivity."""
+    with pytest.raises(ValidationError, match="finite"):
+        RunSettings(run={"device": "multi", "particle_division": weights})
+
+
 def test_run_settings_env_prefix_binds_flat_section_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -362,7 +378,7 @@ def test_one_cycle_accepts_contract_boundaries(
 def test_one_cycle_rejects_cooldown_violating_contract(
     n_lo_iters: int, n_cooldown: int
 ) -> None:
-    """1cycle validation rejects non-positive cooldown or fewer than two warmup steps."""
+    """1cycle validation rejects non-positive cooldown or fewer than two outside-cooldown steps."""
     with pytest.raises(ValidationError, match="n_cooldown"):
         RunSettings(
             optimiser={

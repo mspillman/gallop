@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Streamlit Reporter implementation that renders Runner progress and results.
 """
@@ -15,6 +14,7 @@ import pandas as pd
 import streamlit as st
 import matplotlib.pyplot as plt
 
+from gallop.api.metadata import fallback_note_list
 from gallop.api.runner import LearningRateSearch, ProgressUpdate, Runner
 from gallop.app.streamlit import files, plots, text
 from gallop.config import RunSettings, UIState, save_settings_document
@@ -60,7 +60,7 @@ class StreamlitReporter:
         self._result_placeholder: Any = None
         self._active_local_progress: Callable[[int, int, float], None] | None = None
         self._learning_rate_columns: tuple[Any, Any] | None = None
-        self._last_fallback_note: str | None = None
+        self._seen_fallback_notes: set[str] = set()
 
     def attach_runner(self, runner: Runner) -> None:
         """Attach the Runner whose structure and resolved state should be rendered."""
@@ -259,7 +259,8 @@ class StreamlitReporter:
                 [str(cif_path)],
             )
             st.table(result_info_df.iloc[::-1])
-        fallback_note = result.metadata.get("fallback_note")
-        if fallback_note is not None and fallback_note != self._last_fallback_note:
-            self._last_fallback_note = str(fallback_note)
-            st.warning(str(fallback_note))
+        for note in fallback_note_list(result.metadata.get("fallback_note")):
+            if note in self._seen_fallback_notes:
+                continue
+            self._seen_fallback_notes.add(note)
+            st.warning(note)

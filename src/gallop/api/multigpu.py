@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+import math
 import multiprocessing as mp
 import time
 from typing import Any, cast
@@ -255,10 +256,12 @@ class MultiGpuBackend:
         """Reject empty splits, non-positive weights or weights that do not total 100."""
         if not self.devices:
             raise ValueError("multi-GPU backend requires at least one device split")
-        if any(weight <= 0.0 for _gpu, weight in self.devices):
-            raise ValueError("multi-GPU device weights must be positive")
+        if any(
+            not math.isfinite(weight) or weight <= 0.0 for _gpu, weight in self.devices
+        ):
+            raise ValueError("multi-GPU device weights must be finite and positive")
         total = sum(weight for _gpu, weight in self.devices)
-        if abs(total - 100.0) > 1e-6:
+        if not math.isfinite(total) or abs(total - 100.0) > 1e-6:
             raise ValueError(f"multi-GPU device weights must sum to 100, got {total}")
 
     def build_tasks(
@@ -273,12 +276,21 @@ class MultiGpuBackend:
             dict[str, Any], structure.to_json(return_json=False)
         )
         n_particles = int(external.shape[0])
+        n_devices = len(self.devices)
+        if n_particles < n_devices:
+            raise ValueError(
+                f"multi-GPU split requires at least {n_devices} particles for "
+                f"{n_devices} device(s), got {n_particles}"
+            )
         tasks: list[GpuTask] = []
         start = 0
         for index, (gpu_value, percentage_value) in enumerate(self.devices):
             gpu = int(gpu_value)
             percentage = float(percentage_value) / 100.0
+            remaining_devices = n_devices - index - 1
+            max_end = n_particles - remaining_devices
             end = start + int(np.ceil(percentage * n_particles))
+            end = max(start + 1, min(end, max_end))
             tasks.append(
                 GpuTask(
                     gpu=gpu,

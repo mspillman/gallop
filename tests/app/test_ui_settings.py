@@ -735,6 +735,7 @@ def test_local_settings_rejects_one_cycle_with_too_few_lo_steps(
     assert len(captured["errors"]) == 1
     assert "1cycle" in captured["errors"][0]
     assert "3" in captured["errors"][0]
+    assert "outside cooldown" in captured["errors"][0]
     RunSettings.model_validate(run_settings.model_dump())
 
 
@@ -795,7 +796,7 @@ def test_local_settings_accepts_four_lo_steps_for_one_cycle(
 def test_local_settings_clamps_out_of_contract_one_cycle_cooldown(
     monkeypatch: pytest.MonkeyPatch, n_lo_iters: int, loaded_cooldown: int
 ) -> None:
-    """Loaded cooldowns leaving fewer than two warmup steps clamp to a valid maximum."""
+    """Loaded cooldowns leaving fewer than two outside-cooldown steps clamp to a valid maximum."""
     loaded_run = RunSettings(
         optimiser={
             "n_LO_iters": n_lo_iters,

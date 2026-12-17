@@ -88,6 +88,22 @@ def test_one_cycle_rejects_degenerate_final_window() -> None:
         schedules.adjust_lr_1_cycle(optimizer, 0, 0.01, 1.0, 1, 10)
 
 
+@pytest.mark.parametrize(
+    ("n_iterations", "n_cooldown"),
+    [(2, 1), (5, 0), (5, 4), (3, 0)],
+)
+def test_update_learning_rate_rejects_degenerate_one_cycle_window(
+    n_iterations: int, n_cooldown: int
+) -> None:
+    """The 1cycle schedule rejects windows without one cooldown and two outside-cooldown steps."""
+    optimizer = _FakeOptimizer()
+    with pytest.raises(ValueError, match="n_cooldown"):
+        schedules.update_learning_rate(
+            0, optimizer, 0.5, "1cycle", n_iterations, n_cooldown, {}
+        )
+    assert optimizer.param_groups[0]["lr"] == 0.0
+
+
 def test_update_learning_rate_schedules_and_mutation() -> None:
     """Each named schedule returns its closed-form value and writes optimiser learning rates."""
     optimizer = _FakeOptimizer()

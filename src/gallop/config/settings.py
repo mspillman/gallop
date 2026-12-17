@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from enum import StrEnum
 from pathlib import Path
@@ -132,8 +133,10 @@ class RunControlSettings(_TypedSection):
             return None
         if not value:
             raise ValueError("particle_division must not be empty when supplied")
-        if any(weight <= 0.0 for _gpu, weight in value):
-            raise ValueError("particle_division percentages must be positive")
+        if any(not math.isfinite(weight) or weight <= 0.0 for _gpu, weight in value):
+            raise ValueError(
+                "particle_division percentages must be finite and positive"
+            )
         if abs(sum(weight for _gpu, weight in value) - 100.0) > 1e-6:
             raise ValueError("particle_division percentages must sum to 100")
         return value

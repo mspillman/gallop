@@ -43,11 +43,6 @@ _TOLERANCES = {
     "chisqd_relative": 1e-6,
     "weighted_gradient_relative": 5e-5,
 }
-_PRECISE_FUSED_FLAGS = (
-    "geometry_fused_disabled",
-    "intensities_fused_disabled",
-    "restraints_fused_disabled",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,17 +315,27 @@ class Runner:
                 or reported.get("compile_disabled")
             ),
         }
-        reported_precise_fused = any(flag in reported for flag in _PRECISE_FUSED_FLAGS)
-        if (
-            reported.get("fused_disabled")
-            and not reported_precise_fused
-            and not any(combined_state[flag] for flag in _PRECISE_FUSED_FLAGS)
-        ):
-            # Legacy metadata only reports the umbrella flag, so infer the
-            # affected stages from the pre-disable backend capability.
+        if reported.get("fused_disabled"):
+            # Legacy metadata only reports the umbrella flag, so infer each
+            # affected stage from the pre-disable capability unless that stage
+            # reported fused or carried its own precise disable flag.
             baseline_geometry, baseline_intensity = self._baseline_fused_stages
-            combined_state["geometry_fused_disabled"] = baseline_geometry
-            combined_state["intensities_fused_disabled"] = baseline_intensity
+            geometry_reported = reported.get("geometry_backend")
+            if (
+                baseline_geometry
+                and "geometry_fused_disabled" not in reported
+                and not combined_state["geometry_fused_disabled"]
+                and geometry_reported != Backend.FUSED.value
+            ):
+                combined_state["geometry_fused_disabled"] = True
+            intensity_reported = reported.get("intensities_backend")
+            if (
+                baseline_intensity
+                and "intensities_fused_disabled" not in reported
+                and not combined_state["intensities_fused_disabled"]
+                and intensity_reported != Backend.FUSED.value
+            ):
+                combined_state["intensities_fused_disabled"] = True
         resolved = resolved_backend_metadata(
             self.settings,
             is_cuda=self.device.type == "cuda",
