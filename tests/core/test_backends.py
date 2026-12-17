@@ -345,24 +345,30 @@ def test_chain_capability_predicate_matrix(
     """The chain capability predicate accepts valid CUDA float32 input and names each refusal."""
     _structure, zm, _intt = _cpu_problem(data_dir)
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
-    assert backends.chain_capable(**zm)
-    assert backends.chain_unavailable_reason(**zm) is None
+    assert backends.chain_capable(_geometry_bundle(zm))
+    assert backends.chain_unavailable_reason(_geometry_bundle(zm)) is None
 
     monkeypatch.setattr(backends, "_is_cuda", _never_cuda)
-    assert "CUDA" in str(backends.chain_unavailable_reason(**zm))
+    assert "CUDA" in str(backends.chain_unavailable_reason(_geometry_bundle(zm)))
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
 
     double_zm = dict(zm, external=zm["external"].double())
-    assert "float32" in str(backends.chain_unavailable_reason(**double_zm))
+    assert "float32" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(double_zm))
+    )
 
     mismatch_zm = dict(zm, internal=zm["internal"][:-1])
-    assert "sample count" in str(backends.chain_unavailable_reason(**mismatch_zm))
+    assert "sample count" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(mismatch_zm))
+    )
 
     widened = torch.cat(
         [zm["internal"], torch.zeros((zm["internal"].shape[0], 1))], dim=1
     )
     shadow_zm = dict(zm, internal=widened)
-    assert "torsion shadowing" in str(backends.chain_unavailable_reason(**shadow_zm))
+    assert "torsion shadowing" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(shadow_zm))
+    )
 
     flexible = [
         i for i, dof in enumerate(zm["zmatrices_degrees_of_freedom"]) if dof > 7
@@ -372,18 +378,26 @@ def test_chain_capability_predicate_matrix(
     refs = [r.clone() for r in zm["torsion_refinable_indices"]]
     refs[first_fragment][0] = 0
     first_three_zm = dict(zm, torsion_refinable_indices=refs)
-    assert "first 3 atoms" in str(backends.chain_unavailable_reason(**first_three_zm))
+    assert "first 3 atoms" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(first_three_zm))
+    )
 
     nonuniform_d2s = [d.clone() for d in zm["initial_D2"]]
     nonuniform_d2s[first_fragment][-1] = nonuniform_d2s[first_fragment][-1] + 1.0
     nonuniform_zm = dict(zm, initial_D2=nonuniform_d2s)
-    assert "sample-invariant" in str(backends.chain_unavailable_reason(**nonuniform_zm))
+    assert "sample-invariant" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(nonuniform_zm))
+    )
     d2s = [d.clone() for d in zm["initial_D2"]]
     d2s[first_fragment] = d2s[first_fragment][:, :3, :]
     small_zm = dict(zm, initial_D2=d2s)
-    assert "too small" in str(backends.chain_unavailable_reason(**small_zm))
+    assert "too small" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(small_zm))
+    )
     internal_double = dict(zm, internal=zm["internal"].double())
-    assert "internal dtype" in str(backends.chain_unavailable_reason(**internal_double))
+    assert "internal dtype" in str(
+        backends.chain_unavailable_reason(_geometry_bundle(internal_double))
+    )
 
 
 def test_intensity_capability_predicate_matrix(
@@ -492,9 +506,9 @@ def test_chain_dispatch_routes_auto_and_explicit_backends(
     class FakeUnsupported(Exception):
         """Stand-in exception for the fake fused module."""
 
-    def fake_reference(*args: Any, **kwargs: Any) -> torch.Tensor:
+    def fake_reference(inputs: chisqd_inputs.ChisqdInputs) -> torch.Tensor:
         """Record a reference call and return the reference sentinel."""
-        del args, kwargs
+        del inputs
         calls.append("reference")
         return reference_sentinel
 

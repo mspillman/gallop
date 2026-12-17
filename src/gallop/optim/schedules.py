@@ -10,6 +10,17 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_UPPER_BETA1 = 0.95
+DEFAULT_LOWER_BETA1 = 0.85
+DEFAULT_UPPER_BETA2 = 0.9
+DEFAULT_LOWER_BETA2 = 0.9
+DEFAULT_ONE_CYCLE_BOUNDS: dict[str, float] = {
+    "upperb1": DEFAULT_UPPER_BETA1,
+    "lowb1": DEFAULT_LOWER_BETA1,
+    "upperb2": DEFAULT_UPPER_BETA2,
+    "lowb2": DEFAULT_LOWER_BETA2,
+}
+
 
 def adjust_lr_1_over_sqrt(
     optimizer: Any, iteration: int, learning_rate: float
@@ -28,10 +39,10 @@ def adjust_lr_1_cycle(
     high: float,
     final: int,
     num_iterations: int,
-    upperb1: float = 0.95,
-    lowb1: float = 0.85,
-    upperb2: float = 0.9,
-    lowb2: float = 0.9,
+    upperb1: float = DEFAULT_UPPER_BETA1,
+    lowb1: float = DEFAULT_LOWER_BETA1,
+    upperb2: float = DEFAULT_UPPER_BETA2,
+    lowb2: float = DEFAULT_LOWER_BETA2,
 ) -> float:
     """Apply the one-cycle learning-rate, beta and momentum schedule for one iteration.
 

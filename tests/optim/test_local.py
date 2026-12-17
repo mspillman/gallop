@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities, restraints
-from gallop.optim import local, seed_everything
+from gallop.optim import local, local_loop, seed_everything
 from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
@@ -469,7 +469,7 @@ def test_minimise_loop_applies_learning_rate_schedules(
     external, internal = _fixed_dofs(_famotidine)
     external = external[:4]
     internal = internal[:4]
-    real_update = local.update_learning_rate
+    real_update = local_loop.update_learning_rate
     recorded: list[tuple[int, str, float, float, float]] = []
 
     def recording_update(
@@ -496,7 +496,7 @@ def test_minimise_loop_applies_learning_rate_schedules(
         recorded.append((i, learning_rate_schedule, value, before, after))
         return value
 
-    monkeypatch.setattr(local, "update_learning_rate", recording_update)
+    monkeypatch.setattr(local_loop, "update_learning_rate", recording_update)
     array_rate = np.logspace(-1.0, -0.4, 4)
     cases: list[tuple[str, float | list[float] | np.ndarray, int, int, list[float]]] = [
         ("1cycle", 0.5, 4, 2, [0.05, 0.5, 0.05, 0.025]),
@@ -876,9 +876,7 @@ def test_minimise_restraint_indices_follow_ignore_h_setting(
         captured.append(inputs)
         return original(coords, inputs, **kwargs)
 
-    monkeypatch.setattr(
-        local.restraints, "get_restraint_penalties", recording_penalties
-    )
+    monkeypatch.setattr(restraints, "get_restraint_penalties", recording_penalties)
     for ignore_h in (True, False):
         _famotidine.ignore_H_atoms = ignore_h
         local.minimise(
@@ -962,7 +960,7 @@ def test_minimise_leaves_ignore_h_unchanged_after_post_processing_failure(
 ) -> None:
     """A failure during post-loop evaluation propagates and leaves the input crystal untouched."""
     external, internal = _fixed_dofs(_famotidine)
-    original = local.chisqd_inputs.build_chisqd_inputs
+    original = chisqd_inputs.build_chisqd_inputs
     calls = {"count": 0}
 
     def failing_best_tensors(
@@ -974,9 +972,7 @@ def test_minimise_leaves_ignore_h_unchanged_after_post_processing_failure(
             raise RuntimeError("post-loop failure")
         return original(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(
-        local.chisqd_inputs, "build_chisqd_inputs", failing_best_tensors
-    )
+    monkeypatch.setattr(chisqd_inputs, "build_chisqd_inputs", failing_best_tensors)
     _famotidine.ignore_H_atoms = True
     with pytest.raises(RuntimeError, match="post-loop failure"):
         local.minimise(

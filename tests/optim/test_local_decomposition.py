@@ -11,7 +11,14 @@ import torch
 
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
-from gallop.optim import local
+from gallop.optim import (
+    local,
+    local_config,
+    local_loop,
+    local_postprocess,
+    local_preparation,
+)
+from gallop.optim.local_config import MinimiseConfig, MinimiseOverrides
 from gallop.optim.settings import Settings
 from gallop.result import RunResult
 
@@ -51,13 +58,17 @@ def _bundle(
     )
 
 
-def _base_config(**overrides: Any) -> local._MinimiseConfig:
-    """Resolve a reference CPU configuration with optional keyword overrides."""
-    crystal = SimpleNamespace(
+def _crystal_without_restraints() -> SimpleNamespace:
+    """Return a minimal crystal stand-in with empty restraint lists."""
+    return SimpleNamespace(
         distance_restraints=[],
         angle_restraints=[],
         torsion_restraints=[],
     )
+
+
+def _base_overrides(**overrides: Any) -> MinimiseOverrides:
+    """Build explicit minimiser overrides matching the facade defaults."""
     params: dict[str, Any] = {
         "n_iterations": None,
         "n_cooldown": None,
@@ -78,6 +89,7 @@ def _base_config(**overrides: Any) -> local._MinimiseConfig:
         "run": 1,
         "torsion_shadowing": None,
         "Z_prime": None,
+        "mapping": False,
         "save_trajectories": False,
         "save_grad": False,
         "save_loss": False,
@@ -93,10 +105,19 @@ def _base_config(**overrides: Any) -> local._MinimiseConfig:
         "notebook": False,
         "profile": False,
         "step": 1,
-        "settings": Settings(backend="reference"),
     }
     params.update(overrides)
-    return local._resolve_config(crystal, **params)
+    return MinimiseOverrides(**params)
+
+
+def _base_config(**overrides: Any) -> MinimiseConfig:
+    """Resolve a reference CPU configuration with optional keyword overrides."""
+    settings = overrides.pop("settings", Settings(backend="reference"))
+    return local_config.resolve_config(
+        _crystal_without_restraints(),
+        settings,
+        _base_overrides(**overrides),
+    )
 
 
 def test_resolve_config_applies_settings_defaults_and_explicit_overrides() -> None:
@@ -118,62 +139,37 @@ def test_resolve_config_applies_settings_defaults_and_explicit_overrides() -> No
         PO_axis=(1, 0, 0),
         triton_block_s=64,
     )
-    config = local._resolve_config(
+    config = local_config.resolve_config(
         crystal,
-        n_iterations=None,
-        n_cooldown=None,
-        device=torch.device("cpu"),
-        dtype=None,
-        n_reflections=12,
-        learning_rate_schedule=None,
-        b_bounds_1_cycle=None,
-        check_min=2,
-        optimizer=None,
-        verbose=False,
-        print_every=10,
-        learning_rate=None,
-        betas=None,
-        eps=1e-8,
-        loss=None,
-        start_time=None,
-        run=2,
-        torsion_shadowing=None,
-        Z_prime=None,
-        save_trajectories=False,
-        save_grad=False,
-        save_loss=False,
-        include_dw_factors=None,
-        chisqd_solved=None,
-        use_progress_bar=False,
-        save_CIF=False,
-        progress_callback=None,
-        use_restraints=None,
-        restraint_weight_type=None,
-        include_PO=None,
-        PO_axis=None,
-        notebook=False,
-        profile=False,
-        step=1,
-        settings=settings,
+        settings,
+        _base_overrides(
+            dtype=None,
+            n_reflections=12,
+            check_min=2,
+            run=2,
+        ),
     )
-    assert config.n_iterations == 9
-    assert config.n_cooldown == 3
-    assert config.learning_rate_schedule == "sqrt"
-    assert config.learning_rate == pytest.approx(0.08)
-    assert config.optimizer == "Yogi"
-    assert config.loss == "sse"
-    assert config.include_PO is True
-    assert config.PO_axis == (1, 0, 0)
-    assert config.use_restraints is True
-    assert config.dtype is torch.float32
-    assert config.triton_block_s == 64
-    assert config.b_bounds_1_cycle == {
+    assert config.optimiser.n_iterations == 9
+    assert config.optimiser.n_cooldown == 3
+    assert config.optimiser.learning_rate_schedule == "sqrt"
+    assert config.optimiser.learning_rate == pytest.approx(0.08)
+    assert config.optimiser.optimizer == "Yogi"
+    assert config.optimiser.loss == "sse"
+    assert config.model.include_PO is True
+    assert config.model.PO_axis == (1, 0, 0)
+    assert config.model.use_restraints is True
+    assert config.model.dtype is torch.float32
+    assert config.model.n_reflections == 12
+    assert config.optimiser.check_min == 2
+    assert config.backend.triton_block_s == 64
+    assert config.optimiser.b_bounds_1_cycle == {
         "upperb1": 0.95,
         "lowb1": 0.85,
         "upperb2": 0.9,
         "lowb2": 0.9,
     }
-    assert config.betas == [0.9, 0.9]
+    assert config.optimiser.betas == [0.9, 0.9]
+    assert config.output.run == 2
 
     overridden = _base_config(
         n_iterations=4,
@@ -185,19 +181,60 @@ def test_resolve_config_applies_settings_defaults_and_explicit_overrides() -> No
         include_PO=False,
         use_restraints=False,
     )
-    assert overridden.n_iterations == 4
-    assert overridden.n_cooldown == 1
-    assert overridden.learning_rate_schedule == "constant"
-    assert overridden.learning_rate == pytest.approx(0.01)
-    assert overridden.optimizer == "Adam"
-    assert overridden.use_restraints is False
+    assert overridden.optimiser.n_iterations == 4
+    assert overridden.optimiser.n_cooldown == 1
+    assert overridden.optimiser.learning_rate_schedule == "constant"
+    assert overridden.optimiser.learning_rate == pytest.approx(0.01)
+    assert overridden.optimiser.optimizer == "Adam"
+    assert overridden.model.use_restraints is False
+
+
+def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> None:
+    """Resolution groups backend, model and output policy values into explicit sections."""
+    settings = Settings(
+        backend="reference",
+        device="cpu",
+        geometry_backend="fused",
+        intensities_backend="compile",
+        allow_compile=False,
+        compile_mode="reduce-overhead",
+        triton_block_s=32,
+    )
+    config = local_config.resolve_config(
+        _crystal_without_restraints(),
+        settings,
+        _base_overrides(
+            device=None,
+            dtype=torch.float64,
+            mapping=True,
+            profile=True,
+            step=2,
+            verbose=True,
+            print_every=5,
+            save_CIF=True,
+        ),
+    )
+    assert config.backend.geometry_backend == "fused"
+    assert config.backend.intensity_backend == "compile"
+    assert config.backend.restraint_backend == "reference"
+    assert config.backend.allow_compile is False
+    assert config.backend.compile_mode == "reduce-overhead"
+    assert config.backend.triton_block_s == 32
+    assert config.model.device == torch.device("cpu")
+    assert config.model.dtype is torch.float64
+    assert config.model.mapping is True
+    assert config.model.profile is True
+    assert config.model.step == 2
+    assert config.output.verbose is True
+    assert config.output.print_every == 5
+    assert config.output.save_CIF is True
 
 
 def test_resolve_config_validates_1cycle_cooldown_window() -> None:
     """1cycle resolution accepts n_cooldown=1 and rejects cooldown boundaries before schedule runs."""
     valid = _base_config(n_iterations=5, n_cooldown=1, learning_rate_schedule="1cycle")
-    assert valid.n_iterations == 5
-    assert valid.n_cooldown == 1
+    assert valid.optimiser.n_iterations == 5
+    assert valid.optimiser.n_cooldown == 1
     for n_iterations, n_cooldown in ((5, 0), (5, 4), (2, 1), (3, 0)):
         with pytest.raises(ValueError, match="n_cooldown"):
             _base_config(
@@ -208,7 +245,7 @@ def test_resolve_config_validates_1cycle_cooldown_window() -> None:
     non_cycle = _base_config(
         n_iterations=5, n_cooldown=0, learning_rate_schedule="constant"
     )
-    assert non_cycle.n_cooldown == 0
+    assert non_cycle.optimiser.n_cooldown == 0
 
 
 def test_build_torsion_permutations_centrosymmetric_and_mapped_signs() -> None:
@@ -217,15 +254,15 @@ def test_build_torsion_permutations_centrosymmetric_and_mapped_signs() -> None:
     centrosymmetric = SimpleNamespace(centrosymmetric=True)
     nonsymmetric = SimpleNamespace(centrosymmetric=False)
 
-    plain = local._build_torsion_permutations(
+    plain = local_preparation.build_torsion_permutations(
         centrosymmetric, internal, 3, False, torch.float32, torch.device("cpu")
     )
     assert plain.dtype is torch.float32
     assert torch.equal(plain, torch.ones((4, 3)))
-    mapped = local._build_torsion_permutations(
+    mapped = local_preparation.build_torsion_permutations(
         centrosymmetric, internal, 3, True, torch.float32, torch.device("cpu")
     )
-    mirrored = local._build_torsion_permutations(
+    mirrored = local_preparation.build_torsion_permutations(
         nonsymmetric, internal, 3, False, torch.float32, torch.device("cpu")
     )
     expected = torch.tensor(
@@ -237,31 +274,37 @@ def test_build_torsion_permutations_centrosymmetric_and_mapped_signs() -> None:
 
 def test_initial_learning_rate_selects_array_or_scalar_entry() -> None:
     """Array schedules start at the first entry and scalar schedules use the scalar."""
-    assert local._initial_learning_rate([0.4, 0.2], "array") == pytest.approx(0.4)
-    assert local._initial_learning_rate(np.array([0.3, 0.1]), "Array") == pytest.approx(
-        0.3
+    assert local_preparation.initial_learning_rate(
+        [0.4, 0.2], "array"
+    ) == pytest.approx(0.4)
+    assert local_preparation.initial_learning_rate(
+        np.array([0.3, 0.1]), "Array"
+    ) == pytest.approx(0.3)
+    assert local_preparation.initial_learning_rate(
+        (0.4, 0.2), "array"
+    ) == pytest.approx(0.4)
+    assert local_preparation.initial_learning_rate(0.05, "constant") == pytest.approx(
+        0.05
     )
-    assert local._initial_learning_rate((0.4, 0.2), "array") == pytest.approx(0.4)
-    assert local._initial_learning_rate(0.05, "constant") == pytest.approx(0.05)
 
 
 def test_initial_learning_rate_rejects_scalar_and_empty_array_schedule() -> None:
     """The array schedule requires a non-empty sequence of rates during setup."""
     with pytest.raises(ValueError, match="requires a sequence of rates"):
-        local._initial_learning_rate(0.05, "array")
+        local_preparation.initial_learning_rate(0.05, "array")
     with pytest.raises(ValueError, match="requires a sequence of rates"):
-        local._initial_learning_rate(np.array(0.05), "array")
+        local_preparation.initial_learning_rate(np.array(0.05), "array")
     with pytest.raises(ValueError, match="1-D numpy array"):
-        local._initial_learning_rate(np.array([[0.4, 0.2]]), "array")
+        local_preparation.initial_learning_rate(np.array([[0.4, 0.2]]), "array")
     with pytest.raises(ValueError, match="must not be empty"):
-        local._initial_learning_rate([], "array")
+        local_preparation.initial_learning_rate([], "array")
 
 
 def test_should_report_matches_progress_interval_rules() -> None:
     """Progress reports on the first iteration and multiples of the print interval."""
-    assert local._should_report(1, 10) is True
-    assert local._should_report(10, 10) is True
-    assert local._should_report(3, 10) is False
+    assert local_loop.should_report(1, 10) is True
+    assert local_loop.should_report(10, 10) is True
+    assert local_loop.should_report(3, 10) is False
 
 
 def test_iteration_geometry_inputs_expands_shadowed_torsions_without_mutating_source() -> (
@@ -272,11 +315,11 @@ def test_iteration_geometry_inputs_expands_shadowed_torsions_without_mutating_so
     inputs = _bundle(internal=source_internal)
     permutations = torch.tensor([[1.0, 1.0], [1.0, -1.0]])
 
-    plain = local._iteration_geometry_inputs(inputs, None, 2)
+    plain = local_preparation.iteration_geometry_inputs(inputs, None, 2)
     assert plain.tensors is inputs
     assert plain.expanded_internal is None
 
-    shadowed = local._iteration_geometry_inputs(inputs, permutations, 2)
+    shadowed = local_preparation.iteration_geometry_inputs(inputs, permutations, 2)
     expected = torch.einsum("ij,ik->ikj", source_internal, permutations).reshape(
         source_internal.shape[0], source_internal.shape[1] * 2
     )
@@ -292,27 +335,38 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
 ) -> None:
     """The fused layout is requested only for capable plain passes, never for special variants."""
     monkeypatch.setattr(
-        local.backends, "chain_unavailable_reason", lambda **kwargs: None
+        local_preparation.backends,
+        "chain_unavailable_reason",
+        lambda inputs: None,
     )
     inputs = _bundle()
     auto_config = _base_config(settings=Settings(backend="auto"))
-    assert local._prefer_atom_major_layout(inputs, auto_config, None) is True
+    assert local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is True
 
     reference_config = _base_config()
-    assert local._prefer_atom_major_layout(inputs, reference_config, None) is False
+    assert (
+        local_preparation.prefer_atom_major_layout(inputs, reference_config, None)
+        is False
+    )
 
     restriction_configs = [
         _base_config(use_restraints=False, include_PO=True),
         _base_config(use_restraints=False, torsion_shadowing=True),
     ]
     for config in restriction_configs:
-        assert local._prefer_atom_major_layout(inputs, config, None) is False
+        assert local_preparation.prefer_atom_major_layout(inputs, config, None) is False
     restraint_config = _base_config(
         use_restraints=True, settings=Settings(backend="auto")
     )
-    assert local._prefer_atom_major_layout(inputs, restraint_config, None) is True
     assert (
-        local._prefer_atom_major_layout(inputs, reference_config, {"dummy": 1}) is False
+        local_preparation.prefer_atom_major_layout(inputs, restraint_config, None)
+        is True
+    )
+    assert (
+        local_preparation.prefer_atom_major_layout(
+            inputs, reference_config, {"dummy": 1}
+        )
+        is False
     )
 
 
@@ -359,19 +413,23 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
         return torch.tensor([1.0, 2.0])
 
     monkeypatch.setattr(
-        local.backends, "chain_unavailable_reason", lambda **kwargs: None
+        local_preparation.backends,
+        "chain_unavailable_reason",
+        lambda inputs: None,
     )
-    monkeypatch.setattr(local.geometry, "asymmetric_coords", fake_coords)
-    monkeypatch.setattr(local.intensities, "calculate_intensities", fake_intensities)
-    monkeypatch.setattr(local.intensities, "apply_MD_PO_correction", fake_po)
-    monkeypatch.setattr(local.chisqd_core, "calc_int_chisqd", fake_chisqd)
+    monkeypatch.setattr(local_loop.geometry, "asymmetric_coords", fake_coords)
+    monkeypatch.setattr(
+        local_loop.intensities, "calculate_intensities", fake_intensities
+    )
+    monkeypatch.setattr(local_loop.intensities, "apply_MD_PO_correction", fake_po)
+    monkeypatch.setattr(local_loop.chisqd_core, "calc_int_chisqd", fake_chisqd)
 
     inputs = _bundle()
-    po_tensors = local._POTensors(
+    po_tensors = local_preparation.POTensors(
         cos_p=torch.ones(2), sin_p=torch.zeros(2), factor=torch.ones(2, 1)
     )
     auto_config = _base_config(settings=Settings(backend="auto"), include_PO=True)
-    chisqd, coords = local._evaluate_chisqd(inputs, None, po_tensors, auto_config)
+    chisqd, coords = local_loop.evaluate_chisqd(inputs, None, po_tensors, auto_config)
     assert coords.shape == (2, 1, 3)
     assert torch.equal(chisqd, torch.tensor([1.0, 2.0]))
     assert calls["coords"].get("atom_major", False) is False
@@ -382,7 +440,7 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     # Plain fused-capable pass requests the atom-major fast path explicitly.
     calls.clear()
     plain_config = _base_config(settings=Settings(backend="auto"))
-    local._evaluate_chisqd(inputs, None, None, plain_config)
+    local_loop.evaluate_chisqd(inputs, None, None, plain_config)
     assert calls["coords"]["atom_major"] is True
     assert calls["intensities"]["coords_sample_major"] is False
 
@@ -408,9 +466,11 @@ def test_asymmetric_and_intensities_passes_explicit_layout_without_retry(
         intensity_calls.append(kwargs)
         return torch.ones((2, 3))
 
-    monkeypatch.setattr(local.geometry, "asymmetric_coords", fake_coords)
-    monkeypatch.setattr(local.intensities, "calculate_intensities", fake_intensities)
-    coords, calculated = local._asymmetric_and_intensities(
+    monkeypatch.setattr(local_loop.geometry, "asymmetric_coords", fake_coords)
+    monkeypatch.setattr(
+        local_loop.intensities, "calculate_intensities", fake_intensities
+    )
+    coords, calculated = local_loop.asymmetric_and_intensities(
         _bundle(), _base_config(), prefer_atom_major=True
     )
     assert len(geometry_calls) == 1
@@ -451,7 +511,7 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         torsion_refinable_indices=(),
         init_cart_coords=(),
     )
-    intensity_result = local._intensities_to_chisqd(intensities, bundle, None)
+    intensity_result = local_loop.intensities_to_chisqd(intensities, bundle, None)
     assert torch.allclose(
         intensity_result, chisqd_core.calc_int_chisqd(intensities, **chisqd_tensors)
     )
@@ -471,7 +531,7 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         ),
         "n_points": 4,
     }
-    profile_result = local._intensities_to_chisqd(
+    profile_result = local_loop.intensities_to_chisqd(
         intensities, chisqd_tensors, profile_tensors
     )
     assert torch.allclose(
@@ -500,6 +560,6 @@ def test_dash_profile_fields_ignores_missing_crystal_source() -> None:
         chisqd=np.array([1.0]),
         iteration=0,
     )
-    local._dash_profile_fields(crystal, result, torch.ones((1, 2)))
+    local_postprocess.dash_profile_fields(crystal, result, torch.ones((1, 2)))
     assert result.profile_chisqd is None
     assert result.calculated_profile is None

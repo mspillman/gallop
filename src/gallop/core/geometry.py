@@ -169,75 +169,37 @@ def rotate_and_translate(
 
 
 def _get_asymmetric_coords_reference(
-    external: Tensor,
-    internal: Tensor,
-    position: list[Tensor],
-    rotation: list[Tensor],
-    torsion: list[Tensor],
-    initial_D2: list[Tensor],
-    zmatrices_degrees_of_freedom: list[int],
-    bond_connection: list[Tensor],
-    angle_connection: list[Tensor],
-    torsion_connection: list[Tensor],
-    torsion_refinable_indices: list[Tensor],
-    lattice_inv_matrix: Tensor,
-    init_cart_coords: list[Tensor | None],
+    inputs: chisqd_inputs.ChisqdInputs,
 ) -> Tensor:
     """
-    Take in a set of external and internal degrees of freedom and generate the
-    fractional coordinates of
-    all atoms in the asymmetric unit. Uses the NERF method for converting from
-    internal -> Cartesian coordinates.
+    Generate fractional coordinates of all atoms in the asymmetric unit from
+    a frozen chisqd input bundle using the eager reference path. Uses the NERF
+    method for converting from internal -> Cartesian coordinates.
 
     Args:
-        external (Tensor): Tensor of shape (n_samples, n_ext_DOF) - The external
-            degrees of freedom for the current problem. Where multiple
-            z-matrices are needed, then the order is
-            pos_1, pos_2 ... pos_n, rot_1, rot_2, ..., rot_n
-        internal (Tensor): Tensor of shape (n_samples, n_int_DOF) - The internal
-            degrees of freedom for the current problem. Where multiple
-            z-matrices are needed, then the order is tor_1, tor_2, ..., tor_n
-        position (List): List of 1-D index tensors, one per zmatrix, selecting
-            the external translation columns for that fragment.
-        rotation (List): List of 1-D index tensors, one per zmatrix, selecting
-            the external quaternion columns for that fragment.
-        torsion (List): List of 1-D index tensors, one per zmatrix, selecting
-            the internal torsion columns for that fragment.
-        initial_D2 (List): List of tensors of shape
-            ``(n_samples, n_atoms, 3)`` for each flexible zmatrix. Needed for
-            internal -> Cartesian.
-        zmatrices_degrees_of_freedom (List): List of integers, describing the
-            number of degrees of freedom for each zmatrix.
-            Note that rotations are considered to require 4 DoF due to the use
-            of quaternions. This is in contrast to normally reported values,
-            where Euler angles are usually considered instead.
-        bond_connection (List): List of 1-D tensors of shape ``(n_atoms,)``
-            for each flexible zmatrix. Needed for internal -> Cartesian.
-        angle_connection (List): List of 1-D tensors of shape ``(n_atoms,)``
-            for each flexible zmatrix. Needed for internal -> Cartesian.
-        torsion_connection (List): List of 1-D tensors of shape ``(n_atoms,)``
-            for each flexible zmatrix. Needed for internal -> Cartesian.
-        torsion_refinable_indices (List): List of 1-D index tensors of shape
-            ``(n_refinable,)`` containing the refinable torsion atom indices
-            for each zmatrix.
-        lattice_inv_matrix (Tensor): Inverse of the matrix representation of the
-            lattice of shape ``(3, 3)``. Needed for Cartesian -> fractional.
-        init_cart_coords (List): List of tensors of shape
-            ``(n_samples, n_atoms, 3)`` with the Cartesian coordinates of each
-            rigid-body Z-matrix, or ``None`` for non-rigid fragments. Needed
-            for rigid-body ZMs.
+        inputs: Frozen chisqd input bundle containing external/internal degrees
+            of freedom, per-fragment Z-matrix index blocks, NeRF reference
+            tensors, initial rigid coordinates and the inverse lattice matrix.
 
     Returns:
         Tensor: Fractional coordinates of all atoms in the asymmetric unit with
             shape ``(n_samples, n_atoms, 3)``.
+
+    Raises:
+        ValueError: If the bundle lacks external or internal coordinates.
     """
+    external = inputs.external
+    internal = inputs.internal
+    if external is None or internal is None:
+        raise ValueError("geometry requires external and internal coordinates")
     asymmetric_unit = []
-    for i, zm_dof in enumerate(zmatrices_degrees_of_freedom):
-        translation = external[:, position[i]].view(
-            external.shape[0], 1, len(position[i])
+    for i, zm_dof in enumerate(inputs.zmatrices_degrees_of_freedom):
+        position = inputs.position[i]
+        translation = external[:, position].view(
+            external.shape[0], 1, len(position)
         )  # Translations
         if zm_dof >= 7:
-            rot_in = external[:, rotation[i]]  # Quaternions for rotation
+            rot_in = external[:, inputs.rotation[i]]  # Quaternions for rotation
             # Ensure quaternions are unit quaterions then convert to matrices
             rot = rot_in.div(rot_in.norm(p=2, dim=-1, keepdim=True))
             R = get_rotation_matrices(rot)
@@ -245,19 +207,19 @@ def _get_asymmetric_coords_reference(
             if zm_dof > 7:
                 # Convert flexible ZM to Cartesian coords
                 cart_coords = zm_to_cart(
-                    internal[:, torsion[i]],
-                    initial_D2[i],
-                    bond_connection[i],
-                    angle_connection[i],
-                    torsion_connection[i],
-                    torsion_refinable_indices[i],
+                    internal[:, inputs.torsion[i]],
+                    inputs.initial_D2[i],
+                    inputs.bond_connection[i],
+                    inputs.angle_connection[i],
+                    inputs.torsion_connection[i],
+                    inputs.torsion_refinable_indices[i],
                 )
             else:
                 # Rigid body
-                cart_coords = cast(Tensor, init_cart_coords[i])
+                cart_coords = cast(Tensor, inputs.init_cart_coords[i])
 
             fractional_coords = rotate_and_translate(
-                cart_coords, R, translation, lattice_inv_matrix
+                cart_coords, R, translation, inputs.lattice_inv
             )
             asymmetric_unit.append(fractional_coords)
         else:
@@ -370,39 +332,13 @@ def asymmetric_coords(
             cannot handle the input.
     """
     global _triton_unavailable_announced, _fused_disabled
-    if inputs.external is None or inputs.internal is None:
+    external = inputs.external
+    internal = inputs.internal
+    if external is None or internal is None:
         raise ValueError("geometry requires external and internal coordinates")
     if triton_block_s <= 0:
         raise ValueError("triton_block_s must be positive")
-    external = inputs.external
-    internal = inputs.internal
-    position = list(inputs.position)
-    rotation = list(inputs.rotation)
-    torsion = list(inputs.torsion)
-    initial_D2 = list(inputs.initial_D2)
-    zmatrices_degrees_of_freedom = list(inputs.zmatrices_degrees_of_freedom)
-    bond_connection = list(inputs.bond_connection)
-    angle_connection = list(inputs.angle_connection)
-    torsion_connection = list(inputs.torsion_connection)
-    torsion_refinable_indices = list(inputs.torsion_refinable_indices)
-    lattice_inv_matrix = inputs.lattice_inv
-    init_cart_coords = list(inputs.init_cart_coords)
-    reason = backends.chain_unavailable_reason(
-        external,
-        internal,
-        position,
-        rotation,
-        torsion,
-        initial_D2,
-        zmatrices_degrees_of_freedom,
-        bond_connection,
-        angle_connection,
-        torsion_connection,
-        torsion_refinable_indices,
-        lattice_inv_matrix,
-        init_cart_coords,
-        atom_major=atom_major,
-    )
+    reason = backends.chain_unavailable_reason(inputs)
     explicit_backend = backends.parse_backend(backend)
     if explicit_backend is None and _fused_disabled:
         reason = reason or "fused kernels disabled after an earlier failure"
@@ -432,17 +368,17 @@ def asymmetric_coords(
                     _triton_impl.get_asymmetric_coords(
                         external,
                         internal,
-                        position,
-                        rotation,
-                        torsion,
-                        initial_D2,
-                        zmatrices_degrees_of_freedom,
-                        bond_connection,
-                        angle_connection,
-                        torsion_connection,
-                        torsion_refinable_indices,
-                        lattice_inv_matrix,
-                        init_cart_coords,
+                        list(inputs.position),
+                        list(inputs.rotation),
+                        list(inputs.torsion),
+                        list(inputs.initial_D2),
+                        list(inputs.zmatrices_degrees_of_freedom),
+                        list(inputs.bond_connection),
+                        list(inputs.angle_connection),
+                        list(inputs.torsion_connection),
+                        list(inputs.torsion_refinable_indices),
+                        inputs.lattice_inv,
+                        list(inputs.init_cart_coords),
                         atom_major=atom_major,
                         block_s=triton_block_s,
                     ),
@@ -466,21 +402,7 @@ def asymmetric_coords(
                         _exc,
                     )
 
-    result = _get_asymmetric_coords_reference(
-        external,
-        internal,
-        position,
-        rotation,
-        torsion,
-        initial_D2,
-        zmatrices_degrees_of_freedom,
-        bond_connection,
-        angle_connection,
-        torsion_connection,
-        torsion_refinable_indices,
-        lattice_inv_matrix,
-        init_cart_coords,
-    )
+    result = _get_asymmetric_coords_reference(inputs)
     if atom_major:
         return result.permute(1, 2, 0).contiguous()
     return result

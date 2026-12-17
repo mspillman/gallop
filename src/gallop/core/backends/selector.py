@@ -9,9 +9,12 @@ GPU by replacing `_is_cuda`.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import torch
+
+if TYPE_CHECKING:
+    from gallop.core.chisqd_inputs import ChisqdInputs
 
 
 class Backend(StrEnum):
@@ -200,30 +203,15 @@ def restraint_capable(
     )
 
 
-def chain_unavailable_reason(
-    external: torch.Tensor,
-    internal: torch.Tensor,
-    position: list[torch.Tensor],
-    rotation: list[torch.Tensor],
-    torsion: list[torch.Tensor],
-    initial_D2: list[torch.Tensor],
-    zmatrices_degrees_of_freedom: list[int],
-    bond_connection: list[torch.Tensor],
-    angle_connection: list[torch.Tensor],
-    torsion_connection: list[torch.Tensor],
-    torsion_refinable_indices: list[torch.Tensor],
-    lattice_inv_matrix: torch.Tensor,
-    init_cart_coords: list[torch.Tensor | None],
-    atom_major: bool = False,
-) -> str | None:
+def chain_unavailable_reason(inputs: ChisqdInputs) -> str | None:
     """Return why the fused ZM->Cart path cannot handle this input, or None if capable."""
-    del bond_connection, angle_connection
-    del torsion_connection, lattice_inv_matrix, init_cart_coords, atom_major
-    if not torch.is_tensor(external) or not _is_cuda(external):
+    external = inputs.external
+    internal = inputs.internal
+    if not isinstance(external, torch.Tensor) or not _is_cuda(external):
         return "external tensor is not on CUDA"
     if external.dtype != torch.float32:
         return f"dtype {external.dtype} is not float32"
-    if not torch.is_tensor(internal):
+    if not isinstance(internal, torch.Tensor):
         return "internal DoF tensor is missing"
     if not _is_cuda(internal):
         return "internal tensor is not on CUDA"
@@ -231,22 +219,24 @@ def chain_unavailable_reason(
         return f"internal dtype {internal.dtype} is not float32"
     if internal.ndim != 2 or internal.shape[0] != external.shape[0]:
         return "external/internal sample count mismatch"
+    dof = inputs.zmatrices_degrees_of_freedom
     if (
-        len(position) != len(zmatrices_degrees_of_freedom)
-        or len(rotation) != len(zmatrices_degrees_of_freedom)
-        or len(torsion) != len(zmatrices_degrees_of_freedom)
+        len(inputs.position) != len(dof)
+        or len(inputs.rotation) != len(dof)
+        or len(inputs.torsion) != len(dof)
     ):
         return "fragment index block count mismatch"
-    flexible = [i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7]
-    total_tors = sum(int(torsion_refinable_indices[i].numel()) for i in flexible)
+    flexible = [i for i, fragment_dof in enumerate(dof) if fragment_dof > 7]
+    refinable_indices = inputs.torsion_refinable_indices
+    total_tors = sum(int(refinable_indices[i].numel()) for i in flexible)
     if int(internal.shape[1]) != total_tors:
         return (
             f"internal width {int(internal.shape[1])} != {total_tors} "
             "(torsion shadowing?)"
         )
     for i in flexible:
-        d2 = initial_D2[i]
-        if not torch.is_tensor(d2) or d2.ndim != 3 or d2.shape[2] != 3:
+        d2 = inputs.initial_D2[i]
+        if not isinstance(d2, torch.Tensor) or d2.ndim != 3 or d2.shape[2] != 3:
             return "unexpected initial_D2 shape"
         if d2.shape[0] != external.shape[0]:
             return "initial_D2 sample count mismatch"
@@ -254,7 +244,7 @@ def chain_unavailable_reason(
             for row in {d2.shape[0] // 2, d2.shape[0] - 1}:
                 if not torch.equal(d2[row], d2[0]):
                     return "initial_D2 is not sample-invariant"
-        refs = torsion_refinable_indices[i].reshape(-1)
+        refs = refinable_indices[i].reshape(-1)
         if refs.numel() and bool((refs < 3).any().item()):
             return "refinable torsion defined on one of the first 3 atoms"
         if d2.shape[1] < 4:
@@ -262,42 +252,9 @@ def chain_unavailable_reason(
     return None
 
 
-def chain_capable(
-    external: torch.Tensor,
-    internal: torch.Tensor,
-    position: list[torch.Tensor],
-    rotation: list[torch.Tensor],
-    torsion: list[torch.Tensor],
-    initial_D2: list[torch.Tensor],
-    zmatrices_degrees_of_freedom: list[int],
-    bond_connection: list[torch.Tensor],
-    angle_connection: list[torch.Tensor],
-    torsion_connection: list[torch.Tensor],
-    torsion_refinable_indices: list[torch.Tensor],
-    lattice_inv_matrix: torch.Tensor,
-    init_cart_coords: list[torch.Tensor | None],
-    atom_major: bool = False,
-) -> bool:
+def chain_capable(inputs: ChisqdInputs) -> bool:
     """Return whether the fused ZM->Cart path can handle the supplied input."""
-    return (
-        chain_unavailable_reason(
-            external,
-            internal,
-            position,
-            rotation,
-            torsion,
-            initial_D2,
-            zmatrices_degrees_of_freedom,
-            bond_connection,
-            angle_connection,
-            torsion_connection,
-            torsion_refinable_indices,
-            lattice_inv_matrix,
-            init_cart_coords,
-            atom_major=atom_major,
-        )
-        is None
-    )
+    return chain_unavailable_reason(inputs) is None
 
 
 def intensities_unavailable_reason(

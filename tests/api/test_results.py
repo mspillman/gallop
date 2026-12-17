@@ -18,6 +18,15 @@ from gallop.optim.settings import Settings
 from gallop.io.zmatrix import add_zmatrix
 
 
+def test_default_run_settings_and_optimiser_settings_agree() -> None:
+    """Default Settings equal the conversion of default RunSettings so defaults cannot drift."""
+    default_settings = Settings()
+    converted = run_settings_to_settings(RunSettings())
+    assert converted == default_settings
+    for field in Settings.__dataclass_fields__:
+        assert getattr(converted, field) == getattr(default_settings, field), field
+
+
 def test_run_settings_conversion_maps_all_runtime_fields() -> None:
     """Grouped RunSettings converts once into a frozen Settings with all runtime fields."""
     run = RunSettings(

@@ -227,7 +227,7 @@ def test_restraint_bundle_built_once_per_run(
         calls["count"] += 1
         return original(crystal, dtype, device)
 
-    monkeypatch.setattr(local.chisqd_inputs, "get_restraint_tensors", counting_builder)
+    monkeypatch.setattr(chisqd_inputs, "get_restraint_tensors", counting_builder)
     _run_minimise(
         structure,
         external,
@@ -330,7 +330,7 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
         kwargs["backend"] = "reference"
         return original_penalty(coords, bundle, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(local.restraints, "get_restraint_penalties", forced_reference)
+    monkeypatch.setattr(restraints, "get_restraint_penalties", forced_reference)
     reference_result = local.minimise(
         structure,
         external=external,
@@ -360,7 +360,7 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
         kwargs["backend"] = "fused"
         return original_penalty(coords, bundle, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(local.restraints, "get_restraint_penalties", forced_fused)
+    monkeypatch.setattr(restraints, "get_restraint_penalties", forced_fused)
     fused_result = local.minimise(
         structure,
         external=external,

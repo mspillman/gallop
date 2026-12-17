@@ -275,22 +275,7 @@ def get_chisqd(
     if use_atom_major:
         if inputs.external is None or inputs.internal is None:
             raise ValueError("geometry requires external and internal coordinates")
-        reason = backends.chain_unavailable_reason(
-            inputs.external,
-            inputs.internal,
-            list(inputs.position),
-            list(inputs.rotation),
-            list(inputs.torsion),
-            list(inputs.initial_D2),
-            list(inputs.zmatrices_degrees_of_freedom),
-            list(inputs.bond_connection),
-            list(inputs.angle_connection),
-            list(inputs.torsion_connection),
-            list(inputs.torsion_refinable_indices),
-            inputs.lattice_inv,
-            list(inputs.init_cart_coords),
-            atom_major=True,
-        )
+        reason = backends.chain_unavailable_reason(inputs)
         resolved_geometry = backends.resolve_chain_backend(geometry_choice, reason)
         use_atom_major = resolved_geometry is backends.Backend.FUSED
     asymmetric_frac_coords = _geometry_from_inputs(
