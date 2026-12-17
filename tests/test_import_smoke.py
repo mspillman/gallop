@@ -50,7 +50,6 @@ CORE_MODULES = [
     "gallop.optim.schedules",
     "gallop.optim.seeding",
     "gallop.optim.swarm",
-    "gallop.cli",
 ]
 
 

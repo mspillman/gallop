@@ -6,6 +6,8 @@ Provides functions for the web app focussed on plotting
 """
 
 from typing import Any
+from pathlib import Path
+import gemmi
 import numpy as np
 import streamlit as st
 import mpld3
@@ -13,8 +15,6 @@ import matplotlib.pyplot as plt
 import py3Dmol
 import pandas as pd
 import altair as alt
-import glob
-import os
 
 from gallop.result import RunResult
 from gallop.config import RunSettings, UIState
@@ -43,6 +43,31 @@ def plot_swarms(chisqd: np.ndarray, run_settings: RunSettings) -> Any:
     st.altair_chart(chart)
 
 
+def filter_structure_cif(cif_text: str, hide_H: bool) -> str:
+    """Return CIF text with hydrogen atom-site rows removed when hide_H is true."""
+    if not hide_H:
+        return cif_text
+    document = gemmi.cif.read_string(cif_text)
+    for block in document:
+        item = block.find_loop_item("_atom_site_type_symbol")
+        if item is None:
+            continue
+        loop = item.loop
+        if loop is None:
+            continue
+        width = loop.width()
+        if width < 1:
+            continue
+        values = list(loop.values)
+        rows = [values[index : index + width] for index in range(0, len(values), width)]
+        kept_rows = [
+            row for row in rows if row and gemmi.cif.as_string(row[0]).strip() != "H"
+        ]
+        columns = [[row[column] for row in kept_rows] for column in range(width)]
+        loop.set_all_values(columns)
+    return document.as_string()
+
+
 def plot_structure(
     result: RunResult,
     Crystal: Any,
@@ -58,26 +83,18 @@ def plot_structure(
         st.write(f"Iteration {i + 1}")
     animation = ui_state.animate_structure
     if not animation:
-        write_best_result_cif(Crystal, result, filename_root="plot")
-        fn = glob.glob("plot*.cif")[0]
-        with open(fn, "r") as cif:
-            lines = []
-            for line in cif:
-                if hide_H:
-                    splitline = list(filter(None, line.strip().split(" ")))
-                    if splitline[0] != "H":
-                        lines.append(line)
-                else:
-                    lines.append(line)
-        cif.close()
-        os.remove(fn)
-        cif = "\n".join(lines)
+        cif_path = write_best_result_cif(Crystal, result, filename_root="plot")
+        try:
+            cif_text = Path(cif_path).read_text(encoding="utf-8")
+        finally:
+            Path(cif_path).unlink(missing_ok=True)
+        cif = filter_structure_cif(cif_text, hide_H)
     else:
         cifs = trajectory_cif_frames(Crystal, result, decimals=3)
         save_animation_from_trajectory(
             result, Crystal, cifs=cifs, filename_root="plot", interval=interval
         )
-        cif = cifs[-1]
+        cif = filter_structure_cif(cifs[-1], hide_H)
     view = py3Dmol.view()
     view.addModel(
         cif,

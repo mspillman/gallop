@@ -104,54 +104,40 @@ def add_zmatrices(struct: Any, zms: list[Any], run_settings: RunSettings) -> Non
             add_zmatrix(struct, z)
 
 
+_RESTRAINT_FIELD_COUNTS = {"distance": 4, "angle": 6, "torsion": 6}
+
+
+def _parse_ui_restraint(fields: list[str], restraint_type: str) -> dict[str, Any]:
+    """Validate one comma-separated UI restraint row and return its specification."""
+    expected = _RESTRAINT_FIELD_COUNTS[restraint_type]
+    if len(fields) != expected:
+        raise ValueError(
+            f"{restraint_type} restraint requires {expected} fields "
+            f"(atom labels, value, weight); got {len(fields)}: {', '.join(fields)}"
+        )
+    if any(not field for field in fields):
+        raise ValueError(
+            f"{restraint_type} restraint fields must not be empty: {', '.join(fields)}"
+        )
+    try:
+        value = float(fields[-2])
+        weight = float(fields[-1])
+    except ValueError as exc:
+        raise ValueError(
+            f"{restraint_type} restraint value and weight must be numbers: "
+            f"{', '.join(fields)}"
+        ) from exc
+    restraint: dict[str, Any] = {"type": restraint_type}
+    for index in range(expected - 2):
+        restraint[f"atom{index + 1}"] = fields[index]
+    restraint["value"] = value
+    restraint["weight"] = weight
+    return restraint
+
+
 def _add_ui_restraint(struct: Any, fields: list[str], restraint_type: str) -> None:
     """Parse one comma-separated UI restraint string and add it to the structure."""
-    if restraint_type == "distance" and len(fields) >= 4:
-        struct.add_restraint(
-            {
-                "type": "distance",
-                "atom1": fields[0],
-                "atom2": fields[1],
-                "value": float(fields[2]),
-                "weight": float(fields[3]),
-            }
-        )
-    elif restraint_type == "angle" and len(fields) >= 6:
-        struct.add_restraint(
-            {
-                "type": "angle",
-                "atom1": fields[0],
-                "atom2": fields[1],
-                "atom3": fields[2],
-                "atom4": fields[3],
-                "value": float(fields[4]),
-                "weight": float(fields[5]),
-            }
-        )
-    elif restraint_type == "angle" and len(fields) == 5:
-        struct.add_restraint(
-            {
-                "type": "angle",
-                "atom1": fields[1],
-                "atom2": fields[0],
-                "atom3": fields[1],
-                "atom4": fields[2],
-                "value": float(fields[3]),
-                "weight": float(fields[4]),
-            }
-        )
-    elif restraint_type == "torsion" and len(fields) >= 6:
-        struct.add_restraint(
-            {
-                "type": "torsion",
-                "atom1": fields[0],
-                "atom2": fields[1],
-                "atom3": fields[2],
-                "atom4": fields[3],
-                "value": float(fields[4]),
-                "weight": float(fields[5]),
-            }
-        )
+    struct.add_restraint(_parse_ui_restraint(fields, restraint_type))
 
 
 def apply_ui_restraints(struct: Any, ui_state: UIState) -> None:

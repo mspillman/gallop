@@ -17,7 +17,6 @@ __author__ = "Mark Spillman"
 __all__ = [
     "api",
     "app",
-    "cli",
     "config",
     "core",
     "io",

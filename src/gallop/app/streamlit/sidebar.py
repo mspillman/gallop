@@ -3,9 +3,7 @@ Sidebar controls and structure/parameter display tables for the Streamlit app.
 """
 
 from typing import Any
-import logging
 import os
-import sys
 
 import numpy as np
 import pandas as pd
@@ -19,8 +17,6 @@ from gallop.core import chisqd, chisqd_inputs
 
 from . import settings
 from .structure import minimiser_device, reflection_count
-
-logger = logging.getLogger(__name__)
 
 
 def improve_GPU_memory_use(
@@ -59,6 +55,12 @@ def improve_GPU_memory_use(
     del inputs, chisqd_result
 
 
+def reset_app_state() -> None:
+    """Clear the Streamlit session state and rerun the app from the top."""
+    st.session_state.clear()
+    st.rerun()
+
+
 def sidebar() -> tuple[RunSettings, UIState, str]:
     """Render the sidebar reset control and return typed settings and filename."""
     loaded_run, loaded_ui, filename = settings.load_settings()
@@ -66,42 +68,8 @@ def sidebar() -> tuple[RunSettings, UIState, str]:
     settings.save_settings(run_settings, ui_state, filename)
 
     st.sidebar.write("")
-    reset = st.sidebar.button("Reset GALLOP")
-    # This code for resetting streamlit is a bit of an ugly hack, but it
-    # works. If there's a more elegant way to do it, it's not easy to find!
-    # The code writes out a short script - batch on Windows, otherwise a .py
-    # which is then called. This kills the running streamlit process, and then
-    # starts a new one.
-    # Need parent directory of GALLOP folder to check if it's been run from a
-    # file, or if GALLOP is installed.
-    if reset:
-        filedir = os.path.dirname(sys.argv[0])
-        logger.info("Reset script directory: %s", filedir)
-        # Windows
-        if os.name == "nt":
-            lines = [
-                'taskkill /IM "streamlit.exe" /F /T\n',
-                "streamlit run " + os.path.join(filedir, "main.py"),
-            ]
-            with open(os.path.join(filedir, "reset.bat"), "w") as reset_script:
-                reset_script.writelines(lines)
-            reset_script.close()
-            os.system("START /B " + os.path.join(filedir, "reset.bat"))
-        # Linux
-        else:
-            script = str(os.path.join(filedir, "main.py"))
-            lines = [
-                "import os\n",
-                "import time\n",
-                'os.system("pkill -f streamlit")\n',
-                "time.sleep(1)\n",
-                f"# comment {script}\n",
-                f'os.system("streamlit run {script}")\n',
-            ]
-            with open(os.path.join(filedir, "reset.py"), "w") as reset_script:
-                reset_script.writelines(lines)
-            reset_script.close()
-            os.system("python3 " + os.path.join(filedir, "reset.py") + " &>/dev/null")
+    if st.sidebar.button("Reset GALLOP"):
+        reset_app_state()
 
     return run_settings, ui_state, filename
 

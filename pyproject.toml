@@ -47,7 +47,7 @@ ui = [
 
 
 [project.scripts]
-gallop-ui = "gallop.cli:main"
+gallop-ui = "gallop.app.streamlit.launcher:main"
 
 [tool.setuptools.packages.find]
 # Development tools/tests are not part of the distribution.

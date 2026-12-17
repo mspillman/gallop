@@ -36,6 +36,7 @@ function = st.sidebar.radio(
         "GALLOP",
         "View previous results",
     ],
+    key="function",
 )
 # Re-enable this in a future update, once help files are written!
 # "Instructions"])
@@ -104,7 +105,11 @@ elif function == "GALLOP":
             struct, run_settings, pawley_program, sdi, gpx, out, cif, ins, hkl
         )
         su.structure.add_zmatrices(struct, zms, run_settings)
-        su.structure.apply_ui_restraints(struct, ui_state)
+        try:
+            su.structure.apply_ui_restraints(struct, ui_state)
+        except ValueError as exc:
+            st.error(f"Invalid restraint: {exc}")
+            st.stop()
         min_settings = run_settings_to_settings(run_settings)
         n_reflections = su.structure.reflection_count(struct, run_settings)
         device = su.structure.minimiser_device(run_settings)

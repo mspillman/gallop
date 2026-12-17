@@ -2,8 +2,8 @@
 
 Pytest is the test framework. Tests mirror the source tree:
 `src/gallop/<area>/<module>.py` is tested by `tests/<area>/test_<module>.py`.
-Package-root modules (`cli.py`, `__init__.py`)
-get top-level tests. Shared infrastructure is deliberately **not** mirrored:
+Package-root modules (`__init__.py`) get top-level tests; the Streamlit app
+launcher is tested at `tests/app/test_launcher.py`. Shared infrastructure is deliberately **not** mirrored:
 `tests/data/` (synthetic inputs), `tests/fixtures/` (golden `.npz` arrays),
 `tests/baselines/` (golden metadata JSON) and `tests/tools/` (harness scripts).
 

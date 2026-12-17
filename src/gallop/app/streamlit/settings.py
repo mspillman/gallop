@@ -6,11 +6,11 @@ Provides functions for the web app focussed on user settings
 """
 
 from typing import Any
-import glob
-import os
+from collections import defaultdict
+from pathlib import Path
+import sys
 import torch
 import streamlit as st
-from collections import defaultdict
 
 # GALLOP related
 import gallop
@@ -37,53 +37,87 @@ def get_options(value: Any, options: list[Any]) -> list[Any]:
     return [value] + options
 
 
-def _loaded_settings_path(filename: str) -> str:
-    """Return the packaged user-settings path for one selected filename."""
-    filedir = os.path.dirname(gallop.__file__)
-    return os.path.join(filedir, "user_settings", filename)
+DEFAULT_SETTINGS_FILENAME = "Default.json"
+
+
+def _platform_data_root() -> Path:
+    """Return the platform-specific root for per-user application data."""
+    home = Path.home()
+    if sys.platform == "win32":
+        return home / "AppData" / "Local"
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support"
+    return home / ".local" / "share"
+
+
+def user_settings_dir() -> Path:
+    """Return the user-writable directory holding saved settings documents."""
+    return _platform_data_root() / "gallop" / "user_settings"
+
+
+def packaged_default_settings_path() -> Path:
+    """Return the path of the read-only shipped default settings document."""
+    package_dir = Path(gallop.__file__).resolve().parent
+    return package_dir / "user_settings" / DEFAULT_SETTINGS_FILENAME
+
+
+def settings_path(filename: str) -> Path:
+    """Return the user-directory path for one settings document filename."""
+    name = Path(filename).name
+    if name in {"", ".", ".."}:
+        raise ValueError(f"invalid settings filename: {filename!r}")
+    return user_settings_dir() / name
+
+
+def _load_settings_path(filename: str) -> Path:
+    """Resolve a load path, falling back to the shipped default when absent."""
+    candidate = settings_path(filename)
+    if candidate.is_file() or filename != DEFAULT_SETTINGS_FILENAME:
+        return candidate
+    return packaged_default_settings_path()
+
+
+def _available_settings_filenames() -> list[str]:
+    """List the shipped default and user-saved settings filenames."""
+    directory = user_settings_dir()
+    user_files: list[str] = []
+    if directory.is_dir():
+        user_files = sorted(
+            path.name for path in directory.glob("*.json") if path.is_file()
+        )
+    if DEFAULT_SETTINGS_FILENAME in user_files:
+        user_files.remove(DEFAULT_SETTINGS_FILENAME)
+    return [DEFAULT_SETTINGS_FILENAME, *user_files]
 
 
 def load_settings() -> tuple[RunSettings, UIState, str]:
     """Render the load-settings sidebar form and return typed settings and filename."""
-    filedir = os.path.dirname(gallop.__file__)
     all_settings = RunSettings()
     ui_state = UIState()
-    filename = "Default.json"
+    filename = DEFAULT_SETTINGS_FILENAME
     with st.sidebar.expander(label="Load settings", expanded=False):
         with st.form(key="loadsettings"):
-            if not os.path.exists(os.path.join(filedir, "user_settings")):
-                st.error("No settings directory found")
-            else:
-                settings_files = list(
-                    glob.iglob(os.path.join(filedir, "user_settings", "*.json"))
+            settings_files = get_options(
+                DEFAULT_SETTINGS_FILENAME, _available_settings_filenames()
+            )
+            filename = st.selectbox(
+                "Choose settings file to load",
+                settings_files,
+                key="load_settings",
+            )
+            st.form_submit_button(label="Load")
+            try:
+                all_settings, ui_state = load_settings_document(
+                    _load_settings_path(filename)
                 )
-                settings_files = [
-                    x.split("user_settings")[-1].strip("\\").strip("/")
-                    for x in settings_files
-                ]
-                settings_files = get_options("Default.json", settings_files)
-                if len(settings_files) > 0:
-                    filename = st.selectbox(
-                        "Choose settings file to load",
-                        settings_files,
-                        key="load_settings",
-                    )
-                else:
-                    st.error("No saved settings files found")
-                st.form_submit_button(label="Load")
-                try:
-                    all_settings, ui_state = load_settings_document(
-                        _loaded_settings_path(filename)
-                    )
-                    st.success(f"Loaded settings from {filename}")
-                except (OSError, ValueError) as exc:
-                    st.error(f"Could not load settings from {filename}: {exc}")
+                st.success(f"Loaded settings from {filename}")
+            except (OSError, ValueError) as exc:
+                st.error(f"Could not load settings from {filename}: {exc}")
     return all_settings, ui_state, filename
 
 
 def save_settings(run_settings: RunSettings, ui_state: UIState, filename: str) -> None:
     """Render the save-settings sidebar form and write the JSON document."""
-    filedir = os.path.dirname(gallop.__file__)
     with st.sidebar.expander(label="Save settings", expanded=False):
         settings_name = st.text_input(
             "Enter name to save",
@@ -94,13 +128,16 @@ def save_settings(run_settings: RunSettings, ui_state: UIState, filename: str) -
         )
         if settings_name != "":
             if st.button("Save"):
-                if not os.path.exists(os.path.join(filedir, "user_settings")):
-                    os.mkdir(os.path.join(filedir, "user_settings"))
-                if ".json" not in settings_name:
+                if not settings_name.endswith(".json"):
                     settings_name = settings_name + ".json"
-                settings_path = os.path.join(filedir, "user_settings", settings_name)
-                save_settings_document(settings_path, run_settings, ui_state)
-                st.success("Saved")
+                try:
+                    document_path = settings_path(settings_name)
+                    document_path.parent.mkdir(parents=True, exist_ok=True)
+                    save_settings_document(document_path, run_settings, ui_state)
+                except (OSError, ValueError) as exc:
+                    st.error(f"Could not save settings to {settings_name}: {exc}")
+                else:
+                    st.success("Saved")
 
 
 def general_settings(
@@ -477,9 +514,8 @@ def local_settings(
                 )
                 angle_restraints = loaded_ui.angle_restraints
                 st.write(
-                    "Enter the atom labels (3 or 4), angle and \
-                        weight (separated by commas, e.g. C1,C2,C3,121.1,0.5 \
-                        or C1,C2,C3,C4,121.1,0.5)"
+                    "Enter the four atom labels, angle and weight "
+                    "(separated by commas, e.g. C1,C2,C3,C4,121.1,0.5)"
                 )
                 if angle_restraints is None:
                     angle_restraints = defaultdict(str)

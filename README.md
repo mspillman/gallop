@@ -149,13 +149,13 @@ Use this [Colab Notebook to try the _GALLOP_ browser interface for free](https:/
 You will need a Google account to run the notebook, and an ngrok authentication key, which can be obtained for free at https://ngrok.com/
 Save a copy of the notebook to your own Google drive for easy access in the future.
 #### **Local operation:**
-Once _GALLOP_ has been installed successfully, Windows users with Python added to their PATH environment variable can simply double click on the supplied ```gallop.bat``` file to automatically run the below command:
+Once _GALLOP_ has been installed successfully, Windows users can simply double click on the supplied ```run-gallop.bat``` file to automatically run the below command:
 ```
 gallop-ui
 ```
- Alternatively, those using Anaconda should open the Anaconda prompt, then run the batch file by typing:
+ Alternatively, those using Anaconda should open the Anaconda prompt and start the browser interface by typing:
 ```
-gallop
+gallop-ui
 ```
 
 A browser window will be opened displaying the _GALLOP_ interface:
@@ -383,7 +383,7 @@ The simplest way to get started with _GALLOP_ is to use the [uv package manageme
 3. Once uv and git are installed, download the GALLOP [installer.bat](https://github.com/mspillman/gallop/blob/development/installer.bat) and [run-gallop.bat](https://github.com/mspillman/gallop/blob/development/run-gallop.bat) files to your machine.
 4. Create a folder called "gallop" in a sensible location, e.g. C:\Users\username\gallop and copy the installer.bat and run-gallop.bat files to the new folder.
 5. The first time you want to use gallop, you need to run the installer file. Simply double click the installer.bat file. If this is the first time you have used it on your machine, a Windows defender dialog may appear. To allow the script to run, click "more info" then "Run anyway".
-6. Once the installer has finished running, you can then run gallop by double clicking the run-gallop.py file.
+6. Once the installer has finished running, you can then run gallop by double clicking the run-gallop.bat file.
 7. Confirm it works by running one of the example datasets. If GALLOP runs, and it makes use of your GPU (check your system monitor to confirm) then everything should be running smoothly.
 
 **Other environments:**
@@ -391,8 +391,10 @@ The simplest way to get started with _GALLOP_ is to use the [uv package manageme
 On linux or mac (not tested) environments, it should be possible to install gallop into an environment of your choice by running:
 
 ```
-git clone https://github.com/mspillman/gallop.git && cd gallop && pip install .
+git clone https://github.com/mspillman/gallop.git && cd gallop && pip install ".[ui]"
 ```
+
+The `ui` extra installs Streamlit and the plotting packages used by the browser interface.
 
 Regardless of platform, if C++ build tools are not available, attempting installation is likely to result in an error.
 

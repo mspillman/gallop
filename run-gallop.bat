@@ -18,7 +18,7 @@ echo Looking for the virtual environment...
 REM Check if the virtual environment exists. If not, give a helpful error.
 if not exist "%VENV_PATH%\Scripts\activate.bat" (
     echo ERROR: Virtual environment not found.
-    echo Please run the 'setup.bat' script first to install the application.
+    echo Please run the 'installer.bat' script first to install the application.
     echo.
     pause
     exit /b 1

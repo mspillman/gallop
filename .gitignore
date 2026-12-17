@@ -114,10 +114,8 @@ dmypy.json
 .pyre/
 *GALLOP_Settings.json
 *.cif
-reset.bat
 GALLOP_results/
 .vscode/
-GALLOP_user_settings/test.json
 viz.html
 src/gallop/user_settings/multiGPU.json
 
