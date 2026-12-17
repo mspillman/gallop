@@ -146,6 +146,114 @@ def test_int_chisqd_scale_invariance() -> None:
     assert torch.allclose(base, scaled, rtol=0.0, atol=1e-12)
 
 
+@pytest.mark.characterisation
+def test_int_chisqd_small_peak_counts_follow_n_minus_two_denominator() -> None:
+    """Peak counts at or below two expose the (n_peaks - 2) denominator as infinity, NaN or zero."""
+    two_by_two_a = torch.eye(2, dtype=torch.float64)
+    two_obs = torch.tensor([1.0, 2.0], dtype=torch.float64)
+    two_s11 = two_by_two_a @ two_obs
+    with_residual = chisqd.calc_int_chisqd(
+        torch.tensor([[1.0, 1.0]], dtype=torch.float64),
+        two_by_two_a,
+        two_obs,
+        two_s11,
+    )
+    assert torch.isinf(with_residual).all()
+    assert (with_residual > 0).all()
+    exact_fit = chisqd.calc_int_chisqd(
+        torch.tensor([[2.0, 4.0]], dtype=torch.float64),
+        two_by_two_a,
+        two_obs,
+        two_s11,
+    )
+    assert torch.isnan(exact_fit).all()
+
+    single_a = torch.tensor([[2.0]], dtype=torch.float64)
+    single_obs = torch.tensor([1.0], dtype=torch.float64)
+    single_s11 = single_a @ single_obs
+    single_nonzero = chisqd.calc_int_chisqd(
+        torch.tensor([[1.2]], dtype=torch.float64),
+        single_a,
+        single_obs,
+        single_s11,
+    )
+    assert torch.isfinite(single_nonzero).all()
+    assert torch.allclose(single_nonzero, torch.zeros_like(single_nonzero), atol=1e-12)
+    single_zero = chisqd.calc_int_chisqd(
+        torch.zeros((1, 1), dtype=torch.float64),
+        single_a,
+        single_obs,
+        single_s11,
+    )
+    assert torch.isnan(single_zero).all()
+
+    empty_a = torch.zeros((0, 0), dtype=torch.float64)
+    empty_obs = torch.zeros(0, dtype=torch.float64)
+    no_peaks = chisqd.calc_int_chisqd(
+        torch.zeros((2, 0), dtype=torch.float64),
+        empty_a,
+        empty_obs,
+        empty_a @ empty_obs,
+    )
+    assert no_peaks.shape == (2,)
+    assert torch.isnan(no_peaks).all()
+
+
+def test_int_chisqd_single_sample_matches_manual_quadratic_form() -> None:
+    """One calculated pattern agrees with the direct quadratic form and the reference evaluation."""
+    x = torch.tensor([[1.2, 0.4, 2.0, 0.8]], dtype=torch.float64)
+    a = torch.tensor(
+        [
+            [2.0, 0.3, 0.1, 0.0],
+            [0.3, 1.7, 0.2, 0.1],
+            [0.1, 0.2, 1.4, 0.25],
+            [0.0, 0.1, 0.25, 1.1],
+        ],
+        dtype=torch.float64,
+    )
+    obs = torch.tensor([1.0, 0.5, 1.2, 0.7], dtype=torch.float64)
+    s11 = a @ obs
+    out = chisqd.calc_int_chisqd(x, a, obs, s11)
+    assert out.shape == (1,)
+    row = x[0]
+    scale = torch.dot(row, s11) / (row @ a @ row)
+    diff = obs - scale * row
+    expected = (diff @ a @ diff) / (x.shape[1] - 2)
+    assert torch.allclose(out, expected.reshape(1), rtol=0.0, atol=1e-12)
+    reference = chisqd._calc_int_chisqd_reference(x, a, obs, s11)
+    assert torch.allclose(out, reference, rtol=0.0, atol=1e-12)
+
+
+def test_int_chisqd_non_diagonal_inverse_covariance_uses_off_diagonal_terms() -> None:
+    """Off-diagonal inverse-covariance entries contribute to chi-squared rather than being ignored."""
+    x = torch.tensor([[0.8, 1.5, 0.3], [1.1, 0.2, 1.9]], dtype=torch.float64)
+    diagonal = torch.tensor([1.5, 2.0, 1.2], dtype=torch.float64)
+    off_diagonal = torch.tensor(
+        [[0.0, 0.45, -0.2], [0.45, 0.0, 0.3], [-0.2, 0.3, 0.0]],
+        dtype=torch.float64,
+    )
+    a = torch.diag(diagonal) + off_diagonal
+    obs = torch.tensor([1.0, 0.6, 1.3], dtype=torch.float64)
+    s11 = a @ obs
+    out = chisqd.calc_int_chisqd(x, a, obs, s11)
+    manual = []
+    for row in x:
+        scale = torch.dot(row, s11) / (row @ a @ row)
+        diff = obs - scale * row
+        manual.append((diff @ a @ diff) / (x.shape[1] - 2))
+    expected = torch.stack(manual)
+    assert torch.allclose(out, expected, rtol=0.0, atol=1e-12)
+    diagonal_only = chisqd.calc_int_chisqd(
+        x,
+        torch.diag(diagonal),
+        obs,
+        torch.diag(diagonal) @ obs,
+    )
+    assert not torch.allclose(out, diagonal_only, rtol=1e-3, atol=1e-3)
+    reference = chisqd._calc_int_chisqd_reference(x, a, obs, s11)
+    assert torch.allclose(out, reference, rtol=0.0, atol=1e-12)
+
+
 def _profile_structure(seed: int = 7) -> SimpleNamespace:
     """Return a minimal synthetic structure carrying profile arrays."""
     rng = np.random.default_rng(seed)

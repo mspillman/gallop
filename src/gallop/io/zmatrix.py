@@ -195,10 +195,10 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
                 continue
             row = list(fields)
             if len(row) < 7:
-                padding = []
-                for missing_index in range(7 - len(row)):
-                    padding.append("0" if missing_index % 2 == 0 else "0.000")
-                row.extend(padding)
+                # Field 0 is the element; odd fields are integer connection
+                # indices and even fields are floating-point values.
+                for field_index in range(len(row), 7):
+                    row.append("0" if field_index % 2 == 1 else "0.000")
             zmatrix_rows.append((row, line_no))
     if not zmatrix_rows:
         raise ValueError(f"{filename}: Gaussian Z-matrix contains no atoms")

@@ -595,3 +595,46 @@ def test_calculate_intensities_zero_scattering_prefix_is_zero() -> None:
         backend="reference",
     )
     assert torch.equal(out, torch.zeros_like(out))
+
+
+@pytest.mark.parametrize(
+    "scale", [1e-9, 1e4], ids=["tiny-scattering-vector", "large-scattering-vector"]
+)
+def test_calculate_intensities_extreme_reflection_magnitudes_match_oracle(
+    scale: float,
+) -> None:
+    """Very small and large reflection vectors give finite intensities matching the NumPy oracle."""
+    case = _sg_case(1, max_reflections=16, n_samples=2)
+    coords, hkl, full_prefix, affine, centric = case["args"]
+    hkl_scaled = (hkl * scale).clone()
+    out = _calc_intensities(
+        coords, hkl_scaled, full_prefix, affine, centric, backend="reference"
+    )
+    assert out.shape == (2, int(hkl.shape[1]))
+    assert torch.isfinite(out).all()
+    oracle = torch.from_numpy(
+        _numpy_generic_expansion_oracle(
+            case["coords"],
+            hkl_scaled.numpy(),
+            case["full_prefix"],
+            case["affine"],
+            centric,
+        )
+    )
+    assert _relative_max_error(out, oracle) <= 1e-8
+    if scale < 1.0:
+        coherent = (full_prefix.sum(dim=1) ** 2).reshape(1, -1).expand_as(out)
+        assert torch.allclose(out, coherent, rtol=1e-8, atol=1e-8)
+
+
+def test_calculate_intensities_zero_samples_returns_empty_tensor() -> None:
+    """Zero samples produce an empty (0, n_reflections) tensor without error."""
+    case = _sg_case(14, n_samples=0, max_reflections=8)
+    coords, hkl, full_prefix, affine, centric = case["args"]
+    assert coords.shape == (0, N_ATOMS, 3)
+    inputs = _make_inputs(coords, hkl, full_prefix, affine, centric)
+    assert inputs.n_samples == 0
+    out = I.calculate_intensities(inputs, coords, backend="reference")
+    assert out.shape == (0, int(hkl.shape[1]))
+    assert out.numel() == 0
+    assert out.dtype == coords.dtype

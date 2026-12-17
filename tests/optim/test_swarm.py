@@ -6,6 +6,8 @@ this file as it is added.
 """
 
 from __future__ import annotations
+
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -213,6 +215,89 @@ def test_initial_positions_shapes_bounds_and_seeding(data_dir: Path) -> None:
             assert np.array_equal(internal, second_int)
     with pytest.raises(ValueError, match="latin or uniform"):
         Swarm(structure, n_particles=4, n_swarms=1).get_initial_positions(method="bad")
+
+
+def _write_synthetic_mdb(path: Path, n_rows: int, bins: int = 18) -> Path:
+    """Write a synthetic DASH MDB file with one histogram row per torsion."""
+    lines = [f"{index} MDB " + " ".join(["5"] * bins) for index in range(n_rows)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _famotidine_swarm_structure(data_dir: Path) -> Crystal:
+    """Build the packaged Famotidine structure with its seven-torsion Z-matrix."""
+    structure = Crystal(name="Fam", ignore_H_atoms=True)
+    structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
+    add_zmatrix(structure, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=False)
+    structure.get_total_degrees_of_freedom(verbose=False)
+    return structure
+
+
+def test_get_initial_positions_with_synthetic_mdb_caches_distributions(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """A synthetic .dbf resamples torsion columns with matching shape and caches distributions."""
+    structure = _famotidine_swarm_structure(data_dir)
+    mdb_path = _write_synthetic_mdb(tmp_path / "bias.dbf", n_rows=7)
+    seed_everything(123)
+    baseline_swarm = Swarm(structure, n_particles=4, n_swarms=2)
+    baseline_external, baseline_internal = baseline_swarm.get_initial_positions(
+        method="latin"
+    )
+    seed_everything(123)
+    swarm = Swarm(structure, n_particles=4, n_swarms=2)
+    external, internal = swarm.get_initial_positions(method="latin", MDB=str(mdb_path))
+    assert external.shape == (4, 7)
+    assert internal.shape == (4, 7)
+    assert np.isfinite(internal).all()
+    assert np.all(np.abs(internal) <= np.pi)
+    assert swarm.distributions is not None
+    assert swarm.distributions.shape == (7, 18)
+    assert np.array_equal(swarm.distributions, np.full((7, 18), 5))
+    assert not np.array_equal(internal, baseline_internal)
+    assert np.array_equal(external, baseline_external)
+    seed_everything(123)
+    cached_external, cached_internal = swarm.get_initial_positions(method="latin")
+    assert cached_external.shape == (4, 7)
+    assert cached_internal.shape == (4, 7)
+    assert np.array_equal(cached_internal, internal)
+    assert np.array_equal(cached_external, external)
+
+
+@pytest.mark.parametrize(
+    ("n_rows", "expected_warning"),
+    [
+        (6, "Not enough MDBs for the number of torsions."),
+        (8, "Too many MDBs for the number of torsions."),
+    ],
+    ids=["not-enough-mdb", "too-many-mdb"],
+)
+def test_get_initial_positions_warns_and_preserves_torsions_when_mdb_count_mismatches(
+    data_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    n_rows: int,
+    expected_warning: str,
+) -> None:
+    """Mismatched synthetic MDB counts log a warning and leave sampled torsions unchanged."""
+    structure = _famotidine_swarm_structure(data_dir)
+    mdb_path = _write_synthetic_mdb(tmp_path / f"bias_{n_rows}.dbf", n_rows=n_rows)
+    seed_everything(123)
+    baseline_swarm = Swarm(structure, n_particles=4, n_swarms=2)
+    baseline_external, baseline_internal = baseline_swarm.get_initial_positions(
+        method="latin"
+    )
+    seed_everything(123)
+    swarm = Swarm(structure, n_particles=4, n_swarms=2)
+    with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm_initialisation"):
+        external, internal = swarm.get_initial_positions(
+            method="latin", MDB=str(mdb_path)
+        )
+    assert expected_warning in caplog.text
+    assert np.array_equal(internal, baseline_internal)
+    assert np.array_equal(external, baseline_external)
+    assert swarm.distributions is not None
+    assert swarm.distributions.shape == (n_rows, 18)
 
 
 def test_position_round_trip_both_layouts(data_dir: Path) -> None:

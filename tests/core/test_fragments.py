@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -218,3 +219,31 @@ def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> N
         tors_tensor, d2_tensor, torch.tensor(refinable, dtype=torch.long)
     )
     assert np.allclose(modified.squeeze(0).numpy(), base_d2, atol=1e-9)
+
+
+def test_fragment_with_hydrogen_torsion_definition_logs_and_constructs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A torsion connection through a removed hydrogen sets the error flag and still builds the fragment."""
+    rows = [
+        "C 1.0 0 90.0 0 0.0 0 0 0 0 0.0 1.0 1.0 C1",
+        "C 1.5 0 90.0 0 0.0 0 1 0 0 0.0 1.0 1.0 C2",
+        "C 1.5 0 90.0 0 0.0 0 2 1 0 0.0 1.0 1.0 C3",
+        "C 1.5 0 90.0 0 0.0 0 3 2 0 0.0 1.0 1.0 C4",
+        "C 1.5 0 90.0 0 30.0 1 4 3 6 0.0 1.0 1.0 C5",
+        "H 1.0 0 90.0 0 0.0 0 5 4 1 0.0 1.0 1.0 H1",
+    ]
+    path = tmp_path / "hydrogen_torsion.zmatrix"
+    path.write_text(
+        "header_1\nheader_2\nheader_3\n" + "\n".join(rows) + "\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.ERROR, logger="gallop.io.zmatrix"):
+        fragment = read_fragment(str(path))
+    assert fragment.H_atom_torsion_defs is True
+    assert fragment.elements_no_H == ["C", "C", "C", "C", "C"]
+    assert fragment.torsion_refinable_no_H.tolist() == [0, 0, 0, 0, 1]
+    assert fragment.degrees_of_freedom == 8
+    assert "defined in terms of hydrogen atoms" in caplog.text
+    assert "All atoms refinable torsions = 1" in caplog.text
+    assert "Non-H atoms refinable torsions = 1" in caplog.text

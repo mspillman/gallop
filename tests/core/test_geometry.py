@@ -292,6 +292,12 @@ def test_asymmetric_coords_fragment_dof_edges() -> None:
     assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
 
 
+def test_geometry_module_has_no_retired_codegen_writer_helpers() -> None:
+    """Geometry exposes the eager helpers only and retains no dead source-generation writers."""
+    assert not hasattr(geometry, "zm_to_cart_writer")
+    assert not hasattr(geometry, "unrolled_module_writer")
+
+
 def test_asymmetric_coords_from_numpy_round_trip(data_dir: Path) -> None:
     """The NumPy wrapper returns the asymmetric fractional coordinates for a structure."""
     s = Crystal(name="Fam", ignore_H_atoms=True)

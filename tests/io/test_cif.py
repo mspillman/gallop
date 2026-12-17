@@ -463,6 +463,198 @@ def test_cif_reader_rejects_unknown_or_inconsistent_space_group_metadata(
         io_cif.read_cif_data(str(path))
 
 
+def test_cif_coordinate_reader_handles_hydrogen_dw_factors_and_no_h_subset(
+    tmp_path: Path,
+) -> None:
+    """CIF coordinates keep full species, give hydrogen DW factor 6.0 and populate no-H arrays only when filtering."""
+    path = tmp_path / "with_hydrogen.cif"
+    data = io_cif.CifData(
+        block_name="with_hydrogen",
+        cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
+        space_group_name="P 1",
+        space_group_number=1,
+        atom_sites=(
+            io_cif.CifAtomSite(
+                label="C1", type_symbol="C", fract_x=0.1, fract_y=0.2, fract_z=0.3
+            ),
+            io_cif.CifAtomSite(
+                label="H1", type_symbol="H", fract_x=0.4, fract_y=0.5, fract_z=0.6
+            ),
+        ),
+    )
+    io_cif.write_cif_data(data, str(path))
+    filtered = Crystal(ignore_H_atoms=True)
+    io_cif.get_CIF_atomic_coords_and_species(filtered, str(path))
+    assert filtered.cif_species == ["C", "H"]
+    assert filtered.CIF_dw_factors == {"C": 3.0, "H": 6.0}
+    assert filtered.cif_species_no_H == ["C"]
+    assert filtered.cif_frac_coords_no_H.shape == (1, 3)
+    assert np.allclose(filtered.cif_frac_coords_no_H[0], [0.1, 0.2, 0.3])
+    full = Crystal(ignore_H_atoms=False)
+    io_cif.get_CIF_atomic_coords_and_species(full, str(path))
+    assert full.cif_species == ["C", "H"]
+    assert full.cif_frac_coords.shape == (2, 3)
+    assert full.cif_species_no_H is None
+    assert full.cif_frac_coords_no_H is None
+
+
+def test_cif_coordinate_reader_rejects_empty_and_hydrogen_only_sites(
+    tmp_path: Path,
+) -> None:
+    """CIFs without atom sites or without non-hydrogen atoms fail clearly."""
+    empty_path = tmp_path / "no_sites.cif"
+    io_cif.write_cif_data(
+        io_cif.CifData(
+            block_name="no_sites",
+            cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
+            space_group_name="P 1",
+            space_group_number=1,
+        ),
+        str(empty_path),
+    )
+    with pytest.raises(ValueError, match="no_sites.cif: CIF contains no atom sites"):
+        io_cif.get_CIF_atomic_coords_and_species(Crystal(), str(empty_path))
+    hydrogen_only_path = tmp_path / "hydrogen_only.cif"
+    io_cif.write_cif_data(
+        io_cif.CifData(
+            block_name="hydrogen_only",
+            cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
+            space_group_name="P 1",
+            space_group_number=1,
+            atom_sites=(
+                io_cif.CifAtomSite(
+                    label="H1", type_symbol="H", fract_x=0.1, fract_y=0.2, fract_z=0.3
+                ),
+            ),
+        ),
+        str(hydrogen_only_path),
+    )
+    with pytest.raises(
+        ValueError, match="hydrogen_only.cif: CIF contains no non-hydrogen atoms"
+    ):
+        io_cif.get_CIF_atomic_coords_and_species(
+            Crystal(ignore_H_atoms=True), str(hydrogen_only_path)
+        )
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        (
+            "data_bad\n_cell_length_a banana\n_cell_length_b 6\n_cell_length_c 7\n"
+            "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n",
+            "malformed numeric CIF value _cell_length_a='banana'",
+        ),
+        (
+            "data_bad\n_cell_length_a 5\n_cell_length_b 6\n_cell_length_c 7\n"
+            "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+            "_symmetry_Int_Tables_number 14.5\n",
+            "space-group number must be an integer",
+        ),
+        (
+            "data_bad\n_cell_length_a 5\n_cell_length_b 6\n_cell_length_c 7\n"
+            "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+            "_symmetry_Int_Tables_number 1\nloop_\n_atom_site_type_symbol\n"
+            "_atom_site_fract_x\n_atom_site_fract_y\nC 0.1 0.2\n",
+            "missing _atom_site_fract_z",
+        ),
+        (
+            "data_bad\n_cell_length_a 5\n_cell_length_b 6\n_cell_length_c 7\n"
+            "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+            "_symmetry_Int_Tables_number 1\nloop_\n_atom_site_type_symbol\n"
+            "_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n"
+            "? 0.1 0.2 0.3\n",
+            "atom site 1 has no type symbol",
+        ),
+    ],
+    ids=[
+        "malformed-cell-number",
+        "non-integer-space-group",
+        "missing-fract-column",
+        "missing-type-symbol",
+    ],
+)
+def test_cif_reader_rejects_malformed_numbers_and_incomplete_atom_loops(
+    tmp_path: Path, text: str, match: str
+) -> None:
+    """Malformed numeric values and incomplete atom-site loops raise clear ValueErrors."""
+    path = tmp_path / "bad.cif"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        io_cif.read_cif_data(str(path))
+
+
+def test_cif_reader_accepts_alternate_symmetry_and_wavelength_tags(
+    tmp_path: Path,
+) -> None:
+    """Alternative CIF symmetry and wavelength tag spellings populate the typed record."""
+    path = tmp_path / "alternate_tags.cif"
+    path.write_text(
+        "data_alt\n"
+        "_cell_length_a 5.0\n_cell_length_b 6.0\n_cell_length_c 7.0\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_space_group_name_H-M_alt 'P 1'\n"
+        "_space_group_IT_number 1\n"
+        "_wavelength_wavelength 0.71073\n"
+        "loop_\n_space_group_symop_operation_xyz\n'x, y, z'\n"
+        "loop_\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\nC 0.1 0.2 0.3\n",
+        encoding="utf-8",
+    )
+    data = io_cif.read_cif_data(str(path))
+    assert data.space_group_name == "P 1"
+    assert data.space_group_number == 1
+    assert data.symmetry_operations == ("x, y, z",)
+    assert data.wavelength == pytest.approx(0.71073)
+    assert len(data.atom_sites) == 1
+    assert data.atom_sites[0].occupancy == pytest.approx(1.0)
+    assert data.atom_sites[0].label is None
+    assert data.atom_sites[0].b_iso is None
+
+
+def test_dash_cif_writer_emits_optional_metadata_precision_and_labels(
+    tmp_path: Path,
+) -> None:
+    """The CIF writer records optional radiation, temperature, Z and label metadata at requested precision."""
+    structure = Structure(
+        lattice=Lattice.cubic(10.0),
+        species=[{"C": 1.0}],
+        coords=[[0.123456789, 0.2, 0.3]],
+    )
+    writer = DASHCifWriter(
+        structure,
+        space_group=resolve_space_group(it_number=2),
+        significant_figures=4,
+        comment="# custom comment",
+        site_labels=["C1"],
+        wavelength=1.54056,
+        Z_prime=2,
+        temperature=293.0,
+        data_name="metadata_case",
+    )
+    assert writer.document is writer.ciffile
+    text = str(writer)
+    assert text.startswith("# Generated using gemmi and GALLOP\n# custom comment\n")
+    assert "data_metadata_case" in text
+    assert "_cell_length_a 10.0000" in text
+    assert "_cell_formula_units_Z 4" in text
+    assert "_diffrn_radiation_wavelength 1.54056" in text
+    assert "'Cu K\\a'" in text
+    assert "_diffrn_ambient_temperature 293.0" in text
+    assert "C C1 1 0.1235 0.2000 0.3000 1.0" in text
+    output = tmp_path / "metadata.cif"
+    writer.write_file(str(output))
+    assert output.read_text(encoding="utf-8") == text
+    parsed = io_cif.read_cif_data(str(output))
+    assert parsed.block_name == "metadata_case"
+    assert parsed.wavelength == pytest.approx(1.54056)
+    assert parsed.temperature == pytest.approx(293.0)
+    assert parsed.atom_sites[0].label == "C1"
+    assert parsed.atom_sites[0].fract_x == pytest.approx(0.1235)
+    synchrotron = str(DASHCifWriter(structure, wavelength=0.71073))
+    assert "_diffrn_radiation_type synchrotron" in synchrotron
+
+
 def test_dash_cif_writer_emits_setting_specific_symbol_hall_and_operations(
     tmp_path: Path,
 ) -> None:

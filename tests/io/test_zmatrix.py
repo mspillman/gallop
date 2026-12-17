@@ -85,3 +85,103 @@ def test_gaussian_reader_handles_spaced_variables_and_reports_source_lines(
     )
     with pytest.raises(ValueError, match="line.zmatrix:4"):
         read_gaussian_zmatrix(str(broken))
+
+
+def test_gaussian_zmatrix_substitutes_variables_in_all_value_fields(
+    tmp_path: Path,
+) -> None:
+    """Variable names resolve in bond length, angle and torsion positions with zero refinable flags."""
+    path = tmp_path / "variables.zmatrix"
+    path.write_text(
+        "Z-Matrix:\nC\nC 1 R1 1 A1 0 T1\nVariables:\nR1 = 1.5\nA1 109.5\nT1 30.0\n",
+        encoding="utf-8",
+    )
+    data = read_gaussian_zmatrix(str(path))
+    assert data.elements == ("C", "C")
+    assert data.coords.tolist() == [[0.0, 0.0, 0.0], [1.5, 109.5, 30.0]]
+    assert data.bond_connection.tolist() == [0, 1]
+    assert data.angle_connection.tolist() == [0, 1]
+    assert data.torsion_connection.tolist() == [0, 0]
+    assert data.bond_refinable.tolist() == [0, 0]
+    assert data.angle_refinable.tolist() == [0, 0]
+    assert data.torsion_refinable.tolist() == [0, 0]
+
+
+@pytest.mark.parametrize(
+    ("line", "connections", "values"),
+    [
+        ("C", (0, 0, 0), (0.0, 0.0, 0.0)),
+        ("C 1", (1, 0, 0), (0.0, 0.0, 0.0)),
+        ("C 1 1.5", (1, 0, 0), (1.5, 0.0, 0.0)),
+        ("C 1 1.5 2", (1, 2, 0), (1.5, 0.0, 0.0)),
+        ("C 1 1.5 2 109.5", (1, 2, 0), (1.5, 109.5, 0.0)),
+        ("C 1 1.5 2 109.5 3", (1, 2, 3), (1.5, 109.5, 0.0)),
+    ],
+    ids=[
+        "one-field",
+        "two-fields",
+        "three-fields",
+        "four-fields",
+        "five-fields",
+        "six-fields",
+    ],
+)
+def test_gaussian_zmatrix_short_rows_pad_by_field_type(
+    tmp_path: Path,
+    line: str,
+    connections: tuple[int, int, int],
+    values: tuple[float, float, float],
+) -> None:
+    """Short Gaussian rows zero-pad integer connection fields and float value fields by position."""
+    path = tmp_path / "short.zmatrix"
+    path.write_text(f"Z-Matrix:\n{line}\n", encoding="utf-8")
+    data = read_gaussian_zmatrix(str(path))
+    assert data.elements == ("C",)
+    assert data.bond_connection.tolist() == [connections[0]]
+    assert data.angle_connection.tolist() == [connections[1]]
+    assert data.torsion_connection.tolist() == [connections[2]]
+    assert data.coords.tolist() == [list(values)]
+    assert data.bond_refinable.tolist() == [0]
+    assert data.angle_refinable.tolist() == [0]
+    assert data.torsion_refinable.tolist() == [0]
+    assert data.occus.tolist() == [1.0]
+    assert data.atom_names == ("C1",)
+    assert data.dw_factors == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("", "contains no atoms"),
+        ("Z-Matrix:\nVariables:\nR1 1.5\n", "contains no atoms"),
+        ("C\nVariables:\nR1 =\n", "malformed.zmatrix:3: malformed variable definition"),
+        ("C\nVariables:\nR1\n", "malformed.zmatrix:3: malformed variable definition"),
+        (
+            "C\nVariables:\n= 1.5\n",
+            "malformed.zmatrix:3: malformed variable definition",
+        ),
+        ("C\nVariables:\nR1 nan\n", "malformed.zmatrix:3: non-finite variable value"),
+        ("C 0 nan 0 90 0 0\n", "malformed.zmatrix:1: non-finite bond length value"),
+        ("C 0 R1 0 90 0 0\n", "malformed.zmatrix:1: invalid bond length value"),
+        ("C 1.5 1.0 0 90 0 0\n", "malformed.zmatrix:1: invalid bond connection value"),
+    ],
+    ids=[
+        "empty",
+        "variables-only",
+        "variable-missing-value",
+        "variable-missing-value-without-equals",
+        "variable-missing-name",
+        "non-finite-variable",
+        "non-finite-bond-length",
+        "unknown-variable-token",
+        "non-integer-connection",
+    ],
+)
+def test_gaussian_zmatrix_parser_rejects_malformed_inputs(
+    tmp_path: Path, text: str, match: str
+) -> None:
+    """Malformed Gaussian Z-matrices raise ValueErrors with source file and line context."""
+    path = tmp_path / "malformed.zmatrix"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        read_gaussian_zmatrix(str(path))
