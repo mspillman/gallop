@@ -935,6 +935,10 @@ mid-rename.
 
 Keep all intermediate work local on `refactor`/lane branches; do not push or open PRs during development. After all remaining work, the final adversarial audit and any remediation are complete, integrate the final state and push to `origin` on the `development` branch with no PRs yet. Verify local and remote branch state before and after the push.
 
+## Final audit
+
+Completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NOTES (no P0/product P1); remediation landed in `e6c66fe`/`9ea8f5c`, and full final gates passed before delivery push.
+
 ## 7. Definition of done
 
 1. Phases 0–3 green: CPU-only `pytest -m "not cuda and not slow"` from clean
