@@ -213,7 +213,7 @@ def test_ui_warning_uses_streamlit_single_message_api(
 def test_get_options_moves_existing_value_first_without_warning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A known saved option is moved to the front while the remaining order is kept."""
+    """A known saved option is moved to the front without mutating the caller list."""
     warnings: list[str] = []
     monkeypatch.setattr(
         ui_settings.st, "warning", lambda message: warnings.append(message)
@@ -221,7 +221,7 @@ def test_get_options_moves_existing_value_first_without_warning(
     source_options = ["Adam", "Yogi", "DiffGrad"]
     options = ui_settings.get_options("Yogi", source_options)
     assert options == ["Yogi", "Adam", "DiffGrad"]
-    assert source_options == ["Adam", "DiffGrad"]
+    assert source_options == ["Adam", "Yogi", "DiffGrad"]
     assert warnings == []
 
 
@@ -398,6 +398,34 @@ def test_apply_selected_settings_copies_backend_and_pso_fields_and_drops_unselec
     assert merged_filtered.pso.pso_perm is True
     assert merged_filtered.pso.pso_representation == "angles"
     assert merged_filtered.backend == current_run.backend
+
+
+def test_general_settings_does_not_seed_random_state_during_widget_render(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rendering seed widgets must not seed RNG state; Runner seeds at run start."""
+    seeded: list[int] = []
+    from gallop import optim
+
+    monkeypatch.setattr(
+        optim,
+        "seed_everything",
+        lambda seed, change_backend=False: seeded.append(seed),
+    )
+    loaded_run = RunSettings()
+    loaded_ui = UIState()
+    _install_settings_widgets(
+        monkeypatch,
+        numbers={"Set random seed (integer >= 0), or use -1 to randomise": 123},
+    )
+    run_settings, _ = ui_settings.general_settings(
+        loaded_run.model_copy(deep=True),
+        loaded_ui.model_copy(deep=True),
+        loaded_run,
+        loaded_ui,
+    )
+    assert run_settings.run.seed == 123
+    assert seeded == []
 
 
 def test_general_settings_updates_run_controls_temperature_and_name(

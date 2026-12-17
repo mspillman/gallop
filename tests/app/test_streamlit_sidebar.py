@@ -156,7 +156,13 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
     )
     before = run_settings.model_dump()
     struct = SimpleNamespace(hkl=[0] * 10)
-    result = sidebar_ui.improve_GPU_memory_use(struct, run_settings, UIState())
+    runner = SimpleNamespace(
+        structure=struct,
+        settings=run_settings_to_settings(run_settings),
+        device=torch.device("cpu"),
+        n_reflections=10,
+    )
+    result = sidebar_ui.improve_GPU_memory_use(runner, UIState())
     assert result is None
     assert calls["swarm"]["Crystal"] is struct
     assert calls["swarm"]["n_particles"] == 1

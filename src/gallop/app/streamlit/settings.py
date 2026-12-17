@@ -12,7 +12,6 @@ import streamlit as st
 
 # GALLOP related
 import gallop
-from gallop import optim
 from gallop.config import (
     InertiaType,
     LearningRateSchedule,
@@ -27,15 +26,17 @@ from gallop.config import (
 
 
 def get_options(value: Any, options: list[Any]) -> list[Any]:
-    """Return the saved option first, warning if it is unknown."""
-    if value in options:
-        options.remove(value)
+    """Return the saved option first without mutating the caller's option list."""
+    remaining = list(options)
+    if value in remaining:
+        remaining.remove(value)
     else:
         st.warning(f"Unknown option loaded from settings file: {value}")
-    return [value] + options
+    return [value, *remaining]
 
 
 DEFAULT_SETTINGS_FILENAME = "Default.json"
+MEMORY_OPT_LABEL = "Reduce local optimisation speed to improve GPU memory use"
 
 
 def _platform_data_root() -> Path:
@@ -188,7 +189,6 @@ def general_settings(
                     "non-deterministic. See link for more information: "
                     "https://pytorch.org/docs/stable/notes/randomness.html"
                 )
-                optim.seed_everything(seed=run_settings.run.seed, change_backend=False)
             ui_state.animate_structure = st.checkbox(
                 "Save animation of trajectory of best particle during LO",
                 value=loaded_ui.animate_structure,
@@ -369,8 +369,8 @@ def local_settings(
                         key=None,
                     )
                 else:
-                    mult = 0.75
-                lr = 0.05
+                    mult = loaded_run.optimiser.mult
+                lr = loaded_run.optimiser.lr
             else:
                 lr = st.number_input(
                     "Learning rate",
@@ -381,20 +381,21 @@ def local_settings(
                     format="%.4f",
                     key=None,
                 )
-                find_lr_auto_mult = False
-                mult = 1.0
+                find_lr_auto_mult = loaded_run.optimiser.find_lr_auto_mult
+                mult = loaded_run.optimiser.mult
             options = get_options(
                 loaded_run.optimiser.learning_rate_schedule.value,
                 ["1cycle", "sqrt", "constant"],
             )
             learning_rate_schedule = st.selectbox("Learning rate schedule", options)
             if learning_rate_schedule == "1cycle":
+                max_cooldown = max(2, int(run_settings.optimiser.n_LO_iters) - 1)
                 n_cooldown = int(
                     st.number_input(
                         "Cooldown iters",
-                        min_value=1,
-                        max_value=run_settings.optimiser.n_LO_iters,
-                        value=loaded_run.optimiser.n_cooldown,
+                        min_value=2,
+                        max_value=max_cooldown,
+                        value=min(int(loaded_run.optimiser.n_cooldown), max_cooldown),
                         step=1,
                         format=None,
                         key=None,
@@ -432,7 +433,7 @@ def local_settings(
                 key=None,
             )
             memory_opt = st.checkbox(
-                "Reduce local opt speed to improve GPU memory use",
+                MEMORY_OPT_LABEL,
                 value=loaded_ui.memory_opt,
                 key=None,
             )
@@ -463,8 +464,8 @@ def local_settings(
                     )
                 )
             else:
-                Z_prime = 1
-                shadow_iters = 0
+                Z_prime = loaded_run.optimiser.Z_prime
+                shadow_iters = loaded_run.optimiser.shadow_iters
             use_distance_restraints = st.checkbox(
                 "Use distance restraints",
                 value=loaded_ui.use_distance_restraints,
@@ -690,7 +691,9 @@ def pso_settings(
                 )
 
             else:
-                run_settings.pso.randomise_percentage = 0
+                run_settings.pso.randomise_percentage = (
+                    loaded_run.pso.randomise_percentage
+                )
                 run_settings.pso.randomise_freq = run_settings.run.n_GALLOP_iters + 1
         with advanced:
             c1 = st.number_input(
@@ -722,7 +725,7 @@ def pso_settings(
                     format=None,
                     key=None,
                 )
-                inertia_bounds = (0.4, 0.9)
+                inertia_bounds = loaded_run.pso.inertia_bounds
             else:
                 lower = st.number_input(
                     "Lower inertia bound",
@@ -739,7 +742,7 @@ def pso_settings(
                     step=0.05,
                 )
                 inertia_bounds = (lower, upper)
-                inertia = 0.7
+                inertia = loaded_run.pso.inertia
             limit_velocity = st.checkbox(
                 "Limit velocity", value=loaded_run.pso.limit_velocity, key=None
             )
@@ -752,7 +755,7 @@ def pso_settings(
                     step=0.05,
                 )
             else:
-                vmax = 1.0
+                vmax = loaded_run.pso.vmax
     run_settings.pso.c1 = c1
     run_settings.pso.c2 = c2
     run_settings.pso.inertia_type = InertiaType(inertia_type)

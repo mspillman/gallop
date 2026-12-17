@@ -1,20 +1,8 @@
 """
-Help text and iteration status labels for the Streamlit app.
+Iteration status labels for the Streamlit app.
 """
 
-import streamlit as st
-
 from gallop.config import RunSettings
-
-
-def instructions() -> None:
-    """Render the help page and tutorial video."""
-    with open("./help.md") as readme:
-        lines = readme.readlines()
-    readme.close()
-    lines = "".join(lines)
-    st.video("https://www.youtube.com/watch?v=n0aovGUS4JU")
-    st.markdown(lines, unsafe_allow_html=True)
 
 
 def get_itertext(i: int, run_settings: RunSettings) -> str:

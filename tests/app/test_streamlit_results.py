@@ -142,16 +142,49 @@ def test_browse_solved_zips_groups_dates_and_lists_newest_zips_first(
     assert len(times) == 3
 
 
-def test_browse_solved_zips_rejects_nonconforming_date_entries(
+def test_browse_solved_zips_ignores_nonconforming_entries(
     monkeypatch: pytest.MonkeyPatch, app_cwd: Path
 ) -> None:
-    """A non-date entry under GALLOP_results raises a clear parsing error."""
-    (app_cwd / "GALLOP_results" / "not-a-date").mkdir(parents=True)
+    """Non-date files and directories under GALLOP_results are silently ignored."""
+    results_root = app_cwd / "GALLOP_results"
+    (results_root / "not-a-date").mkdir(parents=True)
+    (results_root / "stray.zip").write_bytes(b"zip")
+    valid_dir = results_root / "2026-Jan-02"
+    valid_dir.mkdir()
+    (valid_dir / "valid.zip").write_bytes(b"valid")
     writes: list[str] = []
+    content_expanders: list[str] = []
+    anchors: list[str] = []
     monkeypatch.setattr(results.st.sidebar, "markdown", lambda message: None)
     monkeypatch.setattr(
         results.st.sidebar, "write", lambda message: writes.append(message)
     )
-    with pytest.raises(ValueError):
-        results.browse_solved_zips()
+    monkeypatch.setattr(
+        results.st.sidebar,
+        "expander",
+        lambda label, expanded=False: _noop_context(label, expanded),
+    )
+    monkeypatch.setattr(
+        results.st,
+        "expander",
+        lambda label, expanded=False: (
+            content_expanders.append(label) or _noop_context()
+        ),
+    )
+    monkeypatch.setattr(
+        results.st,
+        "columns",
+        lambda spec: (_NoopColumn(), _NoopColumn()),
+    )
+    monkeypatch.setattr(results.st, "checkbox", lambda label, value=False, key="": True)
+    monkeypatch.setattr(
+        results.st,
+        "markdown",
+        lambda message, **kwargs: anchors.append(message),
+    )
+    monkeypatch.setattr(results.st, "write", lambda message: None)
+    results.browse_solved_zips()
     assert writes == ["Show results from:"]
+    assert content_expanders == ["2026-Jan-02"]
+    assert len(anchors) == 1
+    assert "valid.zip" in anchors[0]

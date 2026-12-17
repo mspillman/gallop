@@ -11,44 +11,40 @@ import streamlit as st
 import torch
 
 from gallop import optim
-from gallop.api.results import run_settings_to_settings
+from gallop.api.runner import Runner
 from gallop.config import RunSettings, UIState
 from gallop.core import chisqd, chisqd_inputs
 
 from . import settings
-from .structure import minimiser_device, reflection_count
 
 
-def improve_GPU_memory_use(
-    struct: Any, run_settings: RunSettings, ui_state: UIState
-) -> None:
+def improve_GPU_memory_use(runner: Runner, ui_state: UIState) -> None:
     """
-    Warm the active eager PyTorch or Triton chi-squared path with one
-    gradient-free evaluation before a run.
+    Warm the active eager chi-squared path with one gradient-free evaluation.
 
-    The UI exposes this legacy option as a best-effort memory/speed trade-off:
-    it front-loads backend kernel and tensor-allocation work without building a
-    gradient graph, then releases the temporary inputs afterwards. It does not
-    modify the run settings or select a different compilation tier.
+    The ``Reduce local optimisation speed to improve GPU memory use`` option
+    uses this best-effort warm-up before the run starts: it front-loads kernel
+    and tensor-allocation work without building a gradient graph, at a small
+    start-up cost, and does not alter run settings or backend selection.
     """
     del ui_state
     swarm = optim.swarm.Swarm(
-        Crystal=struct,
-        settings=run_settings_to_settings(run_settings),
+        Crystal=runner.structure,
+        settings=runner.settings,
         n_particles=1,
         n_swarms=1,
     )
     external, internal = swarm.get_initial_positions()
     inputs = chisqd_inputs.build_chisqd_inputs(
-        struct,
+        runner.structure,
         external=external,
         internal=internal,
         n_samples=external.shape[0],
-        device=minimiser_device(run_settings),
+        device=runner.device,
         dtype=torch.float32,
-        n_reflections=reflection_count(struct, run_settings),
+        n_reflections=runner.n_reflections,
         verbose=False,
-        include_dw_factors=run_settings.calculation.include_dw_factors,
+        include_dw_factors=runner.settings.include_dw_factors,
         requires_grad=False,
     )
     chisqd_result = chisqd.get_chisqd(inputs)

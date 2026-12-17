@@ -16,9 +16,9 @@ __all__ = [
     "files",
     "get_itertext",
     "improve_GPU_memory_use",
-    "instructions",
     "launcher",
     "plots",
+    "reporter",
     "results",
     "settings",
     "sidebar",
@@ -31,6 +31,7 @@ _SUBMODULES = {
     "files",
     "launcher",
     "plots",
+    "reporter",
     "results",
     "settings",
     "sidebar_ui",
@@ -42,7 +43,6 @@ _EXPORTS = {
     "display_info": ("sidebar_ui", "display_info"),
     "get_itertext": ("text", "get_itertext"),
     "improve_GPU_memory_use": ("sidebar_ui", "improve_GPU_memory_use"),
-    "instructions": ("text", "instructions"),
     "sidebar": ("sidebar_ui", "sidebar"),
 }
 

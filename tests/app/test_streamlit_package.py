@@ -21,11 +21,11 @@ def test_streamlit_package_exports_sidebar_callable_and_module_attributes() -> N
     assert callable(package.improve_GPU_memory_use)
     assert callable(package.browse_solved_zips)
     assert callable(package.get_itertext)
-    assert callable(package.instructions)
     for module_name in (
         "files",
         "launcher",
         "plots",
+        "reporter",
         "results",
         "settings",
         "sidebar_ui",

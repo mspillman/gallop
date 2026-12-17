@@ -435,7 +435,7 @@ def test_get_zipname_uses_basename_for_windows_style_archive_path(
 def test_get_download_link_archives_first_result_and_appends_later_results(
     monkeypatch: pytest.MonkeyPatch, app_cwd: Path
 ) -> None:
-    """The first link consumes settings and chisqd files; later calls append new outputs."""
+    """The first link consumes settings and explicit CIFs; later calls append new outputs."""
     anchors: list[str] = []
     monkeypatch.setattr(
         ui_files.st, "markdown", lambda message, **kwargs: anchors.append(message)
@@ -444,8 +444,12 @@ def test_get_download_link_archives_first_result_and_appends_later_results(
     result_dir.mkdir(parents=True)
     zipname = str(result_dir / "run.zip")
     (app_cwd / "Famotidine_GALLOP_Settings.json").write_text("{}", encoding="utf-8")
-    (app_cwd / "first_chisqd_1.cif").write_text("cif", encoding="utf-8")
-    (app_cwd / "second_chisqd_2.cif").write_text("cif", encoding="utf-8")
+    first_cif = app_cwd / "first_chisqd_1.cif"
+    second_cif = app_cwd / "second_chisqd_2.cif"
+    unrelated_cif = app_cwd / "unrelated_chisqd_9.cif"
+    first_cif.write_text("cif", encoding="utf-8")
+    second_cif.write_text("cif", encoding="utf-8")
+    unrelated_cif.write_text("cif", encoding="utf-8")
     (app_cwd / "keep.txt").write_text("keep", encoding="utf-8")
     struct = SimpleNamespace(name="Famotidine")
     result = SimpleNamespace(iteration=0)
@@ -454,10 +458,10 @@ def test_get_download_link_archives_first_result_and_appends_later_results(
         0,
         zipname,
         result,
-        RunSettings(),
         UIState(),
         "run.zip",
         struct,
+        [str(first_cif), str(second_cif)],
     )
     assert len(anchors) == 1
     assert "data:file/zip;base64," in anchors[0]
@@ -470,25 +474,28 @@ def test_get_download_link_archives_first_result_and_appends_later_results(
         "second_chisqd_2.cif",
     }
     assert not (app_cwd / "Famotidine_GALLOP_Settings.json").exists()
-    assert not (app_cwd / "first_chisqd_1.cif").exists()
-    assert not (app_cwd / "second_chisqd_2.cif").exists()
+    assert not first_cif.exists()
+    assert not second_cif.exists()
+    assert unrelated_cif.exists()
     assert (app_cwd / "keep.txt").exists()
 
-    (app_cwd / "third_chisqd_3.cif").write_text("cif", encoding="utf-8")
+    third_cif = app_cwd / "third_chisqd_3.cif"
+    third_cif.write_text("cif", encoding="utf-8")
     ui_files.get_download_link(
         0,
         1,
         zipname,
         SimpleNamespace(iteration=1),
-        RunSettings(),
         UIState(),
         "run.zip",
         struct,
+        [str(third_cif)],
     )
     with ZipFile(zipname) as archive:
         appended_names = set(archive.namelist())
     assert appended_names == first_names | {"third_chisqd_3.cif"}
-    assert not (app_cwd / "third_chisqd_3.cif").exists()
+    assert not third_cif.exists()
+    assert unrelated_cif.exists()
     assert len(anchors) == 2
 
 
@@ -507,10 +514,10 @@ def test_get_download_link_includes_animation_only_when_enabled(
         0,
         zipname,
         SimpleNamespace(iteration=2),
-        RunSettings(),
         UIState(animate_structure=True),
         "run.zip",
         SimpleNamespace(name="Famotidine"),
+        [],
     )
     with ZipFile(zipname) as archive:
         names = set(archive.namelist())

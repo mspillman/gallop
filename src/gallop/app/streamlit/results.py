@@ -11,6 +11,20 @@ from collections import OrderedDict
 import streamlit as st
 
 
+def _valid_archive_dates(results_root: str) -> list[str]:
+    """Return valid archive date directory names sorted newest first."""
+    dates: list[datetime.datetime] = []
+    for entry in os.listdir(results_root):
+        if not os.path.isdir(os.path.join(results_root, entry)):
+            continue
+        try:
+            dates.append(datetime.datetime.strptime(entry, "%Y-%b-%d"))
+        except ValueError:
+            continue
+    dates.sort(reverse=True)
+    return [datetime.datetime.strftime(date, "%Y-%b-%d") for date in dates]
+
+
 def browse_solved_zips() -> None:
     """List and offer downloads for solved result archives under GALLOP_results."""
     # Very basic file browser, limited to zips in the "GALLOP_results" directory
@@ -20,12 +34,9 @@ def browse_solved_zips() -> None:
     if not os.path.exists("GALLOP_results"):
         st.sidebar.write("No results directory found!")
     else:
-        subdirs = os.listdir("GALLOP_results")
         folders = []
         st.sidebar.write("Show results from:")
-        dates = [datetime.datetime.strptime(s, "%Y-%b-%d") for s in subdirs]
-        dates.sort(reverse=True)
-        sorteddates = [datetime.datetime.strftime(d, "%Y-%b-%d") for d in dates]
+        sorteddates = _valid_archive_dates("GALLOP_results")
         yearmonths = OrderedDict()
         for i, s in enumerate(sorteddates):
             yearmonth = "-".join(s.split("-")[:2])

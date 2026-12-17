@@ -18,10 +18,10 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from gallop import optim  # noqa: E402
-from gallop.api import multigpu  # noqa: E402
+from gallop.api import runner as runner_module  # noqa: E402
 from gallop.app.streamlit import settings as ui_settings  # noqa: E402
-from gallop.app.streamlit import structure as ui_structure  # noqa: E402
 from gallop.core import crystal  # noqa: E402
+from gallop.core.backends import active_run_cache  # noqa: E402
 
 
 pytestmark = pytest.mark.ui
@@ -211,6 +211,101 @@ def test_app_example_run_produces_download_archive_on_cpu(
     assert ".zip'" in download_links[0]
 
 
+def test_app_reports_native_cuda_oom_error_without_propagating(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A native torch.cuda.OutOfMemoryError displays the GPU memory guidance."""
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+
+    def failing_minimise(*args: Any, **kwargs: Any) -> Any:
+        """Raise a native CUDA out-of-memory error."""
+        del args, kwargs
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory. Tried to allocate")
+
+    recorded_errors: list[str] = []
+    recorded_writes: list[str] = []
+    original_error = st.error
+    original_write = st.write
+
+    def capture_error(error_message: str, *args: Any, **kwargs: Any) -> Any:
+        """Record an error message before rendering it."""
+        recorded_errors.append(str(error_message))
+        return original_error(error_message, *args, **kwargs)
+
+    def capture_write(*args: Any) -> Any:
+        """Record written guidance text before rendering it."""
+        recorded_writes.append(" ".join(str(arg) for arg in args))
+        return original_write(*args)
+
+    monkeypatch.setattr(st, "error", capture_error)
+    monkeypatch.setattr(st, "write", capture_write)
+    monkeypatch.setattr(optim.local, "minimise", failing_minimise)
+    app = AppTest.from_file(str(app_path), default_timeout=60)
+    app.run()
+    _set_example_tiny_configuration(app)
+    solve_buttons = [button for button in app.button if button.label == "Solve"]
+    solve_buttons[0].click()
+    app.run(timeout=60)
+    assert not app.exception
+    assert "GPU memory error! Reset GALLOP, then:" in recorded_errors
+    assert any("Try reducing number of particles" in item for item in recorded_writes)
+    assert "CUDA out of memory. Tried to allocate" in [
+        str(element.value) for element in app.text
+    ]
+    assert not list(app_cwd.glob("GALLOP_results/*/*.zip"))
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_error"),
+    [
+        ("out of memory", "GPU memory error! Reset GALLOP, then:"),
+        ("unexpected failure", "An unknown error occurred:"),
+    ],
+)
+def test_app_reports_learning_rate_search_errors_without_propagating(
+    repo_root: Path,
+    app_cwd: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    message: str,
+    expected_error: str,
+) -> None:
+    """Runtime errors from the learning-rate search are displayed and skip archive output."""
+    app_path = _prepare_app_environment(repo_root, monkeypatch, tmp_path)
+
+    def failing_find_learning_rate(*args: Any, **kwargs: Any) -> Any:
+        """Raise the configured runtime failure."""
+        del args, kwargs
+        raise RuntimeError(message)
+
+    recorded_errors: list[str] = []
+    original_error = st.error
+
+    def capture_error(error_message: str, *args: Any, **kwargs: Any) -> Any:
+        """Record an error message before rendering it."""
+        recorded_errors.append(str(error_message))
+        return original_error(error_message, *args, **kwargs)
+
+    monkeypatch.setattr(st, "error", capture_error)
+    monkeypatch.setattr(optim.local, "find_learning_rate", failing_find_learning_rate)
+    app = AppTest.from_file(str(app_path), default_timeout=60)
+    app.run()
+    _set_example_tiny_configuration(app)
+    _find_checkbox(app, "Find learning rate").set_value(True)
+    app.run()
+    assert not app.exception
+    solve_buttons = [button for button in app.button if button.label == "Solve"]
+    solve_buttons[0].click()
+    app.run(timeout=60)
+    assert not app.exception
+    assert expected_error in recorded_errors
+    assert message in [str(element.value) for element in app.text]
+    assert not list(app_cwd.glob("GALLOP_results/*/*.zip"))
+
+
 @pytest.mark.parametrize(
     ("message", "expected_error", "expected_guidance"),
     [
@@ -320,11 +415,6 @@ def test_app_skips_multi_gpu_backend_when_device_count_is_zero(
         """Report zero available CUDA devices."""
         return 0
 
-    def fake_resolve_device(device: str) -> torch.device:
-        """Resolve any device request to CPU for the test."""
-        del device
-        return torch.device("cpu")
-
     multi_calls: list[Any] = []
     pool_calls: list[Any] = []
     minimise_calls: list[dict[str, Any]] = []
@@ -338,23 +428,31 @@ def test_app_skips_multi_gpu_backend_when_device_count_is_zero(
             multi_calls.append(True)
             raise AssertionError("multi-GPU backend should be skipped")
 
-    def guard_pool(*args: Any, **kwargs: Any) -> Any:
-        """Record and reject multiprocessing pool creation."""
-        del args, kwargs
-        pool_calls.append(True)
-        raise AssertionError("multiprocessing pool should not be created")
+    class GuardContext:
+        """Fail if a multiprocessing pool is requested for the run."""
+
+        def Pool(self, processes: int) -> Any:
+            """Record and reject pool creation."""
+            del processes
+            pool_calls.append(True)
+            raise AssertionError("multiprocessing pool should not be created")
+
+    def guard_get_context(method: str) -> Any:
+        """Return the pool guard context for any spawn request."""
+        del method
+        return GuardContext()
 
     def fake_minimise(struct: Any, **kwargs: Any) -> Any:
         """Record the local-minimiser call and stop the run with a sentinel error."""
         del struct
+        assert active_run_cache("static") is not None
         minimise_calls.append(kwargs)
         raise RuntimeError("stop after local minimiser entry")
 
     monkeypatch.setattr(ui_settings, "get_all_settings", fake_get_all_settings)
     monkeypatch.setattr(torch.cuda, "device_count", fake_device_count)
-    monkeypatch.setattr(ui_structure, "resolve_device", fake_resolve_device)
-    monkeypatch.setattr(multigpu, "MultiGpuBackend", GuardMultiGpu)
-    monkeypatch.setattr(torch.multiprocessing, "Pool", guard_pool)
+    monkeypatch.setattr(runner_module, "MultiGpuBackend", GuardMultiGpu)
+    monkeypatch.setattr(runner_module.mp, "get_context", guard_get_context)
     monkeypatch.setattr(optim.local, "minimise", fake_minimise)
     app = AppTest.from_file(str(app_path), default_timeout=60)
     app.run()

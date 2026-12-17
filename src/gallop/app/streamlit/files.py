@@ -4,6 +4,7 @@ Provides functions for the web app focussed on files
 """
 
 from typing import Any
+from collections.abc import Sequence
 import logging
 import streamlit as st
 
@@ -15,7 +16,6 @@ import gallop
 import datetime
 from zipfile import ZipFile, ZIP_DEFLATED
 import base64
-import glob
 
 logger = logging.getLogger(__name__)
 
@@ -316,35 +316,32 @@ def get_download_link(
     i: int,
     zipname: str,
     result: RunResult,
-    run_settings: RunSettings,
     ui_state: UIState,
     filename: str,
     struct: Any,
+    cif_paths: Sequence[str],
 ) -> None:
-    """Append result files to the run archive and render a download link."""
+    """Append explicit result files to the run archive and render a download link."""
     if i == 0 and run == 0:
         zipObj = ZipFile(zipname, "w")
         settings_file = struct.name + "_GALLOP_Settings.json"
-        zipObj.write(settings_file)
+        zipObj.write(settings_file, arcname=os.path.basename(settings_file))
         os.remove(settings_file)
     else:
         zipObj = ZipFile(zipname, "a", ZIP_DEFLATED)
-    del run_settings
+    archive_paths = list(cif_paths)
     if ui_state.animate_structure:
-        html = f"plot_iter_{result.iteration + 1}_both_anim.html"
-        zipObj.write(html)
-        os.remove(html)
-
-    for fn in glob.iglob("*_chisqd_*"):
-        zipObj.write(fn)
-        os.remove(fn)
+        archive_paths.insert(0, f"plot_iter_{result.iteration + 1}_both_anim.html")
+    for path in archive_paths:
+        if os.path.exists(path):
+            zipObj.write(path, arcname=os.path.basename(path))
+            os.remove(path)
     zipObj.close()
 
-    with open(os.path.join(os.getcwd(), zipname), "rb") as f:
-        file_bytes = f.read()
+    with open(os.path.join(os.getcwd(), zipname), "rb") as handle:
+        file_bytes = handle.read()
         b64 = base64.b64encode(file_bytes).decode()
         href = f"<a href=\"data:file/zip;base64,{b64}\
                 \" download='{filename}'>\
                 CIFs for run {run + 1}</a>"
         st.markdown(href, unsafe_allow_html=True)
-    f.close()

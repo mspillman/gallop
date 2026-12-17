@@ -56,15 +56,33 @@ class ProgressUpdate:
     elapsed_seconds: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class LearningRateSearch:
+    """Completed learning-rate sweep payload sent to a Reporter."""
+
+    trial_values: np.ndarray
+    losses: np.ndarray
+    multiplication_factor: float
+    learning_rate: float
+
+
 @runtime_checkable
 class Reporter(Protocol):
-    """Progress and warning callbacks implemented by callers of Runner."""
+    """Progress, local-iteration, learning-rate and warning callbacks for Runner."""
 
     def progress(self, update: ProgressUpdate) -> None:
         """Receive a progress or iteration-completion update."""
 
     def warn(self, message: str) -> None:
         """Receive a non-fatal warning message."""
+
+    def local_progress(
+        self, iteration: int, total_iterations: int, min_chisqd: float
+    ) -> None:
+        """Receive local-optimiser iteration progress for one run or sweep."""
+
+    def learning_rate(self, result: LearningRateSearch) -> None:
+        """Receive the completed learning-rate search results."""
 
 
 class NullReporter:
@@ -77,6 +95,28 @@ class NullReporter:
     def warn(self, message: str) -> None:
         """Log a warning message."""
         logger.warning("%s", message)
+
+    def local_progress(
+        self, iteration: int, total_iterations: int, min_chisqd: float
+    ) -> None:
+        """Ignore a local-optimiser progress update."""
+        del iteration, total_iterations, min_chisqd
+
+    def learning_rate(self, result: LearningRateSearch) -> None:
+        """Ignore a completed learning-rate search."""
+        del result
+
+
+def is_out_of_memory_error(exc: BaseException) -> bool:
+    """Return whether an exception represents a CUDA or GPU out-of-memory failure.
+
+    Native ``torch.cuda.OutOfMemoryError`` instances are classified directly;
+    the message check keeps older ``RuntimeError`` messages from CUDA drivers
+    and user code classified as memory guidance rather than unknown errors.
+    """
+    return isinstance(exc, torch.cuda.OutOfMemoryError) or (
+        "out of memory" in str(exc).lower()
+    )
 
 
 def _triton_available() -> bool:
@@ -120,6 +160,7 @@ class Runner:
         self.multi_gpu_backend: MultiGpuBackend | None = None
         self.n_reflections: int = self._reflection_count()
         self.learning_rate: float = self.settings.lr
+        self.learning_rate_search: LearningRateSearch | None = None
         self.metadata: dict[str, Any] = self._build_metadata()
         self.results: list[list[RunResult]] = []
 
@@ -143,7 +184,7 @@ class Runner:
             source=self.request.source,
             percentage_cutoff=cutoff,
         )
-        for zmatrix_file in self.request.zmatrices:
+        for zmatrix_file in sorted(self.request.zmatrices):
             check = read_fragment(zmatrix_file)
             if self.settings.ignore_H_atoms and check.H_atom_torsion_defs:
                 self.reporter.warn(
@@ -157,13 +198,22 @@ class Runner:
         return structure
 
     def _resolve_device(self) -> torch.device:
-        """Resolve the configured run device into a concrete torch device."""
+        """Resolve the configured run device into a concrete torch device.
+
+        A multi-device request with no usable CUDA devices warns and falls back
+        to CPU single-device execution so the run still starts on such hosts.
+        """
         if self.settings.device == "multi":
             division = self.settings.particle_division
             if not division:
                 raise ValueError("multi-device requires particle_division")
-            if not torch.cuda.is_available():
-                raise ValueError("multi-device requires CUDA, but CUDA is unavailable")
+            if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
+                self.reporter.warn(
+                    f"multi-GPU requested with {len(division)} splits but no "
+                    "CUDA devices are available; falling back to single-device "
+                    "execution"
+                )
+                return resolve_device("cpu")
             return resolve_device(f"cuda:{int(division[0][0])}")
         return resolve_device(self.settings.device)
 
@@ -171,6 +221,8 @@ class Runner:
         """Return whether the run splits particles across multiple CUDA devices."""
         division = self.settings.particle_division
         if self.settings.device != "multi" or division is None:
+            return False
+        if self.device.type != "cuda":
             return False
         available = torch.cuda.device_count()
         if available < len(division):
@@ -297,7 +349,7 @@ class Runner:
         return np.asarray(external), np.asarray(internal)
 
     def _find_learning_rate(self, external: np.ndarray, internal: np.ndarray) -> float:
-        """Run the configured learning-rate search and return the selected rate."""
+        """Run the configured learning-rate search, report results and return the rate."""
         end = len(external)
         if self.use_multi_gpu and self.settings.particle_division is not None:
             percentage = self.settings.particle_division[0][1] / 100.0
@@ -322,10 +374,28 @@ class Runner:
                 save_trajectories=self.request.save_trajectories,
                 use_progress_bar=False,
                 verbose=False,
+                progress_callback=self._report_local_progress,
             )
         if result is None:
             raise RuntimeError("learning-rate search did not return an estimate")
-        return float(result[3])
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        trial_values, losses, factor, learning_rate = result
+        search = LearningRateSearch(
+            trial_values=np.asarray(trial_values),
+            losses=np.asarray(losses),
+            multiplication_factor=float(factor),
+            learning_rate=float(learning_rate),
+        )
+        self.learning_rate_search = search
+        self.reporter.learning_rate(search)
+        return search.learning_rate
+
+    def _report_local_progress(
+        self, iteration: int, total_iterations: int, min_chisqd: float
+    ) -> None:
+        """Forward one local-optimiser progress sample to the configured reporter."""
+        self.reporter.local_progress(iteration, total_iterations, min_chisqd)
 
     def _optimise_iteration(
         self,
@@ -378,6 +448,7 @@ class Runner:
             start_time=start_time,
             use_progress_bar=self.request.use_progress_bar,
             verbose=self.request.verbose,
+            progress_callback=self._report_local_progress,
         )
 
     def run(self) -> RunResult:
@@ -446,7 +517,12 @@ class Runner:
                                 pool,
                             )
                         except RuntimeError as exc:
-                            self.reporter.warn(f"Optimisation failed: {exc}")
+                            if is_out_of_memory_error(exc):
+                                self.reporter.warn(
+                                    f"GPU out of memory during optimisation: {exc}"
+                                )
+                            else:
+                                self.reporter.warn(f"Optimisation failed: {exc}")
                             raise
                         result.metadata.update(self._refresh_metadata())
                         run_results.append(result)

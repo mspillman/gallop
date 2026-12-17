@@ -11,7 +11,7 @@ import torch
 
 from gallop.api import runner as runner_module
 from gallop.api.results import RunResult
-from gallop.api.runner import Runner
+from gallop.api.runner import Runner, is_out_of_memory_error
 from gallop.config import DistanceRestraint, RunRequest, RunSettings
 from gallop.core.backends import BackendUnavailableError, active_run_cache
 from gallop.optim.settings import Settings
@@ -34,6 +34,7 @@ def _settings(**overrides: Any) -> RunSettings:
             "learning_rate_schedule": "constant",
             "lr": 0.01,
         },
+        "calculation": {"reflection_percentage": 100.0},
         "pso": {"n_swarms": 1, "swarm_size": 300},
         "backend": {"backend": "reference", "allow_compile": False},
     }
@@ -58,9 +59,11 @@ class _RecordingReporter:
     """Reporter capturing progress updates and warnings for assertions."""
 
     def __init__(self) -> None:
-        """Create empty event and warning lists."""
+        """Create empty event, warning and hook lists."""
         self.updates: list[Any] = []
         self.warnings: list[str] = []
+        self.local_progress_updates: list[tuple[int, int, float]] = []
+        self.learning_rate_results: list[Any] = []
 
     def progress(self, update: Any) -> None:
         """Record one progress update."""
@@ -69,6 +72,16 @@ class _RecordingReporter:
     def warn(self, message: str) -> None:
         """Record one warning message."""
         self.warnings.append(message)
+
+    def local_progress(
+        self, iteration: int, total_iterations: int, min_chisqd: float
+    ) -> None:
+        """Record one local-optimiser progress sample."""
+        self.local_progress_updates.append((iteration, total_iterations, min_chisqd))
+
+    def learning_rate(self, result: Any) -> None:
+        """Record one completed learning-rate search."""
+        self.learning_rate_results.append(result)
 
 
 def test_runner_executes_loop_reports_updates_and_records_metadata(
@@ -321,14 +334,26 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
 def test_runner_warns_on_hydrogen_torsion_and_applies_restraints(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Hydrogen-torsion Z-matrices warn and disable H filtering; configured restraints are added."""
+    """Z-matrices are sorted; hydrogen-torsion warnings disable H filtering and restraints apply."""
     from types import SimpleNamespace
+
+    added: list[str] = []
+    real_add_zmatrix = runner_module.add_zmatrix
+
+    def fake_add_zmatrix(target: Any, path: str, verbose: bool = True) -> None:
+        """Record each sorted path and add the fixture fragment once for restraints."""
+        added.append(path)
+        if len(added) == 1:
+            real_add_zmatrix(
+                target, str(data_dir / "FOGVIG03_1.zmatrix"), verbose=verbose
+            )
 
     monkeypatch.setattr(
         runner_module,
         "read_fragment",
         lambda _filename: SimpleNamespace(H_atom_torsion_defs=True),
     )
+    monkeypatch.setattr(runner_module, "add_zmatrix", fake_add_zmatrix)
     reporter = _RecordingReporter()
     settings = _settings(
         optimiser={
@@ -341,16 +366,52 @@ def test_runner_warns_on_hydrogen_torsion_and_applies_restraints(
         RunRequest(
             data_file=str(data_dir / "Famotidine.sdi"),
             source="DASH",
-            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            zmatrices=["c.zmatrix", "b.zmatrix", "a.zmatrix"],
             settings=settings,
             save_cif=False,
         ),
         reporter=reporter,
     )
+    assert added == ["a.zmatrix", "b.zmatrix", "c.zmatrix"]
     assert reporter.warnings
     assert "hydrogen atoms" in reporter.warnings[0]
     assert runner.structure.ignore_H_atoms is False
     assert len(runner.structure.distance_restraints) == 1
+
+
+def test_runner_adds_zmatrices_without_warning_when_hydrogen_removal_disabled(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With hydrogen removal disabled, Z-matrices are added without warnings or flipping."""
+    from types import SimpleNamespace
+
+    added: list[str] = []
+
+    def fake_add_zmatrix(target: Any, path: str, verbose: bool = True) -> None:
+        """Record one Z-matrix path added to the structure."""
+        del target, verbose
+        added.append(path)
+
+    monkeypatch.setattr(
+        runner_module,
+        "read_fragment",
+        lambda _filename: SimpleNamespace(H_atom_torsion_defs=True),
+    )
+    monkeypatch.setattr(runner_module, "add_zmatrix", fake_add_zmatrix)
+    reporter = _RecordingReporter()
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=["b.zmatrix"],
+            settings=_settings(structure={"ignore_H_atoms": False}),
+            save_cif=False,
+        ),
+        reporter=reporter,
+    )
+    assert added == ["b.zmatrix"]
+    assert runner.structure.ignore_H_atoms is False
+    assert reporter.warnings == []
 
 
 def test_runner_cpu_auto_backend_resolves_reference_without_compiling(
@@ -460,11 +521,14 @@ def test_runner_uses_learning_rate_search_when_enabled(
     _FakeSwarm.instances.clear()
     captured_rates: list[float] = []
 
+    captured_find_lr: dict[str, Any] = {}
+
     def fake_find_lr(
         structure: Any, **kwargs: Any
     ) -> tuple[np.ndarray, np.ndarray, float, float]:
-        """Return a fixed learning-rate search result."""
-        del structure, kwargs
+        """Record search arguments and return a fixed learning-rate search result."""
+        del structure
+        captured_find_lr.update(kwargs)
         return (
             np.array([0.01, 0.02]),
             np.array([5.0, 2.0]),
@@ -495,10 +559,21 @@ def test_runner_uses_learning_rate_search_when_enabled(
         optimiser={"find_lr": True, "find_lr_auto_mult": True},
         pso={"swarm_size": 4, "n_swarms": 1},
     )
-    runner = Runner(request)
+    reporter = _RecordingReporter()
+    runner = Runner(request, reporter=reporter)
     runner.run()
     assert runner.learning_rate == pytest.approx(0.015)
     assert captured_rates == [pytest.approx(0.015)]
+    assert captured_find_lr["min_lr"] == -4
+    assert captured_find_lr["max_lr"] == pytest.approx(float(np.log10(0.15)))
+    assert callable(captured_find_lr["progress_callback"])
+    assert runner.learning_rate_search is not None
+    assert len(reporter.learning_rate_results) == 1
+    reported = reporter.learning_rate_results[0]
+    assert reported.trial_values.tolist() == [0.01, 0.02]
+    assert reported.losses.tolist() == [5.0, 2.0]
+    assert reported.multiplication_factor == pytest.approx(0.75)
+    assert reported.learning_rate == pytest.approx(0.015)
 
 
 def test_runner_explicit_non_multi_device_ignores_particle_division(
@@ -565,3 +640,206 @@ def test_runner_explicit_cuda_on_unavailable_host_raises_clear_error(
                 save_cif=False,
             )
         )
+
+
+def test_runner_multi_device_falls_back_to_cpu_when_no_devices_available(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A multi-device request with zero CUDA devices warns and resolves a CPU device."""
+    reporter = _RecordingReporter()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=_settings(
+                run={"device": "multi", "particle_division": [[0, 100.0]]}
+            ),
+            save_cif=False,
+        ),
+        reporter=reporter,
+    )
+    assert runner.device == torch.device("cpu")
+    assert runner.use_multi_gpu is False
+    assert any("falling back" in message for message in reporter.warnings)
+
+
+def test_runner_reflection_count_rounds_up_and_clamps(data_dir: Path) -> None:
+    """The configured reflection percentage rounds up and never exceeds available hkl rows."""
+    percentage = 25.0
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=_settings(calculation={"reflection_percentage": percentage}),
+            save_cif=False,
+        )
+    )
+    available = len(runner.structure.hkl)
+    assert runner.n_reflections == min(int(np.ceil(available * 0.25)), available)
+
+
+def test_runner_builds_swarm_from_frozen_pso_settings(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swarm construction receives computed particle counts, inertia and typed settings."""
+    _FakeSwarm.instances.clear()
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    settings = _settings(
+        pso={
+            "n_swarms": 3,
+            "swarm_size": 4,
+            "global_update": True,
+            "global_update_freq": 4,
+            "inertia_type": "ranked",
+            "inertia_bounds": (0.1, 0.5),
+            "c1": 1.25,
+            "c2": 1.75,
+            "limit_velocity": False,
+            "vmax": 0.5,
+        }
+    )
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+        )
+    )
+    swarm = runner._make_swarm()
+    kwargs = swarm.kwargs  # type: ignore[attr-defined]
+    assert kwargs["n_particles"] == 12
+    assert kwargs["n_swarms"] == 3
+    assert kwargs["inertia"] == "ranked"
+    assert kwargs["inertia_bounds"] == (0.1, 0.5)
+    assert kwargs["c1"] == 1.25
+    assert kwargs["c2"] == 1.75
+    assert kwargs["limit_velocity"] is False
+    assert kwargs["vmax"] == 0.5
+    assert kwargs["global_update"] is True
+    assert kwargs["global_update_freq"] == 4
+    constant_settings = _settings(
+        pso={
+            "inertia_type": "constant",
+            "inertia": 0.55,
+            "n_swarms": 2,
+            "swarm_size": 5,
+        }
+    )
+    constant_runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=constant_settings,
+            save_cif=False,
+        )
+    )
+    constant_swarm = constant_runner._make_swarm()
+    constant_kwargs = constant_swarm.kwargs  # type: ignore[attr-defined]
+    assert constant_kwargs["inertia"] == 0.55
+    assert constant_kwargs["n_particles"] == 10
+
+
+def test_runner_seeds_only_at_run_start(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Construction does not seed global RNG state; run() seeds once before iteration zero."""
+    _FakeSwarm.instances.clear()
+    seeded: list[int] = []
+
+    def fake_seed(seed: int, change_backend: bool = False) -> None:
+        """Record one seeding call."""
+        del change_backend
+        seeded.append(seed)
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Return a typed result without running real numerics."""
+        del structure, kwargs
+        assert seeded == [987]
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "seed_everything", fake_seed)
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    request = _request(
+        data_dir,
+        run={"n_GALLOP_runs": 1, "n_GALLOP_iters": 1, "seed": 987},
+        pso={"swarm_size": 4, "n_swarms": 1},
+    )
+    runner = Runner(request)
+    assert seeded == []
+    runner.run()
+    assert seeded == [987]
+
+
+def test_out_of_memory_error_classification_and_runner_warning(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Native CUDA OOM instances and legacy messages are classified and warned distinctly."""
+    assert is_out_of_memory_error(torch.cuda.OutOfMemoryError("CUDA out of memory"))
+    assert is_out_of_memory_error(RuntimeError("CUDA out of memory"))
+    assert not is_out_of_memory_error(RuntimeError("unexpected failure"))
+    _FakeSwarm.instances.clear()
+
+    def failing_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Raise a native CUDA out-of-memory error during the first iteration."""
+        del structure, external, internal, kwargs
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory. Tried to allocate")
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", failing_minimise)
+    reporter = _RecordingReporter()
+    runner = Runner(
+        _request(data_dir, pso={"swarm_size": 4, "n_swarms": 1}),
+        reporter=reporter,
+    )
+    with pytest.raises(torch.cuda.OutOfMemoryError):
+        runner.run()
+    assert any("GPU out of memory" in message for message in reporter.warnings)
+
+
+def test_runner_passes_local_progress_callback_to_minimise(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reporter's local-progress hook is wired into single-device minimisation."""
+    _FakeSwarm.instances.clear()
+    reporter = _RecordingReporter()
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Invoke the supplied progress callback once and return a typed result."""
+        del structure
+        callback = kwargs["progress_callback"]
+        assert callable(callback)
+        callback(1, 1, 0.5)
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=0,
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    runner = Runner(
+        _request(data_dir, pso={"swarm_size": 4, "n_swarms": 1}),
+        reporter=reporter,
+    )
+    runner.run()
+    assert reporter.local_progress_updates == [(1, 1, 0.5)]
