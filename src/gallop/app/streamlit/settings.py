@@ -41,7 +41,11 @@ DEFAULT_SETTINGS_FILENAME = "Default.json"
 
 
 def _platform_data_root() -> Path:
-    """Return the platform-specific root for per-user application data."""
+    """Return the platform-specific root for per-user application data.
+
+    The root is derived from the home directory; environment overrides such as
+    LOCALAPPDATA or XDG_DATA_HOME are not consulted.
+    """
     home = Path.home()
     if sys.platform == "win32":
         return home / "AppData" / "Local"

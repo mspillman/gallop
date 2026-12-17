@@ -132,6 +132,52 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_import_gallop_app_streamlit_is_headless_and_lazy(repo_root: Path) -> None:
+    """Importing the Streamlit package and launcher needs no UI packages."""
+    script = textwrap.dedent(
+        """
+        import sys
+        from importlib.abc import MetaPathFinder
+
+        BLOCKED = {
+            "altair", "matplotlib", "mpld3", "pandas", "py3Dmol", "streamlit",
+        }
+
+        class BlockUIDependencies(MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.split(".")[0] in BLOCKED:
+                    raise ModuleNotFoundError(
+                        f"blocked optional UI dependency: {fullname}"
+                    )
+                return None
+
+        sys.meta_path.insert(0, BlockUIDependencies())
+        sys.path.insert(0, "src")
+        import gallop.app.streamlit as su
+        from gallop.app.streamlit import launcher
+
+        assert callable(launcher.main)
+        assert {"results", "text", "sidebar", "sidebar_ui"} <= set(su.__all__)
+        assert set(su.__all__) <= set(dir(su))
+        assert "gallop.app.streamlit.sidebar_ui" not in sys.modules
+        assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
+        try:
+            su.sidebar
+        except ModuleNotFoundError:
+            pass
+        else:
+            raise AssertionError("sidebar export should require Streamlit")
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_optim_and_core_imports_avoid_pydantic_and_config(repo_root: Path) -> None:
     """Importing numerical core and optimiser modules neither loads pydantic nor config."""
     script = textwrap.dedent(

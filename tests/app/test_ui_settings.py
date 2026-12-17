@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from gallop.app.streamlit import files, settings as ui_settings
 from gallop.config import RunSettings, UIState
+
+pytest.importorskip("streamlit")
+
+from gallop.app.streamlit import files, settings as ui_settings  # noqa: E402
 
 
 pytestmark = pytest.mark.ui

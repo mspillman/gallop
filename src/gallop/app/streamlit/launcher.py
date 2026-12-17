@@ -28,7 +28,7 @@ def main() -> None:
 
     try:
         subprocess.run(command, check=True)
-    except FileNotFoundError:
+    except (FileNotFoundError, subprocess.CalledProcessError):
         logger.error("Error: 'streamlit' command not found.")
         logger.error(
             "Please make sure Streamlit is installed in your environment "

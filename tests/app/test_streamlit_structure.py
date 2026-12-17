@@ -6,8 +6,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from gallop.app.streamlit import structure
 from gallop.config import UIState
+
+pytest.importorskip("streamlit")
+
+from gallop.app.streamlit import structure  # noqa: E402
 
 
 pytestmark = pytest.mark.ui

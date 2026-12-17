@@ -58,10 +58,23 @@ def filter_structure_cif(cif_text: str, hide_H: bool) -> str:
         width = loop.width()
         if width < 1:
             continue
+        tags = list(loop.tags)
+        type_symbol_column = next(
+            (
+                index
+                for index, tag in enumerate(tags)
+                if tag.lower() == "_atom_site_type_symbol"
+            ),
+            None,
+        )
+        if type_symbol_column is None:
+            continue
         values = list(loop.values)
         rows = [values[index : index + width] for index in range(0, len(values), width)]
         kept_rows = [
-            row for row in rows if row and gemmi.cif.as_string(row[0]).strip() != "H"
+            row
+            for row in rows
+            if row and gemmi.cif.as_string(row[type_symbol_column]).strip() != "H"
         ]
         columns = [[row[column] for row in kept_rows] for column in range(width)]
         loop.set_all_values(columns)

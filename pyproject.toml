@@ -134,7 +134,7 @@ module = [
     "gallop.app.streamlit.plots",
     "gallop.app.streamlit.results",
     "gallop.app.streamlit.settings",
-    "gallop.app.streamlit.sidebar",
+    "gallop.app.streamlit.sidebar_ui",
     "gallop.app.streamlit.structure",
     "gallop.app.streamlit.text",
     "gallop.core.backends.intensities_triton",

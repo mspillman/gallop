@@ -9,13 +9,16 @@ from typing import Any
 
 import pytest
 
-from gallop.app.streamlit import settings as ui_settings
 from gallop.config import (
     RunSettings,
     UIState,
     load_settings_document,
     save_settings_document,
 )
+
+pytest.importorskip("streamlit")
+
+from gallop.app.streamlit import settings as ui_settings  # noqa: E402
 
 
 pytestmark = pytest.mark.ui
@@ -143,3 +146,52 @@ def test_load_settings_prefers_saved_user_document(
     assert filename == "Custom.json"
     assert captured["options"] == ["Default.json", "Custom.json"]
     assert messages == ["Loaded settings from Custom.json"]
+
+
+def test_load_settings_reports_error_for_corrupt_document(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A malformed settings document reports an error and keeps default settings."""
+    monkeypatch.setattr(ui_settings, "_platform_data_root", lambda: tmp_path)
+    directory = ui_settings.user_settings_dir()
+    directory.mkdir(parents=True)
+    (directory / "Broken.json").write_text("{not valid json", encoding="utf-8")
+    monkeypatch.setattr(ui_settings.st.sidebar, "expander", _noop_context)
+    monkeypatch.setattr(ui_settings.st, "form", _noop_context)
+    monkeypatch.setattr(
+        ui_settings.st,
+        "selectbox",
+        lambda label, options, key: "Broken.json",
+    )
+    monkeypatch.setattr(ui_settings.st, "form_submit_button", lambda *a, **k: False)
+    messages: list[str] = []
+    monkeypatch.setattr(ui_settings.st, "success", messages.append)
+    monkeypatch.setattr(ui_settings.st, "error", messages.append)
+
+    run_settings, ui_state, filename = ui_settings.load_settings()
+
+    assert (run_settings, ui_state) == (RunSettings(), UIState())
+    assert filename == "Broken.json"
+    assert len(messages) == 1
+    assert messages[0].startswith("Could not load settings from Broken.json:")
+
+
+def test_save_settings_reports_error_when_write_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failing write reports an error instead of claiming the document saved."""
+    monkeypatch.setattr(ui_settings, "_platform_data_root", lambda: tmp_path)
+    user_directory = ui_settings.user_settings_dir()
+    user_directory.parent.mkdir(parents=True)
+    user_directory.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setattr(ui_settings.st.sidebar, "expander", _noop_context)
+    monkeypatch.setattr(ui_settings.st, "text_input", lambda *a, **k: "Custom")
+    monkeypatch.setattr(ui_settings.st, "button", lambda *a, **k: True)
+    messages: list[str] = []
+    monkeypatch.setattr(ui_settings.st, "success", messages.append)
+    monkeypatch.setattr(ui_settings.st, "error", messages.append)
+
+    ui_settings.save_settings(RunSettings(), UIState(), "Default.json")
+
+    assert len(messages) == 1
+    assert messages[0].startswith("Could not save settings to Custom.json:")
