@@ -38,8 +38,12 @@ def _parse_int(token: str, *, filename: str, line_no: int, field: str) -> int:
         ) from exc
 
 
-def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float | None]:
-    """Read space group, cell array and wavelength from a SHELX .ins file."""
+def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float]:
+    """Read space group, six cell parameters and wavelength from a SHELX .ins file.
+
+    The SHELX CELL instruction is written as
+    ``CELL wavelength a b c alpha beta gamma``.
+    """
     space_group: str | None = None
     cell: np.ndarray | None = None
     wavelength: float | None = None
@@ -51,37 +55,35 @@ def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float | None]:
             if fields[0] == "TITL":
                 space_group = fields[-1]
             if fields[0] == "CELL":
-                if len(fields) < 7:
+                if len(fields) != 8:
                     raise ValueError(
-                        f"{filename}:{line_no}: CELL line requires seven values"
+                        f"{filename}:{line_no}: CELL line requires exactly seven "
+                        "numeric values (wavelength and six cell parameters); "
+                        f"got {len(fields) - 1}"
                     )
-                try:
-                    cell = np.asarray(
-                        [
-                            _parse_float(
-                                token,
-                                filename=filename,
-                                line_no=line_no,
-                                field="cell parameter",
-                            )
-                            for token in fields[1:]
-                        ],
-                        dtype=np.float64,
-                    )
-                except ValueError:
-                    raise
                 wavelength = _parse_float(
                     fields[1],
                     filename=filename,
                     line_no=line_no,
                     field="wavelength",
                 )
+                cell = np.asarray(
+                    [
+                        _parse_float(
+                            token,
+                            filename=filename,
+                            line_no=line_no,
+                            field="cell parameter",
+                        )
+                        for token in fields[2:8]
+                    ],
+                    dtype=np.float64,
+                )
     if space_group is None:
         raise ValueError(f"{filename}: missing TITL line")
     if cell is None:
         raise ValueError(f"{filename}: missing CELL line")
-    if cell.shape[0] < 6:
-        raise ValueError(f"{filename}: CELL line has fewer than six parameters")
+    assert wavelength is not None
     return space_group, cell, wavelength
 
 
@@ -176,8 +178,7 @@ class ShelxParser:
             wavelength = cif_data.wavelength
             cif = cif_data
         elif suffix == ".ins":
-            source_symbol, cell_array, wavelength = get_data_from_ins(filename)
-            cell = cell_array[:6]
+            source_symbol, cell, wavelength = get_data_from_ins(filename)
         else:
             raise ValueError(
                 f"{filename}: unsupported SHELX metadata format {suffix!r}; "

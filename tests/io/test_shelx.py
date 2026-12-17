@@ -25,11 +25,12 @@ def test_shelx_hkl_reader_skips_terminators(tmp_path: Path) -> None:
 def test_shelx_ins_and_cif_metadata_readers(tmp_path: Path) -> None:
     """The ins and cif readers extract space group, cell parameters and wavelength."""
     ins = tmp_path / "data.ins"
-    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n")
+    ins.write_text("TITL P1\nCELL 0.71073 5.0 6.0 7.0 90.0 90.0 90.0\n")
     space_group, cell, wavelength = shelx.get_data_from_ins(str(ins))
     assert space_group == "P1"
-    assert np.allclose(cell[:6], [5.0, 6.0, 7.0, 90.0, 90.0, 90.0])
-    assert wavelength == 5.0
+    assert cell.shape == (6,)
+    assert np.allclose(cell, [5.0, 6.0, 7.0, 90.0, 90.0, 90.0])
+    assert wavelength == pytest.approx(0.71073)
     cif = tmp_path / "data.cif"
     cif.write_text(
         "data_test\n"
@@ -46,15 +47,49 @@ def test_shelx_ins_and_cif_metadata_readers(tmp_path: Path) -> None:
 def test_shelx_data_combines_ins_and_hkl(tmp_path: Path) -> None:
     """SHELX metadata and reflection files combine into sorted hkl, intensities and diagonal covariance."""
     ins = tmp_path / "data.ins"
-    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n")
+    ins.write_text("TITL P1\nCELL 0.71073 5.1 6.2 7.3 80.5 95.5 100.5\n")
     hkl_file = tmp_path / "data.hkl"
     hkl_file.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n")
     data = shelx.ShelxParser().parse(str(ins), hklfile=str(hkl_file))
     assert data.sg_number == 1
+    assert data.wavelength == pytest.approx(0.71073)
+    assert np.allclose(data.lattice.lengths, [5.1, 6.2, 7.3])
+    assert np.allclose(data.lattice.angles, [80.5, 95.5, 100.5])
     assert data.hkl.shape == (2, 3)
     assert data.dspacing is not None
     assert np.all(np.diff(data.dspacing) <= 0)
     assert np.allclose(data.inverse_covariance_matrix, np.diag([1.0 / 4.0, 1.0 / 16.0]))
+
+
+@pytest.mark.parametrize(
+    ("cell_line", "match"),
+    [
+        (
+            "CELL 0.71073 5.0 6.0 7.0 90.0 90.0",
+            r"data\.ins:2: CELL line requires exactly seven",
+        ),
+        (
+            "CELL 0.71073 5.0 6.0 7.0 90.0 90.0 90.0 0.0",
+            r"data\.ins:2: CELL line requires exactly seven",
+        ),
+        (
+            "CELL 0.71073 5.0 6.0 7.0 90.0 90.0 nope",
+            r"data\.ins:2: invalid cell parameter value 'nope'",
+        ),
+        (
+            "CELL nope 5.0 6.0 7.0 90.0 90.0 90.0",
+            r"data\.ins:2: invalid wavelength value 'nope'",
+        ),
+    ],
+)
+def test_shelx_ins_rejects_malformed_cell_lines(
+    tmp_path: Path, cell_line: str, match: str
+) -> None:
+    """CELL lines must have exactly a wavelength plus six numeric cell parameters."""
+    ins = tmp_path / "data.ins"
+    ins.write_text(f"TITL P1\n{cell_line}\n")
+    with pytest.raises(ValueError, match=match):
+        shelx.get_data_from_ins(str(ins))
 
 
 def test_shelx_parser_rejects_unsupported_extension(tmp_path: Path) -> None:

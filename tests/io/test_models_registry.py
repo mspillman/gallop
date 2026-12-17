@@ -290,11 +290,15 @@ def test_topas_registry_contract(tmp_path: Path) -> None:
 def test_shelx_registry_contract(tmp_path: Path) -> None:
     """Synthetic SHELX ins/hkl files parse through the registry into PxrdData."""
     ins = tmp_path / "data.ins"
-    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n", encoding="utf-8")
+    ins.write_text(
+        "TITL P1\nCELL 0.71073 5.0 6.0 7.0 90.0 90.0 90.0\n", encoding="utf-8"
+    )
     hkl = tmp_path / "data.hkl"
     hkl.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n", encoding="utf-8")
     parsed = parse_pxrd_data(str(ins), "SHELX", hklfile=str(hkl))
     assert parsed.source is DataSource.SHELX
+    assert parsed.wavelength == pytest.approx(0.71073)
+    assert np.allclose(parsed.lattice.lengths, [5.0, 6.0, 7.0])
     assert parsed.hkl.shape == (2, 3)
     assert parsed.dspacing is not None and parsed.twotheta is None
     assert parsed.inverse_covariance_matrix.shape == (2, 2)
@@ -320,7 +324,9 @@ def test_synthetic_sources_load_end_to_end_through_crystal_add_data(
     assert topas_crystal.affine_matrices.shape == (4, 4, 4)
 
     ins = tmp_path / "synthetic.ins"
-    ins.write_text("TITL P1\nCELL 5.0 6.0 7.0 90.0 90.0 90.0 0.0\n", encoding="utf-8")
+    ins.write_text(
+        "TITL P1\nCELL 0.71073 5.0 6.0 7.0 90.0 90.0 90.0\n", encoding="utf-8"
+    )
     hkl = tmp_path / "synthetic.hkl"
     hkl.write_text("1 0 0 100.0 2.0\n2 1 0 50.0 4.0\n", encoding="utf-8")
     shelx_crystal = Crystal(ignore_H_atoms=True)
