@@ -7,8 +7,11 @@ the penalty sits inside a full-forward/backward local-optimiser iteration for
 high-count realistic and low-count sensitivity workloads. It also records
 fused-vs-reference forward and weighted-gradient errors, clean-tree provenance
 and the compiled Triton kernel identifiers, then derives the go/no-go decision
-from the documented thresholds in ``DECISION_THRESHOLDS``. The output is a
-concise JSON report under ``tests/baselines/`` and uses only repository-owned
+from the documented thresholds in ``DECISION_THRESHOLDS``. Accuracy floors are
+evaluated on the high-count workload only; the low-count arm gates only
+end-to-end loop non-regression because its smaller mean|reference| penalty
+denominator amplifies fixed float32 absolute error. The output is a concise
+JSON report under ``tests/baselines/`` and uses only repository-owned
 Famotidine data.
 
 Usage:
@@ -95,7 +98,10 @@ DECISION_THRESHOLD_DESCRIPTIONS: dict[str, str] = {
         "mean|reference|"
     ),
     "min_low_count_loop_saving_percent": (
-        "minimum end-to-end loop saving percentage on the low-count sensitivity workload"
+        "minimum end-to-end loop saving percentage on the low-count sensitivity "
+        "workload; accuracy floors are evaluated on the high-count workload only "
+        "because the low-count mean|reference| denominator amplifies fixed "
+        "float32 absolute error"
     ),
 }
 
@@ -785,7 +791,7 @@ def _profile_device(
             reps_warmup=5,
         )
     cartesian_ms = _median_ms(
-        lambda: coords @ bundle.lattice_matrix.t(),
+        lambda: coords @ bundle.lattice_matrix,
         device,
         warmup=5,
         repeats=min(repeats, 20),
@@ -1055,8 +1061,11 @@ def main() -> None:
             "holds. Atom-major coordinates flow directly from the fused chain "
             "into the fused restraint kernel, avoiding layout conversion at "
             "restraint consumption. The decision is derived in code from "
-            "decision_thresholds over the high-count realistic workload and the "
-            "low-count sensitivity arm."
+            "decision_thresholds: accuracy floors are evaluated on the "
+            "high-count realistic workload, while the low-count sensitivity arm "
+            "gates only end-to-end loop non-regression because its small "
+            "mean|reference| penalty denominator amplifies fixed float32 "
+            "absolute error in mean-denominated relative error."
         ),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

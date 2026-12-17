@@ -10,6 +10,8 @@ Triton forward/backward backend selected through the shared backend predicate.
 from __future__ import annotations
 
 import logging
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -171,20 +173,29 @@ def _validate_index_block(
             )
 
 
-def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
-    """Validate that every restraint atom index lies in ``[0, n_atoms)``.
+_ATOM_INDEX_VALIDATION_CACHE_LIMIT = 8
+_atom_index_validation_cache: OrderedDict[
+    tuple[int, int],
+    tuple[RestraintInputs, tuple[Tensor, Tensor, Tensor], tuple[int, int, int]],
+] = OrderedDict()
+_atom_index_validation_lock = threading.Lock()
 
-    Args:
-        inputs: Frozen restraint input bundle to validate.
-        n_atoms: Number of atoms addressed by the coordinate tensor.
 
-    Raises:
-        ValueError: If ``n_atoms`` is negative or an index is negative or at
-            least ``n_atoms``; the message names the field, row, column and
-            offending index.
-    """
-    if n_atoms < 0:
-        raise ValueError(f"n_atoms must be non-negative, got {n_atoms}")
+def _index_tensor_versions(
+    tensors: tuple[Tensor, Tensor, Tensor],
+) -> tuple[int, int, int] | None:
+    """Return tensor mutation counters, or None when a tensor does not track them."""
+    versions: list[int] = []
+    for tensor in tensors:
+        try:
+            versions.append(int(getattr(tensor, "_version")))
+        except RuntimeError:
+            return None
+    return (versions[0], versions[1], versions[2])
+
+
+def _validate_atom_index_blocks(inputs: RestraintInputs, n_atoms: int) -> None:
+    """Validate every atom index in all three index blocks against ``n_atoms``."""
     for field, tensor in (
         ("distance_atoms", inputs.distance_atoms),
         ("angle_atoms", inputs.angle_atoms),
@@ -204,6 +215,55 @@ def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
             int(flat[position].item()),
             n_atoms=n_atoms,
         )
+
+
+def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
+    """Validate that every restraint atom index lies in ``[0, n_atoms)``.
+
+    Successful validations are cached per bundle identity, atom count and
+    index-tensor mutation version, so repeated calls on a frozen CUDA bundle
+    avoid per-call host synchronisation. The cache is bounded and retains
+    strong references to its entries, so object-id reuse cannot produce stale
+    hits and replaced or in-place-mutated tensors are revalidated.
+
+    Args:
+        inputs: Frozen restraint input bundle to validate.
+        n_atoms: Number of atoms addressed by the coordinate tensor.
+
+    Raises:
+        ValueError: If ``n_atoms`` is negative or an index is negative or at
+            least ``n_atoms``; the message names the field, row, column and
+            offending index.
+    """
+    if n_atoms < 0:
+        raise ValueError(f"n_atoms must be non-negative, got {n_atoms}")
+    tensors = (inputs.distance_atoms, inputs.angle_atoms, inputs.torsion_atoms)
+    versions = _index_tensor_versions(tensors)
+    key = (id(inputs), n_atoms)
+    if versions is not None:
+        with _atom_index_validation_lock:
+            cached = _atom_index_validation_cache.get(key)
+            if cached is not None:
+                cached_inputs, cached_tensors, cached_versions = cached
+                if (
+                    cached_inputs is inputs
+                    and cached_versions == versions
+                    and cached_tensors[0] is tensors[0]
+                    and cached_tensors[1] is tensors[1]
+                    and cached_tensors[2] is tensors[2]
+                ):
+                    _atom_index_validation_cache.move_to_end(key)
+                    return
+                del _atom_index_validation_cache[key]
+    _validate_atom_index_blocks(inputs, n_atoms)
+    if versions is not None:
+        with _atom_index_validation_lock:
+            _atom_index_validation_cache[key] = (inputs, tensors, versions)
+            _atom_index_validation_cache.move_to_end(key)
+            while (
+                len(_atom_index_validation_cache) > _ATOM_INDEX_VALIDATION_CACHE_LIMIT
+            ):
+                _atom_index_validation_cache.popitem(last=False)
 
 
 def _validate_value_block(
@@ -398,6 +458,10 @@ def get_restraint_penalties(
                     raise backends.BackendUnavailableError(
                         f"fused restraint backend unavailable: {exc}"
                     ) from exc
+            except ValueError:
+                # Bundle validation failures describe this input, not a broken
+                # kernel, so surface them without disabling fused for later calls.
+                raise
             except Exception as exc:
                 if explicit_backend is backends.Backend.FUSED:
                     raise

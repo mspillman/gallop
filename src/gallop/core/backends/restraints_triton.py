@@ -80,7 +80,7 @@ def _add_atom_grad(
     """Accumulate a Cartesian gradient into the atom-major fractional buffer.
 
     The incoming vector is differentiated with respect to Cartesian
-    coordinates, so the chain rule through ``cart = frac @ lattice.T`` first
+    coordinates, so the chain rule through ``cart = frac @ lattice`` first
     multiplies it by the lattice matrix. Programs partition the sample axis
     into disjoint blocks, so sequential read-modify-write accumulation within
     one program updates one sample lane at a time without cross-program races.
@@ -1013,6 +1013,9 @@ class _RestraintPenaltyTriton(torch.autograd.Function):
 def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> None:
     """Validate static bundle tensors and atom indices before a kernel launch.
 
+    Static tensors are normalised to contiguous row-major storage by the
+    caller before launch because the kernels index them with flat offsets.
+
     Args:
         coords: Atom-major coordinate tensor of shape
             ``(n_atoms, 3, n_samples)``.
@@ -1046,6 +1049,28 @@ def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> No
         if tensor.device != coords.device:
             raise Unsupported("restraint atom indices are not on the coordinate device")
     validate_atom_indices(inputs, int(coords.shape[0]))
+
+
+def _contiguous_static_tensors(inputs: RestraintInputs) -> tuple[torch.Tensor, ...]:
+    """Return the static bundle tensors in kernel argument order as contiguous views.
+
+    The kernels read static tensors through flat offsets, so non-contiguous
+    views must be copied first. ``Tensor.contiguous`` returns the original
+    tensor without copying when it is already contiguous.
+    """
+    return (
+        inputs.lattice_matrix.contiguous(),
+        inputs.distance_atoms.contiguous(),
+        inputs.distances.contiguous(),
+        inputs.distance_weights.contiguous(),
+        inputs.angle_atoms.contiguous(),
+        inputs.cos_angles.contiguous(),
+        inputs.angle_weights.contiguous(),
+        inputs.torsion_atoms.contiguous(),
+        inputs.sin_torsions.contiguous(),
+        inputs.cos_torsions.contiguous(),
+        inputs.torsion_weights.contiguous(),
+    )
 
 
 def calculate_restraint_penalties(
@@ -1096,18 +1121,31 @@ def calculate_restraint_penalties(
         return torch.zeros(
             (0,), dtype=torch.float32, device=asymmetric_frac_coords.device
         )
+    (
+        lattice_matrix,
+        distance_atoms,
+        distances,
+        distance_weights,
+        angle_atoms,
+        cos_angles,
+        angle_weights,
+        torsion_atoms,
+        sin_torsions,
+        cos_torsions,
+        torsion_weights,
+    ) = _contiguous_static_tensors(inputs)
     return _RestraintPenaltyTriton.apply(
         coords_am,
-        inputs.lattice_matrix,
-        inputs.distance_atoms,
-        inputs.distances,
-        inputs.distance_weights,
-        inputs.angle_atoms,
-        inputs.cos_angles,
-        inputs.angle_weights,
-        inputs.torsion_atoms,
-        inputs.sin_torsions,
-        inputs.cos_torsions,
-        inputs.torsion_weights,
+        lattice_matrix,
+        distance_atoms,
+        distances,
+        distance_weights,
+        angle_atoms,
+        cos_angles,
+        angle_weights,
+        torsion_atoms,
+        sin_torsions,
+        cos_torsions,
+        torsion_weights,
         block_s,
     )
