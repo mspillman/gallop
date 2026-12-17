@@ -58,14 +58,20 @@ def browse_solved_zips() -> None:
             if d[1]:
                 with st.expander(label=d[0], expanded=True):
                     col1, col2 = st.columns([1, 3])
-                    zipnames = []
-                    for zipname in glob.iglob(
+                    archive_entries: list[tuple[str, float]] = []
+                    for archive_path in glob.iglob(
                         os.path.join("GALLOP_results", d[0], "*.zip")
                     ):
-                        zipnames.append([zipname, os.path.getmtime(zipname)])
+                        archive_entries.append(
+                            (archive_path, os.path.getmtime(archive_path))
+                        )
                     zipnames = [
-                        x[0]
-                        for x in sorted(zipnames, reverse=True, key=lambda x: str(x[1]))
+                        path
+                        for path, _ in sorted(
+                            archive_entries,
+                            reverse=True,
+                            key=lambda entry: str(entry[1]),
+                        )
                     ]
                     for zipname in zipnames:
                         with col2:
@@ -76,7 +82,6 @@ def browse_solved_zips() -> None:
                                 href = f"<a href=\"data:file/zip;base64,{b64}\
                                     \" download='{filename}'>{filename}</a>"
                                 st.markdown(href, unsafe_allow_html=True)
-                            f.close()
                         with col1:
                             st.write(
                                 datetime.datetime.fromtimestamp(

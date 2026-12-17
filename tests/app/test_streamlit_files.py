@@ -195,11 +195,11 @@ def test_get_files_example_paths_return_expected_sdi_and_zmatrices(
     assert result[0] == []
     example_dir = Path(ui_files.gallop.__file__).resolve().parent / "example_data"
     assert Path(result[1]) == example_dir / sdi_name
-    assert result[2:8] == [None, None, None, None, None, None]
+    assert result[2:8] == (None, None, None, None, None, None)
     assert [Path(item) for item in result[8]] == [
         example_dir / name for name in zm_names
     ]
-    assert result[9:15] == [None, False, "DASH", False, False, 1]
+    assert result[9:15] == (None, False, "DASH", False, False, 1)
 
 
 def test_get_files_upload_classifies_extensions_and_returns_fixed_tuple_order(
@@ -233,16 +233,16 @@ def test_get_files_upload_classifies_extensions_and_returns_fixed_tuple_order(
     result = ui_files.get_files()
     assert len(result) == 15
     assert result[0] == uploads
-    assert result[1:7] == [
+    assert result[1:7] == (
         "data.sdi",
         "model.gpx",
         "topas.out",
         "data.hkl",
         "cell.ins",
         "cell.cif",
-    ]
+    )
     assert result[7] == (uploaded_run, uploaded_ui, selection)
-    assert result[8:15] == [
+    assert result[8:15] == (
         ["mol.zmatrix"],
         "bias.dbf",
         True,
@@ -250,7 +250,7 @@ def test_get_files_upload_classifies_extensions_and_returns_fixed_tuple_order(
         True,
         False,
         1,
-    ]
+    )
     assert (app_cwd / "data.sdi").read_text(encoding="utf-8") == "dash\ncontent"
     assert (app_cwd / "model.gpx").read_bytes() == b"\x80\x81binary"
     assert (app_cwd / "cell.cif").is_file()

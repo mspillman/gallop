@@ -3,8 +3,8 @@
 Provides functions for the web app focussed on plotting
 """
 
-from typing import Any
 from pathlib import Path
+from typing import cast
 import gemmi
 import numpy as np
 import streamlit as st
@@ -16,6 +16,7 @@ import altair as alt
 
 from gallop.result import RunResult
 from gallop.config import RunSettings, UIState
+from gallop.core.crystal import Crystal
 from gallop.io.results import trajectory_cif_frames, write_best_result_cif
 from gallop.report import save_animation_from_trajectory
 
@@ -81,7 +82,7 @@ def filter_structure_cif(cif_text: str, hide_H: bool) -> str:
 
 def plot_structure(
     result: RunResult,
-    Crystal: Any,
+    crystal: Crystal,
     ui_state: UIState,
     i: int,
     hide_H: bool = True,
@@ -94,16 +95,16 @@ def plot_structure(
         st.write(f"Iteration {i + 1}")
     animation = ui_state.animate_structure
     if not animation:
-        cif_path = write_best_result_cif(Crystal, result, filename_root="plot")
+        cif_path = write_best_result_cif(crystal, result, filename_root="plot")
         try:
             cif_text = Path(cif_path).read_text(encoding="utf-8")
         finally:
             Path(cif_path).unlink(missing_ok=True)
         cif = filter_structure_cif(cif_text, hide_H)
     else:
-        cifs = trajectory_cif_frames(Crystal, result, decimals=3)
+        cifs = trajectory_cif_frames(crystal, result, decimals=3)
         save_animation_from_trajectory(
-            result, Crystal, cifs=cifs, filename_root="plot", interval=interval
+            result, crystal, cifs=cifs, filename_root="plot", interval=interval
         )
         cif = filter_structure_cif(cifs[-1], hide_H)
     view = py3Dmol.view()
@@ -122,14 +123,18 @@ def plot_structure(
     st.components.v1.html(html, width=600, height=400)
 
 
-def plot_profile(struct: Any, result: RunResult, i: int) -> None:
+def plot_profile(struct: Crystal, result: RunResult, i: int) -> None:
     """Plot observed and calculated profiles and residuals when DASH profile data is available."""
-    if struct.source.lower() == "dash":
+    if cast(str, struct.source).lower() == "dash":
         if struct.ignore_H_atoms:
             st.write("Stats with H-atoms included:")
-        st.write("$\\chi^{2}_{int}$ = " + str(np.around(result.best_chisqd_with_h, 3)))
-        st.write("$\\chi^{2}_{prof}$ = " + str(np.around(result.profile_chisqd, 3)))
-        ratio = np.around(result.profile_chisqd / struct.PawleyChiSq, 3)
+        best_chisqd_with_h = cast(float, result.best_chisqd_with_h)
+        profile_chisqd = cast(float, result.profile_chisqd)
+        profile = cast(np.ndarray, struct.profile)
+        calculated_profile = cast(np.ndarray, result.calculated_profile)
+        st.write("$\\chi^{2}_{int}$ = " + str(np.around(best_chisqd_with_h, 3)))
+        st.write("$\\chi^{2}_{prof}$ = " + str(np.around(profile_chisqd, 3)))
+        ratio = np.around(profile_chisqd / cast(float, struct.PawleyChiSq), 3)
         st.write(
             "$\\frac{\\chi^{2}_{prof}}" + "{\\chi^{2}_{Pawley}}$ =" + " " + str(ratio)
         )
@@ -138,17 +143,15 @@ def plot_profile(struct: Any, result: RunResult, i: int) -> None:
             2, 1, gridspec_kw={"height_ratios": [4, 1]}, figsize=(6, 4)
         )
 
-        ax[0].plot(struct.profile[:, 0], struct.profile[:, 1])
-        ax[0].plot(struct.profile[:, 0], result.calculated_profile)
+        ax[0].plot(profile[:, 0], profile[:, 1])
+        ax[0].plot(profile[:, 0], calculated_profile)
         ax[1].plot(
-            struct.profile[:, 0],
-            (struct.profile[:, 1] - result.calculated_profile) / struct.profile[:, 2],
+            profile[:, 0],
+            (profile[:, 1] - calculated_profile) / profile[:, 2],
         )
 
         ax[0].title.set_text(
-            f"Iteration {i + 1}, "
-            + "Profile χ² = "
-            + str(np.around(result.profile_chisqd, 3))
+            f"Iteration {i + 1}, " + "Profile χ² = " + str(np.around(profile_chisqd, 3))
         )
         ax[0].set_ylabel("Intensity")
         ax[0].legend(["Obs", "Calc"])

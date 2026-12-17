@@ -111,11 +111,13 @@ adapters are removed rather than aliased. See the migration table in
   example/synthetic data, per-backend golden fixtures and baseline metadata,
   promoted comparison/profiling tools, and CI gates for lint, format, strict
   mypy, import-linter contracts, packaging (wheel/sdist build, distribution
-  content verification and isolated wheel import) and the CPU suite. The
+  content verification and isolated wheel import), the CPU suite and a combined
+  CPU+UI coverage run with a package-level 80% floor over the whole package. The
   historical `tests/tools/repro/` archive is retained as unmaintained reference
   material.
 - **Typing:** `py.typed` ships with the package; mypy runs in strict mode for
-  `core`, `io`, `config`, `api` and `optim`; full annotations and docstrings
-  are enforced across active package code, tests and tools.
+  every package area (`core`, `io`, `config`, `api`, `optim`, `app` and
+  `report`); full annotations and docstrings are enforced across active package
+  code, tests and tools.
 - **Documentation:** README examples updated for the current API and a
   migration table added for 0.1.x users; this changelog added.

@@ -3,7 +3,7 @@
 Provides functions for the web app focussed on user settings
 """
 
-from typing import Any
+from typing import TypeVar
 from collections import defaultdict
 from pathlib import Path
 import sys
@@ -25,7 +25,10 @@ from gallop.config import (
 )
 
 
-def get_options(value: Any, options: list[Any]) -> list[Any]:
+_Option = TypeVar("_Option")
+
+
+def get_options(value: _Option, options: list[_Option]) -> list[_Option]:
     """Return the saved option first without mutating the caller's option list."""
     remaining = list(options)
     if value in remaining:

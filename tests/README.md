@@ -15,6 +15,19 @@ The canonical local/CI CPU command is:
 uv run pytest -m "not cuda and not slow"
 ```
 
+The combined CPU+UI coverage run used by CI installs the `ui` extra and
+measures the whole `src/gallop` package, including the Streamlit app and
+`report/viz`:
+
+```bash
+uv run --extra ui pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
+```
+
+`pyproject.toml` enforces a package-level 80% coverage floor
+(`[tool.coverage.report] fail_under`). The measured non-CUDA/non-slow baseline
+is about 83%; GPU/Triton and slow paths are not exercised by that job. Raise
+the floor as coverage grows rather than adding brittle per-file gates.
+
 The scaffold uses `--import-mode=importlib`, so mirrored directories may repeat
 basenames (for example `tests/core/test_restraints.py` and
 `tests/optim/test_restraints.py`) without import-module collisions.

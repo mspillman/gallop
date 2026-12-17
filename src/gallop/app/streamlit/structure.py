@@ -3,10 +3,10 @@
 Provides functions for the web app for working with gallop structures
 """
 
-from typing import Any
 import os
 
 from gallop.config import RunRequest, RunSettings, UIState
+from gallop.core.crystal import Crystal
 
 
 def get_name(
@@ -78,10 +78,12 @@ def build_run_request(
             raise ValueError("TOPAS input requires an .out file")
         data_file, source, hkl_file = out, "TOPAS", None
     else:
-        if cif is None and ins is None:
+        if cif is not None:
+            data_file = cif
+        elif ins is not None:
+            data_file = ins
+        else:
             raise ValueError("SHELX input requires a .cif or .ins file")
-        data_file = cif if cif is not None else ins
-        assert data_file is not None
         source, hkl_file, percentage_cutoff = "SHELX", hkl, None
     return RunRequest(
         settings=run_settings,
@@ -104,7 +106,9 @@ def build_run_request(
 _RESTRAINT_FIELD_COUNTS = {"distance": 4, "angle": 6, "torsion": 6}
 
 
-def _parse_ui_restraint(fields: list[str], restraint_type: str) -> dict[str, Any]:
+def _parse_ui_restraint(
+    fields: list[str], restraint_type: str
+) -> dict[str, str | float]:
     """Validate one comma-separated UI restraint row and return its specification."""
     expected = _RESTRAINT_FIELD_COUNTS[restraint_type]
     if len(fields) != expected:
@@ -124,7 +128,7 @@ def _parse_ui_restraint(fields: list[str], restraint_type: str) -> dict[str, Any
             f"{restraint_type} restraint value and weight must be numbers: "
             f"{', '.join(fields)}"
         ) from exc
-    restraint: dict[str, Any] = {"type": restraint_type}
+    restraint: dict[str, str | float] = {"type": restraint_type}
     for index in range(expected - 2):
         restraint[f"atom{index + 1}"] = fields[index]
     restraint["value"] = value
@@ -132,12 +136,12 @@ def _parse_ui_restraint(fields: list[str], restraint_type: str) -> dict[str, Any
     return restraint
 
 
-def _add_ui_restraint(struct: Any, fields: list[str], restraint_type: str) -> None:
+def _add_ui_restraint(struct: Crystal, fields: list[str], restraint_type: str) -> None:
     """Parse one comma-separated UI restraint string and add it to the structure."""
     struct.add_restraint(_parse_ui_restraint(fields, restraint_type))
 
 
-def apply_ui_restraints(struct: Any, ui_state: UIState) -> None:
+def apply_ui_restraints(struct: Crystal, ui_state: UIState) -> None:
     """Apply validated UI restraint rows to the Crystal before minimisation."""
     groups = (
         (ui_state.use_distance_restraints, ui_state.distance_restraints, "distance"),

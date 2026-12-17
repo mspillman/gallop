@@ -30,6 +30,19 @@ jobs:
       - name: CPU test suite
         run: uv run --frozen pytest -m "not cuda and not slow"
 
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install CPU and UI dependencies
+        run: uv sync --frozen --extra ui
+      - name: Combined CPU and UI coverage suite
+        run: uv run --frozen --extra ui pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
+
   packaging:
     runs-on: ubuntu-latest
     steps:

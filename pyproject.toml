@@ -121,8 +121,8 @@ check_untyped_defs = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
 
-# Strict blocking for the numerical and orchestration packages, including the
-# backend modules that wrap optional Triton kernels.
+# Strict blocking for every package area, including the backend modules that
+# wrap optional Triton kernels and the Streamlit/reporting modules.
 [[tool.mypy.overrides]]
 module = [
     "gallop.core.*",
@@ -130,6 +130,8 @@ module = [
     "gallop.config.*",
     "gallop.api.*",
     "gallop.optim.*",
+    "gallop.app.*",
+    "gallop.report.*",
 ]
 strict = true
 
@@ -143,22 +145,6 @@ module = [
     "gallop.core.backends.zmchain_triton",
 ]
 disallow_untyped_decorators = false
-
-# Temporary ratchet: modules with legacy typing debt are suppressed until their
-# refactors land; remove each entry as the corresponding module is cleaned up.
-[[tool.mypy.overrides]]
-module = [
-    "gallop.app.streamlit.files",
-    "gallop.app.streamlit.main",
-    "gallop.app.streamlit.plots",
-    "gallop.app.streamlit.results",
-    "gallop.app.streamlit.settings",
-    "gallop.app.streamlit.sidebar_ui",
-    "gallop.app.streamlit.structure",
-    "gallop.app.streamlit.text",
-    "gallop.report.viz",
-]
-ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -175,4 +161,10 @@ markers = [
 
 [tool.coverage.run]
 source = ["src/gallop"]
-omit = ["src/gallop/app/streamlit/*"]
+
+# Package-level floor for the combined CPU+UI canonical suite. The measured
+# non-CUDA/non-slow baseline is ~83%; raise this threshold as coverage grows
+# rather than adding per-file gates. GPU/Triton and slow paths are not
+# exercised by the coverage job.
+[tool.coverage.report]
+fail_under = 80

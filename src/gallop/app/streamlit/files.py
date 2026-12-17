@@ -3,21 +3,52 @@
 Provides functions for the web app focussed on files
 """
 
-from typing import Any
 from collections.abc import Sequence
+from io import StringIO
+from typing import NamedTuple, Protocol, cast
+import base64
+import datetime
 import logging
+import os
+from zipfile import ZipFile, ZIP_DEFLATED
 import streamlit as st
 
-from gallop.result import RunResult
-from gallop.config import RunSettings, UIState, load_settings_document
-from io import StringIO
-import os
 import gallop
-import datetime
-from zipfile import ZipFile, ZIP_DEFLATED
-import base64
+from gallop.config import RunSettings, UIState, load_settings_document
+from gallop.core.crystal import Crystal
+from gallop.result import RunResult
 
 logger = logging.getLogger(__name__)
+
+
+class UploadedFileLike(Protocol):
+    """Structural view of one Streamlit uploaded file used by the file panel."""
+
+    name: str
+
+    def read(self) -> bytes:
+        """Return the uploaded payload bytes."""
+        ...
+
+
+class FileSelection(NamedTuple):
+    """Typed file-panel result unpacked by the main app in fixed order."""
+
+    uploaded_files: Sequence[UploadedFileLike]
+    sdi: str | None
+    gpx: str | None
+    out: str | None
+    hkl: str | None
+    ins: str | None
+    cif: str | None
+    json_settings: tuple[RunSettings, UIState, list[str]] | None
+    zms: list[str]
+    dbf: str | None
+    load_settings_from_file: bool
+    pawley_program: str
+    clear_files: bool
+    use_profile: bool
+    step: int
 
 
 _FIELD_SECTIONS: dict[str, tuple[str, str]] = {
@@ -102,7 +133,27 @@ def apply_selected_settings(
     return merged_run, merged_ui
 
 
-def get_files() -> list[Any]:
+def _multi_file_uploader(
+    label: str, file_types: list[str]
+) -> Sequence[UploadedFileLike]:
+    """Render a multi-file uploader and return the selected uploads.
+
+    Streamlit's overloaded return type includes ``None`` even when
+    ``accept_multiple_files`` is true; the documented multi-file contract is a
+    list, so this wrapper narrows the result at the third-party boundary.
+    """
+    return cast(
+        Sequence[UploadedFileLike],
+        st.file_uploader(
+            label,
+            accept_multiple_files=True,
+            type=file_types,
+            key=None,
+        ),
+    )
+
+
+def get_files() -> FileSelection:
     """Render file-source controls and return uploaded files, settings and parser selection."""
     # Upload files using uploader or select from examples
     col1, col2 = st.columns(2)
@@ -110,12 +161,13 @@ def get_files() -> list[Any]:
         file_source = st.radio(
             "Upload files or select from examples", ["Upload files", "Use examples"]
         )
+    uploaded_files: Sequence[UploadedFileLike] = []
+    example: str | None = None
     if file_source == "Use examples":
         pawley_program = "DASH"
         example = st.selectbox(
             "Select example structure", ["Famotidine form B", "Verapamil hydrochloride"]
         )
-        uploaded_files = []
         clear_files = False
         load_settings_from_file = False
     else:
@@ -140,12 +192,10 @@ def get_files() -> list[Any]:
         step = 1
     if file_source == "Upload files":
         if pawley_program == "DASH":
-            uploaded_files = st.file_uploader(
+            uploaded_files = _multi_file_uploader(
                 "Upload DASH Pawley files and \
                                     Z-matrices",
-                accept_multiple_files=True,
-                type=["zmatrix", "sdi", "hcv", "tic", "dsl", "pik", "dbf", "json"],
-                key=None,
+                ["zmatrix", "sdi", "hcv", "tic", "dsl", "pik", "dbf", "json"],
             )
         elif pawley_program == "GSAS-II":
             st.warning(
@@ -153,29 +203,23 @@ def get_files() -> list[Any]:
                 "opening one can execute arbitrary code. Only upload .gpx files "
                 "from a trusted source."
             )
-            uploaded_files = st.file_uploader(
+            uploaded_files = _multi_file_uploader(
                 "Upload GSAS-II project file and\
                                     Z-matrices",
-                accept_multiple_files=True,
-                type=["zmatrix", "gpx", "json", "dbf"],
-                key=None,
+                ["zmatrix", "gpx", "json", "dbf"],
             )
         elif pawley_program == "TOPAS (experimental)":
-            uploaded_files = st.file_uploader(
+            uploaded_files = _multi_file_uploader(
                 "Upload TOPAS .out file and\
                                     Z-matrices",
-                accept_multiple_files=True,
-                type=["zmatrix", "out", "json", "dbf"],
-                key=None,
+                ["zmatrix", "out", "json", "dbf"],
             )
         else:
-            uploaded_files = st.file_uploader(
+            uploaded_files = _multi_file_uploader(
                 "Upload SHELX .hkl file in HKLF 4\
                                     format and Z-matrices, plus either .ins or \
                                     .cif containing cell and space group info",
-                accept_multiple_files=True,
-                type=["zmatrix", "ins", "hkl", "cif", "json", "dbf"],
-                key=None,
+                ["zmatrix", "ins", "hkl", "cif", "json", "dbf"],
             )
         col1, col2 = st.columns([2, 2])
         with col1:
@@ -188,35 +232,34 @@ def get_files() -> list[Any]:
             )
         example = None
 
+    selection: list[str] = []
     if load_settings_from_file:
         with st.expander(label="Choose settings to load", expanded=False):
             selection = st.multiselect(
                 "", settings_labels, default=settings_labels, key="upload"
             )
 
-    sdi = None
-    gpx = None
-    out = None
-    dbf = None
-    hkl = None
-    ins = None
-    cif = None
-    json_settings = None
-    zms = []
+    sdi: str | None = None
+    gpx: str | None = None
+    out: str | None = None
+    dbf: str | None = None
+    hkl: str | None = None
+    ins: str | None = None
+    cif: str | None = None
+    json_settings_path: str | None = None
+    zms: list[str] = []
     if file_source == "Upload files":
         if len(uploaded_files) > 0:
             for u in uploaded_files:
-                data = u.read()
+                raw_bytes = u.read()
                 name = u.name
                 if ".gpx" in name:
-                    data = bytearray(data)
-                    with open(name, "wb") as output:
-                        output.write(data)
+                    with open(name, "wb") as binary_output:
+                        binary_output.write(raw_bytes)
                 else:
-                    data = StringIO(data.decode("utf-8")).read().split("\r")
-                    with open(name, "w") as output:
-                        output.writelines(data)
-                    output.close()
+                    lines = StringIO(raw_bytes.decode("utf-8")).read().split("\r")
+                    with open(name, "w") as text_output:
+                        text_output.writelines(lines)
                 if ".sdi" in name:
                     sdi = name
                 if ".zmatrix" in name:
@@ -226,7 +269,7 @@ def get_files() -> list[Any]:
                 if ".out" in name:
                     out = name
                 if ".json" in name:
-                    json_settings = name
+                    json_settings_path = name
                 if ".dbf" in name:
                     dbf = name
                 if ".hkl" in name:
@@ -249,34 +292,35 @@ def get_files() -> list[Any]:
             zms = [os.path.join(filedir, "example_data", "FOGVIG03_1.zmatrix")]
 
     typed_json_settings: tuple[RunSettings, UIState, list[str]] | None = None
-    if load_settings_from_file and json_settings is not None:
+    if load_settings_from_file and json_settings_path is not None:
         try:
-            uploaded_run, uploaded_ui = load_settings_document(json_settings)
+            uploaded_run, uploaded_ui = load_settings_document(json_settings_path)
             typed_json_settings = (uploaded_run, uploaded_ui, list(selection))
         except (OSError, ValueError) as exc:
-            st.error(f"Could not load settings document {json_settings}: {exc}")
-    json_settings = typed_json_settings
+            st.error(f"Could not load settings document {json_settings_path}: {exc}")
 
-    return [
-        uploaded_files,
-        sdi,
-        gpx,
-        out,
-        hkl,
-        ins,
-        cif,
-        json_settings,
-        zms,
-        dbf,
-        load_settings_from_file,
-        pawley_program,
-        clear_files,
-        use_profile,
-        step,
-    ]
+    return FileSelection(
+        uploaded_files=uploaded_files,
+        sdi=sdi,
+        gpx=gpx,
+        out=out,
+        hkl=hkl,
+        ins=ins,
+        cif=cif,
+        json_settings=typed_json_settings,
+        zms=zms,
+        dbf=dbf,
+        load_settings_from_file=load_settings_from_file,
+        pawley_program=pawley_program,
+        clear_files=clear_files,
+        use_profile=use_profile,
+        step=step,
+    )
 
 
-def remove_uploaded_files(clear_files: Any, uploaded_files: Any) -> None:
+def remove_uploaded_files(
+    clear_files: bool, uploaded_files: Sequence[UploadedFileLike]
+) -> None:
     """Delete uploaded temporary files when requested."""
     if clear_files:
         for u in uploaded_files:
@@ -291,7 +335,9 @@ def remove_uploaded_files(clear_files: Any, uploaded_files: Any) -> None:
                     logger.warning("Failed to remove file %s", name)
 
 
-def get_zipname(struct: Any, run_settings: RunSettings, run: int) -> tuple[str, str]:
+def get_zipname(
+    struct: Crystal, run_settings: RunSettings, run: int
+) -> tuple[str, str]:
     """Create the dated results directory and return the archive path and display name."""
     now = datetime.datetime.now()
     current_time = str(now.strftime("%H-%M"))
@@ -318,7 +364,7 @@ def get_download_link(
     result: RunResult,
     ui_state: UIState,
     filename: str,
-    struct: Any,
+    struct: Crystal,
     cif_paths: Sequence[str],
 ) -> None:
     """Append explicit result files to the run archive and render a download link."""

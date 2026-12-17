@@ -2,7 +2,9 @@
 Sidebar controls and structure/parameter display tables for the Streamlit app.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
 import os
 
 import numpy as np
@@ -14,8 +16,14 @@ from gallop import optim
 from gallop.api.runner import Runner
 from gallop.config import RunSettings, UIState
 from gallop.core import chisqd, chisqd_inputs
+from gallop.core.crystal import Crystal
 
 from . import settings
+
+if TYPE_CHECKING:
+    from pymatgen.core.lattice import Lattice
+
+    from gallop.core.space_group import ResolvedSpaceGroup
 
 
 def improve_GPU_memory_use(runner: Runner) -> None:
@@ -82,7 +90,7 @@ def sidebar() -> tuple[RunSettings, UIState, str]:
 
 
 def display_info(
-    struct: Any,
+    struct: Crystal,
     run_settings: RunSettings,
     n_reflections: int,
     pawley_program: str,
@@ -124,7 +132,7 @@ def display_info(
                 ["Number of reflections", str(n_reflections)],
                 [
                     "Data resolution",
-                    str(struct.dspacing[n_reflections - 1]),
+                    str(cast(np.ndarray, struct.dspacing)[n_reflections - 1]),
                 ],
                 ["Pawley Refinement Software", pawley_program],
             ]
@@ -135,15 +143,16 @@ def display_info(
     col1, col2 = st.columns([2, 2])
     with col1:
         with st.expander(label="Unit Cell", expanded=False):
-            space_group = struct.space_group.symbol
+            space_group = cast("ResolvedSpaceGroup", struct.space_group).symbol
+            lattice = cast("Lattice", struct.lattice)
             cell_info = [
-                ["a", str(np.around(struct.lattice.a, 3))],
-                ["b", str(np.around(struct.lattice.b, 3))],
-                ["c", str(np.around(struct.lattice.c, 3))],
-                ["al", str(np.around(struct.lattice.alpha, 3))],
-                ["be", str(np.around(struct.lattice.beta, 3))],
-                ["ga", str(np.around(struct.lattice.gamma, 3))],
-                ["Volume", str(np.around(struct.lattice.volume, 3))],
+                ["a", str(np.around(lattice.a, 3))],
+                ["b", str(np.around(lattice.b, 3))],
+                ["c", str(np.around(lattice.c, 3))],
+                ["al", str(np.around(lattice.alpha, 3))],
+                ["be", str(np.around(lattice.beta, 3))],
+                ["ga", str(np.around(lattice.gamma, 3))],
+                ["Volume", str(np.around(lattice.volume, 3))],
                 ["Space Group", space_group],
             ]
             # ["International number", struct.sg_number]]
