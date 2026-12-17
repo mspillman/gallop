@@ -39,7 +39,8 @@ Additional bandwidth/launch savings (follow-up session):
 Kernel dispatch is selected through the backend configuration.
 """
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 import logging
 
 import numpy as np
@@ -186,7 +187,11 @@ def configure_kernel_options(
     if blocks is not None and (len(blocks) != 4 or any(int(v) <= 0 for v in blocks)):
         raise ValueError("blocks must contain four positive integers")
     _FAST_TRIG = bool(fast_trig)
-    _BLOCKS_OVERRIDE = None if blocks is None else tuple(int(v) for v in blocks)
+    _BLOCKS_OVERRIDE = (
+        None
+        if blocks is None
+        else cast(tuple[int, int, int, int], tuple(int(v) for v in blocks))
+    )
 
 
 def _select_blocks(fast_trig: bool) -> tuple[int, int, int, int]:
@@ -233,8 +238,8 @@ def _coset_halving(affine: torch.Tensor) -> tuple[Any, ...]:
     return Ainv[:3, 3].astype(np.float64), np.asarray(reps, dtype=np.int64)
 
 
-_STATIC_CACHE = {}
-_STATIC_ORDER = []
+_STATIC_CACHE: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+_STATIC_ORDER: list[tuple[Any, ...]] = []
 _MAX_STATIC = 4
 
 
@@ -288,6 +293,7 @@ def _static_tensors(
     """
     key = _static_cache_key(affine, hkl, full_prefix, centrosymmetric)
     run_cache = active_run_cache("static")
+    hit: tuple[Any, ...] | None
     if run_cache is not None:
         hit = run_cache.get(key)
     else:
@@ -705,7 +711,7 @@ def calculate_fallback_intensities(
     if fast_trig and "fast_trig" not in _ANNOUNCED_FB:
         _ANNOUNCED_FB.add("fast_trig")
         logger.info("fast-trig intensity kernels active")
-    return _FusedFallback.apply(
+    return cast(Callable[..., torch.Tensor], _FusedFallback.apply)(
         coords,
         hkl_c,
         fp_c,
@@ -720,4 +726,4 @@ def calculate_fallback_intensities(
     )
 
 
-_ANNOUNCED_FB = set()
+_ANNOUNCED_FB: set[str] = set()

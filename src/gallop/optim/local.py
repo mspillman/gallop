@@ -922,7 +922,7 @@ def _run_forward_optimisation(
         )
 
         # Backward pass to calculate gradients
-        loss_value.backward()
+        torch.autograd.backward(loss_value)
         if config.save_loss:
             losses.append(loss_value.detach().cpu().numpy())
         min_chisqd = float(torch.min(chisqd).item())

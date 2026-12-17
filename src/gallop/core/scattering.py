@@ -16,11 +16,10 @@ import os
 from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
-import pymatgen as pmg
-import pymatgen.core
+from pymatgen.core.structure import Structure
 
 logger = logging.getLogger(__name__)
 
@@ -435,7 +434,7 @@ def generate_intensity_calculation_prefix(
         all_atoms_n_H_connected,
         from_cif,
     )
-    dummy_structure = pmg.core.Structure(
+    dummy_structure = Structure(
         lattice=crystal.lattice,
         species=species_occus_expanded,
         coords=fractional_expanded,
@@ -491,4 +490,4 @@ def generate_intensity_calculation_prefix(
         assert n_H_connected_expanded is not None
         new_occu = (1 + n_H_connected_expanded) / zs
         prefix = prefix * new_occu[None, :]
-    return prefix
+    return cast(np.ndarray, prefix)

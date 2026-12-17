@@ -7,7 +7,7 @@ from typing import Any
 
 import gemmi
 import numpy as np
-from pymatgen.core import Structure
+from pymatgen.core.structure import Structure
 
 from gallop.core.space_group import ResolvedSpaceGroup, resolve_space_group
 

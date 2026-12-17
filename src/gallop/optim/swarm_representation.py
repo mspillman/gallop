@@ -85,12 +85,12 @@ class SwarmConfig:
 
 def wrap_fractional(t: np.ndarray) -> np.ndarray:
     """Wrap fractional translations into ``[0, 1)``."""
-    return t - np.floor(t)
+    return cast(np.ndarray, t - np.floor(t))
 
 
 def wrapped_norm(t: np.ndarray) -> np.ndarray:
     """Component-wise wrapped L2 norm of fractional translations (..., 3)."""
-    return np.linalg.norm(t - np.round(t), axis=-1)
+    return cast(np.ndarray, np.linalg.norm(t - np.round(t), axis=-1))
 
 
 class SwarmRepresentation:
@@ -195,7 +195,7 @@ class SwarmRepresentation:
                 dot = (ref_slice * q).sum(axis=1, keepdims=True)
                 sign = np.where(dot < 0, -1.0, 1.0)
                 diff[:, start:end] = sign * ref_slice - position[:, start:end]
-        return diff
+        return cast(np.ndarray, diff)
 
     def project_quaternion_velocity(
         self,

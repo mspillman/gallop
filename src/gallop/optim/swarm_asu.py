@@ -16,7 +16,7 @@ pull on each other. Identical-copy (S_k) assignment is delegated to
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 import numpy as np
 
@@ -208,7 +208,7 @@ def quaternions_from_rotation_matrices(R: np.ndarray) -> np.ndarray:
                 )
             out[rows_rest[sel]] = v
     nrm = np.linalg.norm(out, axis=1, keepdims=True)
-    return out / np.maximum(nrm, 1e-12)
+    return cast(np.ndarray, out / np.maximum(nrm, 1e-12))
 
 
 def frames_from_points(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:

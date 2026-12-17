@@ -841,14 +841,15 @@ def build_chisqd_inputs(
         n_ops = int(np.asarray(Crystal.affine_matrices).shape[0])
         full_prefix = np.tile(asymm_prefix, (1, n_ops))
     else:
-        full_prefix = scattering.generate_intensity_calculation_prefix(
+        generated_prefix = scattering.generate_intensity_calculation_prefix(
             Crystal,
             debye_waller_factors=dw_factors,
             just_asymmetric=False,
             from_cif=False,
         )
-        if full_prefix is None:
+        if generated_prefix is None:
             raise ValueError("intensity calculation prefix could not be generated")
+        full_prefix = generated_prefix
     full_prefix = full_prefix[:n_reflections_resolved]
     prefix_full = (
         torch.from_numpy(np.ascontiguousarray(full_prefix))
@@ -1150,9 +1151,10 @@ def get_profile_tensors(
         cache = {}
         Crystal._profile_tensor_cache = cache
     if key in cache:
-        out, _p, _b, _c = cache.pop(key)
-        cache[key] = (out, profile_np, baseline_np, contributing_np)
-        return out
+        cached = cache.pop(key)
+        cached_out: dict[str, Any] = cached[0]
+        cache[key] = (cached_out, profile_np, baseline_np, contributing_np)
+        return cached_out
     subset = Crystal.n_contributing_peaks > 0
     baseline_peaks = (
         torch.from_numpy(Crystal.baseline_peaks[:, subset][:, ::step])

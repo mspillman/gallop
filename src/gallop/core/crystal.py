@@ -4,12 +4,12 @@ GALLOP Crystal class, used to hold all of the information need for GALLOP SDPD
 attempts.
 """
 
-from typing import Any
+from typing import Any, cast
 import json
 import logging
 import numpy as np
-import pymatgen as pmg
-import pymatgen.core
+from pymatgen.core.lattice import Lattice
+
 import gallop.core.fragments as fragments
 from gallop.core.space_group import ResolvedSpaceGroup, validate_space_group_operations
 
@@ -40,6 +40,9 @@ class Crystal(object):
     the required arrays and parameters.
 
     """
+
+    intensities: np.ndarray
+    inverse_covariance_matrix: np.ndarray
 
     def __init__(
         self,
@@ -72,51 +75,51 @@ class Crystal(object):
                 the diffraction data. Can be one of X-ray, electron or neutron.
                 Defaults to X-ray
         """
-        self.name = name
-        self.ignore_H_atoms = ignore_H_atoms
-        self.output_filename_root = name
-        self.zmatrices = []
-        self.absorb_H_Z_increase = absorb_H_Z_increase
-        self.absorb_H_occu_increase = absorb_H_occu_increase
-        self.radiation = radiation.lower()
+        self.name: str = name
+        self.ignore_H_atoms: bool = ignore_H_atoms
+        self.output_filename_root: str = name
+        self.zmatrices: list[fragments.Fragment] = []
+        self.absorb_H_Z_increase: bool = absorb_H_Z_increase
+        self.absorb_H_occu_increase: bool = absorb_H_occu_increase
+        self.radiation: str = radiation.lower()
         self.temperature: float | None = None
-        self.original_sg_number = None
-        self.total_dof_calculated = False
-        self.sg_number = None
-        self.wavelength = None
-        self.hkl = None
-        self.twotheta = []
+        self.original_sg_number: int | None = None
+        self.total_dof_calculated: bool = False
+        self.sg_number: int | None = None
+        self.wavelength: float | None = None
+        self.hkl: np.ndarray | None = None
+        self.twotheta: list[float] | np.ndarray = []
         self.space_group: ResolvedSpaceGroup | None = None
-        self.lattice = None
-        self.cif_frac_coords_no_H = None
-        self.cif_species_no_H = None
-        self.cif_frac_coords = None
-        self.cif_species = None
-        self.data_file = None
-        self.dspacing = None
-        self.data_resolution = None
-        self.source = None
-        self.sg_setting = None
-        self.unit_cell = None
-        self.profile = []
-        self.baseline_peaks = []
-        self.n_contributing_peaks = []
-        self.PawleyChiSq = None
-        self.centrosymmetric = None
-        self.affine_matrices = None
-        self.CIF_dw_factors = None
-        self.total_degrees_of_freedom = None
-        self.total_external_degrees_of_freedom = None
-        self.total_internal_degrees_of_freedom = None
-        self.total_position_degrees_of_freedom = None
-        self.total_rotation_degrees_of_freedom = None
-        self.zm_torsions = None
-        self.distance_restraints = []
-        self.distance_restraints_no_H = []
-        self.angle_restraints = []
-        self.angle_restraints_no_H = []
-        self.torsion_restraints = []
-        self.torsion_restraints_no_H = []
+        self.lattice: Lattice | None = None
+        self.cif_frac_coords_no_H: np.ndarray | None = None
+        self.cif_species_no_H: list[str] | np.ndarray | None = None
+        self.cif_frac_coords: np.ndarray | None = None
+        self.cif_species: list[str] | np.ndarray | None = None
+        self.data_file: str | None = None
+        self.dspacing: np.ndarray | None = None
+        self.data_resolution: float | None = None
+        self.source: str | None = None
+        self.sg_setting: str | None = None
+        self.unit_cell: np.ndarray | None = None
+        self.profile: list[float] | np.ndarray = []
+        self.baseline_peaks: list[float] | np.ndarray = []
+        self.n_contributing_peaks: list[float] | np.ndarray = []
+        self.PawleyChiSq: str | float | None = None
+        self.centrosymmetric: bool | None = None
+        self.affine_matrices: np.ndarray | None = None
+        self.CIF_dw_factors: dict[str, float] | None = None
+        self.total_degrees_of_freedom: int | None = None
+        self.total_external_degrees_of_freedom: int | None = None
+        self.total_internal_degrees_of_freedom: int | None = None
+        self.total_position_degrees_of_freedom: int | None = None
+        self.total_rotation_degrees_of_freedom: int | None = None
+        self.zm_torsions: np.ndarray | None = None
+        self.distance_restraints: list[list[Any]] = []
+        self.distance_restraints_no_H: list[list[Any]] = []
+        self.angle_restraints: list[list[Any]] = []
+        self.angle_restraints_no_H: list[list[Any]] = []
+        self.torsion_restraints: list[list[Any]] = []
+        self.torsion_restraints_no_H: list[list[Any]] = []
 
     def __repr__(self) -> str:
         """Return the structure name for display."""
@@ -134,7 +137,7 @@ class Crystal(object):
         Returns:
             dict or str: JSON-compatible dict or JSON formatted string
         """
-        dumpable = {}
+        dumpable: dict[str, Any] = {}
         for k, v in self.__dict__.items():
             if k in ["zmatrices", "lattice", "space_group"]:
                 if k == "zmatrices":
@@ -165,9 +168,12 @@ class Crystal(object):
             is_json (bool, optional): Toggles reading dict directly or using a
                 JSON formatted string. Default is True
         """
+        attributes_dict: dict[str, Any]
         if is_json:
-            attributes = json.loads(attributes)
-        for k, v in attributes.items():
+            attributes_dict = json.loads(cast(str, attributes))
+        else:
+            attributes_dict = cast(dict[str, Any], attributes)
+        for k, v in attributes_dict.items():
             if k in ["zmatrices", "lattice", "space_group"]:
                 if k == "zmatrices":
                     zmatrices = []
@@ -177,7 +183,7 @@ class Crystal(object):
                         zmatrices.append(zmat)
                     setattr(self, k, zmatrices)
                 elif k == "lattice":
-                    lattice = pmg.core.Lattice.from_dict(v)
+                    lattice = Lattice.from_dict(v)
                     setattr(self, k, lattice)
                 elif k == "space_group":
                     setattr(
@@ -203,7 +209,7 @@ class Crystal(object):
         Returns:
             float: the d-spacing of a twotheta value
         """
-        d = self.wavelength / (2 * np.sin(np.deg2rad(twotheta / 2)))
+        d = cast(float, self.wavelength) / (2 * np.sin(np.deg2rad(twotheta / 2)))
         return np.around(d, decimal_places)
 
     def add_data(
@@ -484,27 +490,29 @@ class Crystal(object):
             atoms = []
             for i, zm in enumerate(zms):
                 if not isinstance(
-                    self.zmatrices[i][restraint["atom" + str(i + 1)]], int
+                    cast(Any, self.zmatrices[i])[restraint["atom" + str(i + 1)]],
+                    int,
                 ):
                     raise ValueError("If ZM is supplied, atoms must be integer indices")
                 atoms.append(restraint["atom" + str(i + 1)] - indexing)
 
-            elements = {}
-            elements_no_H = {}
-            n_atoms = {}
+            elements: dict[int, list[str]] = {}
+            elements_no_H: dict[int, list[str]] = {}
+            n_atoms_by_zm: dict[int, int] = {}
             all_elements = []
             all_elements_no_H = []
             for i, zmat in enumerate(self.zmatrices):
                 elements[i] = zmat.elements
                 elements_no_H[i] = zmat.elements_no_H
-                n_atoms[i] = len(zmat.elements)
+                n_atoms_by_zm[i] = len(zmat.elements)
 
                 all_elements += zmat.elements
                 all_elements_no_H += zmat.elements_no_H
 
             atom_idx = []
             atom_idx_no_H = []
-            for zmat, atom in zip([zms, atoms]):
+            # Keep the pinned runtime behaviour of the unsupported ZM-index path.
+            for zmat, atom in cast(Any, zip([zms, atoms])):
                 prev_atoms = 0
                 prev_atoms_no_H = 0
                 for i in range(zmat):

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from pymatgen.core import Lattice
+from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import resolve_space_group, space_group_from_cif_metadata
 from gallop.io.cif import read_cif_data

@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import gemmi
 import numpy as np
-from pymatgen.core import Lattice
+from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import (
     ResolvedSpaceGroup,

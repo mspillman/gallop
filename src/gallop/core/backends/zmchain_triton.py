@@ -33,7 +33,8 @@ non-CUDA devices, non-float32, torsion shadowing, or refinable torsions defined
 on the first three atoms.
 """
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 import logging
 
 import torch
@@ -713,8 +714,8 @@ class _Fragment:
         self._keepalive = keepalive
 
 
-_FRAGMENT_CACHE = {}
-_FRAGMENT_CACHE_ORDER = []
+_FRAGMENT_CACHE: dict[tuple[Any, ...], _Fragment] = {}
+_FRAGMENT_CACHE_ORDER: list[tuple[Any, ...]] = []
 _MAX_CACHED = 8
 
 
@@ -724,7 +725,7 @@ def _build_fragment(
     bond: torch.Tensor,
     angle: torch.Tensor,
     tors: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int]:
+) -> _Fragment:
     """Validate inputs and build the cached topology holder for one flexible fragment."""
     D2_all = initial_D2
     if D2_all.ndim != 3 or D2_all.shape[2] != 3:
@@ -795,6 +796,7 @@ def _get_fragment(
 ) -> _Fragment:
     """Return a cached fragment topology, building it on first use."""
     run_cache = active_run_cache("fragment")
+    frag: _Fragment | None
     if run_cache is not None:
         frag = run_cache.get(key)
     else:
@@ -1068,8 +1070,10 @@ def rigid_backward_kernel(
     )
 
 
-_CART_SHARED_CACHE = {}
-_CART_ORDER = []
+_CART_SHARED_CACHE: dict[
+    tuple[Any, ...], tuple[torch.Tensor, tuple[torch.Tensor, ...]]
+] = {}
+_CART_ORDER: list[tuple[Any, ...]] = []
 _MAX_CART = 8
 
 
@@ -1079,6 +1083,7 @@ def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, 
     tensor (cached, so the torch.equal sync runs once, not per iteration)."""
     key = (cart.data_ptr(), tuple(cart.shape), str(cart.device))
     run_cache = active_run_cache("cart")
+    hit: tuple[torch.Tensor, tuple[torch.Tensor, ...]] | None
     if run_cache is not None:
         hit = run_cache.get(key)
     else:
@@ -1276,7 +1281,9 @@ def get_asymmetric_coords(
                 # The fused kernel normalises the quaternion, builds R and
                 # A = R @ Linv, and applies the rigid transform itself - the
                 # whole PyTorch rot prep (and its backward) is gone.
-                fractional_coords = _FusedChain.apply(
+                fractional_coords = cast(
+                    Callable[..., torch.Tensor], _FusedChain.apply
+                )(
                     torsions,
                     rot_in,
                     t_c,
@@ -1294,7 +1301,7 @@ def get_asymmetric_coords(
             else:
                 # rigid body: the Cartesian coordinates already exist (shared
                 # across samples), so only the rotation+translation is needed
-                cart = init_cart_coords[i]
+                cart = cast(torch.Tensor, init_cart_coords[i])
                 if (
                     cart.is_cuda
                     and cart.dtype == torch.float32
@@ -1304,7 +1311,9 @@ def get_asymmetric_coords(
                         cart_c, _ = _shared_cart(cart)
                         rot_in = external[:, rotation[i]]
                         t_c = translation.reshape(n_samples, 3).contiguous()
-                        fractional_coords = _RigidTransform.apply(
+                        fractional_coords = cast(
+                            Callable[..., torch.Tensor], _RigidTransform.apply
+                        )(
                             cart_c,
                             rot_in,
                             t_c,

@@ -10,7 +10,7 @@ their trajectories.
 from __future__ import annotations
 
 import logging
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 
@@ -88,14 +88,14 @@ def resolve_inertia(
             inertia_bounds[0]
             + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
         )
-        return values.reshape(-1, 1)
+        return cast(np.ndarray, values.reshape(-1, 1))
     if inertia.lower() == "r_ranked":
         ranks = np.argsort(1 / best_chisqd) + 1
         values = (
             inertia_bounds[0]
             + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
         )
-        return values.reshape(-1, 1)
+        return cast(np.ndarray, values.reshape(-1, 1))
     logger.warning("Unknown inertia type! %s", inertia)
     logger.warning("Setting inertia to 0.5")
     return 0.5
@@ -147,8 +147,8 @@ def select_global_best(
     """Return the single particle best position with the lowest chi-squared."""
     global_best_pos = particle_best_pos[best_chisqd == best_chisqd.min()]
     if global_best_pos.shape[0] > 1:
-        return global_best_pos[0]
-    return global_best_pos
+        return cast(np.ndarray, global_best_pos[0])
+    return cast(np.ndarray, global_best_pos)
 
 
 def update_velocity_step(

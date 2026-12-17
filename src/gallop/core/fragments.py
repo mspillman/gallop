@@ -3,7 +3,7 @@
 Z-matrix fragment representation and internal-coordinate helpers.
 """
 
-from typing import Any
+from typing import Any, cast
 import json
 import numpy as np
 
@@ -105,9 +105,12 @@ class Fragment(object):
         Args:
             attribute_string (str): json string with all attributes of a ZM
         """
+        attributes_dict: dict[str, Any]
         if is_json:
-            attributes = json.loads(attributes)
-        for k, v in attributes.items():
+            attributes_dict = json.loads(cast(str, attributes))
+        else:
+            attributes_dict = cast(dict[str, Any], attributes)
+        for k, v in attributes_dict.items():
             if v[1]:
                 setattr(self, k, np.array(v[0]))
             else:
@@ -120,7 +123,7 @@ class Fragment(object):
         Returns:
             str: JSON formatted string of the Z-matrix object attributes
         """
-        dumpable = {}
+        dumpable: dict[str, Any] = {}
         for k, v in self.__dict__.items():
             if isinstance(v, np.ndarray):
                 dumpable[k] = [v.tolist(), True]
@@ -198,33 +201,33 @@ class Fragment(object):
                 n_H_connected[x[5]] += 1
                 j += 1
             i += 1
-        old_vs_new_index = np.vstack(old_vs_new_index)
-        coords_no_H = np.array(coords_no_H)
-        bond_connection_no_H = np.array(bond_connection_no_H).astype(int)
-        angle_connection_no_H = np.array(angle_connection_no_H).astype(int)
-        torsion_connection_no_H = np.array(torsion_connection_no_H).astype(int)
-        bond_refinable_no_H = np.array(bond_refinable_no_H).astype(int)
-        angle_refinable_no_H = np.array(angle_refinable_no_H).astype(int)
-        torsion_refinable_no_H = np.array(torsion_refinable_no_H).astype(int)
-        n_H_connected = n_H_connected[np.array(self.elements) != "H"]
-        occus_no_H = np.array(occus_no_H)
+        old_vs_new_index_array = np.vstack(old_vs_new_index)
+        coords_no_H_array = np.array(coords_no_H)
+        bond_connection_no_H_array = np.array(bond_connection_no_H).astype(int)
+        angle_connection_no_H_array = np.array(angle_connection_no_H).astype(int)
+        torsion_connection_no_H_array = np.array(torsion_connection_no_H).astype(int)
+        bond_refinable_no_H_array = np.array(bond_refinable_no_H).astype(int)
+        angle_refinable_no_H_array = np.array(angle_refinable_no_H).astype(int)
+        torsion_refinable_no_H_array = np.array(torsion_refinable_no_H).astype(int)
+        n_H_connected_array = n_H_connected[np.array(self.elements) != "H"]
+        occus_no_H_array = np.array(occus_no_H)
 
-        for x in old_vs_new_index:
-            bond_connection_no_H[bond_connection_no_H == x[0]] = x[1]
-            angle_connection_no_H[angle_connection_no_H == x[0]] = x[1]
-            torsion_connection_no_H[torsion_connection_no_H == x[0]] = x[1]
+        for x in old_vs_new_index_array:
+            bond_connection_no_H_array[bond_connection_no_H_array == x[0]] = x[1]
+            angle_connection_no_H_array[angle_connection_no_H_array == x[0]] = x[1]
+            torsion_connection_no_H_array[torsion_connection_no_H_array == x[0]] = x[1]
 
-        self.coords_no_H = coords_no_H
-        self.bond_connection_no_H = bond_connection_no_H
-        self.angle_connection_no_H = angle_connection_no_H
-        self.torsion_connection_no_H = torsion_connection_no_H
-        self.bond_refinable_no_H = bond_refinable_no_H
-        self.angle_refinable_no_H = angle_refinable_no_H
-        self.torsion_refinable_no_H = torsion_refinable_no_H
+        self.coords_no_H = coords_no_H_array
+        self.bond_connection_no_H = bond_connection_no_H_array
+        self.angle_connection_no_H = angle_connection_no_H_array
+        self.torsion_connection_no_H = torsion_connection_no_H_array
+        self.bond_refinable_no_H = bond_refinable_no_H_array
+        self.angle_refinable_no_H = angle_refinable_no_H_array
+        self.torsion_refinable_no_H = torsion_refinable_no_H_array
         self.elements_no_H = elements_no_H
         self.atom_names_no_H = atom_names_no_H
-        self.n_H_connected = n_H_connected
-        self.occus_no_H = occus_no_H
+        self.n_H_connected = n_H_connected_array
+        self.occus_no_H = occus_no_H_array
 
         self.bond_refinable_indices_no_H = np.where(self.bond_refinable_no_H == 1)[0]
         self.angle_refinable_indices_no_H = np.where(self.angle_refinable_no_H == 1)[0]
@@ -294,7 +297,7 @@ class Fragment(object):
             """
             Normalize a vector
             """
-            return vector / np.sqrt(np.dot(vector, vector))
+            return cast(np.ndarray, vector / np.sqrt(np.dot(vector, vector)))
 
         D2 = get_D2(zm)
         cart = np.zeros_like(D2)

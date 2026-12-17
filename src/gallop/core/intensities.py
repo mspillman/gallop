@@ -4,6 +4,8 @@ Calculates PXRD intensities given fractional atomic coordinates.
 """
 
 import logging
+from collections.abc import Callable
+from typing import Any, cast
 
 import torch
 from torch import Tensor
@@ -145,7 +147,7 @@ def apply_MD_PO_correction(
             (((factor + eps) ** 2) * cosP) ** 2 + sinP**2 / ((factor + eps) ** 2)
         )
     ) ** 3
-    return calculated_intensities * A_all
+    return cast(Tensor, calculated_intensities * A_all)
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +174,7 @@ def apply_MD_PO_correction(
 
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
 
-_compiled_intensities = None
+_compiled_intensities: Callable[..., Tensor] | None = None
 _compiled_mode: str | None = None
 _compile_warmed = False
 _compile_disabled = False
@@ -269,6 +271,7 @@ def calculate_intensities(
     # avoid materialising the (n_samples, n_refl, n_atoms) tensor at all, which
     # is what limits the compiled backward in particular.
     if want_triton:
+        _ti: Any = None
         try:
             from gallop.core.backends import intensities_triton as _ti
         except Exception as _exc:
@@ -287,13 +290,16 @@ def calculate_intensities(
             want_triton = False
         if _ti is not None:
             try:
-                return _ti.calculate_intensities(
-                    asymmetric_frac_coords,
-                    hkl,
-                    intensity_calc_prefix_fs,
-                    affine_matrices,
-                    centrosymmetric,
-                    coords_sample_major=coords_sample_major,
+                return cast(
+                    Tensor,
+                    _ti.calculate_intensities(
+                        asymmetric_frac_coords,
+                        hkl,
+                        intensity_calc_prefix_fs,
+                        affine_matrices,
+                        centrosymmetric,
+                        coords_sample_major=coords_sample_major,
+                    ),
                 )
             except _ti.Unsupported as _exc:
                 if requested_backend is backends.Backend.FUSED:
@@ -352,6 +358,7 @@ def calculate_intensities(
                 )
                 _compiled_mode = compile_mode
                 recompiled = True
+            assert _compiled_intensities is not None
             out = _compiled_intensities(*body_args)
         except Exception as exc:
             _compile_disabled = True

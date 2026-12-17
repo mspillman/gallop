@@ -1,0 +1,108 @@
+# Changelog
+
+All notable changes to GALLOP are documented here. The 0.2.0 release is a
+hard-break release: old module paths, settings, result objects and parser
+adapters are removed rather than aliased. See the migration table in
+[README.md](README.md#migration-from-01x-to-020) for old-to-new names.
+
+## [0.2.0] - 2026-12-17
+
+### Breaking changes
+
+- **Package layout:** the package moved to `src/gallop/` and is split by
+  responsibility (`core/`, `io/`, `config/`, `api/`, `optim/`, `report/` and
+  `app/streamlit/`). The old top-level `gallop/*` modules and the
+  `gallop.files`/`gallop.streamlit_utils` layout are removed. `import gallop`
+  is lazy and works without the optional UI or CUDA stacks.
+- **Renamed types and functions:** `Structure` → `Crystal`
+  (`gallop.core.crystal`), `Z_matrix` → `Fragment`
+  (`gallop.core.fragments`), `CrystalData` → `PxrdData` (`gallop.io.models`),
+  `get_asymmetric_coords` → `asymmetric_coords`, and canonical `chisqd`
+  spelling throughout (`chi2`/`chi_2` removed; `get_chi_2` → `get_chisqd`,
+  `get_chi2_from_CIF` → `get_chisqd_from_cif`).
+- **Typed settings and results:** `RunSettings` is composed from six validated
+  sections (`run`, `structure`, `calculation`, `optimiser`, `pso`, `backend`)
+  and converted once to the frozen `gallop.optim.settings.Settings`; `UIState`
+  is separate. `RunRequest` and `RunSummary` are pydantic models and
+  `RunResult` is a typed dataclass. Legacy flat settings dictionaries,
+  `get_minimiser_settings`, `load_settings_file`/`split_settings_mapping`,
+  legacy result key maps and dictionary loaders are removed.
+- **Pydantic IO boundary:** PXRD, Z-matrix and CIF records are validated
+  pydantic models (`PxrdData`, `ZMatrixData`, `CifData`) parsed through the
+  registry (`parse_pxrd_data`). Raw-dictionary parser adapters and legacy
+  parser result paths are removed. CIF reading/writing uses gemmi and external
+  format output goes through `gallop.io`.
+- **Space-group settings and symmetry:** all space groups resolve through the
+  setting-aware `ResolvedSpaceGroup`/`resolve_space_group` API using spglib
+  Hall metadata, DASH `IT:setting` values, CIF setting/symmetry metadata or
+  explicit symmetry operations. Non-standard settings and origin choices are
+  preserved through geometry, expansion, CIF/JSON round-trips and intensity
+  calculation; origin-choice-1 intensity correction is handled.
+- **Generic intensity expansion:** all 22 dedicated ITA intensity branches and
+  their branch tables are deleted. Every space group, standard or non-standard,
+  uses the generic full-cell symmetry expansion; the compile tier compiles that
+  generic body.
+- **TorchScript retired:** `torch.jit` usage and the TorchScript compilation
+  tier are removed. The numerical path is eager PyTorch, with an optional
+  `torch.compile` tier for intensities and optional Triton kernels for capable
+  CUDA inputs.
+- **Backends and compile policy:** backend selection is explicit through
+  `gallop.core.backends.selector` (`Backend`, `auto`/`reference`/`compile`/
+  `fused`, capability predicates, hard errors for incapable explicit requests).
+  Automatic compilation only selects the compile tier on CUDA; an explicit
+  `"compile"` request remains available on CPU. `compile_mode` accepts
+  `"default"` and `"reduce-overhead"`. Construction or launch failures fall
+  back safely under automatic selection and surface errors under explicit
+  selection.
+- **Restraints:** restraints are compiled once per run into the frozen
+  `RestraintInputs` bundle (`gallop.core.restraints`) with hydrogen-filtered
+  and full index tables, an empty-restraint fast path, and atomic
+  index/device/dtype validation. A fused Triton restraint penalty forward and
+  backward is available on capable CUDA inputs after a measured threshold
+  gate; the eager reference remains the oracle and fallback.
+- **Launcher and UI:** the Streamlit app lives under `gallop.app.streamlit`,
+  with helpers in named modules. `gallop.cli` is replaced by
+  `gallop.app.streamlit.launcher` and the `gallop-ui` console entry point. UI
+  state is separated from scientific settings, reset is session-state based,
+  and the UI stack is optional under the `ui` extra. Core-only installs do not
+  require Streamlit or Triton.
+- **License:** MIT License replaces GPL-3.0; the only copyright line is in
+  `LICENSE`.
+
+### Performance and numerical improvements
+
+- **Scattering:** cached scattering-factor tables and a vectorised
+  intensity-prefix build with summation-order validation.
+- **Intensity evaluation:** fused Triton kernels for the generic symmetry
+  expansion with cosine/sine coset halving and fast-trig block sizes; the
+  generic `torch.compile` body is available for CUDA and long CPU runs.
+- **Geometry:** fused Triton ZM→Cartesian chain with rigid and flexible paths
+  and atom-major handoff; the eager reference remains for fallback.
+- **Restraints:** frozen static input bundle and fused Triton forward/backward
+  penalty kernel with tracked profiling evidence and baseline metadata under
+  `tests/baselines/`.
+- **Particle swarm:** angles-as-angles representation with quaternion
+  canonicalisation and tangent projection, Haar-uniform initialisation,
+  space-group minimal-image matching, optional identical-fragment permutation
+  matching and a 10% velocity clamp for quaternion components. The defaults are documented on
+  `RunSettings`/`ParticleSwarmSettings`.
+
+### Configuration, packaging and tooling
+
+- **Configuration:** pydantic-settings bind flat `GALLOP_<FIELD>` environment
+  variables (for example `GALLOP_BACKEND`, `GALLOP_TRITON_BLOCK_S`,
+  `GALLOP_ALLOW_COMPILE`, `GALLOP_COMPILE_MODE`, `GALLOP_PSO_*`) into the
+  grouped settings. Legacy environment variables are removed, not aliased.
+- **Dependencies:** Python >= 3.11; added `pydantic`, `pydantic-settings`,
+  `spglib>=2.6.0` and `gemmi>=0.7.5`; optional `ui` and `cuda` extras;
+  `torch==2.7.1` pinned with the validated Triton stack.
+- **Tests:** pytest suite with CPU/Triton/slow/UI markers, repository-owned
+  example/synthetic data, per-backend golden fixtures and baseline metadata,
+  promoted comparison/profiling tools, and CI gates for lint, format, strict
+  mypy, import-linter contracts, packaging and the CPU suite. The historical
+  `tests/tools/repro/` archive is retained as unmaintained reference material.
+- **Typing:** `py.typed` ships with the package; mypy runs in strict mode for
+  `core`, `io`, `config`, `api` and `optim`; full annotations and docstrings
+  are enforced across active package code, tests and tools.
+- **Documentation:** README examples updated for the current API and a
+  migration table added for 0.1.x users; this changelog added.

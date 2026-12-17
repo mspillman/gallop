@@ -11,7 +11,7 @@ import pickle
 from typing import Any
 
 import numpy as np
-from pymatgen.core import Lattice
+from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import resolve_space_group
 from gallop.io.models import DataSource, PxrdData

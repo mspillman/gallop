@@ -27,7 +27,7 @@ invariance in both swarm vector layouts.
 import itertools
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -238,7 +238,7 @@ def _torsion_norm(a: np.ndarray, b: np.ndarray, wrap: bool) -> np.ndarray:
     d = a - b
     if wrap:
         d = d - 2.0 * np.pi * np.round(d / (2.0 * np.pi))
-    return np.linalg.norm(d, axis=1)
+    return cast(np.ndarray, np.linalg.norm(d, axis=1))
 
 
 # ---------------------------------------------------------------------------

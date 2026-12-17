@@ -17,11 +17,11 @@ from functools import lru_cache
 from typing import Any
 
 import numpy as np
-import spglib
 from numpy.typing import NDArray
-from pymatgen.core import Lattice
+from pymatgen.core.lattice import Lattice
 from pymatgen.core.operations import SymmOp
 from pymatgen.symmetry.groups import SpaceGroup
+from spglib.spglib import get_spacegroup_type, get_symmetry_from_database
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +196,7 @@ def _hall_types() -> tuple[_HallType, ...]:
     """Return cached metadata for all 530 spglib Hall-number settings."""
     entries: list[_HallType] = []
     for hall_number in range(1, 531):
-        raw: Any = spglib.get_spacegroup_type(hall_number)
+        raw: Any = get_spacegroup_type(hall_number)
         entries.append(
             _HallType(
                 hall_number=hall_number,
@@ -453,7 +453,7 @@ def _operations_from_database(
     hall_number: int,
 ) -> tuple[SymmOp, ...]:
     """Return symmetry operations for one spglib Hall number in its setting basis."""
-    data: Any = spglib.get_symmetry_from_database(hall_number)
+    data: Any = get_symmetry_from_database(hall_number)
     operations: list[SymmOp] = []
     for rotation, translation in zip(data["rotations"], data["translations"]):
         operation = SymmOp.from_rotation_and_translation(

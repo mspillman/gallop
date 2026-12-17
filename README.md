@@ -18,8 +18,9 @@ Updates to the code will be alerted on [Twitter](https://twitter.com/mspillman).
 Contents:
 1. [Introduction](#introduction)
 2. [Try _GALLOP_ on a free cloud GPU](#try-gallop-on-a-free-cloud-gpu)
-3. [Local Installation](#local-installation)
-4. [References and Resources](#references-and-resources)
+3. [Migration from 0.1.x to 0.2.0](#migration-from-01x-to-020)
+4. [Local Installation](#local-installation)
+5. [References and Resources](#references-and-resources)
 
 ## **Introduction**
 
@@ -60,7 +61,7 @@ An overview of how to use the Python interface can be found in [this blog post](
 ### **Data preparation**
 _GALLOP_ is able to read Pawley fitting output files produced by _DASH_, GSAS-II and TOPAS. It can also read SHELX HKLF4 format single crystal data. 
 
-**Space groups _must_ be in their standard setting.**
+Space groups are read with their setting metadata (for example the DASH `IT:setting` value or CIF setting/symmetry operations); standard and non-standard settings are both supported.
 
 - _DASH_: follow the Pawley fitting procedure as normal, and ensure that the resultant ```.sdi, .dsl, .hcv, .pik``` and ```.tic``` files are available.
 
@@ -261,7 +262,7 @@ For more sophisticated control of the optimisation, add the following imports:
 
 ```python
 import torch
-from gallop.api.results import RunResult
+from gallop.api import RunResult
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities
 from gallop.io.results import write_best_result_cif
 ```
@@ -271,12 +272,12 @@ Then replace the main GALLOP loop with something like:
 # The main GALLOP loop
 start_time = time.time()
 for i in range(gallop_iters):
-    tensors = chisqd_inputs.get_all_required_tensors(
+    inputs = chisqd_inputs.build_chisqd_inputs(
         mystructure, external=external, internal=internal
     )
 
     optimizer = torch.optim.Adam(
-        [tensors["zm"]["external"], tensors["zm"]["internal"]],
+        [inputs.external, inputs.internal],
         lr=learning_rate,
         betas=[0.9, 0.9],
     )
@@ -286,18 +287,21 @@ for i in range(gallop_iters):
         # Zero the gradients before each iteration otherwise they accumulate
         optimizer.zero_grad()
 
-        asymmetric_frac_coords = geometry.asymmetric_coords(**tensors["zm"])
+        asymmetric_frac_coords = geometry.asymmetric_coords(inputs)
 
         calculated_intensities = intensities.calculate_intensities(
-            asymmetric_frac_coords, **tensors["int_tensors"]
+            inputs, asymmetric_frac_coords
         )
 
         chisquared = chisqd.calc_int_chisqd(
-            calculated_intensities, **tensors["chisqd_tensors"]
+            calculated_intensities,
+            inputs.inv_cov,
+            inputs.observed,
+            inputs.chisqd_scale_sum_1_1,
         )
 
         # pytorch needs a scalar from which to calculate the gradients, here use
-        # the sum of all values - as all of the chi-squared values are independent,
+        # the sum of all values - as all of the chisqd values are independent,
         # the gradients will be correctly propagated to the relevant DoFs.
         L = torch.sum(chisquared)
 
@@ -313,8 +317,8 @@ for i in range(gallop_iters):
     # Save the results in the typed RunResult expected by the files and swarm
     # functions. The tensors should be converted to CPU-based numpy arrays.
     result = RunResult(
-        external=tensors["zm"]["external"].detach().cpu().numpy(),
-        internal=tensors["zm"]["internal"].detach().cpu().numpy(),
+        external=inputs.external.detach().cpu().numpy(),
+        internal=inputs.internal.detach().cpu().numpy(),
         chisqd=chisquared.detach().cpu().numpy(),
         iteration=i,
     )
@@ -331,7 +335,7 @@ And then define the optimiser:
 
 ```python
 optimizer = torch_optimizer.DiffGrad(
-    [tensors["zm"]["external"], tensors["zm"]["internal"]],
+    [inputs.external, inputs.internal],
     lr=learning_rate,
     betas=[0.9, 0.9],
 )
@@ -366,6 +370,55 @@ es.result_pretty()
 Instructions coming soon
 
 ------------------------------
+## **Migration from 0.1.x to 0.2.0**
+
+Version 0.2.0 is a hard-break release: old module paths, settings, result keys
+and parser adapters from 0.1.x were removed rather than aliased. See
+[CHANGELOG.md](CHANGELOG.md) for the full release notes and update imports and
+configuration using the tables below.
+
+### Module and type paths
+
+| 0.1.x | 0.2.0 | Notes |
+|---|---|---|
+| `gallop.structure` (`Structure`) | `gallop.core.crystal` (`Crystal`) | `Structure.add_zmatrix` becomes `gallop.io.zmatrix.add_zmatrix(crystal, filename)`. |
+| `gallop.z_matrix` (`Z_matrix`) | `gallop.core.fragments` (`Fragment`) | Z-matrix readers/writers live in `gallop.io.zmatrix`. |
+| `gallop.chi2` | `gallop.core.chisqd` | `get_chi_2` becomes `get_chisqd`; `get_chi2_from_CIF` becomes `get_chisqd_from_cif`; `calc_int_chisqd` and `calc_prof_chisqd` keep their names. |
+| `gallop.tensor_prep` | `gallop.core.chisqd_inputs` | `get_all_required_tensors` becomes `build_chisqd_inputs` (returns `ChisqdInputs`); `normalise_chisqd_inputs` validates an existing bundle. `get_restraint_tensors` returns a frozen `RestraintInputs` bundle. |
+| `gallop.zm_to_cart` | `gallop.core.geometry` | `get_asymmetric_coords` becomes `asymmetric_coords` (takes `ChisqdInputs`); `get_asymmetric_coords_from_numpy` remains. `zm_to_cart_writer` and `unrolled_module_writer` were removed. |
+| `gallop.intensities` | `gallop.core.intensities` | `calculate_intensities(inputs, asymmetric_frac_coords, ...)` takes a `ChisqdInputs` bundle. |
+| `gallop.optim.restraints` | `gallop.core.restraints` | `get_restraint_penalties(asymmetric_frac_coords, RestraintInputs, ...)`; the old multi-tensor dictionary signature was removed. |
+| `gallop.intensities_triton`, `gallop.zm_to_cart_triton` | `gallop.core.backends.intensities_triton`, `gallop.core.backends.zmchain_triton` | Optional Triton kernels; backend selection and `Backend` live in `gallop.core.backends.selector`. |
+| `gallop.multiGPU` | `gallop.api.multigpu` | `MultiGpuBackend`; the old module-level `multiGPU`/`minimise` functions were removed. |
+| `gallop.files.dash`, `gsas`, `topas`, `shelx` | `gallop.io.dash`, `gsas`, `topas`, `shelx` | Parser classes and registry live in `gallop.io.registry`; old `get_data_from_*` and `get_shelx_data` wrappers were removed. |
+| `gallop.files` (`get_CIF_atomic_coords_and_species`, `DASHCifWriter`, result/trajectory/animation helpers) | `gallop.io.cif`, `gallop.io.cif_writer`, `gallop.io.results`, `gallop.report.viz` | `save_CIF_of_best_result` becomes `gallop.io.results.write_best_result_cif`; `get_multiple_CIFs_from_trajectory` becomes `gallop.io.results.trajectory_cif_frames`; `save_animation_from_trajectory` moves to `gallop.report.viz`. |
+| `gallop.gallop_streamlit` | `gallop.app.streamlit.main` | Streamlit app entry point. |
+| `gallop.streamlit_utils.*` | `gallop.app.streamlit.*` | Package initialisers are re-export interfaces only; helpers live in named modules. |
+| `gallop.cli` | `gallop.app.streamlit.launcher` | The `gallop-ui` console entry point remains; `python -m gallop.cli` is removed. |
+| `CrystalData` | `PxrdData` | Pydantic IO model; parse files through `gallop.io.registry.parse_pxrd_data`; raw-dict parser adapters were removed. |
+| `Structure` / `Z_matrix` type names | `Crystal` / `Fragment` | All public signatures use the new names. |
+| `gallop/` source layout | `src/gallop/` source layout | Install/import from the packaged `gallop` package; there is no top-level source `gallop/` directory. |
+
+### Renamed data, settings and result APIs
+
+| 0.1.x | 0.2.0 | Notes |
+|---|---|---|
+| `chi2` / `chi_2` identifiers and result keys | `chisqd` | Examples: `best_subswarm_chisqd`, `profile_chisqd`, `min_chisqd`, `chisqd_solved`; canonical `chisqd` spelling throughout. |
+| `get_asymmetric_coords(...)` | `asymmetric_coords(...)` | Consumes a `ChisqdInputs` bundle. |
+| `get_chi_2(...)`, `get_chi2_from_CIF(...)` | `get_chisqd(...)`, `get_chisqd_from_cif(...)` | Use `calc_int_chisqd` / `calc_prof_chisqd` for direct intensity/profile terms. |
+| `Structure.get_expanded`, `get_coords_occus_elements`, `get_coeffs_dwfactors_occus`, `generate_intensity_calculation_prefix` | `gallop.core.scattering` helpers | The corresponding `Crystal` methods moved to the scattering module. |
+| `get_minimiser_settings`, `load_settings_file`, `split_settings_mapping`, flat settings JSON | `RunSettings` sections + `UIState`; `load_settings_document` / `save_settings_document` | `RunSettings` composes `run`, `structure`, `calculation`, `optimiser`, `pso` and `backend`; `UIState` is separate. |
+| `RunResult` legacy dictionary API (`LEGACY_KEY_MAP`, `from_legacy_dict`, `to_legacy_dict`) | `RunResult` dataclass fields and `RunSummary` | Results are typed; consume attributes directly. |
+| `GALLOP_TRITON`, `GALLOP_TRITON_INTENSITIES` | `GALLOP_BACKEND`, `GALLOP_GEOMETRY_BACKEND`, `GALLOP_INTENSITIES_BACKEND` | Backend selection is explicit; `auto` falls back per capability. |
+| `GALLOP_TRITON_BLOCK` | `GALLOP_TRITON_BLOCK_S` | Validated positive block size. |
+| `GALLOP_COMPILE_INTENSITIES` | `GALLOP_ALLOW_COMPILE` (`allow_compile`) | Old `0` disabled compilation; new boolean field controls the compile tier. |
+| `GALLOP_COMPILE_MODE` | `GALLOP_COMPILE_MODE` (`compile_mode`) | Allowed values are `"default"` and `"reduce-overhead"`. |
+| `GALLOP_CHI2_IDENTITY`, `GALLOP_PROFILE_IDENTITY` | removed | The canonical chisqd/profile identity is always used. |
+| `GALLOP_PSO_WRAP`, `GALLOP_PSO_QUAT`, `GALLOP_PSO_HAAR`, `GALLOP_PSO_ASU`, `GALLOP_PSO_PERM` | `RunSettings.pso` fields: `pso_representation`, `pso_quat_correct`, `pso_haar_init`, `pso_asu`, `pso_perm` | `GALLOP_PSO_WRAP=0` maps to `pso_representation="sincos"`. |
+| `GALLOP_TRITON_FAST_TRIG`, `GALLOP_TRITON_INT_BLOCKS` | removed | Internal kernel configuration; tests use `configure_kernel_options`. |
+| 22 dedicated space-group intensity branches | Generic full-cell symmetry expansion | All space groups and settings use one generic expansion path; `compile` compiles that body for every space group. |
+
+------------------------------
 ## **Local Installation**
 Some users may wish to make use of _GALLOP_ locally. Whilst these instructions are specific to Windows, the libraries used are cross-platform and therefore it *should* be possible to run _GALLOP_ on Linux or Mac OS environments - the colab notebooks linked above run on a Linux virtual machine for example. The below instructions assume a Windows-based system - the only expected major difference with other platforms will be the C++ build tools. Administrator privileges may be required.
 
@@ -394,7 +447,7 @@ On linux or mac (not tested) environments, it should be possible to install gall
 git clone https://github.com/mspillman/gallop.git && cd gallop && pip install ".[ui]"
 ```
 
-The `ui` extra installs Streamlit and the plotting packages used by the browser interface.
+The `ui` extra installs Streamlit and the plotting packages used by the browser interface; install the `cuda` extra for the optional Triton kernels.
 
 Regardless of platform, if C++ build tools are not available, attempting installation is likely to result in an error.
 

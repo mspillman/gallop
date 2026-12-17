@@ -10,7 +10,8 @@ major inputs are made contiguous once on entry by the wrapper.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import triton
@@ -1134,7 +1135,7 @@ def calculate_restraint_penalties(
         cos_torsions,
         torsion_weights,
     ) = _contiguous_static_tensors(inputs)
-    return _RestraintPenaltyTriton.apply(
+    return cast(Callable[..., torch.Tensor], _RestraintPenaltyTriton.apply)(
         coords_am,
         lattice_matrix,
         distance_atoms,

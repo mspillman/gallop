@@ -14,7 +14,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import torch
 from torch import Tensor
@@ -447,11 +447,14 @@ def get_restraint_penalties(
             _triton_impl = None
         if _triton_impl is not None:
             try:
-                return _triton_impl.calculate_restraint_penalties(
-                    asymmetric_frac_coords,
-                    inputs,
-                    coords_sample_major=coords_sample_major,
-                    block_s=triton_block_s,
+                return cast(
+                    Tensor,
+                    _triton_impl.calculate_restraint_penalties(
+                        asymmetric_frac_coords,
+                        inputs,
+                        coords_sample_major=coords_sample_major,
+                        block_s=triton_block_s,
+                    ),
                 )
             except _triton_impl.Unsupported as exc:
                 if explicit_backend is backends.Backend.FUSED:

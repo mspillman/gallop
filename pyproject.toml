@@ -125,6 +125,29 @@ check_untyped_defs = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
 
+# Strict blocking for the numerical and orchestration packages, including the
+# backend modules that wrap optional Triton kernels.
+[[tool.mypy.overrides]]
+module = [
+    "gallop.core.*",
+    "gallop.io.*",
+    "gallop.config.*",
+    "gallop.api.*",
+    "gallop.optim.*",
+]
+strict = true
+
+# Triton ships no type information, so its ``@triton.jit`` decorator is typed
+# as Any. Disable only the untyped-decorator check for the three modules that
+# define Triton kernels; every other strict option remains active for them.
+[[tool.mypy.overrides]]
+module = [
+    "gallop.core.backends.intensities_triton",
+    "gallop.core.backends.restraints_triton",
+    "gallop.core.backends.zmchain_triton",
+]
+disallow_untyped_decorators = false
+
 # Temporary ratchet: modules with legacy typing debt are suppressed until their
 # refactors land; remove each entry as the corresponding module is cleaned up.
 [[tool.mypy.overrides]]
@@ -137,13 +160,6 @@ module = [
     "gallop.app.streamlit.sidebar_ui",
     "gallop.app.streamlit.structure",
     "gallop.app.streamlit.text",
-    "gallop.core.backends.intensities_triton",
-    "gallop.core.backends.zmchain_triton",
-    "gallop.core.chisqd_inputs",
-    "gallop.core.crystal",
-    "gallop.core.fragments",
-    "gallop.core.geometry",
-    "gallop.core.intensities",
     "gallop.report.viz",
 ]
 ignore_errors = true

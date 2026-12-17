@@ -5,7 +5,8 @@ internal degrees of freedom.
 """
 
 import logging
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -159,7 +160,7 @@ def calc_prof_chisqd(
         if not _PROFILE_IDENTITY_ANNOUNCED:
             _PROFILE_IDENTITY_ANNOUNCED = True
             logger.info("using the profile chisqd algebraic identity")
-        return _ProfChisqdIdentity.apply(
+        return cast(Callable[..., Tensor], _ProfChisqdIdentity.apply)(
             calculated_intensities,
             M,
             b,

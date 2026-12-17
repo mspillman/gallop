@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -15,7 +15,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pymatgen.core import Lattice
+from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import (
     ResolvedSpaceGroup,
@@ -354,7 +354,7 @@ class ZMatrixData(BaseModel):
     )
     def _serialize_array(self, value: NDArray[Any]) -> list[Any]:
         """Serialise numpy array fields to nested lists for JSON output."""
-        return value.tolist()
+        return cast(list[Any], value.tolist())
 
 
 class CifAtomSite(BaseModel):

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
-import pymatgen.core
+from pymatgen.core.structure import Structure
 
 from gallop.core import geometry
 from gallop.io.cif_writer import DASHCifWriter
@@ -69,7 +69,7 @@ def _best_result_cif_document(
     site_labels = (
         all_atom_names if len(set(all_atom_names)) == len(all_atom_names) else None
     )
-    output_structure = pymatgen.core.Structure(
+    output_structure = Structure(
         lattice=crystal.lattice,
         species=species_and_occus,
         coords=best_frac_coords[0][: len(species)],

@@ -17,7 +17,7 @@ def adjust_lr_1_over_sqrt(
     lr = learning_rate * 1 / np.sqrt((iteration) + 1.0)
     for param_group in optimizer.param_groups:
         param_group["lr"] = lr
-    return lr
+    return cast(float, lr)
 
 
 def adjust_lr_1_cycle(

@@ -4,7 +4,7 @@ Fast conversion from internal to Cartesian coordinates.
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -244,7 +244,7 @@ def _get_asymmetric_coords_reference(
                 )
             else:
                 # Rigid body
-                cart_coords = init_cart_coords[i]
+                cart_coords = cast(Tensor, init_cart_coords[i])
 
             fractional_coords = rotate_and_translate(
                 cart_coords, R, translation, lattice_inv_matrix
@@ -400,6 +400,7 @@ def asymmetric_coords(
     resolved = backends.resolve_chain_backend(backend, reason)
     use_triton = resolved is backends.Backend.FUSED
     if use_triton:
+        _triton_impl: Any = None
         try:
             from gallop.core.backends import zmchain_triton as _triton_impl
         except Exception as _exc:  # triton unavailable, or module broken
@@ -417,22 +418,25 @@ def asymmetric_coords(
             _triton_impl = None
         if _triton_impl is not None:
             try:
-                return _triton_impl.get_asymmetric_coords(
-                    external,
-                    internal,
-                    position,
-                    rotation,
-                    torsion,
-                    initial_D2,
-                    zmatrices_degrees_of_freedom,
-                    bond_connection,
-                    angle_connection,
-                    torsion_connection,
-                    torsion_refinable_indices,
-                    lattice_inv_matrix,
-                    init_cart_coords,
-                    atom_major=atom_major,
-                    block_s=triton_block_s,
+                return cast(
+                    Tensor,
+                    _triton_impl.get_asymmetric_coords(
+                        external,
+                        internal,
+                        position,
+                        rotation,
+                        torsion,
+                        initial_D2,
+                        zmatrices_degrees_of_freedom,
+                        bond_connection,
+                        angle_connection,
+                        torsion_connection,
+                        torsion_refinable_indices,
+                        lattice_inv_matrix,
+                        init_cart_coords,
+                        atom_major=atom_major,
+                        block_s=triton_block_s,
+                    ),
                 )
             except _triton_impl.Unsupported as _exc:
                 if explicit_backend is backends.Backend.FUSED:
