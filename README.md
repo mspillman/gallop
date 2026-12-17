@@ -1,19 +1,10 @@
-![alt text](GALLOP_banner.png "GALLOP banner")
+![GALLOP banner](https://raw.githubusercontent.com/mspillman/gallop/main/GALLOP_banner.png)
 
 # **_GALLOP_**
 
-***Update Jun 2025***
-
-*I have been working for a company that did not permit me to make contributions to open-source projects. I have since left that role, and confirmed with my new employer that I am able to contribute to open source projects. As such, I hope to be able to make further updates to _GALLOP_ when time allows, and continue improving this project. Collaboration and other contributions would be very welcome!
-
-Expect some changes to the installation instructions over the next few days.*
-
-
 **GPU Accelerated Local Optimisation and Particle Swarm: fast crystal structure determination from powder diffraction data.**
 
-This code is very much a work in progress and is likely to have many bugs. If you have comments, suggestions, bugs to report or ideas for improvement or new features, please feel free to submit an issue, contact me directly (markspillman _at_ gmail _dot_ com) or submit a pull request.
-
-Updates to the code will be alerted on [Twitter](https://twitter.com/mspillman). Blog posts and tutorials can be found [here](https://mspillman.github.io/blog).
+GALLOP 0.2.0 is the current release. If you have comments, suggestions, bugs to report or ideas for improvement or new features, please submit an issue on the [GitHub issue tracker](https://github.com/mspillman/gallop/issues), contact the maintainer directly (markspillman _at_ gmail _dot_ com) or submit a pull request. Release notes and breaking changes are documented in [CHANGELOG.md](CHANGELOG.md), and blog posts and tutorials can be found [here](https://mspillman.github.io/blog).
 
 Contents:
 1. [Introduction](#introduction)
@@ -38,7 +29,7 @@ Once all data is prepared, _GALLOP_ can be used via a convenient browser-based G
 
 
 #### Video showing browser interface in use
-A video showing _GALLOP_ solving CT-DMF2 (42 degrees of freedom) in real time via the _GALLOP_ broswer-based interface is available in this short [YouTube video](https://www.youtube.com/watch?v=n0aovGUS4JU).
+A video showing _GALLOP_ solving CT-DMF2 (42 degrees of freedom) in real time via the _GALLOP_ browser-based interface is available in this short [YouTube video](https://www.youtube.com/watch?v=n0aovGUS4JU).
 
 ------------------------------
 ## **Try _GALLOP_ on a free cloud GPU**
@@ -162,7 +153,7 @@ gallop-ui
 A browser window will be opened displaying the _GALLOP_ interface:
 
 
-![alt text](screenshot.png "GALLOP browser interface")
+![GALLOP browser interface](https://raw.githubusercontent.com/mspillman/gallop/main/screenshot.png)
 
 ### **Run _GALLOP_ via Python scripts / Jupyter notebooks**
 
@@ -367,7 +358,7 @@ es.result_pretty()
 
 ### **TPU use**
 
-Instructions coming soon
+TPU support is experimental; please contact the maintainer for guidance.
 
 ------------------------------
 ## **Migration from 0.1.x to 0.2.0**

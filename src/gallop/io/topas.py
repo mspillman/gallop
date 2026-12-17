@@ -7,6 +7,7 @@ from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import resolve_space_group
 from gallop.io.models import DataSource, PxrdData
+from gallop.io.parsing import parse_float, parse_int
 
 
 def get_TOPAS_matrix(lines: list[list[str]]) -> np.ndarray:
@@ -78,12 +79,12 @@ class TopasParser:
             if not line:
                 continue
             if "la" in line and "lo" in line:
-                wavelength = self._parse_float(
+                wavelength = parse_float(
                     line[-1], filename=filename, line_no=line_no, field="wavelength"
                 )
             if len(line) == 2:
                 if line[0] in {"a", "b", "c", "al", "be", "ga"}:
-                    cell[line[0]] = self._parse_float(
+                    cell[line[0]] = parse_float(
                         line[1].split("_")[0].strip("`"),
                         filename=filename,
                         line_no=line_no,
@@ -96,19 +97,19 @@ class TopasParser:
             if len(line) == 8 and "@" in line:
                 hkl_rows.append(
                     [
-                        self._parse_int(
+                        parse_int(
                             line[0],
                             filename=filename,
                             line_no=line_no,
                             field="h",
                         ),
-                        self._parse_int(
+                        parse_int(
                             line[1],
                             filename=filename,
                             line_no=line_no,
                             field="k",
                         ),
-                        self._parse_int(
+                        parse_int(
                             line[2],
                             filename=filename,
                             line_no=line_no,
@@ -116,7 +117,7 @@ class TopasParser:
                         ),
                     ]
                 )
-                multiplicity_value = self._parse_int(
+                multiplicity_value = parse_int(
                     line[3],
                     filename=filename,
                     line_no=line_no,
@@ -128,7 +129,7 @@ class TopasParser:
                     )
                 multiplicities.append(multiplicity_value)
                 dspacing_values.append(
-                    self._parse_float(
+                    parse_float(
                         line[4],
                         filename=filename,
                         line_no=line_no,
@@ -136,7 +137,7 @@ class TopasParser:
                     )
                 )
                 twotheta_values.append(
-                    self._parse_float(
+                    parse_float(
                         line[5],
                         filename=filename,
                         line_no=line_no,
@@ -151,7 +152,7 @@ class TopasParser:
                         f"{intensity_field!r}"
                     )
                 intensities.append(
-                    self._parse_float(
+                    parse_float(
                         intensity_tokens[0],
                         filename=filename,
                         line_no=line_no,
@@ -163,7 +164,7 @@ class TopasParser:
                     raise ValueError(
                         f"{filename}:{line_no}: truncated C_matrix section"
                     )
-                n_peaks = self._parse_int(
+                n_peaks = parse_int(
                     lines[i + 2][-1] if lines[i + 2] else "",
                     filename=filename,
                     line_no=line_no,
@@ -249,28 +250,3 @@ class TopasParser:
             original_sg_number=sg_number,
             single_crystal=False,
         )
-
-    @staticmethod
-    def _parse_float(token: str, *, filename: str, line_no: int, field: str) -> float:
-        """Parse one numeric token with file and line context on failure."""
-        try:
-            value = float(token)
-        except ValueError as exc:
-            raise ValueError(
-                f"{filename}:{line_no}: invalid {field} value {token!r}"
-            ) from exc
-        if not np.isfinite(value):
-            raise ValueError(
-                f"{filename}:{line_no}: non-finite {field} value {token!r}"
-            )
-        return value
-
-    @staticmethod
-    def _parse_int(token: str, *, filename: str, line_no: int, field: str) -> int:
-        """Parse one integer token with file and line context on failure."""
-        try:
-            return int(token)
-        except ValueError as exc:
-            raise ValueError(
-                f"{filename}:{line_no}: invalid {field} value {token!r}"
-            ) from exc

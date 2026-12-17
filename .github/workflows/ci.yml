@@ -30,6 +30,137 @@ jobs:
       - name: CPU test suite
         run: uv run --frozen pytest -m "not cuda and not slow"
 
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Build wheel and source distribution
+        run: uv build
+      - name: Verify distribution contents
+        run: |
+          python3 - <<'DIST_CHECK'
+          from pathlib import Path
+          import tarfile
+          import zipfile
+
+          dist = Path("dist")
+          wheels = sorted(dist.glob("*.whl"))
+          sdists = sorted(dist.glob("*.tar.gz"))
+          assert len(wheels) == 1, f"expected one wheel, found {wheels}"
+          assert len(sdists) == 1, f"expected one sdist, found {sdists}"
+
+          required_wheel = {
+              "gallop/py.typed",
+              "gallop/app/streamlit/main.py",
+              "gallop/app/streamlit/launcher.py",
+              "gallop/user_settings/Default.json",
+              "gallop/example_data/Famotidine.sdi",
+              "gallop/example_data/FOGVIG03_1.zmatrix",
+              "gallop/example_data/Verap.sdi",
+              "gallop/example_data/Reference for datasets.txt",
+          }
+          required_sdist = {
+              "src/gallop/py.typed",
+              "src/gallop/app/streamlit/main.py",
+              "src/gallop/app/streamlit/launcher.py",
+              "src/gallop/user_settings/Default.json",
+              "src/gallop/example_data/Famotidine.sdi",
+              "src/gallop/example_data/FOGVIG03_1.zmatrix",
+              "src/gallop/example_data/Reference for datasets.txt",
+          }
+          forbidden_segments = {"tests", "triton_kernels"}
+          external_markers = (
+              "d-sorbitol",
+              "ritonavir",
+              "selexipag",
+              "ct-dmf2",
+              "glucit03",
+              "yigpio01",
+          )
+
+          with zipfile.ZipFile(wheels[0]) as wheel:
+              wheel_names = set(wheel.namelist())
+          missing = sorted(required_wheel - wheel_names)
+          assert not missing, f"wheel missing required files: {missing}"
+          bad_wheel_paths = sorted(
+              name
+              for name in wheel_names
+              if forbidden_segments.intersection(name.split("/"))
+          )
+          assert not bad_wheel_paths, f"wheel contains forbidden paths: {bad_wheel_paths}"
+          bad_wheel_external = sorted(
+              name
+              for name in wheel_names
+              if any(marker in name.lower() for marker in external_markers)
+          )
+          assert not bad_wheel_external, (
+              f"wheel contains external datasets: {bad_wheel_external}"
+          )
+
+          with tarfile.open(sdists[0]) as sdist:
+              sdist_names = set(sdist.getnames())
+          missing_sdist = sorted(
+              required
+              for required in required_sdist
+              if not any(name.endswith(required) for name in sdist_names)
+          )
+          assert not missing_sdist, f"sdist missing required files: {missing_sdist}"
+          bad_sdist_paths = sorted(
+              name
+              for name in sdist_names
+              if forbidden_segments.intersection(name.split("/"))
+          )
+          assert not bad_sdist_paths, f"sdist contains forbidden paths: {bad_sdist_paths}"
+          bad_sdist_external = sorted(
+              name
+              for name in sdist_names
+              if any(marker in name.lower() for marker in external_markers)
+          )
+          assert not bad_sdist_external, (
+              f"sdist contains external datasets: {bad_sdist_external}"
+          )
+          print(f"distribution contents verified: {wheels[0].name}, {sdists[0].name}")
+          DIST_CHECK
+      - name: Install wheel into isolated environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/wheel-venv"
+          uv pip install --python "$RUNNER_TEMP/wheel-venv/bin/python" --no-deps dist/*.whl
+      - name: Import wheel smoke test
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/wheel-venv/bin/python" - <<'WHEEL_SMOKE'
+          import importlib.metadata
+          from importlib.resources import files
+
+          import gallop
+
+          assert gallop.__version__ == importlib.metadata.version("gallop")
+          package = files("gallop")
+          for relative in (
+              "py.typed",
+              "app/streamlit/main.py",
+              "app/streamlit/launcher.py",
+              "user_settings/Default.json",
+              "example_data/Famotidine.sdi",
+              "example_data/FOGVIG03_1.zmatrix",
+          ):
+              assert package.joinpath(relative).is_file(), relative
+          entry_points = importlib.metadata.entry_points(group="console_scripts")
+          assert any(
+              point.name == "gallop-ui"
+              and point.value == "gallop.app.streamlit.launcher:main"
+              for point in entry_points
+          ), list(entry_points)
+          print(
+              f"wheel import smoke passed: gallop {gallop.__version__} "
+              f"from {gallop.__file__}"
+          )
+          WHEEL_SMOKE
+
   windows-install-smoke:
     runs-on: windows-latest
     steps:

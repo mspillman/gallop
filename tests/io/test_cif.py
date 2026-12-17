@@ -644,7 +644,7 @@ def test_dash_cif_writer_emits_optional_metadata_precision_and_labels(
     writer = DASHCifWriter(
         structure,
         space_group=resolve_space_group(it_number=2),
-        significant_figures=4,
+        decimal_places=4,
         comment="# custom comment",
         site_labels=["C1"],
         wavelength=1.54056,
@@ -652,7 +652,7 @@ def test_dash_cif_writer_emits_optional_metadata_precision_and_labels(
         temperature=293.0,
         data_name="metadata_case",
     )
-    assert writer.document is writer.ciffile
+    assert writer.document[0].name == "metadata_case"
     text = str(writer)
     assert text.startswith("# Generated using gemmi and GALLOP\n# custom comment\n")
     assert "data_metadata_case" in text
@@ -673,6 +673,28 @@ def test_dash_cif_writer_emits_optional_metadata_precision_and_labels(
     assert parsed.atom_sites[0].fract_x == pytest.approx(0.1235)
     synchrotron = str(DASHCifWriter(structure, wavelength=0.71073))
     assert "_diffrn_radiation_type synchrotron" in synchrotron
+
+
+def test_dash_cif_writer_writes_atom_type_loop_for_oxidised_species() -> None:
+    """Oxidised pymatgen species emit an atom-type oxidation-number loop."""
+    from pymatgen.core import Species
+
+    structure = Structure(
+        lattice=Lattice.cubic(5.0),
+        species=[Species("Na", 1), Species("Cl", -1)],
+        coords=[[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]],
+    )
+    text = str(DASHCifWriter(structure, data_name="oxidised"))
+    assert "_atom_type_symbol" in text
+    assert "_atom_type_oxidation_number" in text
+    assert "Na+ 1.0" in text
+    assert "Cl- -1.0" in text
+    plain = Structure(
+        lattice=Lattice.cubic(5.0),
+        species=["C"],
+        coords=[[0.0, 0.0, 0.0]],
+    )
+    assert "_atom_type_symbol" not in str(DASHCifWriter(plain))
 
 
 def test_dash_cif_writer_emits_setting_specific_symbol_hall_and_operations(

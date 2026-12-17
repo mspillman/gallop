@@ -1,4 +1,9 @@
-# **_GALLOP_**
-Help pages coming soon.
+# **_GALLOP_** help
 
-Until then, please check the [_GALLOP_ github repository](https://github.com/mspillman/gallop) for more information and support.
+Installation instructions, data-preparation guidance, Python and browser
+interface examples, migration notes and release notes are maintained in the
+[_GALLOP_ README](https://github.com/mspillman/gallop#readme) and
+[CHANGELOG.md](https://github.com/mspillman/gallop/blob/main/CHANGELOG.md).
+
+For support, please use the
+[GitHub issue tracker](https://github.com/mspillman/gallop/issues).

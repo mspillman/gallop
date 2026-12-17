@@ -60,7 +60,6 @@ version = { attr = "gallop.__version__" }
 [tool.setuptools.package-data]
 gallop = [
     "py.typed",
-    "example_data/__init__.py",
     "example_data/Reference for datasets.txt",
     "example_data/*.sdi",
     "example_data/*.zmatrix",
@@ -84,9 +83,6 @@ explicit = true
 
 [tool.uv.sources]
 torch = [
-  { index = "pytorch-cu118", marker = "sys_platform == 'win32'" },
-]
-torchvision = [
   { index = "pytorch-cu118", marker = "sys_platform == 'win32'" },
 ]
 
@@ -170,12 +166,9 @@ addopts = "-ra --strict-markers --import-mode=importlib"
 norecursedirs = ["tests/tools", "tools", ".venv", "venv", ".*", "build", "dist", "node_modules"]
 markers = [
     "cuda: requires a CUDA device (auto-skipped when absent)",
-    "gpu: alias for cuda (auto-skipped when absent)",
     "triton: requires the triton package AND a CUDA device (auto-skipped when absent)",
     "slow: takes more than a couple of seconds",
-    "integration: multi-module test using shipped data",
     "characterisation: pins current behaviour",
-    "regression_baseline: compares against committed golden data",
     "xfail_bug: pins a suspected defect",
     "ui: drives the Streamlit app via AppTest or widget stubs",
 ]

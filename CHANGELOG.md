@@ -105,8 +105,10 @@ adapters are removed rather than aliased. See the migration table in
 - **Tests:** pytest suite with CPU/Triton/slow/UI markers, repository-owned
   example/synthetic data, per-backend golden fixtures and baseline metadata,
   promoted comparison/profiling tools, and CI gates for lint, format, strict
-  mypy, import-linter contracts, packaging and the CPU suite. The historical
-  `tests/tools/repro/` archive is retained as unmaintained reference material.
+  mypy, import-linter contracts, packaging (wheel/sdist build, distribution
+  content verification and isolated wheel import) and the CPU suite. The
+  historical `tests/tools/repro/` archive is retained as unmaintained reference
+  material.
 - **Typing:** `py.typed` ships with the package; mypy runs in strict mode for
   `core`, `io`, `config`, `api` and `optim`; full annotations and docstrings
   are enforced across active package code, tests and tools.

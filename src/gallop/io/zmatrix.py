@@ -9,31 +9,9 @@ import numpy as np
 
 from gallop.core.fragments import Fragment
 from gallop.io.models import ZMatrixData
+from gallop.io.parsing import parse_float, parse_int
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_float(token: str, *, filename: str, line_no: int, field: str) -> float:
-    """Parse one finite floating-point Z-matrix token with file/line context."""
-    try:
-        value = float(token)
-    except ValueError as exc:
-        raise ValueError(
-            f"{filename}:{line_no}: invalid {field} value {token!r}"
-        ) from exc
-    if not np.isfinite(value):
-        raise ValueError(f"{filename}:{line_no}: non-finite {field} value {token!r}")
-    return value
-
-
-def _parse_int(token: str, *, filename: str, line_no: int, field: str) -> int:
-    """Parse one integer Z-matrix token with file/line context."""
-    try:
-        return int(token)
-    except ValueError as exc:
-        raise ValueError(
-            f"{filename}:{line_no}: invalid {field} value {token!r}"
-        ) from exc
 
 
 def read_dash_zmatrix(filename: str) -> ZMatrixData:
@@ -66,37 +44,37 @@ def read_dash_zmatrix(filename: str) -> ZMatrixData:
             element = fields[0]
             elements.append(element)
             bond_lengths.append(
-                _parse_float(
+                parse_float(
                     fields[1], filename=filename, line_no=line_no, field="bond length"
                 )
             )
             bond_refinable.append(
-                _parse_int(
+                parse_int(
                     fields[2], filename=filename, line_no=line_no, field="bond flag"
                 )
             )
             angles.append(
-                _parse_float(
+                parse_float(
                     fields[3], filename=filename, line_no=line_no, field="bond angle"
                 )
             )
             angle_refinable.append(
-                _parse_int(
+                parse_int(
                     fields[4], filename=filename, line_no=line_no, field="angle flag"
                 )
             )
             torsions.append(
-                _parse_float(
+                parse_float(
                     fields[5], filename=filename, line_no=line_no, field="torsion"
                 )
             )
             torsion_refinable.append(
-                _parse_int(
+                parse_int(
                     fields[6], filename=filename, line_no=line_no, field="torsion flag"
                 )
             )
             bond_connections.append(
-                _parse_int(
+                parse_int(
                     fields[7],
                     filename=filename,
                     line_no=line_no,
@@ -104,7 +82,7 @@ def read_dash_zmatrix(filename: str) -> ZMatrixData:
                 )
             )
             angle_connections.append(
-                _parse_int(
+                parse_int(
                     fields[8],
                     filename=filename,
                     line_no=line_no,
@@ -112,7 +90,7 @@ def read_dash_zmatrix(filename: str) -> ZMatrixData:
                 )
             )
             torsion_connections.append(
-                _parse_int(
+                parse_int(
                     fields[9],
                     filename=filename,
                     line_no=line_no,
@@ -120,14 +98,14 @@ def read_dash_zmatrix(filename: str) -> ZMatrixData:
                 )
             )
             if element not in dw_factors:
-                dw_factors[element] = _parse_float(
+                dw_factors[element] = parse_float(
                     fields[10],
                     filename=filename,
                     line_no=line_no,
                     field="Debye-Waller factor",
                 )
             occupancies.append(
-                _parse_float(
+                parse_float(
                     fields[11],
                     filename=filename,
                     line_no=line_no,
@@ -181,7 +159,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
                         )
                     name_part = fields[0]
                     value_token = fields[1]
-                variables_dict[name_part] = _parse_float(
+                variables_dict[name_part] = parse_float(
                     value_token,
                     filename=filename,
                     line_no=line_no,
@@ -231,7 +209,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     elements = [row[0] for row, _line_no in resolved_rows]
     bond_connection = np.asarray(
         [
-            _parse_int(
+            parse_int(
                 row[1],
                 filename=filename,
                 line_no=line_no,
@@ -243,7 +221,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
     angle_connection = np.asarray(
         [
-            _parse_int(
+            parse_int(
                 row[3],
                 filename=filename,
                 line_no=line_no,
@@ -255,7 +233,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
     torsion_connection = np.asarray(
         [
-            _parse_int(
+            parse_int(
                 row[5],
                 filename=filename,
                 line_no=line_no,
@@ -267,7 +245,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
     bond = np.asarray(
         [
-            _parse_float(
+            parse_float(
                 row[2],
                 filename=filename,
                 line_no=line_no,
@@ -278,7 +256,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
     angle = np.asarray(
         [
-            _parse_float(
+            parse_float(
                 row[4],
                 filename=filename,
                 line_no=line_no,
@@ -289,7 +267,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
     torsion = np.asarray(
         [
-            _parse_float(row[6], filename=filename, line_no=line_no, field="torsion")
+            parse_float(row[6], filename=filename, line_no=line_no, field="torsion")
             for row, line_no in resolved_rows
         ]
     )

@@ -120,52 +120,124 @@ def test_triton_jit_functions_use_triton_scope_annotations() -> None:
     assert not problems, "Triton annotation violations:\n" + "\n".join(problems)
 
 
-def _is_environ_node(node: ast.AST) -> bool:
-    """Return whether a syntax node accesses os.environ."""
+_ENVIRON_METHODS = {"get", "pop", "setdefault"}
+_DYNAMIC_ENVIRONMENT_ACCESS = "<dynamic>"
+
+
+def _imported_environment_aliases(
+    tree: ast.Module,
+) -> tuple[set[str], set[str], set[str]]:
+    """Return aliases bound to os, os.environ and os.getenv in one module."""
+    os_modules: set[str] = set()
+    # Bare names are tracked too so direct ``environ.get``/``environ[...]`` or
+    # ``getenv(...)`` usage is caught even if the import binding is indirect.
+    environ_aliases: set[str] = {"environ"}
+    getenv_aliases: set[str] = {"getenv"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    os_modules.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                bound_name = alias.asname or alias.name
+                if alias.name == "environ":
+                    environ_aliases.add(bound_name)
+                elif alias.name == "getenv":
+                    getenv_aliases.add(bound_name)
+    return os_modules, environ_aliases, getenv_aliases
+
+
+def _is_os_module_alias(node: ast.AST, os_modules: set[str]) -> bool:
+    """Return whether a syntax node references a bound os module alias."""
+    return isinstance(node, ast.Name) and node.id in os_modules
+
+
+def _is_environ_node(
+    node: ast.AST, *, os_modules: set[str], environ_aliases: set[str]
+) -> bool:
+    """Return whether a syntax node accesses os.environ or an imported environ alias."""
+    if isinstance(node, ast.Name) and node.id in environ_aliases:
+        return True
     return (
         isinstance(node, ast.Attribute)
         and node.attr == "environ"
-        and isinstance(node.value, ast.Name)
-        and node.value.id in {"os", "_os"}
+        and _is_os_module_alias(node.value, os_modules)
     )
 
 
-def _environment_accesses(path: Path) -> set[str]:
-    """Return literal environment variable names read or written in one module."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def _call_environment_name(node: ast.Call) -> str:
+    """Return the literal environment variable name from a call or a dynamic marker."""
+    if (
+        node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ):
+        return node.args[0].value
+    return _DYNAMIC_ENVIRONMENT_ACCESS
+
+
+def _environment_accesses_in_source(source: str) -> set[str]:
+    """Return environment variable names read or written in one Python module source."""
+    tree = ast.parse(source)
+    os_modules, environ_aliases, getenv_aliases = _imported_environment_aliases(tree)
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
             if (
                 isinstance(func, ast.Attribute)
-                and func.attr == "get"
-                and _is_environ_node(func.value)
+                and func.attr in _ENVIRON_METHODS
+                and _is_environ_node(
+                    func.value,
+                    os_modules=os_modules,
+                    environ_aliases=environ_aliases,
+                )
             ):
-                if (
-                    node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and isinstance(node.args[0].value, str)
-                ):
-                    names.add(node.args[0].value)
+                names.add(_call_environment_name(node))
             elif (
                 isinstance(func, ast.Attribute)
                 and func.attr == "getenv"
-                and isinstance(func.value, ast.Name)
-                and func.value.id in {"os", "_os"}
+                and _is_os_module_alias(func.value, os_modules)
             ):
-                if (
-                    node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and isinstance(node.args[0].value, str)
-                ):
-                    names.add(node.args[0].value)
-        elif isinstance(node, ast.Subscript) and _is_environ_node(node.value):
+                names.add(_call_environment_name(node))
+            elif isinstance(func, ast.Name) and func.id in getenv_aliases:
+                names.add(_call_environment_name(node))
+        elif isinstance(node, ast.Subscript) and _is_environ_node(
+            node.value, os_modules=os_modules, environ_aliases=environ_aliases
+        ):
             if isinstance(node.slice, ast.Constant) and isinstance(
                 node.slice.value, str
             ):
                 names.add(node.slice.value)
+            else:
+                names.add(_DYNAMIC_ENVIRONMENT_ACCESS)
     return names
+
+
+def _environment_accesses(path: Path) -> set[str]:
+    """Return environment variable names read or written in one module."""
+    return _environment_accesses_in_source(path.read_text(encoding="utf-8"))
+
+
+def test_environment_access_detection_covers_import_aliases() -> None:
+    """The environment gate detects direct and aliased os.environ/os.getenv access."""
+    cases: list[tuple[str, set[str]]] = [
+        ('import os\nos.environ.get("ALPHA")\n', {"ALPHA"}),
+        ('import os as _os\n_os.environ["BETA"]\n', {"BETA"}),
+        ('import os\nos.getenv("GAMMA")\n', {"GAMMA"}),
+        ('from os import environ\nenviron.get("DELTA")\n', {"DELTA"}),
+        ('from os import environ as env\nenv["EPSILON"]\n', {"EPSILON"}),
+        ('from os import getenv\ngetenv("ZETA")\n', {"ZETA"}),
+        ('from os import getenv as read_env\nread_env("ETA")\n', {"ETA"}),
+        ("from os import environ\nenviron.get(name)\n", {"<dynamic>"}),
+        ('from os import environ\nenviron.pop("THETA", None)\n', {"THETA"}),
+        ('environ["IOTA"]\n', {"IOTA"}),
+        ('getenv("KAPPA")\n', {"KAPPA"}),
+        ("from os import environ\n", set()),
+    ]
+    for source, expected in cases:
+        assert _environment_accesses_in_source(source) == expected
 
 
 def test_environment_access_is_absent_from_package_modules() -> None:

@@ -17,10 +17,11 @@ uv run pytest -m "not cuda and not slow"
 
 The scaffold uses `--import-mode=importlib`, so mirrored directories may repeat
 basenames (for example `tests/core/test_restraints.py` and
-`tests/optim/test_restraints.py`) without import-module collisions. `tests/conftest.py`
-inserts this checkout (`src/`) at `sys.path[0]` and fails loudly if `gallop` resolves outside the repository
-(the shared virtualenv's editable install currently points at the main
-checkout). `norecursedirs` and `collect_ignore` exclude `tests/tools`.
+`tests/optim/test_restraints.py`) without import-module collisions.
+`tests/conftest.py` inserts this checkout's `src/` at `sys.path[0]` and fails
+loudly if `gallop` resolves outside the repository, so tests always exercise
+the worktree under test. `norecursedirs` and `collect_ignore` exclude
+`tests/tools`.
 
 ## Markers
 
@@ -30,19 +31,16 @@ All markers are registered in `pyproject.toml` and enforced with
 | Marker | Meaning | Auto-skip |
 |---|---|---|
 | `cuda` | Requires a CUDA device | Skipped if `torch.cuda.is_available()` is False |
-| `gpu` | Retained alias for `cuda` | Same as `cuda`; adds the `cuda` marker |
 | `triton` | Fused Triton backend test (needs Triton **and** CUDA) | Skipped if Triton is absent or CUDA is unavailable (reason recorded) |
 | `slow` | More than a couple of seconds, or large counts | Not auto-skipped; excluded by the canonical command |
-| `integration` | Spans multiple core modules with real data | No |
 | `characterisation` | Pins current behaviour, including known quirks | No |
-| `regression_baseline` | Compares against `tests/baselines/` / `tests/fixtures/` | No |
 | `xfail_bug` | Descriptive tag for a suspected-defect pin | No — pair with `@pytest.mark.xfail(..., strict=True)` |
 | `ui` | Drives the Streamlit app via `AppTest` or widget stubs | Skipped if Streamlit is absent |
 
-Use `triton` (not bare `gpu`) for fused-path tests. A test marked `triton` or
-`gpu` is also treated as `cuda` so `-m "not cuda"` excludes all GPU-bound tests
-on CPU-only runs. Prefer one small, focused test per behaviour; use
-`@pytest.mark.parametrize` over backend/dataset/flag modes instead of loops.
+Use `triton` for fused-path tests. A test marked `triton` is also treated as
+`cuda` so `-m "not cuda"` excludes all GPU-bound tests on CPU-only runs. Prefer
+one small, focused test per behaviour; use `@pytest.mark.parametrize` over
+backend/dataset/flag modes instead of loops.
 
 ## Naming and documentation
 
@@ -129,6 +127,7 @@ Do not silently widen a tolerance gate.
 ## Harness tools
 
 `tests/tools/` retains the promoted benchmark/analysis scripts (not pytest
-tests). `tests/tools/repro/` contains archived
-probes and superseded experiments. See `tests/tools/README.md` for the tool
-inventory, baseline regeneration instructions, and data-policy notes.
+tests), with shared helpers in `tests/tools/tool_bundle.py` and
+`tests/tools/tool_data.py`. `tests/tools/repro/` contains archived probes and
+superseded experiments. See `tests/tools/README.md` for the tool inventory,
+baseline regeneration instructions, and data-policy notes.

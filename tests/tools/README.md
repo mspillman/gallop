@@ -3,16 +3,20 @@
 Standalone validation, equivalence and benchmark tools for the performance work
 (fast-trig intensity kernels, the ZM→Cart Triton chain, the χ²/profile
 identities, PSO experiments). They are **not** part of the `gallop` package:
-`pyproject.toml` excludes `tests*` from the wheel.
+`pyproject.toml` and `MANIFEST.in` exclude `tests*` from the wheel and source
+distribution.
 
 Each script inserts the repository root and `src/` on `sys.path`, so run them from
-anywhere with the project interpreter:
+anywhere with the project environment:
 
 ```bash
-.venv/bin/python tests/tools/final_bench.py
-.venv/bin/python -m pytest tests/core/test_backends.py
-.venv/bin/python tests/tools/pso_analyse.py selexipag new_q25 orig
+uv run python tests/tools/final_bench.py
+uv run pytest tests/core/test_backends.py
+uv run python tests/tools/pso_analyse.py
 ```
+
+Shared helper modules `tool_bundle.py` and `tool_data.py` are test-only
+utilities for these scripts; they are not part of the `gallop` package.
 
 ## Data requirements
 
@@ -34,8 +38,15 @@ The promoted ad-hoc check scripts have been ported to pytest and removed:
 - ASU placement and layout round-trips: `tests/optim/test_swarm.py`
 - intensity physics and space-group expansion: `tests/core/test_intensities.py`
 
-Run the CPU suite with `.venv/bin/python -m pytest -m "not cuda and not slow"`;
-the fused/GPU checks are marked `triton` and run with `pytest -m triton`.
+Run the CPU suite with `uv run pytest -m "not cuda and not slow"`;
+the fused/GPU checks are marked `triton` and run with `uv run pytest -m triton`.
+
+## Shared helpers
+
+| Module | Purpose |
+|---|---|
+| `tool_bundle.py` | Typed forwarding wrappers for the core geometry, intensity and chi-squared entry points (`geometry_from_inputs`, `intensities_from_inputs`, `intensity_chisqd`, `chisqd_from_inputs`, `clone_coordinates`). |
+| `tool_data.py` | Repository-relative path resolution (`repo_path`) and optional local-dataset availability checks (`case_available`) so tools can skip external data that is not present. |
 
 ## Benchmarks
 

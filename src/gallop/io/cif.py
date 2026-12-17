@@ -16,8 +16,8 @@ from gallop.core.space_group import (
 )
 from gallop.io.cif_writer import (
     DASHCifWriter,
-    _append_loop,
-    _attach_comments,
+    append_cif_loop,
+    attach_cif_comments,
 )
 from gallop.io.models import CifAtomSite, CifData
 
@@ -492,7 +492,7 @@ def render_cif_data(data: CifData, comments: str | None = None) -> str:
     if data.temperature is not None:
         block.set_pair("_diffrn_ambient_temperature", f"{data.temperature}")
     if data.symmetry_operations:
-        _append_loop(
+        append_cif_loop(
             block,
             "_symmetry_equiv_pos_",
             ["site_id", "as_xyz"],
@@ -546,8 +546,8 @@ def render_cif_data(data: CifData, comments: str | None = None) -> str:
                     else _format_esd_number(site.u_iso, site.u_iso_esd)
                 )
             atom_rows.append(row)
-        _append_loop(block, "_atom_site_", atom_tags, atom_rows)
-    return _attach_comments(document.as_string(), comments)
+        append_cif_loop(block, "_atom_site_", atom_tags, atom_rows)
+    return attach_cif_comments(document.as_string(), comments)
 
 
 def write_cif_data(

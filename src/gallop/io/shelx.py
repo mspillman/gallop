@@ -13,29 +13,7 @@ from pymatgen.core.lattice import Lattice
 from gallop.core.space_group import resolve_space_group, space_group_from_cif_metadata
 from gallop.io.cif import read_cif_data
 from gallop.io.models import CifData, DataSource, PxrdData
-
-
-def _parse_float(token: str, *, filename: str, line_no: int, field: str) -> float:
-    """Parse one finite floating-point token with file and line context."""
-    try:
-        value = float(token)
-    except ValueError as exc:
-        raise ValueError(
-            f"{filename}:{line_no}: invalid {field} value {token!r}"
-        ) from exc
-    if not np.isfinite(value):
-        raise ValueError(f"{filename}:{line_no}: non-finite {field} value {token!r}")
-    return value
-
-
-def _parse_int(token: str, *, filename: str, line_no: int, field: str) -> int:
-    """Parse one integer token with file and line context."""
-    try:
-        return int(token)
-    except ValueError as exc:
-        raise ValueError(
-            f"{filename}:{line_no}: invalid {field} value {token!r}"
-        ) from exc
+from gallop.io.parsing import parse_float, parse_int
 
 
 def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float]:
@@ -61,7 +39,7 @@ def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float]:
                         "numeric values (wavelength and six cell parameters); "
                         f"got {len(fields) - 1}"
                     )
-                wavelength = _parse_float(
+                wavelength = parse_float(
                     fields[1],
                     filename=filename,
                     line_no=line_no,
@@ -69,7 +47,7 @@ def get_data_from_ins(filename: str) -> tuple[str, np.ndarray, float]:
                 )
                 cell = np.asarray(
                     [
-                        _parse_float(
+                        parse_float(
                             token,
                             filename=filename,
                             line_no=line_no,
@@ -114,23 +92,17 @@ def get_data_from_hkl(filename: str) -> tuple[np.ndarray, np.ndarray, np.ndarray
                 )
             hkl_rows.append(
                 [
-                    _parse_int(
-                        fields[0], filename=filename, line_no=line_no, field="h"
-                    ),
-                    _parse_int(
-                        fields[1], filename=filename, line_no=line_no, field="k"
-                    ),
-                    _parse_int(
-                        fields[2], filename=filename, line_no=line_no, field="l"
-                    ),
+                    parse_int(fields[0], filename=filename, line_no=line_no, field="h"),
+                    parse_int(fields[1], filename=filename, line_no=line_no, field="k"),
+                    parse_int(fields[2], filename=filename, line_no=line_no, field="l"),
                 ]
             )
             intensities.append(
-                _parse_float(
+                parse_float(
                     fields[3], filename=filename, line_no=line_no, field="intensity"
                 )
             )
-            sigma = _parse_float(
+            sigma = parse_float(
                 fields[4], filename=filename, line_no=line_no, field="sigma"
             )
             if sigma <= 0.0:

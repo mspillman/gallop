@@ -1,0 +1,4 @@
+# Development tests and optional source-only kernel scaffolding are not shipped
+# in the source distribution or wheel.
+prune tests
+prune triton_kernels

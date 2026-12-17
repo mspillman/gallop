@@ -10,29 +10,7 @@ from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import resolve_space_group
 from gallop.io.models import DataSource, PxrdData
-
-
-def _parse_float(token: str, *, filename: str, line_no: int, field: str) -> float:
-    """Parse a finite floating-point token with file and line context on failure."""
-    try:
-        value = float(token)
-    except ValueError as exc:
-        raise ValueError(
-            f"{filename}:{line_no}: invalid {field} value {token!r}"
-        ) from exc
-    if not np.isfinite(value):
-        raise ValueError(f"{filename}:{line_no}: non-finite {field} value {token!r}")
-    return value
-
-
-def _parse_int(token: str, *, filename: str, line_no: int, field: str) -> int:
-    """Parse an integer token with file and line context on failure."""
-    try:
-        return int(token)
-    except ValueError as exc:
-        raise ValueError(
-            f"{filename}:{line_no}: invalid {field} value {token!r}"
-        ) from exc
+from gallop.io.parsing import parse_float, parse_int
 
 
 def get_DASH_inverse_covariance_matrix(
@@ -83,32 +61,26 @@ def read_DASH_hcv(
                 )
             hkl_rows.append(
                 [
-                    _parse_int(
-                        fields[0], filename=filename, line_no=line_no, field="h"
-                    ),
-                    _parse_int(
-                        fields[1], filename=filename, line_no=line_no, field="k"
-                    ),
-                    _parse_int(
-                        fields[2], filename=filename, line_no=line_no, field="l"
-                    ),
+                    parse_int(fields[0], filename=filename, line_no=line_no, field="h"),
+                    parse_int(fields[1], filename=filename, line_no=line_no, field="k"),
+                    parse_int(fields[2], filename=filename, line_no=line_no, field="l"),
                 ]
             )
             intensities.append(
-                _parse_float(
+                parse_float(
                     fields[3], filename=filename, line_no=line_no, field="intensity"
                 )
             )
             sigma_values.append(
-                _parse_float(
+                parse_float(
                     fields[4], filename=filename, line_no=line_no, field="sigma"
                 )
             )
-            _parse_int(
+            parse_int(
                 fields[5], filename=filename, line_no=line_no, field="peak number"
             )
             row_correlations = [
-                _parse_float(
+                parse_float(
                     token,
                     filename=filename,
                     line_no=line_no,
@@ -149,7 +121,7 @@ def read_DASH_dsl(filename: str) -> float:
                     raise ValueError(
                         f"{filename}:{line_no}: radiation line is missing a wavelength"
                     )
-                return _parse_float(
+                return parse_float(
                     fields[1], filename=filename, line_no=line_no, field="wavelength"
                 )
     raise ValueError(f"{filename}: no radiation wavelength ('rad') line found")
@@ -169,7 +141,7 @@ def read_DASH_tic(filename: str) -> np.ndarray:
                     f"found {len(fields)}"
                 )
             twotheta.append(
-                _parse_float(
+                parse_float(
                     fields[3], filename=filename, line_no=line_no, field="two-theta"
                 )
             )
@@ -204,13 +176,13 @@ def read_DASH_pik(
                         f"(expected {expected})"
                     )
                 for pair_index in range(pending_pairs):
-                    key = _parse_int(
+                    key = parse_int(
                         pending_tokens[2 * pair_index],
                         filename=filename,
                         line_no=line_no,
                         field="peak index",
                     )
-                    value = _parse_float(
+                    value = parse_float(
                         pending_tokens[2 * pair_index + 1],
                         filename=filename,
                         line_no=line_no,
@@ -230,17 +202,15 @@ def read_DASH_pik(
                     f"found {len(fields)}"
                 )
             row = [
-                _parse_float(
+                parse_float(
                     fields[0], filename=filename, line_no=line_no, field="two-theta"
                 ),
-                _parse_float(
+                parse_float(
                     fields[1], filename=filename, line_no=line_no, field="intensity"
                 ),
-                _parse_float(
-                    fields[2], filename=filename, line_no=line_no, field="esd"
-                ),
+                parse_float(fields[2], filename=filename, line_no=line_no, field="esd"),
             ]
-            count = _parse_int(
+            count = parse_int(
                 fields[3], filename=filename, line_no=line_no, field="peak count"
             )
             if count < 0:
@@ -305,7 +275,7 @@ def _parse_dash_space_group(
     """Parse a DASH SpaceGroup line into IT number, raw setting, DASH number and H-M symbol."""
     if len(fields) < 3:
         raise ValueError(f"{filename}:{line_no}: malformed SpaceGroup line")
-    dash_number = _parse_int(
+    dash_number = parse_int(
         fields[1], filename=filename, line_no=line_no, field="DASH space-group number"
     )
     token = fields[2]
@@ -317,12 +287,12 @@ def _parse_dash_space_group(
             raise ValueError(
                 f"{filename}:{line_no}: malformed space-group token {token!r}"
             )
-        sg_number = _parse_int(
+        sg_number = parse_int(
             it_token, filename=filename, line_no=line_no, field="space-group number"
         )
         sg_setting: str | None = setting_token
     else:
-        sg_number = _parse_int(
+        sg_number = parse_int(
             token, filename=filename, line_no=line_no, field="space-group number"
         )
         sg_setting = None
@@ -361,7 +331,7 @@ def _read_sdi_metadata(filename: str) -> _SdiMetadata:
                     )
                 unit_cell = np.asarray(
                     [
-                        _parse_float(
+                        parse_float(
                             token,
                             filename=filename,
                             line_no=line_no,
@@ -381,7 +351,7 @@ def _read_sdi_metadata(filename: str) -> _SdiMetadata:
             elif key == "PawleyChiSq":
                 if len(fields) < 2:
                     raise ValueError(f"{filename}:{line_no}: missing PawleyChiSq value")
-                pawley_chi_sq = _parse_float(
+                pawley_chi_sq = parse_float(
                     fields[1],
                     filename=filename,
                     line_no=line_no,

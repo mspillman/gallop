@@ -110,3 +110,31 @@ def test_save_animation_builds_frames_when_cifs_not_supplied(
     text = (tmp_path / "built_iter_3_asym_anim.html").read_text(encoding="utf-8")
     assert "data_frame_a" in text
     assert "data_frame_b" in text
+
+
+def test_save_animation_accepts_path_root_and_defaults_none_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Path and None filename roots write suffixed HTML files in the expected locations."""
+    monkeypatch.chdir(tmp_path)
+    result = _trajectory_result()
+    cifs = _trajectory_cifs()
+    root = tmp_path / "nested" / "traj"
+    root.parent.mkdir()
+    save_animation_from_trajectory(
+        result, None, cifs=cifs, filename_root=root, just_full_cell=True
+    )
+    assert (root.parent / "traj_iter_3_cell_anim.html").exists()
+    save_animation_from_trajectory(
+        result, None, cifs=cifs, filename_root=None, just_asymmetric_unit=True
+    )
+    assert (tmp_path / "animation_iter_3_asym_anim.html").exists()
+
+
+def test_save_animation_requires_crystal_without_supplied_cifs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Omitting both CIF frames and the crystal raises a clear ValueError."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="crystal is required"):
+        save_animation_from_trajectory(_trajectory_result(), None)

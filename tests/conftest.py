@@ -97,9 +97,9 @@ def pytest_collection_modifyitems(
     for item in items:
         names = {mark.name for mark in item.iter_markers()}
 
-        # `gpu` is a retained alias for `cuda`; `triton` tests are also CUDA
-        # tests so `-m "not cuda"` excludes every GPU-bound test on CPU runs.
-        if ("gpu" in names or "triton" in names) and "cuda" not in names:
+        # `triton` tests are also CUDA tests so `-m "not cuda"` excludes every
+        # GPU-bound test on CPU runs.
+        if "triton" in names and "cuda" not in names:
             item.add_marker(pytest.mark.cuda)
             names.add("cuda")
 
