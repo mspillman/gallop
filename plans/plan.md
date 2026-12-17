@@ -933,7 +933,7 @@ mid-rename.
 
 ## Pre-push hardening (mandatory)
 
-Before final delivery, complete the mandatory hardening workstreams recorded in `plans/TODO.md` §"Pre-push hardening": fix/unpin the four known defects (A1–A4) and complete the promoted quality-audit architecture/docs/tooling items (B1–B11), then rerun full final gates/audits. B10 is the dedicated terminology tidy-up removing “Bundle” from the API/code/docs (no action yet; queued as its own clean-break pass); B11 similarly packages the `local*` and `swarm*` module families under `optim/local/` and `optim/swarm/` (no action yet). Do not push `development` until these are done.
+Before final delivery, complete the mandatory hardening workstreams recorded in `plans/TODO.md` §"Pre-push hardening": fix/unpin the four known defects (A1–A4) and complete the promoted quality-audit architecture/docs/tooling items (B1–B12), then rerun full final gates/audits. B10 is the dedicated terminology tidy-up removing “Bundle” from the API/code/docs (no action yet; queued as its own clean-break pass); B11 similarly packages the `local*` and `swarm*` module families under `optim/local/` and `optim/swarm/` (no action yet); B12 audits large Python files and pure data embedded in Python files, proposing splits/extractions for maintainer approval before collecting shared data in a separate data folder/module. Do not push `development` until these are done.
 
 ## Final delivery
 
