@@ -181,6 +181,9 @@ def _resample_torsions_with_mdb(
                     t,
                 )
                 angle_samples.append(np.hstack([observed, -1 * observed]))
+        if not angle_samples:
+            logger.warning("Skipping MDB row with no observations.")
+            continue
         samples = np.hstack(angle_samples)
         sin_cos_samples = np.vstack((np.sin(samples), np.cos(samples)))
         kde = gaussian_kde(sin_cos_samples, bw_method=None)

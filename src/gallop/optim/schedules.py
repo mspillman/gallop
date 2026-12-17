@@ -49,6 +49,12 @@ def adjust_lr_1_cycle(
 
     Returns:
         Current learning rate.
+
+    Note:
+        This helper assumes validated preconditions ``final >= 2`` and
+        ``num_iterations > final`` (at least one cooldown iteration). Callers
+        must validate them (see :func:`update_learning_rate` and local-config
+        resolution); direct calls violating them raise ``ZeroDivisionError``.
     """
     increment = (high - low) / (final // 2)
     b1_increment = (upperb1 - lowb1) / (final // 2)
@@ -138,19 +144,23 @@ def update_learning_rate(
         else:
             lr = scalar_rate
     else:
-        is_scalar_array = isinstance(learning_rate, np.ndarray) and (
-            learning_rate.ndim == 0
-        )
-        if (
-            is_scalar_array
-            or isinstance(learning_rate, (str, bytes, bytearray))
-            or not isinstance(learning_rate, (np.ndarray, Sequence))
+        if isinstance(learning_rate, np.ndarray):
+            if learning_rate.ndim != 1:
+                raise ValueError(
+                    "learning-rate schedule 'array' requires a sequence of rates "
+                    f"as a 1-D numpy array, got {learning_rate.ndim}-D array with "
+                    f"shape {learning_rate.shape}"
+                )
+            array_rate: np.ndarray | Sequence[float] = learning_rate
+        elif isinstance(learning_rate, (str, bytes, bytearray)) or not isinstance(
+            learning_rate, Sequence
         ):
             raise ValueError(
                 "learning-rate schedule 'array' requires a sequence of rates "
                 f"(list, tuple or 1-D numpy array), got {type(learning_rate).__name__}"
             )
-        array_rate = learning_rate
+        else:
+            array_rate = learning_rate
         if len(array_rate) == 0:
             raise ValueError("Learning-rate array must not be empty")
         if i >= len(array_rate):

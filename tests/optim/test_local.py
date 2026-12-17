@@ -293,6 +293,7 @@ def test_minimise_torsion_shadowing_requires_internal_coordinates(
             save_CIF=False,
             use_progress_bar=False,
             verbose=False,
+            learning_rate_schedule="constant",
             torsion_shadowing=True,
             internal=None,
         )
@@ -563,6 +564,41 @@ def test_minimise_unknown_schedule_raises_before_first_step(
         )
     assert optimizer.param_groups[0]["lr"] == pytest.approx(0.5)
     assert optimizer.zero_grad_calls == 1
+    assert optimizer.step_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("n_iterations", "n_cooldown"),
+    [(5, 0), (5, 4), (2, 1)],
+    ids=["zero-cooldown", "too-little-warmup", "two-iterations"],
+)
+def test_minimise_rejects_invalid_1cycle_cooldown_before_first_step(
+    _famotidine: Crystal, n_iterations: int, n_cooldown: int
+) -> None:
+    """Direct minimise calls reject invalid 1cycle windows before setup or schedule evaluation."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    optimizer = _RecordingOptimizer()
+    with pytest.raises(ValueError, match="n_cooldown"):
+        local.minimise(
+            _famotidine,
+            external=external,
+            internal=internal,
+            n_samples=4,
+            n_reflections=32,
+            n_iterations=n_iterations,
+            n_cooldown=n_cooldown,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            save_CIF=False,
+            use_progress_bar=False,
+            verbose=False,
+            optimizer=optimizer,
+            learning_rate_schedule="1cycle",
+            learning_rate=0.5,
+        )
+    assert optimizer.zero_grad_calls == 0
     assert optimizer.step_calls == 0
 
 

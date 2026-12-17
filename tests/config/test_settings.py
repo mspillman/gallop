@@ -284,16 +284,37 @@ def test_run_request_and_summary_contract_validation() -> None:
         )
 
 
-def test_run_settings_rejects_crashing_schedule_and_multi_device_states() -> None:
-    """Invalid schedule cooldown and multi-device combinations fail at validation or assignment."""
+def test_run_settings_rejects_invalid_schedule_cooldown_and_multi_device_states() -> (
+    None
+):
+    """1cycle cooldown boundaries and multi-device combinations fail with clear validation errors."""
     with pytest.raises(ValidationError, match="n_cooldown"):
-        RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 1})
+        RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 0})
+    with pytest.raises(ValidationError, match="n_cooldown"):
+        RunSettings(optimiser={"n_LO_iters": 2, "n_cooldown": 1})
     with pytest.raises(ValidationError, match="n_cooldown"):
         RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 4})
     with pytest.raises(ValidationError, match="n_cooldown"):
         RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 5})
+    single_cooldown = RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 1})
+    assert single_cooldown.optimiser.n_cooldown == 1
+    assert (
+        single_cooldown.optimiser.n_LO_iters - single_cooldown.optimiser.n_cooldown == 4
+    )
+    minimal_window = RunSettings(optimiser={"n_LO_iters": 3, "n_cooldown": 1})
+    assert (
+        minimal_window.optimiser.n_LO_iters - minimal_window.optimiser.n_cooldown == 2
+    )
     valid = RunSettings(optimiser={"n_LO_iters": 5, "n_cooldown": 3})
     assert valid.optimiser.n_LO_iters - valid.optimiser.n_cooldown == 2
+    pso_converge_compatible = RunSettings(
+        optimiser={
+            "n_LO_iters": 6,
+            "n_cooldown": min(100, max(1, 6 // 5)),
+            "learning_rate_schedule": "1cycle",
+        }
+    )
+    assert pso_converge_compatible.optimiser.n_cooldown == 1
     non_cycle = RunSettings(
         optimiser={"n_LO_iters": 5, "n_cooldown": 4, "learning_rate_schedule": "sqrt"}
     )

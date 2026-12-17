@@ -193,6 +193,24 @@ def test_resolve_config_applies_settings_defaults_and_explicit_overrides() -> No
     assert overridden.use_restraints is False
 
 
+def test_resolve_config_validates_1cycle_cooldown_window() -> None:
+    """1cycle resolution accepts n_cooldown=1 and rejects cooldown boundaries before schedule runs."""
+    valid = _base_config(n_iterations=5, n_cooldown=1, learning_rate_schedule="1cycle")
+    assert valid.n_iterations == 5
+    assert valid.n_cooldown == 1
+    for n_iterations, n_cooldown in ((5, 0), (5, 4), (2, 1), (3, 0)):
+        with pytest.raises(ValueError, match="n_cooldown"):
+            _base_config(
+                n_iterations=n_iterations,
+                n_cooldown=n_cooldown,
+                learning_rate_schedule="1cycle",
+            )
+    non_cycle = _base_config(
+        n_iterations=5, n_cooldown=0, learning_rate_schedule="constant"
+    )
+    assert non_cycle.n_cooldown == 0
+
+
 def test_build_torsion_permutations_centrosymmetric_and_mapped_signs() -> None:
     """Centrosymmetric shadowing is all ones; non-centrosymmetric or mapping flips signs."""
     internal = np.zeros((4, 6), dtype=np.float32)
@@ -233,6 +251,8 @@ def test_initial_learning_rate_rejects_scalar_and_empty_array_schedule() -> None
         local._initial_learning_rate(0.05, "array")
     with pytest.raises(ValueError, match="requires a sequence of rates"):
         local._initial_learning_rate(np.array(0.05), "array")
+    with pytest.raises(ValueError, match="1-D numpy array"):
+        local._initial_learning_rate(np.array([[0.4, 0.2]]), "array")
     with pytest.raises(ValueError, match="must not be empty"):
         local._initial_learning_rate([], "array")
 

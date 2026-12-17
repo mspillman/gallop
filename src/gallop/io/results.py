@@ -8,11 +8,19 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
+import torch
 from pymatgen.core.structure import Structure
 
 from gallop.core import geometry
 from gallop.io.cif_writer import DASHCifWriter
 from gallop.result import RunResult
+
+
+def _geometry_dtype(coordinates: np.ndarray) -> torch.dtype:
+    """Match geometry working precision to stored result coordinates."""
+    return (
+        torch.float64 if np.asarray(coordinates).dtype == np.float64 else torch.float32
+    )
 
 
 def _best_result_cif_document(
@@ -50,6 +58,7 @@ def _best_result_cif_document(
             best_crystal,
             best_external,
             best_internal,
+            dtype=_geometry_dtype(best_external),
             verbose=False,
         )
     species: list[str] = []
@@ -240,7 +249,9 @@ def trajectory_cif_frames(
     external = np.vstack([np.asarray(frame[0])[best_particle] for frame in trajectory])
     internal = np.vstack([np.asarray(frame[1])[best_particle] for frame in trajectory])
     chisqd = np.asarray([np.asarray(frame[2])[best_particle] for frame in trajectory])
-    frac = geometry.get_asymmetric_coords_from_numpy(crystal, external, internal)
+    frac = geometry.get_asymmetric_coords_from_numpy(
+        crystal, external, internal, dtype=_geometry_dtype(external)
+    )
     frac = np.around(frac, decimals)
     frames: list[str] = []
     for frame_index in range(frac.shape[0]):

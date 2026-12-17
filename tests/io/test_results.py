@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+import torch
 from gallop.api.results import RunResult
+from gallop.core import geometry
 from gallop.core.crystal import Crystal
 from gallop.io.cif import read_cif_data
 from gallop.io.models import CifData
@@ -63,6 +66,49 @@ def test_write_best_result_cif_returns_path_and_writes_parseable_cif(
     assert path.exists()
     parsed = read_cif_data(str(path))
     assert parsed.space_group_number == structure.sg_number
+
+
+def test_write_best_result_cif_passes_float64_geometry_dtype_for_float64_results(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Best-result coordinates use float64 geometry precision when results are float64."""
+    structure = _structure(data_dir)
+    external = np.zeros(
+        (2, structure.total_external_degrees_of_freedom), dtype=np.float64
+    )
+    external[:, structure.total_position_degrees_of_freedom :] = np.array(
+        [1.0, 0.0, 0.0, 0.0], dtype=np.float64
+    )
+    result = RunResult(
+        external=external,
+        internal=np.zeros(
+            (2, structure.total_internal_degrees_of_freedom), dtype=np.float64
+        ),
+        chisqd=np.array([4.0, 2.0], dtype=np.float64),
+        iteration=0,
+    )
+    real_coords = geometry.get_asymmetric_coords_from_numpy
+    seen_dtypes: list[torch.dtype] = []
+
+    def recording_coords(
+        crystal: Any,
+        external_coords: Any,
+        internal_coords: Any,
+        **kwargs: Any,
+    ) -> np.ndarray:
+        """Record the geometry dtype and delegate to the real NumPy wrapper."""
+        seen_dtypes.append(kwargs["dtype"])
+        return real_coords(crystal, external_coords, internal_coords, **kwargs)
+
+    monkeypatch.setattr(
+        "gallop.io.results.geometry.get_asymmetric_coords_from_numpy",
+        recording_coords,
+    )
+    path = write_best_result_cif(
+        structure, result, n_reflections=16, filename_root=str(tmp_path / "result64")
+    )
+    assert seen_dtypes == [torch.float64]
+    assert path.exists()
 
 
 def test_write_best_result_cif_handles_missing_crystal_source(

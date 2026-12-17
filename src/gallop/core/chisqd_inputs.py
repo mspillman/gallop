@@ -208,6 +208,7 @@ def normalise_chisqd_inputs(
         "centrosymmetric",
         "must be a boolean",
     )
+    _require(isinstance(inputs.hkl, Tensor), "hkl", "expected a torch.Tensor")
     reference = inputs.hkl
     target_device = (
         resolve_device(device)

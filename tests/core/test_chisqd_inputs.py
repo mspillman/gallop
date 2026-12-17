@@ -142,6 +142,10 @@ def test_normalise_chisqd_inputs_makes_hkl_contiguous_and_validates_fields(
         chisqd_inputs.normalise_chisqd_inputs(
             chisqd_inputs.replace(inputs, hkl=torch.zeros((2, 8)))
         )
+    with pytest.raises(ValueError, match="hkl: expected a torch.Tensor"):
+        chisqd_inputs.normalise_chisqd_inputs(
+            chisqd_inputs.replace(inputs, hkl=np.zeros((3, 8)))
+        )
 
 
 def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:

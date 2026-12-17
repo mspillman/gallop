@@ -17,6 +17,8 @@ from gallop.optim.swarm_representation import SwarmRepresentation
 
 logger = logging.getLogger(__name__)
 
+InertiaValue = str | float | int | np.integer[Any] | np.floating[Any] | np.ndarray
+
 
 class ResultLike(Protocol):
     """Structural protocol for a local-minimisation result consumed by the swarm."""
@@ -38,7 +40,7 @@ class SwarmState(Protocol):
     swarm_progress: list[Any]
     n_particles: int
     n_swarms: int
-    inertia: str | float | np.ndarray
+    inertia: InertiaValue
     c1: float
     c2: float
     inertia_bounds: tuple[float, float]
@@ -55,7 +57,7 @@ class SwarmState(Protocol):
         position: np.ndarray,
         particle_best_pos: np.ndarray,
         best_chisqd: np.ndarray,
-        inertia: str | float | np.ndarray = "random",
+        inertia: InertiaValue = "random",
         c1: float = 1.5,
         c2: float = 1.5,
         inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -87,7 +89,7 @@ def _ranked_inertia_values(
 
 
 def resolve_inertia(
-    inertia: str | float | int | np.integer[Any] | np.floating[Any] | np.ndarray,
+    inertia: InertiaValue,
     best_chisqd: np.ndarray,
     inertia_bounds: tuple[float, float],
     n_particles: int,
@@ -97,8 +99,11 @@ def resolve_inertia(
     Args:
         inertia: Explicit scalar or array inertia, or one of the named
             strategies ``random``, ``ranked``, ``r_ranked`` or ``ranked_all``.
-            Numeric scalars (``int``, ``float`` or NumPy integer/floating
-            values, excluding ``bool``) resolve to a Python ``float``.
+            The ``r_ranked`` and ``ranked_all`` strategies are available
+            programmatically through ``Swarm(inertia=...)`` and are not exposed
+            by the ``InertiaType`` configuration enum. Numeric scalars
+            (``int``, ``float`` or NumPy integer/floating values, excluding
+            ``bool``) resolve to a Python ``float``.
         best_chisqd: Per-particle best chi-squared values used for ranking.
         inertia_bounds: Lower and upper inertia bounds for named strategies.
         n_particles: Particle count used for random inertia draws.
@@ -153,7 +158,7 @@ def compute_velocity_update(
     particle_best_pos: np.ndarray,
     global_best_pos: np.ndarray,
     best_chisqd: np.ndarray,
-    inertia: str | float | np.ndarray = "random",
+    inertia: InertiaValue = "random",
     c1: float = 1.5,
     c2: float = 1.5,
     inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -228,7 +233,7 @@ def update_velocity_step(
         if verbose:
             logger.info("Global")
         if use_ranked_all and ranked_inertia is not None:
-            inertia: str | float | np.ndarray = ranked_inertia
+            inertia: InertiaValue = ranked_inertia
         else:
             inertia = swarm.inertia
         swarm.velocity = swarm.PSO_velocity_update(

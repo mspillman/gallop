@@ -95,17 +95,24 @@ def zm_to_cart(
 
 def get_rotation_matrices(rot: Tensor) -> Tensor:
     """
-    Get rotation matrices from quaternions
+    Get rotation matrices from quaternions using the transposed convention.
+
     Obtained formulae from here:
     https://uk.mathworks.com/help/robotics/ref/quaternion.rotmat.html
 
+    The returned matrices are deliberately the transpose of the conventional
+    quaternion rotation matrix (SciPy's
+    ``Rotation.from_quat([x, y, z, w]).as_matrix()`` for quaternion
+    ``(w, x, y, z)``). Callers and fused backends rely on this self-consistent
+    transpose convention; do not "correct" it without updating all consumers.
+
     Args:
-        rot (Tensor): unit quaternions representing the rotation of a Single
-            z-matrix
+        rot (Tensor): Unit quaternions of shape ``(n_samples, 4)`` ordered
+            ``(w, x, y, z)`` representing the rotation of one z-matrix.
 
     Returns:
-        Tensor: Tensor with shape (n_samples, 3, 3) containing the rotation
-            matrices equivalent to the quaternions
+        Tensor: Transposed-convention rotation matrices with shape
+            ``(n_samples, 3, 3)``.
     """
     a = rot[:, 0].unsqueeze(1)
     b = rot[:, 1].unsqueeze(1)
@@ -190,31 +197,35 @@ def _get_asymmetric_coords_reference(
         internal (Tensor): Tensor of shape (n_samples, n_int_DOF) - The internal
             degrees of freedom for the current problem. Where multiple
             z-matrices are needed, then the order is tor_1, tor_2, ..., tor_n
-        position (List): List of lists, containing the indices of external
-            corresponding to position for each zmatrix
-        rotation (List): List of lists, containing the indices of external
-            corresponding to rotation for each zmatrix
-        torsion (List): List of lists, containing the indices of external
-            corresponding to torsions for each zmatrix
-        initial_D2 (List): List of tensors of shape (n_samples, n_atoms) for
-            each flexible zmatrix. Needed for internal -> Cartesian
+        position (List): List of 1-D index tensors, one per zmatrix, selecting
+            the external translation columns for that fragment.
+        rotation (List): List of 1-D index tensors, one per zmatrix, selecting
+            the external quaternion columns for that fragment.
+        torsion (List): List of 1-D index tensors, one per zmatrix, selecting
+            the internal torsion columns for that fragment.
+        initial_D2 (List): List of tensors of shape
+            ``(n_samples, n_atoms, 3)`` for each flexible zmatrix. Needed for
+            internal -> Cartesian.
         zmatrices_degrees_of_freedom (List): List of integers, describing the
             number of degrees of freedom for each zmatrix.
             Note that rotations are considered to require 4 DoF due to the use
             of quaternions. This is in contrast to normally reported values,
             where Euler angles are usually considered instead.
-        bond_connection (List): List of tensors of shape (n_samples, n_atoms)
-            for each flexible zmatrix. Needed for internal -> Cartesian
-        angle_connection (List): List of tensors of shape (n_samples, n_atoms)
-            for each flexible zmatrix. Needed for internal -> Cartesian
-        torsion_connection (List): List of tensors of shape (n_samples, n_atoms)
-            for each flexible zmatrix. Needed for internal -> Cartesian
-        torsion_refinable_indices (List): List of tensors that contain the
-            indices of the refinable torsions for each zmatrix
+        bond_connection (List): List of 1-D tensors of shape ``(n_atoms,)``
+            for each flexible zmatrix. Needed for internal -> Cartesian.
+        angle_connection (List): List of 1-D tensors of shape ``(n_atoms,)``
+            for each flexible zmatrix. Needed for internal -> Cartesian.
+        torsion_connection (List): List of 1-D tensors of shape ``(n_atoms,)``
+            for each flexible zmatrix. Needed for internal -> Cartesian.
+        torsion_refinable_indices (List): List of 1-D index tensors of shape
+            ``(n_refinable,)`` containing the refinable torsion atom indices
+            for each zmatrix.
         lattice_inv_matrix (Tensor): Inverse of the matrix representation of the
-            lattice. Needed to for Cartesian -> fractional
-        init_cart_coords (List): List of Tensors, with the Cartesian coordinates
-            of the Z-matrices. Needed for rigid-body ZMs.
+            lattice of shape ``(3, 3)``. Needed for Cartesian -> fractional.
+        init_cart_coords (List): List of tensors of shape
+            ``(n_samples, n_atoms, 3)`` with the Cartesian coordinates of each
+            rigid-body Z-matrix, or ``None`` for non-rigid fragments. Needed
+            for rigid-body ZMs.
 
     Returns:
         Tensor: Fractional coordinates of all atoms in the asymmetric unit with

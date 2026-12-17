@@ -76,12 +76,13 @@ def test_sampling_rejects_unknown_method() -> None:
 
 
 def test_read_mdb_distributions_parses_mdb_rows(tmp_path: Path) -> None:
-    """DASH .dbf rows with MDB and LBUB markers become torsion histograms."""
+    """DASH .dbf rows retain the final 18 MDB bin counts and expand valid LBUB rows."""
     mdb_file = tmp_path / "bias.dbf"
-    mdb_file.write_text("X MDB " + " ".join(["5"] * 19) + "\n")
+    mdb_values = ["99"] + [str(value) for value in range(1, 19)]
+    mdb_file.write_text("X MDB " + " ".join(mdb_values) + "\n")
     distributions = read_mdb_distributions(mdb_file)
     assert distributions.shape == (1, 18)
-    assert distributions[0, 0] == 5
+    assert distributions[0].tolist() == list(range(1, 19))
 
     lbub_file = tmp_path / "lbub.dbf"
     lbub_file.write_text("X LBUB -180.00000 " + " ".join(["0"] * 17) + "\n")
@@ -113,7 +114,6 @@ def test_read_mdb_distributions_skips_malformed_and_empty_rows(
     assert "Skipping short MDB row" in caplog.text
     assert "Skipping malformed LBUB row" in caplog.text
     assert "Skipping non-integer MDB row" in caplog.text
-    assert "padding" not in caplog.text
 
 
 def test_read_mdb_distributions_returns_empty_rectangular_array(
@@ -185,4 +185,30 @@ def test_sampling_resamples_torsions_with_mdb_and_warns_on_mismatch(
             distributions=mismatch,
         )
     assert unchanged.internal.shape == (4, 2)
+    assert "Not enough MDBs for the number of torsions." in caplog.text
+
+
+def test_sampling_skips_all_zero_mdb_row_with_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An all-zero MDB row is skipped rather than failing on an empty angle sample."""
+    counts = DofCounts(n_pos=1, n_rot=0, n_tors=1)
+    distributions = np.zeros((1, 18), dtype=int)
+    np.random.seed(3)
+    baseline = sample_initial_positions(
+        counts, n_particles=4, n_swarms=1, method="uniform", haar_init=False
+    )
+    np.random.seed(3)
+    with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm_initialisation"):
+        samples = sample_initial_positions(
+            counts,
+            n_particles=4,
+            n_swarms=1,
+            method="uniform",
+            haar_init=False,
+            distributions=distributions,
+        )
+    assert samples.internal.shape == (4, 1)
+    assert np.array_equal(samples.internal, baseline.internal)
+    assert "Skipping MDB row with no observations." in caplog.text
     assert "Not enough MDBs for the number of torsions." in caplog.text

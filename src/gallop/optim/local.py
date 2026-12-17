@@ -42,7 +42,7 @@ class _MinimiseConfig:
     n_iterations: int
     n_cooldown: int
     learning_rate_schedule: str
-    learning_rate: float | np.ndarray | list[float]
+    learning_rate: float | np.ndarray | Sequence[float]
     optimizer: Any
     loss: str | Callable[..., torch.Tensor]
     b_bounds_1_cycle: dict[str, float]
@@ -358,7 +358,7 @@ def _resolve_config(
     optimizer: Any,
     verbose: bool,
     print_every: int,
-    learning_rate: float | np.ndarray | None,
+    learning_rate: float | np.ndarray | Sequence[float] | None,
     betas: tuple[float, float] | None,
     eps: float,
     loss: str | Callable[..., torch.Tensor] | None,
@@ -397,6 +397,14 @@ def _resolve_config(
     resolved_optimizer = run_settings.optim if optimizer is None else optimizer
     resolved_loss = run_settings.loss if loss is None else loss
     resolved_learning_rate = run_settings.lr if learning_rate is None else learning_rate
+    if str(resolved_schedule).lower() == "1cycle" and (
+        resolved_cooldown < 1 or resolved_iterations - resolved_cooldown < 2
+    ):
+        raise ValueError(
+            "1cycle learning-rate schedule requires n_cooldown >= 1 and at least "
+            "2 iterations outside cooldown, got "
+            f"n_iterations={resolved_iterations}, n_cooldown={resolved_cooldown}"
+        )
     resolved_shadowing = (
         run_settings.torsion_shadowing
         if torsion_shadowing is None
@@ -530,13 +538,15 @@ def _initial_learning_rate(
             empty sequence.
     """
     if learning_rate_schedule.lower() == "array":
-        is_scalar_array = isinstance(learning_rate, np.ndarray) and (
-            learning_rate.ndim == 0
-        )
-        if (
-            is_scalar_array
-            or isinstance(learning_rate, (str, bytes, bytearray))
-            or not isinstance(learning_rate, (np.ndarray, Sequence))
+        if isinstance(learning_rate, np.ndarray):
+            if learning_rate.ndim != 1:
+                raise ValueError(
+                    "learning-rate schedule 'array' requires a sequence of rates "
+                    f"as a 1-D numpy array, got {learning_rate.ndim}-D array with "
+                    f"shape {learning_rate.shape}"
+                )
+        elif isinstance(learning_rate, (str, bytes, bytearray)) or not isinstance(
+            learning_rate, Sequence
         ):
             raise ValueError(
                 "learning-rate schedule 'array' requires a sequence of rates "
@@ -1176,7 +1186,7 @@ def minimise(
     optimizer: str | None = None,
     verbose: bool = False,
     print_every: int = 10,
-    learning_rate: float | np.ndarray | None = None,
+    learning_rate: float | np.ndarray | Sequence[float] | None = None,
     betas: tuple[float, float] | None = None,
     eps: float = 1e-8,
     loss: str | Callable[..., torch.Tensor] | None = None,

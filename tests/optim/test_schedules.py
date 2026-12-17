@@ -69,8 +69,20 @@ def test_one_cycle_updates_first_two_betas_in_long_beta_groups() -> None:
         assert group["betas"] == pytest.approx([0.95, 0.9, 0.5])
 
 
+def test_one_cycle_supports_single_cooldown_iteration() -> None:
+    """A single cooldown iteration has a valid non-zero tail slope and schedule window."""
+    optimizer = _FakeOptimizer()
+    learning_rate = 0.5
+    expected = [0.05, 0.275, 0.5, 0.275, 0.05]
+    for iteration, lr in enumerate(expected):
+        assert schedules.update_learning_rate(
+            iteration, optimizer, learning_rate, "1cycle", 5, 1, {}
+        ) == pytest.approx(lr)
+        assert optimizer.param_groups[0]["lr"] == pytest.approx(lr)
+
+
 def test_one_cycle_rejects_degenerate_final_window() -> None:
-    """A final window shorter than two iterations has no warm-up slope and raises."""
+    """Direct schedule calls retain the documented ZeroDivisionError for an unvalidated window."""
     optimizer = _FakeOptimizer()
     with pytest.raises(ZeroDivisionError):
         schedules.adjust_lr_1_cycle(optimizer, 0, 0.01, 1.0, 1, 10)
@@ -120,6 +132,15 @@ def test_update_learning_rate_array_out_of_range_uses_last_and_updates_lr() -> N
         ) == pytest.approx(0.2)
         assert optimizer.param_groups[0]["lr"] == pytest.approx(0.2)
         assert optimizer.param_groups[1]["lr"] == pytest.approx(0.2)
+
+
+def test_update_learning_rate_array_schedule_rejects_multidimensional_array() -> None:
+    """A multidimensional ndarray is rejected with a clear 1-D shape error."""
+    optimizer = _FakeOptimizer()
+    with pytest.raises(ValueError, match="1-D numpy array"):
+        schedules.update_learning_rate(
+            0, optimizer, np.zeros((2, 2)), "array", 5, 1, {}
+        )
 
 
 def test_update_learning_rate_empty_array_raises() -> None:

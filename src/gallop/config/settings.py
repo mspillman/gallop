@@ -49,7 +49,11 @@ class Optimizer(StrEnum):
 
 
 class InertiaType(StrEnum):
-    """Particle-swarm inertia strategies."""
+    """Particle-swarm inertia strategies exposed through configuration.
+
+    Programmatic ``Swarm`` strategies ``r_ranked`` and ``ranked_all`` are not
+    selectable through this enum.
+    """
 
     RANKED = "ranked"
     RANDOM = "random"
@@ -294,11 +298,11 @@ class RunSettings(BaseSettings):
         if self.optimiser.n_cooldown > self.optimiser.n_LO_iters:
             raise ValueError("optimiser.n_cooldown cannot exceed optimiser.n_LO_iters")
         if self.optimiser.learning_rate_schedule is LearningRateSchedule.ONE_CYCLE and (
-            self.optimiser.n_cooldown < 2
+            self.optimiser.n_cooldown < 1
             or self.optimiser.n_LO_iters - self.optimiser.n_cooldown < 2
         ):
             raise ValueError(
-                "optimiser.n_cooldown must be at least 2 and leave at least 2 "
+                "optimiser.n_cooldown must be at least 1 and leave at least 2 "
                 "iterations outside cooldown for the 1cycle learning-rate schedule"
             )
         if self.run.device == "multi" and not self.run.particle_division:

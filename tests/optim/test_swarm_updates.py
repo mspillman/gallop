@@ -76,6 +76,9 @@ def test_resolve_inertia_accepts_numeric_scalars_and_rejects_bool() -> None:
     integer = resolve_inertia(1, best, (0.4, 0.9), 2)
     assert isinstance(integer, float)
     assert integer == 1.0
+    np_integer = resolve_inertia(np.int64(2), best, (0.4, 0.9), 2)
+    assert isinstance(np_integer, float)
+    assert np_integer == 2.0
     np_float = resolve_inertia(np.float32(0.5), best, (0.4, 0.9), 2)
     assert isinstance(np_float, float)
     assert np_float == pytest.approx(0.5)

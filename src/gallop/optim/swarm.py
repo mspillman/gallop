@@ -24,6 +24,7 @@ from gallop.optim.swarm_asu import AsuPlacement
 from gallop.optim.swarm_initialisation import sample_initial_positions
 from gallop.optim.swarm_representation import SwarmConfig, SwarmRepresentation
 from gallop.optim.swarm_updates import (
+    InertiaValue,
     ResultLike,
     compute_velocity_update,
     reset_state,
@@ -49,7 +50,7 @@ class Swarm(object):
         velocity: np.ndarray | None = None,
         position: np.ndarray | None = None,
         best_subswarm_chisqd: list[float] | None = None,
-        inertia: str | float | np.ndarray = "ranked",
+        inertia: InertiaValue = "ranked",
         c1: float = 1.5,
         c2: float = 1.5,
         inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -79,11 +80,17 @@ class Swarm(object):
                 particles. Defaults to None.
             best_subswarm_chisqd (list, optional): The best chisqd found in each
                 subswarm. Defaults to [].
-            inertia (float or str, optional): The inertia to use in the velocity
-                update. If random, sample the inertia from a uniform
-                distribution. If "ranked", then solutions ranked in order of
-                increasing chisqd. Lowest chisqd assigned lowest inertia, as defined
-                by bounds in inertia_bounds. Defaults to "ranked".
+            inertia (float, str or numpy array, optional): The inertia to use
+                in the velocity update. Named strategies are "random" (sample a
+                uniform value in inertia_bounds), "ranked" (linearly ranked
+                with the lowest inertia for the lowest chisqd), and the
+                programmatic strategies "r_ranked" (reverse ranking) and
+                "ranked_all" (ranked across one global update). The
+                InertiaType configuration enum exposes only ranked, random and
+                constant; r_ranked and ranked_all are selected programmatically
+                through this argument. A numeric scalar (int, float or NumPy
+                integer/floating) or per-particle numpy array is applied
+                directly. Defaults to "ranked".
             c1 (int, optional): c1 (social) parameter in PSO equation.
                 Defaults to 1.5
             c2 (int, optional): c2 (cognitive) parameter in PSO equation.
@@ -123,7 +130,7 @@ class Swarm(object):
             self.best_subswarm_chisqd = best_subswarm_chisqd
         else:
             self.best_subswarm_chisqd = []
-        self.inertia: str | float | np.ndarray = inertia
+        self.inertia: InertiaValue = inertia
         self.c1 = c1
         self.c2 = c2
         self.inertia_bounds = inertia_bounds
@@ -260,7 +267,7 @@ class Swarm(object):
         position: np.ndarray,
         particle_best_pos: np.ndarray,
         best_chisqd: np.ndarray,
-        inertia: str | float | np.ndarray = "random",
+        inertia: InertiaValue = "random",
         c1: float = 1.5,
         c2: float = 1.5,
         inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -276,13 +283,18 @@ class Swarm(object):
             position (numpy array): Current position
             particle_best_pos (numpy array): Best position for each particle
             best_chisqd (numpy array): Best chisqd for each particle
-            inertia (str, numpy array or float, optional): Inertia to use.
-                If string, can be "random", "ranked" or "r_ranked".
-                "random" sets a draw for each particle within inertia_bounds;
-                "ranked" assigns inertia linearly between the bounds with the
-                lowest inertia for the best particle; "r_ranked" reverses that
-                ranking (highest inertia for the best particle). A per-particle
-                numpy array or a float assigns the supplied inertia directly.
+            inertia (str, numpy array or numeric scalar, optional): Inertia to
+                use. If string, can be "random", "ranked", "r_ranked" or
+                "ranked_all". "random" sets a draw for each particle within
+                inertia_bounds; "ranked" assigns inertia linearly between the
+                bounds with the lowest inertia for the best particle;
+                "r_ranked" reverses that ranking (highest inertia for the best
+                particle); "ranked_all" ranks all particles once in
+                update_velocity_step. The InertiaType configuration enum
+                exposes only ranked, random and constant, so r_ranked and
+                ranked_all are programmatic-only strategies. A per-particle
+                numpy array or numeric scalar (int, float or NumPy
+                integer/floating) assigns the supplied inertia directly.
                 Defaults to "random".
             c1 (float, optional): c1 (social) parameter in PSO equation.
                 Defaults to 1.5.
