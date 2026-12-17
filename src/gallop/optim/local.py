@@ -163,8 +163,10 @@ def get_loss(
         chisqd (Tensor): The chisqd for the current crystal structures
         restraint_penalty (Tensor or int): The penalty for restraints (if used)
             or 0
-        loss (str, callable or None): How to combine the chisqd_values and restraints
-            into a single scalar; None defaults to the sum loss.
+        loss (str, callable or None): How to combine the chisqd_values and
+            weighted restraint penalties into a single scalar; ``None`` defaults
+            to the sum loss. A callable receives ``(chisqd, weighted_penalty)``
+            when it accepts two arguments, or ``(chisqd,)`` when it accepts one.
         restraint_weight_type (str): How to weight the restraint penalties
 
     Returns:
@@ -188,7 +190,7 @@ def get_loss(
         # Default to the sum operation if loss is None
         return (chisqd + weighted_penalty).sum()
     try:
-        return loss(chisqd, restraint_penalty)
+        return loss(chisqd, weighted_penalty)
     except TypeError:
         try:
             return loss(chisqd)

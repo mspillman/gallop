@@ -210,6 +210,50 @@ def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
         populated.lattice_matrix = torch.eye(3, dtype=torch.float64)
 
 
+def test_restraint_bundle_build_rejects_negative_and_out_of_range_indices(
+    data_dir: Path,
+) -> None:
+    """Bundle construction validates index signs and the upper atom bound."""
+    structure = _famotidine(data_dir)
+    n_atoms = len(structure.zmatrices[0].atom_names_no_H)
+    structure.distance_restraints_no_H = [[-1, 0, 2.0, 0.5]]
+    with pytest.raises(
+        ValueError, match="distance_atoms contains negative atom index -1"
+    ):
+        chisqd_inputs.get_restraint_tensors(
+            structure, torch.float32, torch.device("cpu")
+        )
+    structure.distance_restraints_no_H = [[0, n_atoms, 2.0, 0.5]]
+    with pytest.raises(
+        ValueError,
+        match=rf"distance_atoms contains atom index {n_atoms} .* "
+        rf"out of range for {n_atoms} atoms",
+    ):
+        chisqd_inputs.get_restraint_tensors(
+            structure, torch.float32, torch.device("cpu")
+        )
+    structure.distance_restraints_no_H = []
+    structure.angle_restraints_no_H = [[0, 1, 2, n_atoms, 109.5, 0.25]]
+    with pytest.raises(
+        ValueError,
+        match=rf"angle_atoms contains atom index {n_atoms} .* "
+        rf"out of range for {n_atoms} atoms",
+    ):
+        chisqd_inputs.get_restraint_tensors(
+            structure, torch.float32, torch.device("cpu")
+        )
+    structure.angle_restraints_no_H = []
+    structure.torsion_restraints_no_H = [[0, 1, 2, n_atoms, 180.0, 0.1]]
+    with pytest.raises(
+        ValueError,
+        match=rf"torsion_atoms contains atom index {n_atoms} .* "
+        rf"out of range for {n_atoms} atoms",
+    ):
+        chisqd_inputs.get_restraint_tensors(
+            structure, torch.float32, torch.device("cpu")
+        )
+
+
 def test_restraint_bundle_selects_hydrogen_filtered_or_full_indices(
     data_dir: Path,
 ) -> None:

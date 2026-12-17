@@ -1634,31 +1634,131 @@ def test_compile_vs_reference_baseline_artifact_records_measurements(
                 assert float(reference_timings[key]) >= 0.0
 
 
-@pytest.mark.triton
-def test_fused_sample_major_output_consumed_by_restraints(
-    data_dir: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_restraint_profile_baseline_artifact_records_provenance_thresholds_and_errors(
+    baselines_dir: Path,
 ) -> None:
-    """Fused sample-major coordinates satisfy the sample-major restraint tensor contract."""
-    _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=8)
+    """The tracked restraint profile records clean provenance, thresholds, workloads and errors."""
+    path = baselines_dir / "restraint_profile.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["measurement"] == "restraint_pipeline_cost_breakdown"
+    assert data["dataset"] == "Famotidine"
+    assert data["dtype"] == "float32"
+    assert isinstance(data["git_sha"], str) and len(data["git_sha"]) == 40
+    assert data["git_dirty"] is False
+    assert data["git_status"] == []
+    thresholds = data["decision_thresholds"]["values"]
+    assert thresholds["min_penalty_forward_backward_speedup"] >= 1.0
+    assert thresholds["min_high_count_loop_saving_percent"] > 0.0
+    assert {"high", "low"} <= set(data["workloads"])
+    for arm in ("high", "low"):
+        workload = data["workloads"][arm]
+        assert set(workload["restraint_counts"]) == {"distance", "angle", "torsion"}
+        assert workload["restraint_counts"]["distance"] > 0
+        assert {"cpu", "cuda"} <= set(workload["devices"])
+        cuda = workload["devices"]["cuda"]
+        assert cuda["fused_penalty"] is not None
+        accuracy = cuda["fused_vs_reference_accuracy"]
+        for component in ("forward", "weighted_gradient"):
+            errors = accuracy[component]
+            for key in (
+                "max_abs_error",
+                "max_abs_reference",
+                "mean_abs_reference",
+                "error_over_max_abs_reference",
+                "error_over_mean_abs_reference",
+            ):
+                assert isinstance(errors[key], (int, float))
+        assert accuracy["forward"] != accuracy["weighted_gradient"]
+    kernels = data["triton_kernels"]
+    assert len(kernels["source_sha256"]) == 64
+    for label in ("forward", "backward"):
+        entry = kernels["kernels"][label]
+        assert entry["name"]
+        assert entry["jit_hash"]
+        assert entry["compiled"]
+        assert entry["compiled"][0]["arch"]
+    decision = data["decision"]
+    assert decision["fused_triton_restraint_kernel"] in {
+        "adopted",
+        "no-go",
+        "not evaluated",
+    }
+    assert decision["thresholds"] == thresholds
+    if decision["fused_triton_restraint_kernel"] == "adopted":
+        assert all(decision["checks"].values())
+        assert decision["failed_checks"] == []
+    if decision["fused_triton_restraint_kernel"] == "no-go":
+        assert decision["failed_checks"]
+
+
+@pytest.mark.triton
+def test_fused_sample_major_output_consumed_by_restraints(data_dir: Path) -> None:
+    """Fused sample-major coordinates feed a non-empty restraint bundle with matching gradients."""
+    structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=8)
+    names = list(structure.zmatrices[0].atom_names_no_H)
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "atom1": names[0],
+            "atom2": names[1],
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
+    structure.add_restraint(
+        {
+            "type": "angle",
+            "atom1": names[0],
+            "atom2": names[1],
+            "atom3": names[2],
+            "atom4": names[3],
+            "value": 109.5,
+            "weight": 0.25,
+        }
+    )
+    structure.add_restraint(
+        {
+            "type": "torsion",
+            "atom1": names[0],
+            "atom2": names[1],
+            "atom3": names[2],
+            "atom4": names[3],
+            "value": 60.0,
+            "weight": 0.1,
+        }
+    )
     coords = geometry.asymmetric_coords(_geometry_bundle(_clone_zm(zm)))
     assert coords.ndim == 3 and coords.shape[2] == 3
-    empty_tensors = {
-        "lattice_matrix": torch.eye(3, device=coords.device),
-        "distance_atoms": torch.empty((0, 2), dtype=torch.long, device=coords.device),
-        "distances": torch.empty((0,), device=coords.device),
-        "distance_weights": torch.empty((0,), device=coords.device),
-        "angle_atoms": torch.empty((0, 4), dtype=torch.long, device=coords.device),
-        "cos_angles": torch.empty((0,), device=coords.device),
-        "angle_weights": torch.empty((0,), device=coords.device),
-        "torsion_atoms": torch.empty((0, 4), dtype=torch.long, device=coords.device),
-        "sin_torsions": torch.empty((0,), device=coords.device),
-        "cos_torsions": torch.empty((0,), device=coords.device),
-        "torsion_weights": torch.empty((0,), device=coords.device),
-    }
-    empty_restraints = restraints.RestraintInputs(
-        active_types=frozenset(), **empty_tensors
+    bundle = chisqd_inputs.get_restraint_tensors(
+        structure, torch.float32, coords.device
     )
-    penalty = restraints.get_restraint_penalties(coords, empty_restraints)
-    assert penalty.shape == (8,)
-    assert torch.allclose(penalty, torch.zeros(8, device=coords.device))
+    assert bundle.has_restraints
+    assert bundle.active_types == frozenset(
+        {
+            restraints.RestraintType.DISTANCE,
+            restraints.RestraintType.ANGLE,
+            restraints.RestraintType.TORSION,
+        }
+    )
+    fused_leaf = coords.detach().clone().requires_grad_(True)
+    reference_leaf = coords.detach().clone().requires_grad_(True)
+    fused_penalty = restraints.get_restraint_penalties(
+        fused_leaf, bundle, coords_sample_major=True
+    )
+    reference_penalty = restraints.get_restraint_penalties(
+        reference_leaf,
+        bundle,
+        coords_sample_major=True,
+        backend="reference",
+    )
+    assert fused_penalty.shape == (8,)
+    assert fused_penalty.abs().max().item() > 0.0
+    gradient_output = _nonuniform_weights((8,), coords.device)
+    fused_grad = torch.autograd.grad(
+        (fused_penalty * gradient_output).sum(), fused_leaf
+    )[0]
+    reference_grad = torch.autograd.grad(
+        (reference_penalty * gradient_output).sum(), reference_leaf
+    )[0]
+    assert _rel_max(fused_penalty, reference_penalty) <= 5e-5
+    assert _rel_max(fused_grad, reference_grad) <= 5e-5

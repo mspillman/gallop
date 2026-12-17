@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,12 @@ def _reference_settings() -> Settings:
     return Settings(backend="reference")
 
 
+def _max_relative_error(new: torch.Tensor, reference: torch.Tensor) -> float:
+    """Return max absolute error divided by the maximum reference magnitude."""
+    scale = max(float(reference.abs().max().item()), 1e-30)
+    return float((new - reference).abs().max().item() / scale)
+
+
 def _run_minimise(
     structure: Crystal,
     external: np.ndarray,
@@ -82,6 +89,7 @@ def _run_minimise(
     *,
     settings: Settings,
     n_iterations: int = 1,
+    loss: str | Callable[..., torch.Tensor] | None = None,
 ) -> local.RunResult:
     """Run a short local-minimisation with saved losses and gradients."""
     return local.minimise(
@@ -94,6 +102,7 @@ def _run_minimise(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
+        loss=loss,
         save_CIF=False,
         use_progress_bar=False,
         verbose=False,
@@ -253,9 +262,60 @@ def test_empty_restraint_fast_path_in_minimise(
     assert result.gradients is not None and len(result.gradients) == 1
 
 
+def test_minimise_callable_loss_receives_weighted_penalty(data_dir: Path) -> None:
+    """An end-to-end callable loss receives the weighted restraint penalty."""
+    structure = _famotidine_with_restraints(data_dir)
+    external, internal = _fixed_dofs(structure)
+    observed: dict[str, torch.Tensor] = {}
+
+    def callable_loss(
+        chisqd_values: torch.Tensor, weighted_penalty: torch.Tensor
+    ) -> torch.Tensor:
+        """Record the callable arguments and return their sum."""
+        observed["chisqd"] = chisqd_values.detach().clone()
+        observed["penalty"] = weighted_penalty.detach().clone()
+        return (chisqd_values + weighted_penalty).sum()
+
+    result = _run_minimise(
+        structure,
+        external,
+        internal,
+        "min_chisqd",
+        settings=_reference_settings(),
+        loss=callable_loss,
+    )
+    assert set(observed) == {"chisqd", "penalty"}
+    tensors = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_samples=int(external.shape[0]),
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=12,
+        verbose=False,
+        include_dw_factors=True,
+        requires_grad=False,
+    )
+    asymmetric = geometry.asymmetric_coords(tensors, backend="reference")
+    bundle = chisqd_inputs.get_restraint_tensors(
+        structure, torch.float32, torch.device("cpu")
+    )
+    raw_penalty = restraints.get_restraint_penalties(
+        asymmetric, bundle, backend="reference"
+    )
+    scale = observed["chisqd"].min()
+    assert not torch.allclose(observed["penalty"], raw_penalty, atol=1e-4)
+    assert torch.allclose(observed["penalty"], scale * raw_penalty, atol=1e-5)
+    expected_loss = (observed["chisqd"] + observed["penalty"]).sum()
+    assert result.losses is not None
+    assert np.allclose(result.losses, expected_loss.reshape(1).numpy(), atol=1e-5)
+
+
 @pytest.mark.triton
+@pytest.mark.parametrize("weight_type", ["constant", "chisqd", "min_chisqd"])
 def test_minimise_end_to_end_fused_and_reference_restraints_match(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, weight_type: str
 ) -> None:
     """Fused and reference restraint backends give equivalent objectives and gradients in a run."""
     structure = _famotidine_with_restraints(data_dir)
@@ -287,7 +347,7 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
         learning_rate_schedule="constant",
         learning_rate=0.02,
         use_restraints=True,
-        restraint_weight_type="chisqd",
+        restraint_weight_type=weight_type,
         save_grad=True,
         save_loss=True,
         settings=settings,
@@ -317,7 +377,7 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
         learning_rate_schedule="constant",
         learning_rate=0.02,
         use_restraints=True,
-        restraint_weight_type="chisqd",
+        restraint_weight_type=weight_type,
         save_grad=True,
         save_loss=True,
         settings=settings,
@@ -336,3 +396,43 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
         scale = max(float(np.max(np.abs(reference_array))), 1e-30)
         max_abs = float(np.max(np.abs(fused_array - reference_array)))
         assert max_abs / scale <= 5e-4, (max_abs, scale)
+
+
+@pytest.mark.triton
+@pytest.mark.parametrize("weight_type", ["constant", "chisqd", "min_chisqd"])
+@pytest.mark.parametrize("loss", ["sum", "sse", "xlogx"])
+def test_fused_penalty_objective_weighting_matches_reference(
+    data_dir: Path, loss: str, weight_type: str
+) -> None:
+    """Fused penalties compose with every objective weighting and loss equivalently."""
+    device = torch.device("cuda")
+    structure = _famotidine_with_restraints(data_dir)
+    external, internal = _fixed_dofs(structure, n_samples=8)
+    tensors = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_samples=8,
+        device=device,
+        dtype=torch.float32,
+        n_reflections=12,
+        verbose=False,
+        requires_grad=False,
+    )
+    coords = geometry.asymmetric_coords(tensors, backend="reference").detach()
+    bundle = chisqd_inputs.get_restraint_tensors(structure, torch.float32, device)
+    fused_leaf = coords.clone().requires_grad_(True)
+    reference_leaf = coords.clone().requires_grad_(True)
+    fused_penalty = restraints.get_restraint_penalties(
+        fused_leaf, bundle, backend="fused"
+    )
+    reference_penalty = restraints.get_restraint_penalties(
+        reference_leaf, bundle, backend="reference"
+    )
+    chisqd_values = torch.linspace(1.5, 4.0, steps=int(coords.shape[0]), device=device)
+    fused_loss = local.get_loss(chisqd_values, fused_penalty, loss, weight_type)
+    reference_loss = local.get_loss(chisqd_values, reference_penalty, loss, weight_type)
+    assert _max_relative_error(fused_loss, reference_loss) <= 5e-5
+    fused_grad = torch.autograd.grad(fused_loss, fused_leaf)[0]
+    reference_grad = torch.autograd.grad(reference_loss, reference_leaf)[0]
+    assert _max_relative_error(fused_grad, reference_grad) <= 5e-5

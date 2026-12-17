@@ -1,6 +1,3 @@
-# coding: utf-8
-# Copyright (c) Mark Spillman.
-# Distributed under the terms of the GPL v3 License.
 """Fused Triton kernels for distance, angle and torsion restraint penalties.
 
 The forward kernel evaluates all active restraint terms for a block of samples
@@ -18,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 import torch
 import triton
 import triton.language as tl
+
+from gallop.core.restraints import validate_atom_indices
 
 if TYPE_CHECKING:
     from gallop.core.restraints import RestraintInputs
@@ -1012,7 +1011,18 @@ class _RestraintPenaltyTriton(torch.autograd.Function):
 
 
 def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> None:
-    """Raise Unsupported when the bundle tensors do not match the CUDA float32 contract."""
+    """Validate static bundle tensors and atom indices before a kernel launch.
+
+    Args:
+        coords: Atom-major coordinate tensor of shape
+            ``(n_atoms, 3, n_samples)``.
+        inputs: Frozen restraint input bundle.
+
+    Raises:
+        Unsupported: If static tensors do not match the coordinate device or
+            float32 contract.
+        ValueError: If any restraint atom index lies outside ``[0, n_atoms)``.
+    """
     static_tensors = (
         inputs.lattice_matrix,
         inputs.distances,
@@ -1035,6 +1045,7 @@ def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> No
     ):
         if tensor.device != coords.device:
             raise Unsupported("restraint atom indices are not on the coordinate device")
+    validate_atom_indices(inputs, int(coords.shape[0]))
 
 
 def calculate_restraint_penalties(
@@ -1062,13 +1073,8 @@ def calculate_restraint_penalties(
         Unsupported: If the coordinates or static tensors violate the fused
             CUDA float32 contract.
     """
-    if (
-        not torch.is_tensor(asymmetric_frac_coords)
-        or not asymmetric_frac_coords.is_cuda
-    ):
-        raise Unsupported("not a CUDA tensor")
-    if asymmetric_frac_coords.dtype != torch.float32:
-        raise Unsupported(f"dtype {asymmetric_frac_coords.dtype} is not supported")
+    if not torch.is_tensor(asymmetric_frac_coords):
+        raise Unsupported("not a tensor")
     if asymmetric_frac_coords.ndim != 3:
         raise Unsupported("coordinates must be a three-dimensional tensor")
     if block_s <= 0:
@@ -1082,6 +1088,10 @@ def calculate_restraint_penalties(
             raise Unsupported("coords must be (n_atoms, 3, n_samples)")
         coords_am = asymmetric_frac_coords.contiguous()
     _validate_static_inputs(coords_am, inputs)
+    if not asymmetric_frac_coords.is_cuda:
+        raise Unsupported("not a CUDA tensor")
+    if asymmetric_frac_coords.dtype != torch.float32:
+        raise Unsupported(f"dtype {asymmetric_frac_coords.dtype} is not supported")
     if coords_am.shape[2] == 0:
         return torch.zeros(
             (0,), dtype=torch.float32, device=asymmetric_frac_coords.device

@@ -64,32 +64,34 @@ class RestraintInputs:
     torsion_weights: Tensor
 
     def __post_init__(self) -> None:
-        """Validate shapes, dtypes and active-type flags of the static bundle."""
-        if self.lattice_matrix.ndim != 2 or tuple(self.lattice_matrix.shape) != (3, 3):
-            raise ValueError("lattice_matrix must have shape (3, 3)")
-        if not self.lattice_matrix.is_floating_point():
-            raise ValueError("lattice_matrix must be a floating-point tensor")
-        _validate_index_block(self.distance_atoms, "distance_atoms", columns=2)
+        """Validate shapes, dtypes, devices and active-type flags of the static bundle."""
+        _validate_lattice_matrix(self.lattice_matrix)
+        device = self.lattice_matrix.device
+        _validate_index_block(
+            self.distance_atoms, "distance_atoms", columns=2, device=device
+        )
         _validate_value_block(
-            (self.distances,),
-            self.distance_weights,
-            "distance",
+            (("distances", self.distances),),
+            ("distance_weights", self.distance_weights),
             expected_rows=int(self.distance_atoms.shape[0]),
             lattice_matrix=self.lattice_matrix,
         )
-        _validate_index_block(self.angle_atoms, "angle_atoms", columns=4)
+        _validate_index_block(self.angle_atoms, "angle_atoms", columns=4, device=device)
         _validate_value_block(
-            (self.cos_angles,),
-            self.angle_weights,
-            "angle",
+            (("cos_angles", self.cos_angles),),
+            ("angle_weights", self.angle_weights),
             expected_rows=int(self.angle_atoms.shape[0]),
             lattice_matrix=self.lattice_matrix,
         )
-        _validate_index_block(self.torsion_atoms, "torsion_atoms", columns=4)
+        _validate_index_block(
+            self.torsion_atoms, "torsion_atoms", columns=4, device=device
+        )
         _validate_value_block(
-            (self.sin_torsions, self.cos_torsions),
-            self.torsion_weights,
-            "torsion",
+            (
+                ("sin_torsions", self.sin_torsions),
+                ("cos_torsions", self.cos_torsions),
+            ),
+            ("torsion_weights", self.torsion_weights),
             expected_rows=int(self.torsion_atoms.shape[0]),
             lattice_matrix=self.lattice_matrix,
         )
@@ -113,27 +115,106 @@ class RestraintInputs:
         return bool(self.active_types)
 
 
-def _validate_index_block(tensor: Tensor, field: str, *, columns: int) -> None:
-    """Validate an atom-index block shape and integer dtype."""
+def _validate_lattice_matrix(lattice_matrix: Tensor) -> None:
+    """Validate the lattice matrix type, rank, shape and dtype."""
+    if not isinstance(lattice_matrix, Tensor):
+        raise ValueError("lattice_matrix must be a torch.Tensor")
+    if lattice_matrix.ndim != 2 or tuple(lattice_matrix.shape) != (3, 3):
+        raise ValueError("lattice_matrix must have shape (3, 3)")
+    if not lattice_matrix.is_floating_point():
+        raise ValueError("lattice_matrix must be a floating-point tensor")
+
+
+def _raise_invalid_atom_index(
+    field: str,
+    tensor: Tensor,
+    position: int,
+    value: int,
+    *,
+    n_atoms: int | None,
+) -> None:
+    """Raise a field- and position-specific error for one invalid atom index."""
+    row, column = divmod(position, int(tensor.shape[1]))
+    if value < 0:
+        raise ValueError(
+            f"{field} contains negative atom index {value} at row {row}, column {column}"
+        )
+    raise ValueError(
+        f"{field} contains atom index {value} at row {row}, column {column}, "
+        f"out of range for {n_atoms} atoms"
+    )
+
+
+def _validate_index_block(
+    tensor: Tensor, field: str, *, columns: int, device: torch.device
+) -> None:
+    """Validate an atom-index block shape, dtype, device and non-negative entries."""
     if not isinstance(tensor, Tensor):
         raise ValueError(f"{field} must be a torch.Tensor")
-    if tensor.ndim != 2 or tensor.shape[1] != columns:
+    if tensor.ndim != 2 or int(tensor.shape[1]) != columns:
         raise ValueError(f"{field} must have shape (n, {columns})")
     if tensor.dtype not in {torch.int32, torch.int64}:
         raise ValueError(f"{field} must have an integer dtype")
+    if tensor.device != device:
+        raise ValueError(f"{field} must be on the same device as lattice_matrix")
+    flat = tensor.reshape(-1)
+    if flat.numel() > 0:
+        negative = flat < 0
+        if bool(negative.any().item()):
+            position = int(torch.nonzero(negative, as_tuple=False)[0].item())
+            _raise_invalid_atom_index(
+                field,
+                tensor,
+                position,
+                int(flat[position].item()),
+                n_atoms=None,
+            )
+
+
+def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
+    """Validate that every restraint atom index lies in ``[0, n_atoms)``.
+
+    Args:
+        inputs: Frozen restraint input bundle to validate.
+        n_atoms: Number of atoms addressed by the coordinate tensor.
+
+    Raises:
+        ValueError: If ``n_atoms`` is negative or an index is negative or at
+            least ``n_atoms``; the message names the field, row, column and
+            offending index.
+    """
+    if n_atoms < 0:
+        raise ValueError(f"n_atoms must be non-negative, got {n_atoms}")
+    for field, tensor in (
+        ("distance_atoms", inputs.distance_atoms),
+        ("angle_atoms", inputs.angle_atoms),
+        ("torsion_atoms", inputs.torsion_atoms),
+    ):
+        flat = tensor.reshape(-1)
+        if flat.numel() == 0:
+            continue
+        valid = (flat >= 0) & (flat < n_atoms)
+        if bool(valid.all().item()):
+            continue
+        position = int(torch.nonzero(~valid, as_tuple=False)[0].item())
+        _raise_invalid_atom_index(
+            field,
+            tensor,
+            position,
+            int(flat[position].item()),
+            n_atoms=n_atoms,
+        )
 
 
 def _validate_value_block(
-    values: tuple[Tensor, ...],
-    weights: Tensor,
-    label: str,
+    values: tuple[tuple[str, Tensor], ...],
+    weights: tuple[str, Tensor],
     *,
     expected_rows: int,
     lattice_matrix: Tensor,
 ) -> None:
-    """Validate expected-value and weight tensors for one restraint family."""
-    entries: list[tuple[str, Tensor]] = [(f"{label}_values", value) for value in values]
-    entries.append((f"{label}_weights", weights))
+    """Validate expected-value and weight tensors using their actual field names."""
+    entries = (*values, weights)
     for name, tensor in entries:
         if not isinstance(tensor, Tensor):
             raise ValueError(f"{name} must be a torch.Tensor")
@@ -329,6 +410,12 @@ def get_restraint_penalties(
                         type(exc).__name__,
                         exc,
                     )
+    n_atoms = (
+        int(asymmetric_frac_coords.shape[1])
+        if coords_sample_major
+        else int(asymmetric_frac_coords.shape[0])
+    )
+    validate_atom_indices(inputs, n_atoms)
     return _reference_restraint_penalties(
         asymmetric_frac_coords, inputs, coords_sample_major=coords_sample_major
     )

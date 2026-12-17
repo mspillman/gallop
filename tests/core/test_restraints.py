@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -303,7 +305,7 @@ def test_empty_restraint_fast_path_skips_reference_and_backend(
     )
     assert torch.equal(empty_penalty, torch.zeros(5))
     no_samples = restraints.get_restraint_penalties(
-        torch.empty((0, 4, 3)), _mixed_bundle(torch.device("cpu"))
+        torch.empty((0, 6, 3)), _mixed_bundle(torch.device("cpu"))
     )
     assert no_samples.shape == (0,)
 
@@ -334,6 +336,137 @@ def test_restraint_bundle_validation_rejects_bad_shapes_and_flags() -> None:
         replace(valid, active_types=frozenset())
     with pytest.raises(ValueError, match="lattice_matrix"):
         replace(valid, lattice_matrix=torch.eye(2))
+
+
+@pytest.mark.parametrize("field", ["distance_atoms", "angle_atoms", "torsion_atoms"])
+def test_restraint_bundle_rejects_negative_atom_indices(field: str) -> None:
+    """Negative atom indices are rejected at bundle construction with field context."""
+    valid = _mixed_bundle(torch.device("cpu"))
+    atoms = getattr(valid, field).clone()
+    atoms[1, 0] = -1
+    with pytest.raises(
+        ValueError,
+        match=rf"{field} contains negative atom index -1 at row 1, column 0",
+    ):
+        replace(valid, **{field: atoms})
+
+
+def test_restraint_bundle_reports_actual_value_field_names_and_tensor_types() -> None:
+    """Value-block validation names real fields and checks tensor types before ranks."""
+    valid = _mixed_bundle(torch.device("cpu"))
+    with pytest.raises(ValueError, match=r"sin_torsions must have shape \(4,\)"):
+        replace(valid, sin_torsions=torch.zeros((3,), dtype=torch.float32))
+    with pytest.raises(ValueError, match=r"cos_torsions must have shape \(4,\)"):
+        replace(valid, cos_torsions=torch.zeros((3,), dtype=torch.float32))
+    with pytest.raises(ValueError, match=r"angle_weights must have shape \(4,\)"):
+        replace(valid, angle_weights=torch.zeros((3,), dtype=torch.float32))
+    with pytest.raises(ValueError, match="lattice_matrix must be a torch.Tensor"):
+        replace(valid, lattice_matrix=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] * 2)
+    with pytest.raises(ValueError, match="distances must be a torch.Tensor"):
+        replace(valid, distances=[2.4, 3.1, 2.0, 2.8])
+    with pytest.raises(ValueError, match="angle_atoms must be a torch.Tensor"):
+        replace(valid, angle_atoms=[[0, 1, 2, 3]] * 4)
+
+
+@pytest.mark.parametrize(
+    ("field", "shape"),
+    [
+        ("distance_atoms", (4, 2)),
+        ("angle_atoms", (4, 4)),
+        ("torsion_atoms", (4, 4)),
+    ],
+)
+def test_restraint_bundle_rejects_index_device_mismatch(
+    field: str, shape: tuple[int, int]
+) -> None:
+    """Index blocks must live on the same device as the lattice matrix."""
+    valid = _mixed_bundle(torch.device("cpu"))
+    mismatched = torch.zeros(shape, dtype=torch.long, device="meta")
+    with pytest.raises(
+        ValueError,
+        match=f"{field} must be on the same device as lattice_matrix",
+    ):
+        replace(valid, **{field: mismatched})
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_index"),
+    [
+        ("distance_atoms", 6),
+        ("angle_atoms", 6),
+        ("torsion_atoms", 6),
+    ],
+)
+def test_restraint_penalties_reject_out_of_range_indices_for_all_backends(
+    field: str, bad_index: int
+) -> None:
+    """Out-of-range indices raise field-level ValueErrors before any backend runs."""
+    device = torch.device("cpu")
+    coords = _mixed_coordinates(device, n_samples=4)
+    bundle = _mixed_bundle(device)
+    atoms = getattr(bundle, field).clone()
+    atoms[0, 1] = bad_index
+    mutated = replace(bundle, **{field: atoms})
+    expected = (
+        rf"{field} contains atom index {bad_index} at row 0, column 1, "
+        rf"out of range for 6 atoms"
+    )
+    for requested in ("reference", None):
+        with pytest.raises(ValueError, match=expected):
+            restraints.get_restraint_penalties(coords, mutated, backend=requested)
+    with pytest.raises(backends.BackendUnavailableError, match="CUDA"):
+        restraints.get_restraint_penalties(coords, mutated, backend="fused")
+
+
+def test_fused_restraint_wrapper_rejects_bad_indices_before_device_checks() -> None:
+    """The fused wrapper validates index ranges before its CUDA device checks."""
+    triton_impl = pytest.importorskip("gallop.core.backends.restraints_triton")
+    device = torch.device("cpu")
+    coords = _mixed_coordinates(device, n_samples=4)
+    positive = _mixed_bundle(device)
+    positive.distance_atoms[0, 0] = 6
+    with pytest.raises(
+        ValueError,
+        match="distance_atoms contains atom index 6 at row 0, column 0, "
+        "out of range for 6 atoms",
+    ):
+        triton_impl.calculate_restraint_penalties(coords, positive)
+    negative = _mixed_bundle(device)
+    negative.distance_atoms[0, 0] = -1
+    with pytest.raises(
+        ValueError,
+        match="distance_atoms contains negative atom index -1 at row 0, column 0",
+    ):
+        triton_impl.calculate_restraint_penalties(coords, negative)
+    with pytest.raises(triton_impl.Unsupported, match="CUDA"):
+        triton_impl.calculate_restraint_penalties(coords, _mixed_bundle(device))
+
+
+@pytest.mark.triton
+def test_fused_restraint_path_rejects_out_of_range_and_negative_indices_cuda() -> None:
+    """The CUDA fused path and reference both reject invalid direct index mutations."""
+    device = torch.device("cuda")
+    coords = _mixed_coordinates(device, n_samples=8)
+    positive = _mixed_bundle(device)
+    positive.angle_atoms[0, 2] = 6
+    expected_positive = (
+        "angle_atoms contains atom index 6 at row 0, column 2, out of range for 6 atoms"
+    )
+    with pytest.raises(ValueError, match=expected_positive):
+        restraints.get_restraint_penalties(coords, positive, backend="fused")
+    with pytest.raises(ValueError, match=expected_positive):
+        restraints.get_restraint_penalties(coords, positive, backend="reference")
+    from gallop.core.backends import restraints_triton
+
+    with pytest.raises(ValueError, match=expected_positive):
+        restraints_triton.calculate_restraint_penalties(coords, positive)
+    negative = _mixed_bundle(device)
+    negative.angle_atoms[0, 2] = -1
+    expected_negative = "angle_atoms contains negative atom index -1 at row 0, column 2"
+    with pytest.raises(ValueError, match=expected_negative):
+        restraints.get_restraint_penalties(coords, negative, backend="fused")
+    with pytest.raises(ValueError, match=expected_negative):
+        restraints_triton.calculate_restraint_penalties(coords, negative)
 
 
 def test_each_flag_enables_only_its_own_restraint() -> None:
@@ -696,3 +829,142 @@ def test_restraint_selector_capability_and_resolution(
             torch.zeros((2, 3, 3), dtype=torch.float64)
         )
     )
+
+
+def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A missing fused restraint module logs once, disables fused and uses reference."""
+    monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
+    monkeypatch.setattr(restraints, "_fused_disabled", False)
+    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    monkeypatch.delattr(backends, "restraints_triton", raising=False)
+    monkeypatch.setitem(sys.modules, "gallop.core.backends.restraints_triton", None)
+    calls: list[str] = []
+    sentinel = torch.full((4,), 3.0)
+
+    def fake_reference(*args: object, **kwargs: object) -> torch.Tensor:
+        """Record reference fallback calls and return a sentinel."""
+        del args, kwargs
+        calls.append("reference")
+        return sentinel
+
+    monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
+    coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
+    bundle = _mixed_bundle(torch.device("cpu"))
+    caplog.set_level("WARNING", logger="gallop.core.restraints")
+    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints._fused_disabled is True
+    assert calls == ["reference"]
+    messages = [record.getMessage() for record in caplog.records]
+    assert sum("unavailable" in message for message in messages) == 1
+    caplog.clear()
+    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert calls == ["reference", "reference"]
+    assert not [
+        record for record in caplog.records if "unavailable" in record.getMessage()
+    ]
+    with pytest.raises(
+        backends.BackendUnavailableError, match="fused restraint backend unavailable"
+    ):
+        restraints.get_restraint_penalties(coords, bundle, backend="fused")
+    assert restraints._fused_disabled is True
+
+
+def test_auto_restraint_dispatch_falls_back_after_mid_run_fused_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A runtime fused failure logs once, disables fused for auto and re-raises when explicit."""
+    calls: list[str] = []
+    sentinel = torch.full((4,), 4.0)
+
+    class FakeUnsupported(Exception):
+        """Stand-in unsupported exception for the fake fused module."""
+
+    def failing_fused(*args: object, **kwargs: object) -> torch.Tensor:
+        """Record a fused call and raise a runtime launch failure."""
+        del args, kwargs
+        calls.append("fused")
+        raise RuntimeError("launch failure")
+
+    def fake_reference(*args: object, **kwargs: object) -> torch.Tensor:
+        """Record reference fallback calls and return a sentinel."""
+        del args, kwargs
+        calls.append("reference")
+        return sentinel
+
+    fake_module = SimpleNamespace(
+        calculate_restraint_penalties=failing_fused, Unsupported=FakeUnsupported
+    )
+    monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
+    monkeypatch.setattr(restraints, "_fused_disabled", False)
+    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    monkeypatch.setitem(
+        sys.modules, "gallop.core.backends.restraints_triton", fake_module
+    )
+    monkeypatch.setattr(backends, "restraints_triton", fake_module, raising=False)
+    monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
+    coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
+    bundle = _mixed_bundle(torch.device("cpu"))
+    caplog.set_level("WARNING", logger="gallop.core.restraints")
+    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints._fused_disabled is True
+    assert calls.count("fused") == 1
+    assert calls.count("reference") == 1
+    assert any("failed" in record.getMessage() for record in caplog.records)
+    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert calls.count("fused") == 1
+    assert calls.count("reference") == 2
+    monkeypatch.setattr(restraints, "_fused_disabled", False)
+    with pytest.raises(RuntimeError, match="launch failure"):
+        restraints.get_restraint_penalties(coords, bundle, backend="fused")
+    assert calls.count("fused") == 2
+
+
+def test_restraint_dispatch_handles_fused_unsupported_without_disabling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An Unsupported verdict falls back for auto selection and fails explicitly."""
+    calls: list[str] = []
+    sentinel = torch.full((4,), 5.0)
+
+    class FakeUnsupported(Exception):
+        """Stand-in unsupported exception for the fake fused module."""
+
+    def unsupported_fused(*args: object, **kwargs: object) -> torch.Tensor:
+        """Raise the fake module's Unsupported verdict."""
+        del args, kwargs
+        calls.append("fused")
+        raise FakeUnsupported("bad fused layout")
+
+    def fake_reference(*args: object, **kwargs: object) -> torch.Tensor:
+        """Record reference fallback calls and return a sentinel."""
+        del args, kwargs
+        calls.append("reference")
+        return sentinel
+
+    fake_module = SimpleNamespace(
+        calculate_restraint_penalties=unsupported_fused, Unsupported=FakeUnsupported
+    )
+    monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
+    monkeypatch.setattr(restraints, "_fused_disabled", False)
+    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    monkeypatch.setitem(
+        sys.modules, "gallop.core.backends.restraints_triton", fake_module
+    )
+    monkeypatch.setattr(backends, "restraints_triton", fake_module, raising=False)
+    monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
+    coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
+    bundle = _mixed_bundle(torch.device("cpu"))
+    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints._fused_disabled is False
+    assert calls == ["fused", "reference"]
+    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert calls == ["fused", "reference", "fused", "reference"]
+    with pytest.raises(
+        backends.BackendUnavailableError,
+        match="fused restraint backend unavailable: bad fused layout",
+    ):
+        restraints.get_restraint_penalties(coords, bundle, backend="fused")

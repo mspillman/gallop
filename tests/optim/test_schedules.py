@@ -151,3 +151,41 @@ def test_get_loss_restraint_weight_detaches_chi_scale() -> None:
     assert penalty.grad is not None
     assert torch.allclose(chisqd.grad, torch.ones(2))
     assert torch.allclose(penalty.grad, torch.tensor([1.0, 1.0]))
+
+
+@pytest.mark.parametrize("weight_type", ["constant", "chisqd", "min_chisqd"])
+def test_get_loss_callable_receives_weighted_penalty(weight_type: str) -> None:
+    """A two-argument callable loss receives the weighted restraint penalty."""
+    values = torch.tensor([2.0, 5.0, 9.0])
+    penalty = torch.tensor([0.3, 0.7, 1.1])
+    if weight_type == "constant":
+        scale = torch.ones_like(values)
+    elif weight_type == "chisqd":
+        scale = values.clone()
+    else:
+        scale = torch.full_like(values, float(values.min()))
+    expected_weighted = scale * penalty
+
+    def weighted_mean(
+        chisqd_values: torch.Tensor, weighted: torch.Tensor
+    ) -> torch.Tensor:
+        """Combine chi-squared and the weighted restraint penalty into a mean loss."""
+        return (chisqd_values + weighted).mean()
+
+    chisqd_leaf = values.clone().requires_grad_(True)
+    penalty_leaf = penalty.clone().requires_grad_(True)
+    result = local.get_loss(chisqd_leaf, penalty_leaf, weighted_mean, weight_type)
+    assert torch.allclose(result, (values + expected_weighted).mean(), atol=1e-7)
+    result.backward()
+    assert penalty_leaf.grad is not None
+    assert torch.allclose(penalty_leaf.grad, scale / values.numel(), atol=1e-7)
+    assert chisqd_leaf.grad is not None
+    assert torch.allclose(
+        chisqd_leaf.grad,
+        torch.full_like(values, 1.0 / values.numel()),
+        atol=1e-7,
+    )
+    one_argument = local.get_loss(
+        values.clone(), penalty.clone(), lambda c: c.sum(), weight_type
+    )
+    assert torch.allclose(one_argument, values.sum())

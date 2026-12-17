@@ -991,6 +991,18 @@ def _restraint_value_tensor(
     )
 
 
+def _restraint_atom_count(Crystal: Any) -> int:
+    """Return the atom count addressed by the crystal's restraint index tables."""
+    if Crystal.zmatrices:
+        names_attr = "atom_names_no_H" if Crystal.ignore_H_atoms else "atom_names"
+        return sum(len(getattr(zmat, names_attr)) for zmat in Crystal.zmatrices)
+    if Crystal.ignore_H_atoms and Crystal.cif_frac_coords_no_H is not None:
+        return int(Crystal.cif_frac_coords_no_H.shape[0])
+    if Crystal.cif_frac_coords is not None:
+        return int(Crystal.cif_frac_coords.shape[0])
+    return 0
+
+
 def get_restraint_tensors(
     Crystal: Any, dtype: torch.dtype, device: torch.device | str
 ) -> restraints.RestraintInputs:
@@ -1081,7 +1093,7 @@ def get_restraint_tensors(
         )
         if count > 0
     )
-    return restraints.RestraintInputs(
+    bundle = restraints.RestraintInputs(
         lattice_matrix=lattice_matrix,
         active_types=active_types,
         distance_atoms=distance_atoms,
@@ -1095,6 +1107,8 @@ def get_restraint_tensors(
         cos_torsions=cos_torsions,
         torsion_weights=torsion_weights,
     )
+    restraints.validate_atom_indices(bundle, _restraint_atom_count(Crystal))
+    return bundle
 
 
 _PROFILE_TENSOR_CACHE_MAX = 4
