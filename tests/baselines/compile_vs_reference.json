@@ -1,8 +1,10 @@
 {
   "compile_mode": "default",
+  "compiled_callable": "_intensities_from_symmetry_expansion",
   "dataset": "Famotidine",
   "devices": {
     "cpu": {
+      "break_even_calls": 265.5,
       "compile_mode": "default",
       "cuda_arch": "cpu",
       "device": "cpu",
@@ -10,9 +12,9 @@
       "dtype": "float32",
       "example": "Famotidine",
       "first_call": {
-        "bwd_ms": 1505.1232,
-        "fwd_bwd_ms": 5652.2387,
-        "fwd_ms": 4147.1156,
+        "bwd_ms": 1509.0876,
+        "fwd_bwd_ms": 6769.7619,
+        "fwd_ms": 5260.6743,
         "rel_error_grad_coords": 2.6001229338123107e-07,
         "rel_error_intensities": 3.480547437903771e-07
       },
@@ -20,31 +22,32 @@
       "n_samples": 1024,
       "reference": {
         "first_call": {
-          "bwd_ms": 41.1565,
-          "fwd_bwd_ms": 52.9933,
-          "fwd_ms": 11.8369
+          "bwd_ms": 42.9449,
+          "fwd_bwd_ms": 55.3356,
+          "fwd_ms": 12.3907
         },
         "warm": {
-          "bwd_ms": 20.742,
-          "fwd_bwd_ms": 30.9179,
-          "fwd_ms": 10.2362
+          "bwd_ms": 17.1114,
+          "fwd_bwd_ms": 27.5934,
+          "fwd_ms": 10.4222
         }
       },
       "tier": "CPU (explicit reference and compile backends)",
       "warm": {
-        "bwd_ms": 1.2228,
-        "fwd_bwd_ms": 2.3737,
-        "fwd_ms": 1.1511,
+        "bwd_ms": 1.1823,
+        "fwd_bwd_ms": 2.3028,
+        "fwd_ms": 1.1178,
         "rel_error_grad_coords": 2.6001229338123107e-07,
         "rel_error_intensities": 3.480547437903771e-07
       },
       "warm_compile_over_reference_ratio": {
-        "bwd": 0.059,
-        "fwd": 0.1125,
-        "fwd_bwd": 0.0768
+        "bwd": 0.0691,
+        "fwd": 0.1073,
+        "fwd_bwd": 0.0835
       }
     },
     "cuda": {
+      "break_even_calls": 2605.6,
       "compile_mode": "default",
       "cuda_arch": "sm_75",
       "device": "cuda",
@@ -52,9 +55,9 @@
       "dtype": "float32",
       "example": "Famotidine",
       "first_call": {
-        "bwd_ms": 399.9421,
-        "fwd_bwd_ms": 3263.2816,
-        "fwd_ms": 2863.3395,
+        "bwd_ms": 707.0379,
+        "fwd_bwd_ms": 3534.4547,
+        "fwd_ms": 2827.4168,
         "rel_error_grad_coords": 1.3000619176155963e-07,
         "rel_error_intensities": 4.350684297379713e-07
       },
@@ -62,40 +65,41 @@
       "n_samples": 1024,
       "reference": {
         "first_call": {
-          "bwd_ms": 11.9876,
-          "fwd_bwd_ms": 21.3481,
-          "fwd_ms": 9.3605
+          "bwd_ms": 11.3956,
+          "fwd_bwd_ms": 20.8413,
+          "fwd_ms": 9.4457
         },
         "warm": {
-          "bwd_ms": 1.2015,
-          "fwd_bwd_ms": 2.0539,
-          "fwd_ms": 0.853
+          "bwd_ms": 1.2051,
+          "fwd_bwd_ms": 2.0526,
+          "fwd_ms": 0.8439
         }
       },
       "tier": "non-Triton CUDA (explicit reference and compile backends)",
       "warm": {
-        "bwd_ms": 0.4076,
-        "fwd_bwd_ms": 0.7375,
-        "fwd_ms": 0.3294,
+        "bwd_ms": 0.399,
+        "fwd_bwd_ms": 0.7041,
+        "fwd_ms": 0.3021,
         "rel_error_grad_coords": 1.3000619176155963e-07,
         "rel_error_intensities": 4.350684297379713e-07
       },
       "warm_compile_over_reference_ratio": {
-        "bwd": 0.3392,
-        "fwd": 0.3862,
-        "fwd_bwd": 0.3591
+        "bwd": 0.3311,
+        "fwd": 0.358,
+        "fwd_bwd": 0.343
       }
     }
   },
   "dtype": "float32",
   "example": "Famotidine",
-  "git_sha": "0f0630b0ea6abd17554cb07e532e1655735b0c11",
+  "git_dirty": false,
+  "git_sha": "7bbcdf1da34f73f52993afb9b4b7aead7cfa96ef",
   "measurement": "compile_vs_reference_first_call_and_warm",
   "n_reflections": 64,
   "n_samples": 1024,
-  "note": "Indicative measurements, not CI gates. Uses the packaged Famotidine example only. CPU automatic selection uses the eager reference; the compile tier is measured with an explicit backend request on both devices. CUDA measurements use the explicit non-Triton reference and compile tiers.",
+  "note": "Indicative measurements, not CI gates. Uses the packaged Famotidine example only. CPU automatic selection uses the eager reference; the compile tier is measured with an explicit backend request on both devices. CUDA measurements use the explicit non-Triton reference and compile tiers. Measured CPU warm compile is 12.0x faster than the eager reference (ratio 0.084), but the first compiled call takes 6.77 s, a break-even of ~266 calls versus ~50,000 intensity calls in a default 100-iteration x 500-local-iteration run. Automatic CPU compilation would impose that multi-second first call and a C++/Inductor toolchain dependency on every CPU install and single-call use, so CPU auto-selection stays on the eager reference and explicit backend='compile' remains available for long CPU runs. Measured non-Triton CUDA warm compile/reference ratio is 0.343; automatic CUDA selection uses the compiled tier when the fused Triton tier is unavailable.",
   "platform": "Linux-7.0.0-31-generic-x86_64-with-glibc2.39",
-  "protocol": "fresh subprocess per device; first call includes torch.compile tracing/compilation; warm timings are medians over 15 calls after 3 warmup calls; separate forward and backward timings; non-uniform grad_out with zero and negative entries; CUDA synchronised; relative error is max|compile-reference|/max|reference|",
+  "protocol": "fresh subprocess per device with isolated TorchInductor/Triton cache directories; first call includes torch.compile tracing/compilation; warm timings are medians over 15 calls after 3 warmup calls; separate forward and backward timings; non-uniform grad_out with zero and negative entries; CUDA synchronised; relative error is max|compile-reference|/max|reference|; compiled callable name, git SHA and working-tree dirty flag recorded for provenance",
   "python": "3.12.14",
   "seed": 1234,
   "torch_version": "2.7.1+cu126",
