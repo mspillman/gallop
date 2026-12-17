@@ -54,7 +54,7 @@ jobs:
       - name: Install CPU and UI dependencies
         run: uv sync --frozen --extra ui
       - name: UI test suite
-        run: uv run --frozen pytest tests/app -m "ui and not slow"
+        run: uv run --frozen --extra ui pytest tests/app -m "ui and not slow"
 
   ui-slow:
     runs-on: ubuntu-latest
@@ -68,4 +68,4 @@ jobs:
       - name: Install CPU and UI dependencies
         run: uv sync --frozen --extra ui
       - name: Slow UI example run
-        run: uv run --frozen pytest tests/app -m "slow and ui"
+        run: uv run --frozen --extra ui pytest tests/app -m "slow and ui"
