@@ -214,15 +214,10 @@ class Runner:
             fused_reason,
             fused_available=triton_available,
         )
-        compiled_sgs: frozenset[int] = getattr(
-            intensities_core, "_COMPILED_SGS", frozenset()
-        )
         compile_reason = compile_unavailable_reason(
-            int(getattr(self.structure, "sg_number")),
-            compiled_sgs,
-            allow_compile=self.settings.allow_compile,
+            allow_compile=self.settings.allow_compile
         )
-        compile_available = not getattr(intensities_core, "_compile_disabled", False)
+        compile_available = not intensities_core.compilation_disabled()
         intensity_backend = resolve_intensity_backend(
             intensity_request,
             fused_reason,

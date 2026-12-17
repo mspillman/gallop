@@ -38,7 +38,6 @@ def _bundle(
         inv_cov=torch.eye(n_refl),
         chisqd_scale_sum_1_1=torch.zeros(n_refl),
         centrosymmetric=True,
-        space_group_number=1,
         nsamples_ones=torch.ones((ext.shape[0], 1, 1)),
         position=(),
         rotation=(),
@@ -50,7 +49,6 @@ def _bundle(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
-        use_dedicated_branch=True,
     )
 
 
@@ -410,7 +408,6 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         inv_cov=chisqd_tensors["inverse_covariance_matrix"],
         chisqd_scale_sum_1_1=chisqd_tensors["chisqd_scale_sum_1_1"],
         centrosymmetric=True,
-        space_group_number=1,
         nsamples_ones=torch.ones((1, 1, 1)),
         position=(),
         rotation=(),
@@ -422,7 +419,6 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
-        use_dedicated_branch=True,
     )
     intensity_result = local._intensities_to_chisqd(intensities, bundle, None)
     assert torch.allclose(

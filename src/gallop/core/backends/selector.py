@@ -289,30 +289,13 @@ def intensities_capable(
     )
 
 
-def compile_unavailable_reason(
-    space_group_number: int,
-    compiled_space_groups: frozenset[int],
-    allow_compile: bool = True,
-) -> str | None:
+def compile_unavailable_reason(allow_compile: bool = True) -> str | None:
     """Return why the compile intensity tier cannot handle this request, or None if capable."""
     if not allow_compile:
         return "compilation is disabled"
-    if space_group_number not in compiled_space_groups:
-        return f"space group {space_group_number} has no dedicated branch to compile"
     return None
 
 
-def compile_capable(
-    space_group_number: int,
-    compiled_space_groups: frozenset[int],
-    allow_compile: bool = True,
-) -> bool:
+def compile_capable(allow_compile: bool = True) -> bool:
     """Return whether the compile intensity tier can handle the supplied request."""
-    return (
-        compile_unavailable_reason(
-            space_group_number,
-            compiled_space_groups,
-            allow_compile=allow_compile,
-        )
-        is None
-    )
+    return compile_unavailable_reason(allow_compile=allow_compile) is None

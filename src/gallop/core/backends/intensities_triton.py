@@ -94,19 +94,15 @@ def calculate_intensities(
     asymmetric_frac_coords: torch.Tensor,
     hkl: torch.Tensor,
     intensity_calc_prefix_fs: torch.Tensor,
-    intensity_calc_prefix_fs_asymmetric: torch.Tensor | None,
-    nsamples_ones: torch.Tensor | None,
     affine_matrices: torch.Tensor,
     centrosymmetric: bool,
-    space_group_number: int,
     coords_sample_major: bool = True,
 ) -> torch.Tensor:
     """Reference-compatible entry point, for any space group.
 
     Only the asymmetric coordinates, hkl, the full-cell scattering prefix and
-    the affine matrices are used. The asymmetric prefix and the reciprocal-space
-    helpers (nsamples_ones) are unused - the kernel expands the symmetry itself -
-    but stay in the signature so call sites are unchanged.
+    the affine matrices are used. The kernel expands the symmetry itself from
+    the setting-aware affine operations.
 
     coords_sample_major=False means the coordinates arrive already in the
     (n_atoms, 3, n_samples) layout the kernels use internally, skipping the
@@ -114,7 +110,7 @@ def calculate_intensities(
     emit directly.
 
     Raises Unsupported if the input cannot be handled, in which case the caller
-    in gallop.core.intensities falls back to the compiled or TorchScript
+    in gallop.core.intensities falls back to the compiled or eager reference
     implementation.
     """
     if intensity_calc_prefix_fs is None or affine_matrices is None:

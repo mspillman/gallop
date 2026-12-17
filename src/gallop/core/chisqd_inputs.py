@@ -88,14 +88,8 @@ class ChisqdInputs:
             identically.  Crystallographic centrosymmetry alone is not enough:
             origin-choice settings with a fractional inversion translation must
             pass ``False`` so both cosine and sine terms are evaluated.
-        space_group_number: International Tables space-group number.
-        use_dedicated_branch: Whether the reference intensity path may use the
-            dedicated standard-setting equations for ``space_group_number``.
-            Non-standard settings must expand through the setting-aware affine
-            matrices instead.  Defaults to ``False`` for directly constructed
-            bundles; :func:`build_chisqd_inputs` enables it only for a verified
-            standard setting.
-        nsamples_ones: Ones tensor used for full-cell symmetry expansion.
+        nsamples_ones: Ones tensor of shape ``(n_samples, n_atoms, 1)`` used when
+            appending homogeneous coordinates for explicit symmetry expansion.
         position: Per-fragment position index tensors into ``external``.
         rotation: Per-fragment quaternion index tensors into ``external``.
         torsion: Per-fragment torsion index tensors into ``internal``.
@@ -123,7 +117,6 @@ class ChisqdInputs:
     inv_cov: Tensor
     chisqd_scale_sum_1_1: Tensor
     centrosymmetric: bool
-    space_group_number: int
     nsamples_ones: Tensor
     position: tuple[Tensor, ...]
     rotation: tuple[Tensor, ...]
@@ -137,7 +130,6 @@ class ChisqdInputs:
     init_cart_coords: tuple[Tensor | None, ...]
     asymmetric_frac_coords: Tensor | None = None
     layout: Layout = Layout.SAMPLE_MAJOR
-    use_dedicated_branch: bool = False
 
     @property
     def from_cif(self) -> bool:
@@ -216,11 +208,6 @@ def normalise_chisqd_inputs(
         ValueError: If any field has an unsupported type, shape, dtype class or
             incompatible batch/reflection dimension.
     """
-    _require(
-        isinstance(inputs.use_dedicated_branch, bool),
-        "use_dedicated_branch",
-        "must be a boolean",
-    )
     _require(
         isinstance(inputs.centrosymmetric, bool),
         "centrosymmetric",
@@ -959,18 +946,8 @@ def build_chisqd_inputs(
         init_cart_coords = zm_tensors.init_cart_coords
 
     space_group = getattr(Crystal, "space_group", None)
-    space_group_number = int(Crystal.sg_number)
-    use_dedicated_branch = False
     intensity_centrosymmetric = False
     if space_group is not None:
-        try:
-            resolved_number = int(getattr(space_group, "int_number"))
-        except (AttributeError, TypeError, ValueError):
-            resolved_number = None
-        use_dedicated_branch = (
-            bool(getattr(space_group, "is_standard", False))
-            and resolved_number == space_group_number
-        )
         intensity_centrosymmetric = bool(
             getattr(space_group, "has_origin_centered_inversion", False)
         )
@@ -986,7 +963,6 @@ def build_chisqd_inputs(
         inv_cov=reflection_tensors.inv_cov,
         chisqd_scale_sum_1_1=reflection_tensors.chisqd_scale_sum_1_1,
         centrosymmetric=intensity_centrosymmetric,
-        space_group_number=space_group_number,
         nsamples_ones=nsamples_ones,
         position=position,
         rotation=rotation,
@@ -999,7 +975,6 @@ def build_chisqd_inputs(
         torsion_refinable_indices=torsion_refinable_indices,
         init_cart_coords=init_cart_coords,
         asymmetric_frac_coords=asymmetric_frac_coords,
-        use_dedicated_branch=use_dedicated_branch,
     )
     return normalise_chisqd_inputs(bundle, dtype=resolved_dtype, device=resolved_device)
 

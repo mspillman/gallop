@@ -1,10 +1,11 @@
-"""Intensity space-group oracle and known-discrepancy pins.
+"""Intensity generic symmetry-expansion physics and space-group coverage tests.
 
-The generic symmetry-expansion fallback is the oracle for the hard-coded
-International Tables branches. Allowed reflections are derived from the
-fallback over three random coordinate sets (hand-written parity rules are
-incomplete). The 19 branches that agree exactly are tested for equality; SG 5,
-SG 88 and SG 148 are pinned as characterisation/known-discrepancy tests.
+Every space group is evaluated by expanding the asymmetric unit through its
+setting-aware affine matrices and computing the full-cell structure factor.
+The 22 space groups that previously had dedicated International Tables branches,
+together with a few groups that never had branches, are checked against an
+independent full-cell oracle, and systematically absent SG 5 reflections must
+be zero.
 """
 
 from __future__ import annotations
@@ -22,11 +23,12 @@ import gallop.core.intensities as I
 import gallop.core.scattering as scattering
 import gallop.core.chisqd_inputs as chisqd_inputs
 
-VERIFIED_EQUAL_SGS = [
+STANDARD_SPACE_GROUP_COVERAGE = [
     1,
     2,
     3,
     4,
+    5,
     7,
     9,
     11,
@@ -41,9 +43,12 @@ VERIFIED_EQUAL_SGS = [
     60,
     61,
     62,
+    88,
     92,
+    148,
 ]
-FALLBACK_ONLY_SGS = [167, 194, 225]
+ADDITIONAL_SPACE_GROUP_COVERAGE = [167, 194, 225]
+ALL_COVERAGE_SGS = STANDARD_SPACE_GROUP_COVERAGE + ADDITIONAL_SPACE_GROUP_COVERAGE
 N_ATOMS = 3
 N_SAMPLES = 2
 REL_GATE = 1e-10
@@ -53,26 +58,28 @@ def _calc_intensities(
     coords: torch.Tensor,
     hkl: torch.Tensor,
     full_prefix: torch.Tensor,
-    asym_prefix: torch.Tensor | None,
     ones: torch.Tensor,
     affine: torch.Tensor,
     centric: bool,
-    sg: int,
+    backend: str = "reference",
 ) -> torch.Tensor:
-    """Evaluate the reference intensity path for explicit tensors."""
+    """Evaluate the intensity path for explicit tensors and an explicit backend."""
+    n_samples = int(coords.shape[0])
+    n_reflections = int(hkl.shape[1])
     inputs = chisqd_inputs.ChisqdInputs(
-        external=torch.zeros((1, 1), dtype=coords.dtype),
-        internal=torch.zeros((1, 1), dtype=coords.dtype),
+        external=torch.zeros((n_samples, 1), dtype=coords.dtype, device=coords.device),
+        internal=torch.zeros((n_samples, 1), dtype=coords.dtype, device=coords.device),
         hkl=hkl,
         prefix_full=full_prefix,
-        prefix_asym=asym_prefix,
+        prefix_asym=None,
         affine=affine,
-        lattice_inv=torch.eye(3, dtype=coords.dtype),
-        observed=torch.zeros(int(hkl.shape[1]), dtype=coords.dtype),
-        inv_cov=torch.eye(int(hkl.shape[1]), dtype=coords.dtype),
-        chisqd_scale_sum_1_1=torch.zeros(int(hkl.shape[1]), dtype=coords.dtype),
+        lattice_inv=torch.eye(3, dtype=coords.dtype, device=coords.device),
+        observed=torch.zeros(n_reflections, dtype=coords.dtype, device=coords.device),
+        inv_cov=torch.eye(n_reflections, dtype=coords.dtype, device=coords.device),
+        chisqd_scale_sum_1_1=torch.zeros(
+            n_reflections, dtype=coords.dtype, device=coords.device
+        ),
         centrosymmetric=centric,
-        space_group_number=sg,
         nsamples_ones=ones,
         position=(),
         rotation=(),
@@ -84,40 +91,8 @@ def _calc_intensities(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
-        use_dedicated_branch=True,
     )
-    return I.calculate_intensities(inputs, coords, backend="reference")
-
-
-def test_dedicated_space_group_table_matches_branch_chain() -> None:
-    """The compile-tier set is derived from the single dedicated-branch table."""
-    import ast
-    from pathlib import Path
-
-    source = Path(I.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    body = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "_calculate_intensities_body"
-    )
-    branch_sgs: set[int] = set()
-    for node in ast.walk(body):
-        if not isinstance(node, ast.If):
-            continue
-        test = node.test
-        if not isinstance(test, ast.Compare) or len(test.ops) != 1:
-            continue
-        if not isinstance(test.left, ast.Name) or test.left.id != "space_group_number":
-            continue
-        if not isinstance(test.ops[0], ast.Eq) or len(test.comparators) != 1:
-            continue
-        comparator = test.comparators[0]
-        if isinstance(comparator, ast.Constant) and isinstance(comparator.value, int):
-            branch_sgs.add(int(comparator.value))
-    assert branch_sgs == set(I.DEDICATED_SPACE_GROUPS)
-    assert I._COMPILED_SGS == I.DEDICATED_SPACE_GROUPS
+    return I.calculate_intensities(inputs, coords, backend=backend)
 
 
 def _relative_max_error(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -153,8 +128,8 @@ def _compatible_lattice(space_group: ResolvedSpaceGroup) -> Lattice:
     return Lattice.from_parameters(9.1, 9.1, 9.1, 90.0, 90.0, 90.0)
 
 
-def _allowed_mask(sg_number: int, hkl: np.ndarray, space_group: Any) -> np.ndarray:
-    """Non-systematically-absent reflections from the fallback over 3 seeds."""
+def _allowed_mask(hkl: np.ndarray, space_group: Any) -> np.ndarray:
+    """Non-systematically-absent reflections from the expansion over 3 seeds."""
     n_ops = len(space_group.symmetry_ops)
     affine = np.array([op.affine_matrix for op in space_group.symmetry_ops])
     centric = space_group.has_origin_centered_inversion
@@ -188,11 +163,10 @@ class _SyntheticZM:
         self.occus_no_H = np.ones(len(elements), dtype=float)
 
 
-def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
-    """Build one synthetic structure and both prefixes for a space group."""
+def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict[str, Any]:
+    """Build one synthetic structure and the full-cell prefix for a space group."""
     space_group = resolve_space_group(it_number=sg_number)
     lattice = _compatible_lattice(space_group)
-    # Use the real Crystal methods that generate the prefixes.
     from gallop.core.crystal import Crystal
 
     st = Crystal(name=f"Synthetic SG{sg_number}", ignore_H_atoms=True)
@@ -217,10 +191,6 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
         scattering.generate_intensity_calculation_prefix(st, just_asymmetric=False),
         dtype=np.float64,
     )
-    asym_prefix = np.asarray(
-        scattering.generate_intensity_calculation_prefix(st, just_asymmetric=True),
-        dtype=np.float64,
-    )
 
     def tensor(np_arr: Any, dtype: torch.dtype = torch.float64) -> torch.Tensor:
         """Wrap an array as a torch tensor with the requested dtype."""
@@ -229,7 +199,7 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
     n_ops = len(space_group.symmetry_ops)
     coords = np.tile(frac, (N_SAMPLES, 1, 1))
     ones = np.ones((N_SAMPLES, N_ATOMS, 1), dtype=np.float64)
-    allowed = _allowed_mask(sg_number, hkl_pool, space_group)
+    allowed = _allowed_mask(hkl_pool, space_group)
     return dict(
         sg=sg_number,
         symbol=space_group.symbol,
@@ -242,133 +212,73 @@ def _sg_case(sg_number: int, hkl_pool: np.ndarray | None = None) -> dict:
             tensor(coords),
             tensor(hkl_pool.T),
             tensor(full_prefix),
-            tensor(asym_prefix),
             tensor(ones),
             tensor(st.affine_matrices),
             intensity_centric,
-            sg_number,
         ),
-        full_prefix=full_prefix,
-        asym_prefix=asym_prefix,
         frac=frac,
     )
 
 
-def _branch_and_fallback(case: dict) -> tuple[Any, Any]:
-    """Evaluate the dedicated branch and generic fallback for one space-group case."""
-    branch = _calc_intensities(*case["args"])
-    fallback = I.intensities_from_full_cell_contents(
-        I.get_symmetry_equivalent_points(
-            case["args"][0], case["args"][4], case["args"][5]
-        ),
-        case["args"][1],
-        case["args"][2],
-        case["args"][6],
+def _reference_and_expansion(case: dict[str, Any]) -> tuple[Any, Any]:
+    """Evaluate the reference path and the independent full-cell expansion."""
+    coords, hkl, full_prefix, ones, affine, centric = case["args"]
+    reference = _calc_intensities(
+        coords, hkl, full_prefix, ones, affine, centric, backend="reference"
     )
-    return branch, fallback
+    expanded = I.get_symmetry_equivalent_points(coords, ones, affine)
+    oracle = I.intensities_from_full_cell_contents(expanded, hkl, full_prefix, centric)
+    return reference, oracle
 
 
-@pytest.mark.parametrize("sg", VERIFIED_EQUAL_SGS, ids=lambda s: f"SG{s}")
-def test_intensity_branch_matches_fallback_on_allowed_reflections(sg: int) -> None:
-    """The hard-coded branch equals the generic fallback on allowed reflections."""
+@pytest.mark.parametrize("sg", ALL_COVERAGE_SGS, ids=lambda s: f"SG{s}")
+def test_generic_expansion_matches_full_cell_oracle_for_all_space_groups(
+    sg: int,
+) -> None:
+    """Every space group uses the generic expansion and matches the full-cell oracle."""
     case = _sg_case(sg)
-    mask = case["allowed"]
-    assert mask.any()
-    branch, fallback = _branch_and_fallback(case)
-    b = branch[:, torch.from_numpy(mask)]
-    f = fallback[:, torch.from_numpy(mask)]
-    assert _relative_max_error(b, f) <= REL_GATE
+    reference, oracle = _reference_and_expansion(case)
+    assert reference.shape == oracle.shape
+    assert _relative_max_error(reference, oracle) <= REL_GATE
 
 
-@pytest.mark.parametrize("sg", FALLBACK_ONLY_SGS, ids=lambda s: f"SG{s}")
-def test_fallback_only_space_groups_match_reference(sg: int) -> None:
-    """Space groups without a dedicated branch use the generic fallback."""
-    case = _sg_case(sg)
-    branch, fallback = _branch_and_fallback(case)
-    assert _relative_max_error(branch, fallback) <= REL_GATE
-
-
-def test_intensity_sg5_allowed_reflections_match_fallback() -> None:
-    """SG 5 agrees with the fallback on allowed h+k even reflections."""
+def test_intensity_sg5_systematic_absences_are_zero() -> None:
+    """SG 5 expands symmetrically so systematically absent h+k odd reflections are zero."""
     case = _sg_case(5)
     mask = case["allowed"]
     assert mask.any()
-    branch, fallback = _branch_and_fallback(case)
+    reference, oracle = _reference_and_expansion(case)
+    allowed = torch.from_numpy(mask)
+    assert _relative_max_error(reference[:, allowed], oracle[:, allowed]) <= REL_GATE
+    forbidden = ~mask
+    assert forbidden.any()
     assert (
-        _relative_max_error(
-            branch[:, torch.from_numpy(mask)], fallback[:, torch.from_numpy(mask)]
-        )
-        <= REL_GATE
+        torch.max(torch.abs(reference[:, torch.from_numpy(forbidden)])).item() <= 1e-12
     )
 
 
-@pytest.mark.xfail(
-    reason="SG 5 (C2) branch returns non-zero on systematically absent h+k odd reflections",
-    strict=True,
-)
-@pytest.mark.xfail_bug
-def test_intensity_sg5_forbidden_reflections_are_zero() -> None:
-    """The intended behaviour is zero intensity on systematically absent reflections."""
-    case = _sg_case(5)
-    forbidden = ~case["allowed"]
-    assert forbidden.any()
-    branch, _fallback = _branch_and_fallback(case)
-    assert torch.max(torch.abs(branch[:, torch.from_numpy(forbidden)])) <= 1e-12
-
-
-@pytest.mark.characterisation
-def test_intensity_sg5_characterises_nonzero_forbidden_reflections() -> None:
-    """Record the current SG 5 systematic-absence leakage."""
-    case = _sg_case(5)
-    forbidden = ~case["allowed"]
-    assert forbidden.any()
-    branch, fallback = _branch_and_fallback(case)
-    b_forbidden = branch[:, torch.from_numpy(forbidden)]
-    f_forbidden = fallback[:, torch.from_numpy(forbidden)]
-    assert torch.max(torch.abs(f_forbidden)) <= 1e-12
-    assert torch.max(torch.abs(b_forbidden)) > 1e-3
-
-
-@pytest.mark.characterisation
-def test_intensity_sg88_characterises_disagreement_on_allowed_reflections() -> None:
-    """Pin the current SG 88 disagreement on allowed reflections without asserting equality."""
-    case = _sg_case(88)
-    mask = case["allowed"]
-    assert mask.any()
-    branch, fallback = _branch_and_fallback(case)
-    b = branch[:, torch.from_numpy(mask)]
-    f = fallback[:, torch.from_numpy(mask)]
-    max_abs = float((b - f).abs().max().item())
-    scale = float(f.abs().max().item())
-    assert scale > 0.0 and max_abs > 0.5 * scale  # rel. dev ~1, not a typo
-    assert _relative_max_error(b, f) > 0.5
-
-
-@pytest.mark.characterisation
-def test_intensity_sg148_characterises_rhombohedral_setting_mismatch() -> None:
-    """SG 148 branch uses rhombohedral coordinates while the fallback uses hexagonal."""
-    case = _sg_case(148)
-    mask = case["allowed"]
-    assert mask.any()
-    branch, fallback = _branch_and_fallback(case)
-    b = branch[:, torch.from_numpy(mask)]
-    f = fallback[:, torch.from_numpy(mask)]
-    assert _relative_max_error(b, f) > 0.5
-
-    # The commented-out hexagonal expression in intensities.py still does not
-    # reproduce the fallback - it is not a verified drop-in fix.
-    hkl = case["hkl"][mask]
-    h, k, l = hkl[:, 0], hkl[:, 1], hkl[:, 2]
-    x, y, z = case["frac"][:, 0], case["frac"][:, 1], case["frac"][:, 2]
-    i_index = -1.0 * (h + k)
-    chkl = np.cos(2.0 * np.pi * (k + l - h) / 3.0)[:, None]
-    hxkylz = 2.0 * np.pi * (h[:, None] * x + k[:, None] * y + l[:, None] * z)
-    kxiyhz = 2.0 * np.pi * (k[:, None] * x + i_index[:, None] * y + l[:, None] * z)
-    ixhylz = 2.0 * np.pi * (i_index[:, None] * x + h[:, None] * y + l[:, None] * z)
-    a_term = 2.0 * (1.0 + 2.0 * chkl) * np.cos(hxkylz) * np.cos(kxiyhz) * np.cos(ixhylz)
-    hex_int = (np.einsum("pa,pa->p", case["asym_prefix"][mask], a_term)) ** 2
-    hex_t = torch.from_numpy(hex_int.astype(np.float64))
-    assert _relative_max_error(hex_t, f[0].to(torch.float64)) > 0.1
+@pytest.mark.triton
+@pytest.mark.parametrize("sg", [5, 88, 148], ids=lambda s: f"SG{s}")
+def test_fused_matches_reference_for_setting_resolved_space_groups(sg: int) -> None:
+    """The fused kernel matches the generic reference for SG 5, SG 88 and SG 148."""
+    case = _sg_case(sg)
+    device = torch.device("cuda")
+    dtype = torch.float32
+    coords, hkl, full_prefix, ones, affine, centric = (
+        *(
+            tensor.to(device=device, dtype=dtype).contiguous()
+            for tensor in case["args"][:5]
+        ),
+        case["args"][5],
+    )
+    mask = torch.from_numpy(case["allowed"]).to(device=device)
+    reference = _calc_intensities(
+        coords, hkl, full_prefix, ones, affine, centric, backend="reference"
+    )
+    fused = _calc_intensities(
+        coords, hkl, full_prefix, ones, affine, centric, backend="fused"
+    )
+    assert _relative_max_error(fused[:, mask], reference[:, mask]) <= 2e-4
 
 
 @pytest.mark.parametrize("sg", [1, 2, 19, 62], ids=lambda s: f"SG{s}")
@@ -427,54 +337,57 @@ def test_full_cell_intensities_match_numpy_structure_factor(
 
 def test_calculate_intensities_physical_invariances() -> None:
     """Translation, atom permutation and occupancy scaling transform intensities as expected."""
-    case = _sg_case(1)
-    coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg = [
+    case = _sg_case(14)
+    coords, hkl, full_prefix, ones, affine, centric = [
         value.clone() if isinstance(value, torch.Tensor) else value
         for value in case["args"]
     ]
     reference = _calc_intensities(
-        coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
+        coords, hkl, full_prefix, ones, affine, centric, backend="reference"
     )
     translated = coords + torch.tensor([1.0, -2.0, 3.0], dtype=coords.dtype)
     assert torch.allclose(
         _calc_intensities(
-            translated, hkl, full_prefix, asym_prefix, ones, affine, centric, sg
+            translated, hkl, full_prefix, ones, affine, centric, backend="reference"
         ),
         reference,
         atol=1e-10,
     )
     permutation = torch.tensor([2, 0, 1])
     permuted_coords = coords[:, permutation, :]
-    permuted_asym = asym_prefix[:, permutation]
+    n_ops = int(affine.shape[0])
+    n_atoms = int(coords.shape[1])
+    n_refl = int(hkl.shape[1])
+    permuted_prefix = full_prefix.reshape(n_refl, n_ops, n_atoms)[
+        :, :, permutation
+    ].reshape(n_refl, n_ops * n_atoms)
     assert torch.allclose(
         _calc_intensities(
-            permuted_coords, hkl, full_prefix, permuted_asym, ones, affine, centric, sg
+            permuted_coords,
+            hkl,
+            permuted_prefix,
+            ones,
+            affine,
+            centric,
+            backend="reference",
         ),
         reference,
         atol=1e-10,
     )
     doubled = _calc_intensities(
-        coords, hkl, 2.0 * full_prefix, 2.0 * asym_prefix, ones, affine, centric, sg
+        coords,
+        hkl,
+        2.0 * full_prefix,
+        ones,
+        affine,
+        centric,
+        backend="reference",
     )
     assert torch.allclose(doubled, 4.0 * reference, atol=1e-10)
     single = _calc_intensities(
-        coords[:1], hkl, full_prefix, asym_prefix, ones[:1], affine, centric, sg
+        coords[:1], hkl, full_prefix, ones[:1], affine, centric, backend="reference"
     )
     assert torch.allclose(single[0], reference[0], atol=1e-10)
-
-
-def test_unknown_space_group_number_uses_generic_fallback() -> None:
-    """An unknown space-group number dispatches through the affine symmetry fallback."""
-    case = _sg_case(1)
-    coords, hkl, full_prefix, asym_prefix, ones, affine, centric, _sg = case["args"]
-    out = _calc_intensities(
-        coords, hkl, full_prefix, asym_prefix, ones, affine, centric, 999
-    )
-    full_cell = I.get_symmetry_equivalent_points(coords, ones, affine)
-    expected = I.intensities_from_full_cell_contents(
-        full_cell, hkl, full_prefix, centric
-    )
-    assert torch.allclose(out, expected, atol=1e-10)
 
 
 def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -> None:
@@ -497,16 +410,14 @@ def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -
 def test_calculate_intensities_zero_scattering_prefix_is_zero() -> None:
     """A zero scattering prefix yields zero intensities."""
     case = _sg_case(1)
-    coords, hkl, full_prefix, asym_prefix, ones, affine, centric, sg = case["args"]
-    zero_prefix = torch.zeros_like(asym_prefix)
+    coords, hkl, full_prefix, ones, affine, centric = case["args"]
     out = _calc_intensities(
         coords,
         hkl,
         torch.zeros_like(full_prefix),
-        zero_prefix,
         ones,
         affine,
         centric,
-        sg,
+        backend="reference",
     )
     assert torch.equal(out, torch.zeros_like(out))

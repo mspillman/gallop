@@ -397,7 +397,6 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
         inv_cov=torch.eye(3, dtype=torch.float32),
         chisqd_scale_sum_1_1=torch.ones(3, dtype=torch.float32),
         centrosymmetric=True,
-        space_group_number=1,
         nsamples_ones=torch.ones((2, 1, 1), dtype=torch.float32),
         position=(),
         rotation=(),
@@ -409,7 +408,6 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
-        use_dedicated_branch=True,
     )
     result = chisqd.get_chisqd(inputs, profile=profile_args)
     expected = chisqd.calc_prof_chisqd(calculated, **profile_args)

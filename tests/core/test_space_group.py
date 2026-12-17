@@ -11,7 +11,6 @@ from pymatgen.core.operations import SymmOp
 from pymatgen.symmetry.groups import SpaceGroup
 
 from gallop.core import chisqd, chisqd_inputs, intensities
-from gallop.core.backends.selector import BackendUnavailableError
 from gallop.core.crystal import Crystal
 from gallop.core.space_group import (
     ResolvedSpaceGroup,
@@ -47,6 +46,30 @@ _ORIGIN_CHOICE_CASES: tuple[
 ] = (
     (48, "1", (10.0, 11.0, 12.0, 90.0, 90.0, 90.0)),
     (50, "1", (10.0, 11.0, 12.0, 90.0, 90.0, 90.0)),
+)
+_STANDARD_SETTING_ORDER_SGS = (
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    18,
+    19,
+    29,
+    33,
+    60,
+    61,
+    62,
+    88,
+    92,
+    148,
 )
 
 
@@ -332,7 +355,7 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
     setting: str,
     cell: tuple[float, float, float, float, float, float],
 ) -> None:
-    """Non-standard settings bypass the dedicated branch table and match generic expansion."""
+    """Non-standard settings reference intensities match generic expansion."""
     crystal = _synthetic_cif_crystal(it_number, setting, cell)
     inputs = chisqd_inputs.build_chisqd_inputs(
         crystal,
@@ -343,7 +366,6 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
         from_CIF=True,
     )
     assert inputs.asymmetric_frac_coords is not None
-    assert inputs.use_dedicated_branch is False
     assert crystal.space_group is not None
     assert inputs.centrosymmetric is (crystal.space_group.has_origin_centered_inversion)
     coords = inputs.asymmetric_frac_coords
@@ -355,25 +377,6 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
         expanded, inputs.hkl, inputs.prefix_full, inputs.centrosymmetric
     )
     assert torch.allclose(reference, oracle, atol=1e-10)
-
-    branch = intensities._calculate_intensities_body(
-        coords,
-        inputs.hkl,
-        inputs.prefix_full,
-        inputs.prefix_asym,
-        inputs.nsamples_ones,
-        inputs.affine,
-        inputs.centrosymmetric,
-        it_number,
-        True,
-    )
-    if it_number in intensities.DEDICATED_SPACE_GROUPS:
-        assert _relative_max_error(branch, reference) > 0.1
-    else:
-        assert torch.allclose(branch, reference, atol=1e-10)
-
-    with pytest.raises(BackendUnavailableError, match="no dedicated branch"):
-        intensities.calculate_intensities(inputs, coords, backend="compile")
 
     chisqd_reference = chisqd.calc_int_chisqd(
         reference,
@@ -450,7 +453,6 @@ def test_nonstandard_setting_fused_intensities_and_chisqd_match_reference(
     )
     assert inputs.asymmetric_frac_coords is not None
     assert crystal.space_group is not None
-    assert inputs.use_dedicated_branch is crystal.space_group.is_standard
     assert inputs.centrosymmetric is (crystal.space_group.has_origin_centered_inversion)
     coords = inputs.asymmetric_frac_coords
     reference = intensities.calculate_intensities(inputs, coords, backend="reference")
@@ -551,7 +553,6 @@ def test_origin_choice_inversion_uses_both_structure_factor_components() -> None
         from_CIF=True,
     )
     assert inputs.centrosymmetric is False
-    assert inputs.use_dedicated_branch is True
     assert inputs.asymmetric_frac_coords is not None
     reference = intensities.calculate_intensities(
         inputs, inputs.asymmetric_frac_coords, backend="reference"
@@ -609,7 +610,6 @@ def test_standard_inversion_settings_keep_origin_centered_intensity_shortcut(
         from_CIF=True,
     )
     assert inputs.centrosymmetric is True
-    assert inputs.use_dedicated_branch is True
 
 
 def test_all_hall_numbers_match_spglib_database_settings() -> None:
@@ -674,11 +674,11 @@ def test_all_international_numbers_match_pymatgen_standard_settings() -> None:
         validate_space_group_operations(with_lattice.symmetry_ops, lattice=lattice)
 
 
-@pytest.mark.parametrize("sg_number", sorted(intensities.DEDICATED_SPACE_GROUPS))
-def test_dedicated_standard_settings_preserve_pymatgen_operation_order(
+@pytest.mark.parametrize("sg_number", _STANDARD_SETTING_ORDER_SGS)
+def test_standard_settings_preserve_pymatgen_operation_order(
     sg_number: int,
 ) -> None:
-    """Standard settings used by dedicated branches preserve pymatgen operation order."""
+    """Standard settings preserve pymatgen operation order for the covered groups."""
     resolved = resolve_space_group(it_number=sg_number)
     pymatgen_group = SpaceGroup.from_int_number(sg_number)
     expected_affines = np.asarray(
@@ -703,7 +703,7 @@ def test_cell_compatibility_uses_scale_normalised_tolerance() -> None:
 
 
 def test_from_dict_rejects_inconsistent_space_group_metadata() -> None:
-    """Tampered serialized setting metadata cannot select an inconsistent branch."""
+    """Tampered serialized setting metadata cannot select an inconsistent setting."""
     resolved = resolve_space_group(it_number=14, setting="b3")
     data = resolved.as_dict()
     assert ResolvedSpaceGroup.from_dict(data) == resolved
@@ -732,7 +732,7 @@ def test_from_dict_rejects_inconsistent_space_group_metadata() -> None:
 def test_build_chisqd_inputs_defaults_to_generic_path_without_resolved_setting() -> (
     None
 ):
-    """An unresolved crystal uses the safe generic branch and does not short-cut B."""
+    """An unresolved crystal uses the conservative intensity path and does not short-cut B."""
     crystal = _synthetic_cif_crystal(14, "b3", (10.0, 11.0, 12.0, 90.0, 105.0, 90.0))
     crystal.space_group = None
     crystal.centrosymmetric = True
@@ -744,7 +744,6 @@ def test_build_chisqd_inputs_defaults_to_generic_path_without_resolved_setting()
         requires_grad=False,
         from_CIF=True,
     )
-    assert inputs.use_dedicated_branch is False
     assert inputs.centrosymmetric is False
     with pytest.raises(ValueError, match="centrosymmetric"):
         chisqd_inputs.normalise_chisqd_inputs(

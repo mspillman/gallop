@@ -22,10 +22,9 @@ def get_symmetry_equivalent_points(
     frac_coords: Tensor, nsamples_ones: Tensor, affine_matrices: Tensor
 ) -> Tensor:
     """
-    This code is a generic way to find all symmetry related positions in the
-    unit cell from the affine-matrices of the space group. There are faster ways
-    to generate intensities for some space groups, but these need to be coded
-    separately. This function works in the generic case.
+    Find all symmetry related positions in the unit cell from the affine
+    matrices of the space group's resolved setting. This generic expansion
+    serves every space group without space-group-specific equations.
 
     Args:
         frac_coords (Tensor): Fractional coordinates for the asymmetric unit,
@@ -53,8 +52,7 @@ def intensities_from_full_cell_contents(
     centrosymmetric: bool,
 ) -> Tensor:
     """
-    Fall back generic method for intensity calculation if the space group is not
-    included in calculate_intensities
+    Calculate full-cell intensities from expanded atomic coordinates.
 
     Args:
         frac_all (Tensor): Coordinates of all atoms in the unit cell
@@ -93,7 +91,6 @@ def _intensities_from_symmetry_expansion(
     asymmetric_frac_coords: Tensor,
     hkl: Tensor,
     intensity_calc_prefix_fs: Tensor,
-    nsamples_ones: Tensor,
     affine_matrices: Tensor,
     centrosymmetric: bool,
 ) -> Tensor:
@@ -103,7 +100,6 @@ def _intensities_from_symmetry_expansion(
         asymmetric_frac_coords: Asymmetric-unit fractional coordinates.
         hkl: Miller indices of the observed reflections.
         intensity_calc_prefix_fs: Full-cell scattering prefix.
-        nsamples_ones: Ones tensor used to append homogeneous coordinates.
         affine_matrices: Setting-specific space-group affine matrices.
         centrosymmetric: Whether inversion is centered on the origin modulo
             lattice translations, so the sine structure-factor sum is zero.
@@ -111,895 +107,13 @@ def _intensities_from_symmetry_expansion(
     Returns:
         Calculated intensities of shape ``(n_samples, n_reflections)``.
     """
+    ones = torch.ones_like(asymmetric_frac_coords[..., :1])
     frac_all = get_symmetry_equivalent_points(
-        asymmetric_frac_coords, nsamples_ones, affine_matrices
+        asymmetric_frac_coords, ones, affine_matrices
     )
     return intensities_from_full_cell_contents(
         frac_all, hkl, intensity_calc_prefix_fs, centrosymmetric
     )
-
-
-def _calculate_intensities_body(
-    asymmetric_frac_coords: Tensor,
-    hkl: Tensor,
-    intensity_calc_prefix_fs: Tensor,
-    intensity_calc_prefix_fs_asymmetric: Tensor,
-    nsamples_ones: Tensor,
-    affine_matrices: Tensor,
-    centrosymmetric: bool,
-    space_group_number: int,
-    use_dedicated_branch: bool = True,
-) -> Tensor:
-    """
-    Calculate the intensities for a set of Miller indices and atomic fractional
-    coordinates. For some space groups, an equation taken from the International
-    Tables of Crystallography has been used to allow the structure factors to be
-    determined directly from the contents of the asymmetric unit.
-    If this equation has not been added to the code, then the fall-back method
-    is to generate the equivalent positions within the unit cell, and then
-    determine the structure factors using the general P1 equation (or P-1 if
-    centrosymmetric). Note: equations taken from international tables may not
-    be faster or use less memory than the fallback method - testing is advised!
-
-    Args:
-        asymmetric_frac_coords (Tensor): The fractional coordinates of the atoms
-            in the asymmetric unit
-        hkl (Tensor): The hkl Miller indices of the observed reflections
-        intensity_calc_prefix_fs (Tensor): The atomic scattering factors,
-            occupancies and DW-factors of all atoms in the unit cell.
-            Only used in fallback method, generated with a Crystal object.
-        intensity_calc_prefix_fs_asymmetric (Tensor): The atomic scattering
-            factors, occupancies and DW-factors of atoms in the asymmetric unit.
-            Generated with a Crystal object.
-        nsamples_ones (Tensor): a tensor of ones, with the
-            shape(nsamples, natoms, 1). Only used in fallback method
-        affine_matrices (Tensor): Tensor of affine matrices obtained from
-            pymatgen. Only used in fallback method
-        centrosymmetric (bool): True if the space group has an origin-centered
-            inversion (integral translation modulo the unit cell), so the
-            full-cell sine sum vanishes; False otherwise.
-        space_group_number (integer): The space group number for the current
-            crystal
-        use_dedicated_branch (bool): Whether the dedicated standard-setting
-            equations for ``space_group_number`` may be used. Non-standard
-            settings skip the branch table and expand through ``affine_matrices``.
-
-    Returns:
-        intensities: A tensor of shape (n_samples, n_reflections) containing
-                    the calculated intensities for all hkl's.
-    """
-    pi = 3.141592653589793
-    peaks = hkl.shape[1]
-    if not use_dedicated_branch:
-        return _intensities_from_symmetry_expansion(
-            asymmetric_frac_coords,
-            hkl,
-            intensity_calc_prefix_fs,
-            nsamples_ones,
-            affine_matrices,
-            centrosymmetric,
-        )
-    if space_group_number == 1:
-        # P1
-        hxkylz = 2 * pi * torch.einsum("ji,klj->kil", hkl, asymmetric_frac_coords)
-        Asqd = (
-            torch.einsum(
-                "ij,bij->bij", intensity_calc_prefix_fs_asymmetric, torch.cos(hxkylz)
-            ).sum(dim=2)
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum(
-                "ij,bij->bij", intensity_calc_prefix_fs_asymmetric, torch.sin(hxkylz)
-            ).sum(dim=2)
-            ** 2
-        )
-        # (a + ib) * (a - ib) = a^2 + b^2
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 2:
-        # P-1
-        hxkylz = 2 * pi * torch.einsum("ji,klj->kil", hkl, asymmetric_frac_coords)
-        A = 2 * torch.cos(hxkylz)
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 3:
-        # P2
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-            )
-        )
-        ky = 2 * pi * torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-
-        chl = torch.cos(hl)
-        cky = torch.cos(ky)
-        sky = torch.sin(ky)
-
-        A = 2 * chl * cky
-        B = 2 * chl * sky
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 4:
-        # P21
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + hkl[1].view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - hkl[1].view(1, peaks, 1) / 4
-            )
-        )
-
-        chl = torch.cos(hl)
-        cky = torch.cos(ky)
-        sky = torch.sin(ky)
-
-        A = 2 * chl * cky
-        B = 2 * chl * sky
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 5:
-        # C2
-        # This expression is simpler and quicker than the style used
-        # in the other space groups. For reference, it would be:
-        # A = 4 * cos(2pi (h+k/4))*cos(2pi(hx+lz))*cos(2piky)
-        # B = 4 * cos(2pi (h+k/4))*cos(2pi(hx+lz))*sin(2piky)
-        # This would require a minimum of 4 x trig functions to determine
-        # whereas the following only requires 3.
-        chl = torch.cos(
-            2.0
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-            )
-        )
-        ky = 2 * pi * torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-
-        A = 4 * chl * torch.cos(ky)
-        B = 4 * chl * torch.sin(ky)
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 7:
-        # Pc
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-
-        chl = torch.cos(hl)
-        shl = torch.sin(hl)
-        cky = torch.cos(ky)
-        A = 2 * chl * cky
-        B = 2 * shl * cky
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 9:
-        # Cc
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        hk = (2 * pi * (hkl[0] + hkl[1]) / 4).view(1, peaks, 1)
-
-        chl = torch.cos(hl)
-        shl = torch.sin(hl)
-        cky = torch.cos(ky)
-        c_sqd_hk = torch.cos(hk) ** 2
-        A = 4 * c_sqd_hk * chl * cky
-        B = 4 * c_sqd_hk * shl * cky
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 11:
-        # P21/m
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + hkl[1].view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - hkl[1].view(1, peaks, 1) / 4
-            )
-        )
-
-        A = 4 * torch.cos(hl) * torch.cos(ky)
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 12:
-        # C2/m
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1]))
-        )
-        hk = (2 * pi * (hkl[0] + hkl[1]) / 4).view(1, peaks, 1)
-        c_sqd_hk = torch.cos(hk) ** 2
-        A = 8 * c_sqd_hk * torch.cos(hl) * torch.cos(ky)
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 13:
-        # P2/c
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        A = 4 * torch.cos(hl) * torch.cos(ky)
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 14:
-        # P21/c
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + (hkl[1] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - (hkl[1] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        A = 4 * torch.cos(hl) * torch.cos(ky)
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 15:
-        # C2/c
-        hl = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - hkl[2].view(1, peaks, 1) / 4
-            )
-        )
-        # The initial term involving only h and k could be calculated in advance.
-        A = 8 * (
-            ((torch.cos((2 * pi * (hkl[0] + hkl[1])) / 4)) ** 2).view(1, peaks, 1)
-            * torch.cos(hl)
-            * torch.cos(ky)
-        )
-
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 18:
-        # P21212
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + (hkl[0] + hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - (hkl[0] + hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = 2 * pi * torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-
-        shx = torch.sin(hx)
-        sky = torch.sin(ky)
-        slz = torch.sin(lz)
-
-        A = 4 * chx * cky * clz
-        B = -4 * shx * sky * slz
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 19:
-        # P212121
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                - (hkl[0] - hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - (hkl[1] - hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                - (hkl[2] - hkl[0]).view(1, peaks, 1) / 4
-            )
-        )
-
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-
-        shx = torch.sin(hx)
-        sky = torch.sin(ky)
-        slz = torch.sin(lz)
-
-        A = 4 * chx * cky * clz
-        B = -4 * shx * sky * slz
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 29:
-        # Pca21
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                - (hkl[0] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                + (hkl[0]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + (hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-        slz = torch.sin(lz)
-
-        A = 4 * chx * cky * clz
-        B = 4 * chx * cky * slz
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 33:
-        # Pna21
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                - (hkl[0] + hkl[1] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                + (hkl[0] + hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + (hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-        slz = torch.sin(lz)
-
-        A = 4 * chx * cky * clz
-        B = 4 * chx * cky * slz
-
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 60:
-        # Pbcn
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + (hkl[0] + hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                + (hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                - (hkl[0] + hkl[1] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-
-        A = 8 * chx * cky * clz
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 61:
-        # Pbca
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                - (hkl[0] - hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - (hkl[1] - hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                - (hkl[2] - hkl[0]).view(1, peaks, 1) / 4
-            )
-        )
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-
-        A = 8 * chx * cky * clz
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 62:
-        # Pnma
-        hx = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                - (hkl[0] + hkl[1] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        ky = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                + (hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        lz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + (hkl[0] + hkl[2]).view(1, peaks, 1) / 4
-            )
-        )
-        chx = torch.cos(hx)
-        cky = torch.cos(ky)
-        clz = torch.cos(lz)
-
-        A = 8 * chx * cky * clz
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 88:
-        # I41/a
-        chkl = torch.cos(2 * pi * (hkl[0] + hkl[1] + hkl[2]).view(1, peaks, 1) / 4)
-        chxky = torch.cos(
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 1])
-                - (hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        clz_k = torch.cos(
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + (hkl[1]).view(1, peaks, 1) / 4
-            )
-        )
-        chykx = torch.cos(
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 1])
-                - torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 0])
-                - (hkl[0]).view(1, peaks, 1) / 4
-            )
-        )
-        clz_h = torch.cos(
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-                + (hkl[0]).view(1, peaks, 1) / 4
-            )
-        )
-
-        A = 8 * chkl * ((chkl * chxky * clz_k) + (chykx * clz_h))
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    elif space_group_number == 92:
-        hpk = hkl[0] + hkl[1]
-        hmk = hkl[0] - hkl[1]
-        xpy = asymmetric_frac_coords[:, :, 0] + asymmetric_frac_coords[:, :, 1]
-        xmy = asymmetric_frac_coords[:, :, 0] - asymmetric_frac_coords[:, :, 1]
-        lz = torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 2])
-        l2 = (hkl[2] / 2).view(1, peaks, 1)
-        l4 = (hkl[2] / 4).view(1, peaks, 1)
-        chk = torch.cos(pi * hpk).view(1, peaks, 1)
-        hpkxpy = torch.einsum("i,jk->jik", hpk, xpy)
-        hmkxmy = torch.einsum("i,jk->jik", hmk, xmy)
-        hpkxmy = torch.einsum("i,jk->jik", hpk, xmy)
-        hmkxpy = torch.einsum("i,jk->jik", hmk, xpy)
-
-        A = 4 * (
-            torch.cos(pi * hpkxpy)
-            * torch.cos(pi * (hmkxmy - l2))
-            * torch.cos(2 * pi * (lz + l4))
-            + chk
-            * torch.cos(pi * (hmkxpy - l2))
-            * torch.cos(pi * hpkxmy)
-            * torch.cos(2 * pi * lz)
-        )
-        B = -4 * (
-            torch.sin(pi * hpkxpy)
-            * torch.sin(pi * (hmkxmy - l2))
-            * torch.sin(2 * pi * (lz + l4))
-            - chk
-            * torch.sin(pi * (hmkxpy - l2))
-            * torch.sin(pi * hpkxmy)
-            * torch.sin(2 * pi * lz)
-        )
-        Asqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-        Bsqd = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, B).sum(
-                dim=2
-            )
-            ** 2
-        )
-        intensities = Asqd + Bsqd
-
-    elif space_group_number == 148:
-        # R-3
-        # Using Rhombohedral coordinates
-        hxkylz = 2 * pi * torch.einsum("ji,klj->kil", hkl, asymmetric_frac_coords)
-        kxlyhz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 1])
-                + torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 2])
-            )
-        )
-        lxhykz = (
-            2
-            * pi
-            * (
-                torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:, :, 0])
-                + torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:, :, 1])
-                + torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:, :, 2])
-            )
-        )
-
-        chx = torch.cos(hxkylz)
-        ckx = torch.cos(kxlyhz)
-        clx = torch.cos(lxhykz)
-
-        A = 2 * (chx + ckx + clx)
-
-        # Using hexagonal coordinates, the equivalent equations would be as below
-        # i = -1*(hkl[0] + hkl[1])
-        # chkl   = torch.cos(2 * pi * (hkl[1] + hkl[2] - hkl[0]).view(1,peaks,1)/3)
-        # hxkylz = 2 * pi * torch.einsum("ji,klj->kil", hkl, asymmetric_frac_coords)
-        # kxiyhz = 2 * pi * (torch.einsum("i,jk->jik", hkl[1], asymmetric_frac_coords[:,:,0])
-        #                    + torch.einsum("i,jk->jik", i, asymmetric_frac_coords[:,:,1])
-        #                    + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:,:,2]))
-        # ixhylz = 2 * pi * (torch.einsum("i,jk->jik", i, asymmetric_frac_coords[:,:,0])
-        #                    + torch.einsum("i,jk->jik", hkl[0], asymmetric_frac_coords[:,:,1])
-        #                    + torch.einsum("i,jk->jik", hkl[2], asymmetric_frac_coords[:,:,2]))
-        # chx = torch.cos(hxkylz)
-        # ckx = torch.cos(kxiyhz)
-        # cix = torch.cos(ixhylz)#
-        # A = 2 * (1 + 2*chkl) * chx * ckx * cix
-
-        intensities = (
-            torch.einsum("ij,bij->bij", intensity_calc_prefix_fs_asymmetric, A).sum(
-                dim=2
-            )
-            ** 2
-        )
-
-    else:
-        # Use a fall-back method to generate all equivalent positions in the unit cell
-        intensities = _intensities_from_symmetry_expansion(
-            asymmetric_frac_coords,
-            hkl,
-            intensity_calc_prefix_fs,
-            nsamples_ones,
-            affine_matrices,
-            centrosymmetric,
-        )
-
-    return intensities
 
 
 def apply_MD_PO_correction(
@@ -1041,26 +155,21 @@ def apply_MD_PO_correction(
 
 
 # ---------------------------------------------------------------------------
-# Fused intensity calculation with torch.compile.
+# Intensity reference body and compiled tier.
 #
-# The eager implementation materialises a
-# (n_samples, n_reflections, n_atoms) tensor and touches it several times, so
-# it already runs near the memory roofline. Inductor fuses away the
-# intermediate (and the backward pass), making it the preferred compiled path
-# for the space groups with dedicated equations. Compilation is controlled by
-# the explicit allow_compile and compile_mode arguments resolved from Settings.
+# The reference body expands the asymmetric unit with the setting-aware affine
+# matrices and evaluates the full-cell structure factor. It has no
+# space-group-specific branches: the same traceable PyTorch operations serve
+# every space group and every setting. On non-Triton CUDA the compiled body is
+# substantially faster than the eager reference, so the compile tier compiles
+# this generic expansion path for every space group. Compilation is controlled
+# by the explicit allow_compile and compile_mode arguments resolved from
+# Settings.
 # ---------------------------------------------------------------------------
 
-# Single source for the space groups with dedicated structure-factor branches.
-# The branch chain in _calculate_intensities_body must match this set; the
-# compile tier and selector consume this same set rather than keeping a copy.
-DEDICATED_SPACE_GROUPS = frozenset(
-    {1, 2, 3, 4, 5, 7, 9, 11, 12, 13, 14, 15, 18, 19, 29, 33, 60, 61, 62, 88, 92, 148}
-)
-_COMPILED_SGS = DEDICATED_SPACE_GROUPS
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
 
-_compiled_calculate_intensities = None
+_compiled_intensities = None
 _compile_warmed = False
 _compile_disabled = False
 _triton_unavailable_announced = False
@@ -1079,15 +188,14 @@ def calculate_intensities(
     """Calculate PXRD intensities for a typed input bundle and coordinates.
 
     Dispatches to the fused Triton kernel when the capability predicate holds,
-    then the torch.compile'd implementation for space groups with a dedicated
-    structure-factor equation, and finally the eager PyTorch reference body.
-    An explicit backend requests one tier: an incapable explicit request raises
-    BackendUnavailableError naming the unmet condition, while automatic
-    selection falls back to the next tier.
+    then the torch.compile'd generic symmetry-expansion body, and finally the
+    eager symmetry-expansion body. An explicit backend requests one tier: an
+    incapable explicit request raises BackendUnavailableError naming the unmet
+    condition, while automatic selection falls back to the next tier.
 
     Args:
-        inputs: Frozen chisqd input bundle carrying reflections, prefixes,
-            affine matrices, symmetry flags and the space-group number.
+        inputs: Frozen chisqd input bundle carrying reflections, scattering
+            prefixes, affine matrices and symmetry flags.
         asymmetric_frac_coords: Atomic fractional coordinates in either the
             sample-major (n_samples, n_atoms, 3) layout or, when
             ``coords_sample_major`` is False, the atom-major
@@ -1109,18 +217,14 @@ def calculate_intensities(
         backends.BackendUnavailableError: If an explicitly requested backend
             cannot handle the input.
     """
-    global _compiled_calculate_intensities
+    global _compiled_intensities
     global _compile_warmed, _compile_disabled
     global _triton_unavailable_announced, _fused_disabled
 
     hkl = inputs.hkl
     intensity_calc_prefix_fs = inputs.prefix_full
-    intensity_calc_prefix_fs_asymmetric = inputs.prefix_asym
-    nsamples_ones = inputs.nsamples_ones
     affine_matrices = inputs.affine
     centrosymmetric = inputs.centrosymmetric
-    space_group_number = inputs.space_group_number
-    use_dedicated_branch = inputs.use_dedicated_branch
 
     if compile_mode not in _COMPILE_MODES:
         allowed = ", ".join(sorted(_COMPILE_MODES))
@@ -1135,13 +239,7 @@ def calculate_intensities(
         affine_matrices,
         coords_sample_major=coords_sample_major,
     )
-    compile_reason = (
-        backends.compile_unavailable_reason(
-            space_group_number, _COMPILED_SGS, allow_compile=allow_compile
-        )
-        if use_dedicated_branch
-        else "non-standard space-group setting has no dedicated branch to compile"
-    )
+    compile_reason = backends.compile_unavailable_reason(allow_compile=allow_compile)
     if requested_backend is None and _fused_disabled:
         fused_reason = fused_reason or "fused kernels disabled after an earlier failure"
     resolved = backends.resolve_intensity_backend(
@@ -1180,11 +278,8 @@ def calculate_intensities(
                     asymmetric_frac_coords,
                     hkl,
                     intensity_calc_prefix_fs,
-                    intensity_calc_prefix_fs_asymmetric,
-                    nsamples_ones,
                     affine_matrices,
                     centrosymmetric,
-                    space_group_number,
                     coords_sample_major=coords_sample_major,
                 )
             except _ti.Unsupported as _exc:
@@ -1221,27 +316,23 @@ def calculate_intensities(
         coords = asymmetric_frac_coords.permute(2, 0, 1).contiguous()
 
     if want_compile and not _compile_disabled:
-        if _compiled_calculate_intensities is None:
-            _compiled_calculate_intensities = torch.compile(
-                _calculate_intensities_body, mode=compile_mode, dynamic=False
+        if _compiled_intensities is None:
+            _compiled_intensities = torch.compile(
+                _intensities_from_symmetry_expansion, mode=compile_mode, dynamic=False
             )
         body_args = (
             coords,
             hkl,
             intensity_calc_prefix_fs,
-            intensity_calc_prefix_fs_asymmetric,
-            nsamples_ones,
             affine_matrices,
             centrosymmetric,
-            space_group_number,
-            use_dedicated_branch,
         )
         if _compile_warmed:
-            return _compiled_calculate_intensities(*body_args)
+            return _compiled_intensities(*body_args)
         # First call: trace it. If Dynamo cannot handle it, disable compilation
         # for the rest of the process rather than failing a live run.
         try:
-            out = _compiled_calculate_intensities(*body_args)
+            out = _compiled_intensities(*body_args)
         except Exception as exc:
             _compile_disabled = True
             logger.warning(
@@ -1253,28 +344,18 @@ def calculate_intensities(
         else:
             _compile_warmed = True
             logger.info(
-                "using torch.compile for the intensity calculation (SG %s, mode %s)",
-                space_group_number,
+                "using torch.compile for the intensity calculation (mode %s)",
                 compile_mode,
             )
             return out
 
-    return _calculate_intensities_body(
+    return _intensities_from_symmetry_expansion(
         coords,
         hkl,
         intensity_calc_prefix_fs,
-        intensity_calc_prefix_fs_asymmetric,
-        nsamples_ones,
         affine_matrices,
         centrosymmetric,
-        space_group_number,
-        use_dedicated_branch,
     )
-
-
-def compiled_space_groups() -> frozenset[int]:
-    """Return the space groups that currently have dedicated reference branches."""
-    return _COMPILED_SGS
 
 
 def compilation_disabled() -> bool:

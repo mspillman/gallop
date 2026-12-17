@@ -98,32 +98,27 @@ for label, (sdi, zms) in CASES.items():
         verbose=False,
         requires_grad=True,
     )
-    sg = int(t.space_group_number)
     hkl = t.hkl
-    fp, ap = t.prefix_full, t.prefix_asym
-    aff, ns = t.affine, t.nsamples_ones
+    fp = t.prefix_full
+    aff = t.affine
     cen = bool(t.centrosymmetric)
     with torch.no_grad():
         coords0 = geometry_from_inputs(t).detach()
 
     impls = [
         (
-            "reference ITA",
-            lambda c: intensities._calculate_intensities_body(
-                c, hkl, fp, ap, ns, aff, cen, sg
-            ),
+            "reference",
+            lambda c: intensities.calculate_intensities(t, c, backend="reference"),
         ),
         (
-            "fallback kernel",
+            "fused kernel",
             lambda c: intensities_triton.calculate_fallback_intensities(
                 c, hkl, fp, aff, cen
             ),
         ),
         (
             "dispatched",
-            lambda c: intensities_triton.calculate_intensities(
-                c, hkl, fp, ap, ns, aff, cen, sg
-            ),
+            lambda c: intensities_triton.calculate_intensities(c, hkl, fp, aff, cen),
         ),
     ]
 
@@ -135,7 +130,7 @@ for label, (sdi, zms) in CASES.items():
     print(f"{'=' * 76}")
     print(f"{'impl':<18}{'fwd':>8}{'fwd+bwd':>10}{'peak MB':>9}{'vs ref':>10}")
     with torch.no_grad():
-        ref = next(f for tag, f in impls if tag == "reference ITA")(coords0).clone()
+        ref = next(f for tag, f in impls if tag == "reference")(coords0).clone()
     for tag, f in impls:
         try:
             torch.cuda.empty_cache()
@@ -168,17 +163,9 @@ for label, (sdi, zms) in CASES.items():
         c = coords0.clone().requires_grad_(True)
         return torch.autograd.grad((f(c) * w[:, None]).sum(), c)[0].detach()
 
-    ref_w = wg(
-        lambda c: intensities._calculate_intensities_body(
-            c, hkl, fp, ap, ns, aff, cen, sg
-        )
-    )
+    ref_w = wg(lambda c: intensities.calculate_intensities(t, c, backend="reference"))
     e = (
-        wg(
-            lambda c: intensities_triton.calculate_intensities(
-                c, hkl, fp, ap, ns, aff, cen, sg
-            )
-        )
+        wg(lambda c: intensities_triton.calculate_intensities(c, hkl, fp, aff, cen))
         - ref_w
     )
     print(

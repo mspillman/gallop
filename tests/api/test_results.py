@@ -169,7 +169,6 @@ def test_get_chisqd_honours_per_domain_backend_overrides(
         inv_cov=torch.eye(3, dtype=torch.float32),
         chisqd_scale_sum_1_1=torch.ones(3, dtype=torch.float32),
         centrosymmetric=True,
-        space_group_number=1,
         nsamples_ones=torch.ones((2, 1, 1), dtype=torch.float32),
         position=(),
         rotation=(),
@@ -181,7 +180,6 @@ def test_get_chisqd_honours_per_domain_backend_overrides(
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
-        use_dedicated_branch=True,
     )
     result = chisqd.get_chisqd(
         inputs,

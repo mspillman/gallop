@@ -32,7 +32,7 @@ The promoted ad-hoc check scripts have been ported to pytest and removed:
 - χ² identities: `tests/core/test_chisqd.py`
 - permutation invariance: `tests/optim/test_permutation.py`
 - ASU placement and layout round-trips: `tests/optim/test_swarm.py`
-- intensity physics and space-group branches: `tests/core/test_intensities.py`
+- intensity physics and space-group expansion: `tests/core/test_intensities.py`
 
 Run the CPU suite with `.venv/bin/python -m pytest -m "not cuda and not slow"`;
 the fused/GPU checks are marked `triton` and run with `pytest -m triton`.
@@ -75,12 +75,13 @@ non-contiguous-`hkl` forward/grads, CIF coordinates/intensities/χ²),
 `minimise_*` (10-iteration `local.minimise` run, final/best arrays, best
 coordinates/intensities, profile χ²).
 
-## Space-group tools
+## Space-group coverage
 
-| Tool | Purpose |
-|---|---|
-| `sg_oracle_probe.py` | Audit tool: compares the hard-coded space-group branches with the generic symmetry-expansion fallback (SG 5, SG 88 and SG 148 known discrepancies); selects the reference intensity backend explicitly. |
-| `reconcile_sg.py` | Space-group branch reconciliation gate: **fails loudly** on any of the 22 branches whose status is neither `verified_equal` nor an accepted known-discrepancy verdict (currently exits 1 listing SG 5/88/148; those behaviours are pinned in `tests/core/test_intensities.py`). |
+The former branch-vs-fallback probe tools (`sg_oracle_probe.py` and
+`reconcile_sg.py`) were retired when the hard-coded International Tables
+intensity branches were deleted. Space-group expansion, systematic absences and
+setting-aware affine behaviour are covered by `tests/core/test_intensities.py`
+and `tests/core/test_space_group.py`.
 
 ## `repro/` — archived probes and negative results
 

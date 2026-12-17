@@ -234,7 +234,6 @@ def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
         inv_cov=torch.eye(1),
         chisqd_scale_sum_1_1=torch.zeros(1),
         centrosymmetric=True,
-        space_group_number=1,
         nsamples_ones=torch.ones((n_samples, 1, 1)),
         position=tuple(
             torch.tensor(item, dtype=torch.long) for item in tensors["position"]
@@ -252,7 +251,6 @@ def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
         torsion_connection=tuple(tensors["torsion_connection"]),  # type: ignore[arg-type]
         torsion_refinable_indices=tuple(tensors["torsion_refinable_indices"]),  # type: ignore[arg-type]
         init_cart_coords=tuple(tensors["init_cart_coords"]),  # type: ignore[arg-type]
-        use_dedicated_branch=True,
     )
 
 

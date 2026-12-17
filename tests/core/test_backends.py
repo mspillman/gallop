@@ -107,7 +107,6 @@ def _intensity_from_inputs(inputs: chisqd_inputs.ChisqdInputs) -> dict[str, Any]
         "nsamples_ones": inputs.nsamples_ones,
         "affine_matrices": inputs.affine,
         "centrosymmetric": inputs.centrosymmetric,
-        "space_group_number": inputs.space_group_number,
     }
 
 
@@ -136,7 +135,6 @@ def _bundle_from_parts(
         inv_cov=chit["inverse_covariance_matrix"],
         chisqd_scale_sum_1_1=chit["chisqd_scale_sum_1_1"],
         centrosymmetric=bool(intt["centrosymmetric"]),
-        space_group_number=int(intt["space_group_number"]),
         nsamples_ones=intt["nsamples_ones"],
         position=tuple(zm["position"]),
         rotation=tuple(zm["rotation"]),
@@ -167,7 +165,6 @@ def _geometry_bundle(zm: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
         inv_cov=torch.eye(1),
         chisqd_scale_sum_1_1=torch.zeros(1),
         centrosymmetric=True,
-        space_group_number=1,
         nsamples_ones=torch.ones((n_samples, 1, 1)),
         position=tuple(zm["position"]),
         rotation=tuple(zm["rotation"]),
@@ -179,7 +176,6 @@ def _geometry_bundle(zm: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
         torsion_connection=tuple(zm["torsion_connection"]),
         torsion_refinable_indices=tuple(zm["torsion_refinable_indices"]),
         init_cart_coords=tuple(zm["init_cart_coords"]),
-        use_dedicated_branch=True,
     )
 
 
@@ -199,7 +195,6 @@ def _intensity_bundle(intt: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
         inv_cov=torch.eye(n_refl),
         chisqd_scale_sum_1_1=torch.zeros(n_refl),
         centrosymmetric=bool(intt["centrosymmetric"]),
-        space_group_number=int(intt["space_group_number"]),
         nsamples_ones=intt["nsamples_ones"],
         position=(),
         rotation=(),
@@ -211,7 +206,6 @@ def _intensity_bundle(intt: dict[str, Any]) -> chisqd_inputs.ChisqdInputs:
         torsion_connection=(),
         torsion_refinable_indices=(),
         init_cart_coords=(),
-        use_dedicated_branch=True,
     )
 
 
@@ -303,27 +297,36 @@ def test_backend_resolution_order_and_explicit_errors() -> None:
     with pytest.raises(backends.BackendUnavailableError, match="not CUDA"):
         backends.resolve_chain_backend("fused", "not CUDA")
     assert (
-        backends.resolve_intensity_backend(None, None, "no branch")
-        is backends.Backend.FUSED
+        backends.resolve_intensity_backend(None, None, None) is backends.Backend.FUSED
     )
     assert (
         backends.resolve_intensity_backend(None, "not CUDA", None)
         is backends.Backend.COMPILE
     )
     assert (
-        backends.resolve_intensity_backend(None, "not CUDA", "no branch")
+        backends.resolve_intensity_backend(None, "not CUDA", "compilation is disabled")
         is backends.Backend.REFERENCE
     )
     with pytest.raises(backends.BackendUnavailableError, match="not CUDA"):
         backends.resolve_intensity_backend("fused", "not CUDA", None)
-    with pytest.raises(backends.BackendUnavailableError, match="no branch"):
-        backends.resolve_intensity_backend("compile", None, "no branch")
+    with pytest.raises(
+        backends.BackendUnavailableError, match="compilation is disabled"
+    ):
+        backends.resolve_intensity_backend("compile", None, "compilation is disabled")
     with pytest.raises(
         backends.BackendUnavailableError, match="compilation is disabled"
     ):
         backends.resolve_intensity_backend(
             "compile", None, None, compile_available=False
         )
+
+
+def test_compile_capability_predicate_is_space_group_agnostic() -> None:
+    """The compile tier accepts every space group when compilation is enabled."""
+    assert backends.compile_capable()
+    assert backends.compile_unavailable_reason() is None
+    assert not backends.compile_capable(allow_compile=False)
+    assert "disabled" in str(backends.compile_unavailable_reason(allow_compile=False))
 
 
 def test_chain_capability_predicate_matrix(
@@ -534,10 +537,9 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
         _fake_triton_intensities(calls, fused_sentinel),
         raising=False,
     )
-    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_reference)
-    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    monkeypatch.setattr(
+        intensities, "_intensities_from_symmetry_expansion", fake_reference
+    )
 
     assert (
         intensities.calculate_intensities(_intensity_bundle(intt), coords)
@@ -565,11 +567,11 @@ def test_intensity_dispatch_routes_auto_and_explicit_backends(
         is reference_sentinel
     )
     assert calls[-1] == "reference"
-    with pytest.raises(backends.BackendUnavailableError, match="no dedicated branch"):
+    with pytest.raises(
+        backends.BackendUnavailableError, match="compilation is disabled"
+    ):
         intensities.calculate_intensities(
-            _intensity_bundle({**intt, "space_group_number": 999}),
-            coords,
-            backend="compile",
+            _intensity_bundle(intt), coords, backend="compile", allow_compile=False
         )
 
 
@@ -606,9 +608,9 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
     monkeypatch.setattr(geometry, "_triton_unavailable_announced", False)
     monkeypatch.setattr(intensities, "_fused_disabled", False)
     monkeypatch.setattr(intensities, "_triton_unavailable_announced", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
-    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_reference)
+    monkeypatch.setattr(
+        intensities, "_intensities_from_symmetry_expansion", fake_reference
+    )
     monkeypatch.setattr(
         "gallop.core.backends.zmchain_triton",
         SimpleNamespace(
@@ -717,13 +719,13 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A failing first compile trace disables compilation for the process and uses the script tier."""
+    """A failing first compile trace disables compilation for the process and uses the eager path."""
     _structure, zm, intt = _cpu_problem(data_dir)
     coords = geometry.asymmetric_coords(
         _geometry_bundle(zm), backend="reference"
     ).detach()
     compile_calls: list[str] = []
-    jit_calls: list[str] = []
+    eager_calls: list[str] = []
 
     def failing_compiled(*args: Any, **kwargs: Any) -> torch.Tensor:
         """Raise during trace to exercise the compile fallback path."""
@@ -737,15 +739,17 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
         compile_calls.append("compile")
         return failing_compiled
 
-    def fake_jit(*args: Any, **kwargs: Any) -> torch.Tensor:
-        """Record a script-tier call and return a sentinel."""
+    def fake_reference(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Record an eager reference call and return a sentinel."""
         del args, kwargs
-        jit_calls.append("jit")
+        eager_calls.append("eager")
         return torch.full((1,), 9.0)
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_jit)
+    monkeypatch.setattr(intensities, "_compiled_intensities", None)
+    monkeypatch.setattr(
+        intensities, "_intensities_from_symmetry_expansion", fake_reference
+    )
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     caplog.set_level("WARNING", logger="gallop.core.intensities")
@@ -754,44 +758,59 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
     assert torch.equal(first, torch.full((1,), 9.0))
     assert intensities._compile_disabled is True
     assert compile_calls == ["compile", "call"]
+    assert eager_calls == ["eager"]
     second = intensities.calculate_intensities(_intensity_bundle(intt), coords)
     assert torch.equal(second, torch.full((1,), 9.0))
     assert compile_calls == ["compile", "call"]
+    assert eager_calls == ["eager", "eager"]
     assert any("failed to trace" in record.getMessage() for record in caplog.records)
 
 
-def test_compile_tier_skips_space_groups_without_dedicated_branches(
+def test_compile_tier_compiles_generic_expansion_for_every_space_group(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A space group outside the dedicated-branch table never attempts compilation."""
+    """The compile tier compiles the branch-free generic expansion with the requested mode."""
     _structure, zm, intt = _cpu_problem(data_dir)
     coords = geometry.asymmetric_coords(
         _geometry_bundle(zm), backend="reference"
     ).detach()
-    compile_calls: list[str] = []
+    compile_calls: list[tuple[str, str, bool]] = []
+    sentinel = torch.full((1,), 7.0)
 
     def fake_compile(fn: Any, *, mode: str = "default", dynamic: bool = False) -> Any:
-        """Record an unexpected compile request."""
-        del fn, mode, dynamic
-        compile_calls.append("compile")
-        return lambda *args, **kwargs: torch.full((1,), 1.0)
-
-    def fake_jit(*args: Any, **kwargs: Any) -> torch.Tensor:
-        """Return a script-tier sentinel without running TorchScript."""
-        del args, kwargs
-        return torch.full((1,), 2.0)
+        """Record the compiled function and tune options without running Inductor."""
+        compile_calls.append((fn.__name__, mode, dynamic))
+        return lambda *args, **kwargs: sentinel
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
-    monkeypatch.setattr(intensities, "_calculate_intensities_body", fake_jit)
+    monkeypatch.setattr(intensities, "_compiled_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     out = intensities.calculate_intensities(
-        _intensity_bundle({**intt, "space_group_number": 999}), coords
+        _intensity_bundle(intt), coords, backend="compile"
     )
-    assert torch.equal(out, torch.full((1,), 2.0))
-    assert compile_calls == []
+    assert torch.equal(out, sentinel)
+    assert compile_calls == [("_intensities_from_symmetry_expansion", "default", False)]
+
+    monkeypatch.setattr(intensities, "_compiled_intensities", None)
+    monkeypatch.setattr(intensities, "_compile_warmed", False)
+    out = intensities.calculate_intensities(
+        _intensity_bundle(intt),
+        coords,
+        backend="compile",
+        compile_mode="reduce-overhead",
+    )
+    assert torch.equal(out, sentinel)
+    assert compile_calls[-1] == (
+        "_intensities_from_symmetry_expansion",
+        "reduce-overhead",
+        False,
+    )
+    with pytest.raises(ValueError, match="unsupported compile_mode"):
+        intensities.calculate_intensities(
+            _intensity_bundle(intt), coords, compile_mode="fast"
+        )
 
 
 def test_compile_selection_logs_once_without_stdout(
@@ -817,7 +836,7 @@ def test_compile_selection_logs_once_without_stdout(
         return fake_compiled
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
+    monkeypatch.setattr(intensities, "_compiled_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     caplog.set_level("INFO", logger="gallop.core.intensities")
@@ -1194,7 +1213,6 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
     hkl = intt["hkl"]
     prefix = intt["intensity_calc_prefix_fs"]
     affine = intt["affine_matrices"]
-    nsamples = intt["nsamples_ones"]
     nsamples_broadcast = intt.get("nsamples_ones")
     if nsamples_broadcast is None:
         raise AssertionError("missing nsamples_ones tensor")
@@ -1234,21 +1252,12 @@ def test_fused_fallback_kernel_matches_reference_centric_and_acentric(
     )
     threshold = 1e-8 * max(float(ref_centric.max().item()), 1e-30)
     allowed = (ref_centric > threshold).any(dim=0)
-    branch = intensities.calculate_intensities(
+    reference = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="reference"
     )
     fused_centric = ti.calculate_fallback_intensities(coords, hkl, prefix, affine, True)
-    assert _rel_max(branch[:, allowed], fused_centric[:, allowed]) <= 2e-4
-    routed = ti.calculate_intensities(
-        coords,
-        hkl,
-        prefix,
-        intt["intensity_calc_prefix_fs_asymmetric"],
-        nsamples,
-        affine,
-        True,
-        int(intt["space_group_number"]),
-    )
+    assert _rel_max(reference[:, allowed], fused_centric[:, allowed]) <= 2e-4
+    routed = ti.calculate_intensities(coords, hkl, prefix, affine, True)
     assert _rel_max(routed, fused_centric) <= 2e-4
 
 
@@ -1337,18 +1346,18 @@ def test_fused_noncontiguous_hkl_matches_contiguous(
 
 @pytest.mark.slow
 @pytest.mark.characterisation
-def test_compile_first_call_cost_is_characterised(
+def test_compile_tier_first_call_cost_is_characterised(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
     record_property: Callable[[str, object], None],
 ) -> None:
-    """Record compile first-call overhead on CPU while checking correctness without a timing gate."""
+    """Record compile-tier first-call overhead on CPU while checking correctness without a timing gate."""
     torch.manual_seed(2)
     _structure, zm, intt = _cpu_problem(data_dir, n_samples=4)
     coords = geometry.asymmetric_coords(
         _geometry_bundle(zm), backend="reference"
     ).detach()
-    monkeypatch.setattr(intensities, "_compiled_calculate_intensities", None)
+    monkeypatch.setattr(intensities, "_compiled_intensities", None)
     monkeypatch.setattr(intensities, "_compile_warmed", False)
     monkeypatch.setattr(intensities, "_compile_disabled", False)
     start = time.perf_counter()

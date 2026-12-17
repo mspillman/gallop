@@ -127,7 +127,7 @@ Do not silently widen a tolerance gate.
 
 ## Harness tools
 
-`tests/tools/` retains the promoted benchmark/analysis scripts and
-`reconcile_sg.py` (not pytest tests). `tests/tools/repro/` contains archived
+`tests/tools/` retains the promoted benchmark/analysis scripts (not pytest
+tests). `tests/tools/repro/` contains archived
 probes and superseded experiments. See `tests/tools/README.md` for the tool
 inventory, baseline regeneration instructions, and data-policy notes.
