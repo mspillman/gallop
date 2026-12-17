@@ -931,6 +931,10 @@ mid-rename.
 5. Baseline-as-bug (goldens enshrine D1/D2/D11 etc.) — mitigated by
    `regression_baseline` marking + D-number comments on every characterisation.
 
+## Pre-push hardening (mandatory)
+
+Before final delivery, complete the mandatory hardening workstreams recorded in `plans/TODO.md` §"Pre-push hardening": fix/unpin the four known defects (A1–A4) and complete the promoted quality-audit architecture/docs/tooling items (B1–B9), then rerun full final gates/audits. Do not push `development` until these are done.
+
 ## Final delivery
 
 Keep all intermediate work local on `refactor`/lane branches; do not push or open PRs during development. After all remaining work, the final adversarial audit and any remediation are complete, integrate the final state and push to `origin` on the `development` branch with no PRs yet. Verify local and remote branch state before and after the push.
