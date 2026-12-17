@@ -281,6 +281,23 @@ def test_scattering_tables_are_loaded_once_and_cached(
         scattering._load_scattering_table.cache_clear()
 
 
+def test_hydrogen_absorption_reports_failing_atomic_number() -> None:
+    """Missing absorbed-hydrogen coefficients name the derived atomic number and host symbol."""
+    lattice = Lattice.cubic(10.0)
+    dummy = PmgStructure(
+        lattice=lattice,
+        species=[{"C": 0.75}],
+        coords=[[0.0, 0.0, 0.0]],
+    )
+    absorbing = Crystal(
+        ignore_H_atoms=True, absorb_H_Z_increase=True, radiation="X-ray"
+    )
+    with pytest.raises(ValueError, match=r"atomic number 206 \(from C\)"):
+        scattering.get_coeffs_dwfactors_occus(
+            absorbing, dummy, {}, np.array([200]), from_cif=False
+        )
+
+
 def test_vectorised_prefix_matches_scalar_loop_oracle(
     data_dir: Path, test_data_dir: Path
 ) -> None:

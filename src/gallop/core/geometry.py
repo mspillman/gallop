@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Fast conversion from internal to Cartesian coordinates.
 """
@@ -262,11 +261,11 @@ def _get_asymmetric_coords_reference(
 
 def get_asymmetric_coords_from_numpy(
     Crystal: Any,
-    external: Any,
-    internal: Any,
+    external: np.ndarray | torch.Tensor,
+    internal: np.ndarray | torch.Tensor,
     n_samples: int | None = None,
-    device: Any = None,
-    dtype: Any = torch.float32,
+    device: torch.device | str | None = None,
+    dtype: torch.dtype = torch.float32,
     verbose: bool = True,
     backend: str | backends.Backend | None = None,
     triton_block_s: int = 128,
@@ -275,19 +274,18 @@ def get_asymmetric_coords_from_numpy(
     Convenience function used mostly for saving a CIF at the end of a run.
 
     Args:
-        Crystal (class): Crystal object
-        external (numpy array): external degrees of freedom
-        internal (numpy array): internal degrees of freedom
-        n_samples (int, optional): The number of samples. Defaults to None,
-            which results in a single set of coordinates
-        device (torch device, optional): If None, will check to see if a GPU
-            is available and run on that if so. Defaults to None.
-        dtype (torch dtype, optional): The datatype to use. Defaults to
-            torch.float32.
-        verbose (bool, optional): Print out information. Defaults to True.
+        Crystal: Crystal object carrying Z-matrices and refinement topology.
+        external: External degrees of freedom.
+        internal: Internal degrees of freedom.
+        n_samples: Number of samples; ``None`` uses a single set of coordinates.
+        device: Target device, or ``None`` to auto-select available hardware.
+        dtype: Working floating-point dtype. Defaults to ``torch.float32``.
+        verbose: Whether to emit informational reflection-selection log messages.
+        backend: Geometry backend name or ``None`` for automatic selection.
+        triton_block_s: Positive block size for the fused Triton kernel.
 
     Returns:
-        numpy array: fractional coordinates of the asymmetric unit
+        Fractional coordinates of the asymmetric unit as a NumPy array.
     """
     if n_samples is None:
         n_samples = 1

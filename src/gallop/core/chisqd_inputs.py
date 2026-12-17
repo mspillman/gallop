@@ -197,7 +197,7 @@ def normalise_chisqd_inputs(
 
     Returns:
         A new :class:`ChisqdInputs` with contiguous tensors on one device and
-        floating-point dtype and consistent shapes and field-level validation.
+        floating-point dtype, consistent shapes, and field-level validation.
 
     Raises:
         ValueError: If any field has an unsupported type, shape, dtype class or

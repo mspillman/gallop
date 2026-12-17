@@ -79,7 +79,7 @@ def adjust_lr_1_cycle(
                 param_group["betas"] = [b1, b2]
             else:
                 param_group["betas"][0] = b1
-                param_group["betas"][0] = b2
+                param_group["betas"][1] = b2
         param_group["momentum"] = b1
     return lr
 
@@ -93,8 +93,31 @@ def update_learning_rate(
     n_cooldown: int,
     b_bounds_1_cycle: dict[str, float],
 ) -> float:
-    """Apply the selected learning-rate schedule at iteration i and return the current rate."""
+    """Apply the selected learning-rate schedule at iteration i and return the current rate.
+
+    Args:
+        i: Zero-based optimisation iteration index.
+        optimizer: PyTorch-compatible optimizer with mutable parameter groups.
+        learning_rate: Scalar rate or per-iteration array for the ``array``
+            schedule.
+        learning_rate_schedule: One of ``1cycle``, ``sqrt``, ``constant`` or
+            ``array`` (case-insensitive).
+        n_iterations: Total number of optimiser iterations.
+        n_cooldown: Number of one-cycle cooldown iterations at the end.
+        b_bounds_1_cycle: Beta bounds forwarded to the one-cycle schedule.
+
+    Returns:
+        Current learning rate.
+
+    Raises:
+        ValueError: If the schedule is unknown or the rate array is empty.
+    """
     schedule = learning_rate_schedule.lower()
+    if schedule not in {"1cycle", "sqrt", "constant", "array"}:
+        raise ValueError(
+            f"unknown learning-rate schedule {learning_rate_schedule!r}; "
+            "choose one of: 1cycle, sqrt, constant, array"
+        )
     lr = 0.0
     if schedule in {"1cycle", "sqrt", "constant"}:
         scalar_rate = cast(float, learning_rate)
@@ -112,34 +135,15 @@ def update_learning_rate(
             lr = adjust_lr_1_over_sqrt(optimizer, i, scalar_rate)
         else:
             lr = scalar_rate
-    elif schedule == "array":
-        array_rate = cast(np.ndarray | list[float], learning_rate)
-        try:
-            lr = float(array_rate[i])
-            for param_group in optimizer.param_groups:
-                param_group["lr"] = lr
-        except IndexError:
-            logger.error("Error in learning rate array")
-            if len(array_rate) < i:
-                logger.warning("Insufficient entries in list, using last value")
-                lr = float(array_rate[-1])
-            else:
-                raise ValueError("Learning-rate array has insufficient entries")
     else:
-        if i == 0:
-            logger.warning("Learning rate scheduler unknown, using 1cycle")
-            scalar_rate = cast(float, learning_rate)
-            lr = adjust_lr_1_cycle(
-                optimizer,
-                i,
-                scalar_rate / 10,
-                scalar_rate,
-                n_iterations - n_cooldown,
-                n_iterations,
-            )
+        array_rate = cast(np.ndarray | list[float], learning_rate)
+        if len(array_rate) == 0:
+            raise ValueError("Learning-rate array must not be empty")
+        if i >= len(array_rate):
+            logger.warning("Insufficient entries in list, using last value")
+            lr = float(array_rate[-1])
         else:
-            logger.error("An error has occurred with lr scheduling")
-            raise ValueError(
-                f"unknown learning-rate schedule {learning_rate_schedule!r}"
-            )
+            lr = float(array_rate[i])
+        for param_group in optimizer.param_groups:
+            param_group["lr"] = lr
     return float(lr)

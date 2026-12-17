@@ -27,6 +27,8 @@ _PACKAGE_DIR = os.path.dirname(os.path.dirname(__file__))
 _XRAY_SCATTERING_FILE = "atomic_scattering_params.json"
 _NEUTRON_SCATTERING_FILE = "neutron_scattering_length.json"
 _REFLECTION_CHUNK_SIZE = 1024
+_SCATTERING_S2_FACTOR = 41.78214
+_ELECTRON_SCATTERING_PREFACTOR = 0.023934
 
 
 atomic_numbers = {
@@ -345,35 +347,35 @@ def get_coeffs_dwfactors_occus(
     coeffs: list[Any] = []
     occus: list[Any] = []
     dwfactors: list[Any] = []
+    absorb_H_Z = (
+        not from_cif
+        and crystal.ignore_H_atoms
+        and crystal.absorb_H_Z_increase
+        and not is_neutron
+    )
 
     for i, site in enumerate(dummy_structure):
         for sp in site.species:
-            if (
-                (not from_cif)
-                and crystal.ignore_H_atoms
-                and crystal.absorb_H_Z_increase
-                and not is_neutron
-            ):
+            new_Z: Any = None
+            if absorb_H_Z:
                 assert n_H_connected_expanded is not None
-                zs.append(sp.Z + n_H_connected_expanded[i])
+                new_Z = sp.Z + n_H_connected_expanded[i]
+                zs.append(new_Z)
             else:
                 zs.append(sp.Z)
+            scattering_symbol = sp.symbol
             try:
-                if (
-                    (not from_cif)
-                    and crystal.ignore_H_atoms
-                    and crystal.absorb_H_Z_increase
-                    and not is_neutron
-                ):
-                    assert n_H_connected_expanded is not None
-                    new_Z = sp.Z + n_H_connected_expanded[i]
-                    c = scattering_params[atomic_numbers[new_Z]]
+                if new_Z is not None:
+                    scattering_symbol = atomic_numbers.get(
+                        new_Z, f"atomic number {new_Z} (from {sp.symbol})"
+                    )
+                    c = scattering_params[scattering_symbol]
                 else:
                     c = scattering_params[sp.symbol]
             except KeyError as no_key:
                 raise ValueError(
                     "Unable to calculate intensity calculation prefix arrays; "
-                    "there are no scattering coefficients for: %s." % sp.symbol
+                    f"there are no scattering coefficients for: {scattering_symbol}."
                 ) from no_key
             if is_neutron:
                 coeffs.append([c])
@@ -466,13 +468,13 @@ def generate_intensity_calculation_prefix(
         for start in range(0, s2.shape[0], _REFLECTION_CHUNK_SIZE):
             stop = min(start + _REFLECTION_CHUNK_SIZE, s2.shape[0])
             s2_chunk = s2[start:stop]
-            fs_chunk = zs[None, :] - 41.78214 * s2_chunk[:, None] * np.sum(
+            fs_chunk = zs[None, :] - _SCATTERING_S2_FACTOR * s2_chunk[:, None] * np.sum(
                 coeffs[None, :, :, 0]
                 * np.exp(-coeffs[None, :, :, 1] * s2_chunk[:, None, None]),
                 axis=2,
             )
             if is_electron:
-                prefactor = 0.023934
+                prefactor = _ELECTRON_SCATTERING_PREFACTOR
                 fs_chunk = (
                     prefactor * (zs.reshape(1, -1) - fs_chunk) / s2_chunk.reshape(-1, 1)
                 )

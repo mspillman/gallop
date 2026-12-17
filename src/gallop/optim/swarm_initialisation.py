@@ -1,4 +1,3 @@
-# coding: utf-8
 """Initial particle sampling for the swarm optimiser.
 
 Sampling owns the seeded Latin-hypercube layout, Haar-uniform quaternion
@@ -14,12 +13,15 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import tqdm
 from scipy.stats import gaussian_kde, qmc
 
 from gallop.optim.swarm_representation import DofCounts
 
 logger = logging.getLogger(__name__)
+
+_MDB_ROW_WIDTH = 18
+_LBUB_ROW_WIDTH = 19
+_LBUB_START_ANGLE = "-180.00000"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,16 +51,66 @@ def haar_quaternions(rng: np.random.Generator, n: int) -> np.ndarray:
 
 
 def read_mdb_distributions(mdb_path: Any) -> np.ndarray:
-    """Parse torsion-angle histogram rows from a DASH ``.dbf`` MDB file."""
-    distributions = []
-    with open(mdb_path) as dbf:
-        for line in dbf:
-            tokens = line.strip().split(" ")
-            if tokens[1] == "MDB":
-                distributions.append([int(x) for x in tokens[-18:]])
-            elif tokens[1] == "LBUB" and tokens[2] == "-180.00000":
-                distributions.append([10] * 19)
-    return np.array(distributions)
+    """Parse torsion-angle histogram rows from a DASH ``.dbf`` MDB file.
+
+    Blank and malformed lines are skipped with a warning so that the returned
+    integer array is rectangular; mixed-width rows are zero-padded to the
+    widest parsed row.
+
+    Args:
+        mdb_path: Path to the DASH ``.dbf`` file.
+
+    Returns:
+        Rectangular integer array of histogram rows, or shape ``(0, 0)`` when
+        no valid rows are present.
+    """
+    distributions: list[list[int]] = []
+    with open(mdb_path, encoding="utf-8") as dbf:
+        for line_number, line in enumerate(dbf, start=1):
+            tokens = line.split()
+            if len(tokens) < 2:
+                if tokens:
+                    logger.warning(
+                        "Skipping malformed MDB line %d in %s", line_number, mdb_path
+                    )
+                continue
+            marker = tokens[1]
+            if marker == "MDB":
+                if len(tokens) < _MDB_ROW_WIDTH + 2:
+                    logger.warning(
+                        "Skipping short MDB row at line %d in %s",
+                        line_number,
+                        mdb_path,
+                    )
+                    continue
+                try:
+                    distributions.append(
+                        [int(value) for value in tokens[-_MDB_ROW_WIDTH:]]
+                    )
+                except ValueError:
+                    logger.warning(
+                        "Skipping non-integer MDB row at line %d in %s",
+                        line_number,
+                        mdb_path,
+                    )
+            elif marker == "LBUB":
+                if len(tokens) < 3 or tokens[2] != _LBUB_START_ANGLE:
+                    logger.warning(
+                        "Skipping malformed LBUB row at line %d in %s",
+                        line_number,
+                        mdb_path,
+                    )
+                    continue
+                distributions.append([10] * _LBUB_ROW_WIDTH)
+    if not distributions:
+        return np.empty((0, 0), dtype=int)
+    width = max(len(row) for row in distributions)
+    if any(len(row) != width for row in distributions):
+        logger.warning(
+            "MDB rows have inconsistent widths; padding shorter rows with zeros"
+        )
+        distributions = [row + [0] * (width - len(row)) for row in distributions]
+    return np.array(distributions, dtype=int)
 
 
 def _sample_latin_subswarm(
@@ -161,7 +213,7 @@ def sample_initial_positions(
         child_seeds = np.random.SeedSequence(np.random.randint(0, 2**31 - 1)).spawn(
             int(n_swarms)
         )
-    for j in tqdm.tqdm(range(int(n_swarms))):
+    for j in range(int(n_swarms)):
         if method == "latin":
             ext_block, int_block = _sample_latin_subswarm(
                 counts, subswarm=subswarm, child_seeds=child_seeds, j=j

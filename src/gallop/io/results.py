@@ -31,6 +31,9 @@ def _best_result_cif_document(
     internal = result.internal
     chisqd_values = result.chisqd
     best_chisqd = float(np.min(chisqd_values))
+    best_mask = chisqd_values == chisqd_values.min()
+    best_external = external[best_mask]
+    best_internal = internal[best_mask]
     run = result.iteration + 1
     if n_reflections is None:
         n_reflections = len(crystal.hkl)
@@ -45,8 +48,8 @@ def _best_result_cif_document(
         best_crystal.ignore_H_atoms = False
         best_frac_coords = geometry.get_asymmetric_coords_from_numpy(
             best_crystal,
-            external[chisqd_values == chisqd_values.min()],
-            internal[chisqd_values == chisqd_values.min()],
+            best_external,
+            best_internal,
             verbose=False,
         )
     species: list[str] = []
@@ -75,20 +78,24 @@ def _best_result_cif_document(
         coords=best_frac_coords[0][: len(species)],
     )
     ext_comment = "# GALLOP External Coords = " + ",".join(
-        list(external[chisqd_values == chisqd_values.min()][0].astype(str))
+        list(best_external[0].astype(str))
     )
     int_comment = "# GALLOP Internal Coords = " + ",".join(
-        list(internal[chisqd_values == chisqd_values.min()][0].astype(str))
+        list(best_internal[0].astype(str))
     )
     comment = ext_comment + "\n" + int_comment
     if po_axis is not None and po_factor is not None:
         po = {
             "axis": po_axis,
-            "magnitude": po_factor[chisqd_values == chisqd_values.min()][0],
+            "magnitude": po_factor[best_mask][0],
         }
     else:
         po = None
-    if crystal.source.lower() == "dash" and result.profile_chisqd is not None:
+    if (
+        crystal.source is not None
+        and crystal.source.lower() == "dash"
+        and result.profile_chisqd is not None
+    ):
         comment += "\n# Profile chisqd = " + str(np.around(result.profile_chisqd, 3))
     filename_root = crystal.name if filename_root is None else filename_root
     if start_time is not None:

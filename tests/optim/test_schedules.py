@@ -55,7 +55,16 @@ def test_one_cycle_schedule_matches_piecewise_formula_and_updates_groups() -> No
         assert optimizer.param_groups[0]["lr"] == pytest.approx(lr)
         assert optimizer.param_groups[1]["lr"] == pytest.approx(lr / 10.0)
         assert optimizer.param_groups[0]["betas"] == pytest.approx([b1, b2])
+        assert optimizer.param_groups[1]["betas"] == pytest.approx([b1, b2])
         assert optimizer.param_groups[0]["momentum"] == pytest.approx(b1)
+
+
+def test_one_cycle_updates_first_two_betas_in_long_beta_groups() -> None:
+    """Parameter groups with more than two betas update entries 0 and 1 without clobbering entry 1."""
+    optimizer = _FakeOptimizer()
+    optimizer.param_groups[0]["betas"] = [0.9, 0.999, 0.5]
+    schedules.adjust_lr_1_cycle(optimizer, 1, 0.01, 1.0, 4, 10)
+    assert optimizer.param_groups[0]["betas"] == pytest.approx([0.9, 0.9, 0.5])
 
 
 def test_one_cycle_rejects_degenerate_final_window() -> None:
@@ -86,27 +95,36 @@ def test_update_learning_rate_schedules_and_mutation() -> None:
     assert one_cycle == pytest.approx(0.05)
 
 
-def test_update_learning_rate_unknown_schedule_falls_back_to_one_cycle() -> None:
-    """An unknown schedule name falls back to one-cycle on the first iteration."""
-    optimizer = _FakeOptimizer()
-    value = schedules.update_learning_rate(0, optimizer, 0.5, "mystery", 10, 2, {})
-    assert value == pytest.approx(0.05)
-    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.05)
+def test_update_learning_rate_unknown_schedule_raises_at_entry() -> None:
+    """Unknown schedule names are rejected consistently on every iteration."""
+    for iteration in (0, 3):
+        optimizer = _FakeOptimizer()
+        with pytest.raises(ValueError, match="unknown learning-rate schedule"):
+            schedules.update_learning_rate(
+                iteration, optimizer, 0.5, "mystery", 10, 2, {}
+            )
 
 
-def test_update_learning_rate_array_too_short_uses_last_or_raises() -> None:
-    """An array schedule past the table uses the last value or raises depending on index."""
+def test_update_learning_rate_array_out_of_range_uses_last_and_updates_lr() -> None:
+    """An array schedule past its final entry uses the last value and updates every param group."""
     optimizer = _FakeOptimizer()
     optimizer.param_groups[0]["lr"] = 0.123
     optimizer.param_groups[1]["lr"] = 0.456
-    assert schedules.update_learning_rate(
-        3, optimizer, [0.3, 0.2], "array", 5, 1, {}
-    ) == pytest.approx(0.2)
-    # Current fallback returns the last value without mutating optimizer lr.
-    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.123)
-    assert optimizer.param_groups[1]["lr"] == pytest.approx(0.456)
-    with pytest.raises(ValueError, match="insufficient entries"):
-        schedules.update_learning_rate(2, optimizer, [0.3, 0.2], "array", 5, 1, {})
+    for iteration in (2, 3):
+        optimizer.param_groups[0]["lr"] = 0.123
+        optimizer.param_groups[1]["lr"] = 0.456
+        assert schedules.update_learning_rate(
+            iteration, optimizer, [0.3, 0.2], "array", 5, 1, {}
+        ) == pytest.approx(0.2)
+        assert optimizer.param_groups[0]["lr"] == pytest.approx(0.2)
+        assert optimizer.param_groups[1]["lr"] == pytest.approx(0.2)
+
+
+def test_update_learning_rate_empty_array_raises() -> None:
+    """An empty learning-rate array fails with a clear ValueError."""
+    optimizer = _FakeOptimizer()
+    with pytest.raises(ValueError, match="must not be empty"):
+        schedules.update_learning_rate(0, optimizer, [], "array", 5, 1, {})
 
 
 def test_get_loss_string_and_callable_variants() -> None:
@@ -189,3 +207,46 @@ def test_get_loss_callable_receives_weighted_penalty(weight_type: str) -> None:
         values.clone(), penalty.clone(), lambda c: c.sum(), weight_type
     )
     assert torch.allclose(one_argument, values.sum())
+
+
+def test_get_loss_callable_internal_type_error_propagates_without_retry() -> None:
+    """A TypeError raised inside a two-argument loss callable is not retried as one argument."""
+    chisqd = torch.tensor([1.0, 2.0])
+    penalty = torch.tensor([0.5, 0.5])
+    calls: list[int] = []
+
+    def raising_loss(
+        chisqd_values: torch.Tensor, weighted: torch.Tensor
+    ) -> torch.Tensor:
+        """Raise a TypeError from inside the callable body after recording the call."""
+        del chisqd_values, weighted
+        calls.append(1)
+        raise TypeError("inner loss failure")
+
+    with pytest.raises(TypeError, match="inner loss failure"):
+        local.get_loss(chisqd, penalty, raising_loss, "constant")
+    assert len(calls) == 1
+
+
+def test_get_loss_callable_arity_dispatches_once() -> None:
+    """One-argument, two-argument and variadic callables are each invoked exactly once."""
+    chisqd = torch.tensor([1.0, 2.0])
+    penalty = torch.tensor([0.5, 1.5])
+    one_calls: list[int] = []
+
+    def one_argument(chisqd_values: torch.Tensor) -> torch.Tensor:
+        """Return the chi-squared sum after recording the call."""
+        one_calls.append(1)
+        return chisqd_values.sum()
+
+    def variadic(*values: torch.Tensor) -> torch.Tensor:
+        """Combine the first two positional tensor arguments by summing them."""
+        return (values[0] + values[1]).sum()
+
+    assert torch.allclose(
+        local.get_loss(chisqd, penalty, one_argument, "constant"), chisqd.sum()
+    )
+    assert len(one_calls) == 1
+    assert torch.allclose(
+        local.get_loss(chisqd, penalty, variadic, "constant"), (chisqd + penalty).sum()
+    )

@@ -89,6 +89,42 @@ def test_read_mdb_distributions_parses_mdb_rows(tmp_path: Path) -> None:
     assert np.all(lbub == 10)
 
 
+def test_read_mdb_distributions_skips_malformed_and_empty_rows(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Short, blank and non-integer rows are skipped before returning a rectangular array."""
+    mdb_file = tmp_path / "malformed.dbf"
+    mdb_file.write_text(
+        "\n"
+        "X MDB 1 2 3\n"
+        "X MDB " + " ".join(["4"] * 18) + "\n"
+        "X LBUB\n"
+        "X LBUB -170.00000 " + " ".join(["0"] * 17) + "\n"
+        "X MDB " + " ".join(["5", "bad"] + ["6"] * 16) + "\n"
+        "X LBUB -180.00000 " + " ".join(["0"] * 17) + "\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING):
+        distributions = read_mdb_distributions(mdb_file)
+    assert distributions.shape == (2, 19)
+    assert distributions[0, :18].tolist() == [4] * 18
+    assert distributions[0, 18] == 0
+    assert distributions[1].tolist() == [10] * 19
+    assert "Skipping short MDB row" in caplog.text
+    assert "Skipping malformed LBUB row" in caplog.text
+    assert "Skipping non-integer MDB row" in caplog.text
+
+
+def test_read_mdb_distributions_returns_empty_rectangular_array(
+    tmp_path: Path,
+) -> None:
+    """A file with no valid histogram rows returns an empty two-dimensional array."""
+    empty_file = tmp_path / "empty.dbf"
+    empty_file.write_text("\nnot-a-row\n", encoding="utf-8")
+    distributions = read_mdb_distributions(empty_file)
+    assert distributions.shape == (0, 0)
+
+
 def test_sampling_resamples_torsions_with_mdb_and_warns_on_mismatch(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

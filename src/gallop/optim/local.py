@@ -1,4 +1,3 @@
-# coding: utf-8
 """Local optimisation stages, loss composition and learning-rate search.
 
 The public ``minimise`` entry point resolves configuration, prepares tensors and
@@ -11,11 +10,12 @@ the local-optimiser contract.
 from __future__ import annotations
 
 import copy
+import inspect
+import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
-import logging
-import time
 import torch
 import numpy as np
 import torch_optimizer as t_optim
@@ -151,6 +151,44 @@ def _weighted_restraint_penalty(
     return scale * restraint_penalty
 
 
+def _call_custom_loss(
+    loss: Callable[..., torch.Tensor],
+    chisqd: torch.Tensor,
+    weighted_penalty: torch.Tensor | int,
+) -> torch.Tensor:
+    """Invoke a custom loss callable with two arguments when it accepts them.
+
+    Args:
+        loss: Callable loss accepting ``(chisqd, weighted_penalty)`` or
+            ``(chisqd,)``.
+        chisqd: Chi-squared tensor for the current structures.
+        weighted_penalty: Weighted restraint penalty tensor or zero.
+
+    Returns:
+        Scalar loss tensor returned by the callable.
+    """
+    try:
+        signature = inspect.signature(loss)
+    except (TypeError, ValueError):
+        return loss(chisqd, weighted_penalty)
+    parameters = list(signature.parameters.values())
+    has_var_positional = any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL for parameter in parameters
+    )
+    positional_count = sum(
+        1
+        for parameter in parameters
+        if parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    )
+    if has_var_positional or positional_count >= 2:
+        return loss(chisqd, weighted_penalty)
+    return loss(chisqd)
+
+
 def get_loss(
     chisqd: torch.Tensor,
     restraint_penalty: torch.Tensor | int,
@@ -189,14 +227,7 @@ def get_loss(
     if loss is None:
         # Default to the sum operation if loss is None
         return (chisqd + weighted_penalty).sum()
-    try:
-        return loss(chisqd, weighted_penalty)
-    except TypeError:
-        try:
-            return loss(chisqd)
-        except RuntimeError:
-            logger.error("Unknown / incompatible loss function %s", loss)
-            raise
+    return _call_custom_loss(loss, chisqd, weighted_penalty)
 
 
 def find_learning_rate(
@@ -818,9 +849,9 @@ def _log_iteration(
         detached = chisqd.detach().cpu().numpy()
         n_solved = detached[detached < config.chisqd_solved]
         message = (
-            "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||"
-            "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||"
-            "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}"
+            "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} || "
+            "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} || "
+            "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f} "
             "in iter {:04d} || n<{:.1f}: {:05d}"
         ).format(
             config.run + 1,
@@ -838,9 +869,9 @@ def _log_iteration(
         )
     else:
         message = (
-            "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} ||"
-            "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} ||"
-            "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f}in iter {:04d}"
+            "GALLOP iter {:04d} | LO iter {:04d} | lr {:.3f} || "
+            "max/mean/min chi^2 {:.1f} / {:.1f} / {:.1f} || "
+            "Time {:.1f} (s) / {:.1f} (min) || Best {:.1f} in iter {:04d}"
         ).format(
             config.run + 1,
             iteration,
@@ -1003,7 +1034,7 @@ def _best_particle_reference(
     result: RunResult,
     config: _MinimiseConfig,
     po_tensors: _POTensors | None,
-) -> tuple[float, torch.Tensor, np.ndarray]:
+) -> tuple[float, torch.Tensor]:
     """Recompute best-particle intensities and H-inclusive chi-squared on CPU."""
     best_mask = result.chisqd == result.chisqd.min()
     best_index = int(np.flatnonzero(best_mask)[0])
@@ -1052,19 +1083,17 @@ def _best_particle_reference(
         best_chisqd_with_h = float(chisqd_h.detach().cpu().numpy()[0])
     else:
         best_chisqd_with_h = float(result.chisqd.min())
-    return best_chisqd_with_h, best_intensities, best_mask
+    return best_chisqd_with_h, best_intensities
 
 
 def _dash_profile_fields(
     Crystal: Any,
     result: RunResult,
-    best_mask: np.ndarray,
     best_intensities: torch.Tensor,
 ) -> None:
     """Populate the DASH rescaled profile chi-squared fields for the best particle."""
-    if Crystal.source.lower() != "dash":
+    if Crystal.source is None or Crystal.source.lower() != "dash":
         return
-    del best_mask
     intensity_values = best_intensities.detach().cpu().numpy().reshape(-1)
     n_reflections = int(intensity_values.shape[0])
     calc_profile = (
@@ -1091,11 +1120,11 @@ def _postprocess_result(
 ) -> RunResult:
     """Attach reference H-inclusive/profile results, saved arrays, PO data and CIF."""
     result = forward.result
-    best_chisqd_with_h, best_intensities, best_mask = _best_particle_reference(
+    best_chisqd_with_h, best_intensities = _best_particle_reference(
         Crystal, result, config, po_tensors
     )
     result.best_chisqd_with_h = best_chisqd_with_h
-    _dash_profile_fields(Crystal, result, best_mask, best_intensities)
+    _dash_profile_fields(Crystal, result, best_intensities)
     if config.save_trajectories:
         result.trajectories = forward.trajectories
     if config.save_loss:
@@ -1202,7 +1231,7 @@ def minimise(
             learning_rate_schedule. If float, then this is the initial learning
             rate used with the decay schedule. If an array, then the learing
             rate will be read from the array at each iteration.
-            Defaults to 3e-2.
+            Defaults to 0.05.
         b_bounds_1_cycle (dict, optional): Used in the 1cycle learning rate
             policy to set the upper and lower beta values. If set to None,
             then the following values will be used:

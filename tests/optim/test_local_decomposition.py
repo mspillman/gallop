@@ -13,6 +13,7 @@ from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
 from gallop.optim import local
 from gallop.optim.settings import Settings
+from gallop.result import RunResult
 
 
 def _bundle(
@@ -456,3 +457,17 @@ def test_get_loss_rejects_unknown_loss_and_weight_names() -> None:
         local.get_loss(chisqd, penalty, "mystery", "constant")
     with pytest.raises(ValueError, match="unknown restraint weight type"):
         local.get_loss(chisqd, penalty, "sum", "mystery")
+
+
+def test_dash_profile_fields_ignores_missing_crystal_source() -> None:
+    """DASH profile fields are skipped when the crystal has no parsed data source."""
+    crystal = SimpleNamespace(source=None)
+    result = RunResult(
+        external=np.zeros((1, 1)),
+        internal=np.zeros((1, 1)),
+        chisqd=np.array([1.0]),
+        iteration=0,
+    )
+    local._dash_profile_fields(crystal, result, torch.ones((1, 2)))
+    assert result.profile_chisqd is None
+    assert result.calculated_profile is None

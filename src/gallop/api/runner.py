@@ -418,9 +418,7 @@ class Runner:
                 self.swarm = self._make_swarm()
                 external, internal = self._initial_positions()
             torsion_shadowing = self.settings.torsion_shadowing
-            current_settings = replace(
-                self.settings, torsion_shadowing=torsion_shadowing
-            )
+            current_settings = self.settings
             run_start_time = time.time()
             run_results: list[RunResult] = []
             pool: Any = None

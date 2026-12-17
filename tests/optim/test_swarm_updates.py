@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from types import SimpleNamespace
 
 import numpy as np
@@ -32,8 +31,8 @@ def _representation() -> SwarmRepresentation:
     return SwarmRepresentation(crystal, config)
 
 
-def test_resolve_inertia_variants(caplog: pytest.LogCaptureFixture) -> None:
-    """Inertia resolution handles explicit values, random, ranked and fallback."""
+def test_resolve_inertia_variants() -> None:
+    """Inertia resolution handles explicit values and named ranking strategies."""
     array_inertia = np.array([[0.3], [0.7]])
     assert resolve_inertia(0.5, np.array([1.0]), (0.4, 0.9), 2) == 0.5
     assert (
@@ -56,10 +55,18 @@ def test_resolve_inertia_variants(caplog: pytest.LogCaptureFixture) -> None:
     assert isinstance(r_ranked, np.ndarray)
     assert np.allclose(r_ranked[:, 0], [1.0, 1.0 / 3.0, 2.0 / 3.0])
 
-    with caplog.at_level(logging.WARNING):
-        fallback = resolve_inertia("unknown", best, (0.0, 1.0), 3)
-    assert fallback == 0.5
-    assert "Unknown inertia type!" in caplog.text
+    ranked_all = resolve_inertia("ranked_all", best, (0.0, 1.0), 3)
+    assert isinstance(ranked_all, np.ndarray)
+    assert np.allclose(ranked_all, ranked)
+
+
+def test_resolve_inertia_rejects_unknown_and_constant_strategies() -> None:
+    """Unsupported and value-less strategy names raise clear ValueErrors."""
+    best = np.array([1.0, 2.0])
+    with pytest.raises(ValueError, match="unknown inertia strategy"):
+        resolve_inertia("mystery", best, (0.4, 0.9), 2)
+    with pytest.raises(ValueError, match="constant.*numeric inertia value"):
+        resolve_inertia("constant", best, (0.4, 0.9), 2)
 
 
 def test_compute_velocity_update_matches_seeded_formula() -> None:

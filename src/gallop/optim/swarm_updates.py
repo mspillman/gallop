@@ -1,4 +1,3 @@
-# coding: utf-8
 """PSO velocity, position, best and reset updates.
 
 The update rules operate on the swarm's mutable state and delegate layout and
@@ -67,38 +66,66 @@ class SwarmState(Protocol):
         """Run one PSO velocity update for the supplied particle subset."""
 
 
+def _ranked_inertia_values(
+    best_chisqd: np.ndarray,
+    inertia_bounds: tuple[float, float],
+    *,
+    reverse: bool = False,
+) -> np.ndarray:
+    """Assign linearly ranked inertia values between the configured bounds."""
+    ranks = np.argsort(1 / best_chisqd if reverse else best_chisqd) + 1
+    values = (
+        inertia_bounds[0]
+        + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
+    )
+    return cast(np.ndarray, values.reshape(-1, 1))
+
+
 def resolve_inertia(
     inertia: str | float | np.ndarray,
     best_chisqd: np.ndarray,
     inertia_bounds: tuple[float, float],
     n_particles: int,
 ) -> float | np.ndarray:
-    """Resolve inertia to a scalar or per-particle column array."""
+    """Resolve inertia to a scalar or per-particle column array.
+
+    Args:
+        inertia: Explicit scalar or array inertia, or one of the named
+            strategies ``random``, ``ranked``, ``r_ranked`` or ``ranked_all``.
+        best_chisqd: Per-particle best chi-squared values used for ranking.
+        inertia_bounds: Lower and upper inertia bounds for named strategies.
+        n_particles: Particle count used for random inertia draws.
+
+    Returns:
+        Scalar inertia, the supplied inertia array, or a ``(n_particles, 1)``
+        inertia array for named strategies.
+
+    Raises:
+        ValueError: If ``inertia`` is an unknown strategy name or the
+            ``constant`` strategy name is supplied without a numeric value.
+    """
     if isinstance(inertia, float) or isinstance(inertia, np.ndarray):
         return inertia
-    if inertia.lower() == "random":
+    strategy = inertia.lower()
+    if strategy == "random":
         return np.random.uniform(
             inertia_bounds[0],
             inertia_bounds[1],
             size=(n_particles, 1),
         )
-    if inertia.lower() == "ranked":
-        ranks = np.argsort(best_chisqd) + 1
-        values = (
-            inertia_bounds[0]
-            + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
+    if strategy in {"ranked", "ranked_all"}:
+        return _ranked_inertia_values(best_chisqd, inertia_bounds)
+    if strategy == "r_ranked":
+        return _ranked_inertia_values(best_chisqd, inertia_bounds, reverse=True)
+    if strategy == "constant":
+        raise ValueError(
+            "inertia strategy 'constant' requires a numeric inertia value; "
+            "pass a float or array instead"
         )
-        return cast(np.ndarray, values.reshape(-1, 1))
-    if inertia.lower() == "r_ranked":
-        ranks = np.argsort(1 / best_chisqd) + 1
-        values = (
-            inertia_bounds[0]
-            + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
-        )
-        return cast(np.ndarray, values.reshape(-1, 1))
-    logger.warning("Unknown inertia type! %s", inertia)
-    logger.warning("Setting inertia to 0.5")
-    return 0.5
+    raise ValueError(
+        f"unknown inertia strategy {inertia!r}; choose one of: "
+        "random, ranked, r_ranked, ranked_all, or pass a numeric value"
+    )
 
 
 def compute_velocity_update(
@@ -167,7 +194,6 @@ def update_velocity_step(
         or velocity is None
         or particle_best_position is None
         or best_chisqd is None
-        or n_particles is None
     ):
         raise RuntimeError("swarm state must be initialised before updating velocities")
     subswarm = n_particles // swarm.n_swarms
@@ -177,13 +203,7 @@ def update_velocity_step(
     use_ranked_all = False
     ranked_inertia: np.ndarray | None = None
     if isinstance(swarm.inertia, str) and swarm.inertia.lower() == "ranked_all":
-        ranks = np.argsort(best_chisqd) + 1
-        ranked_inertia = (
-            swarm.inertia_bounds[0]
-            + (ranks * (swarm.inertia_bounds[1] - swarm.inertia_bounds[0]))
-            / ranks.shape[0]
-        )
-        ranked_inertia = ranked_inertia.reshape(-1, 1)
+        ranked_inertia = _ranked_inertia_values(best_chisqd, swarm.inertia_bounds)
         use_ranked_all = True
     if global_update:
         if verbose:
@@ -209,7 +229,7 @@ def update_velocity_step(
             begin = j * subswarm
             end = (j + 1) * subswarm
             swarm.best_subswarm_chisqd.append(best_chisqd[begin:end].min())
-        swarm.swarm_progress.append(swarm.best_subswarm_chisqd)
+        swarm.swarm_progress.append(list(swarm.best_subswarm_chisqd))
     else:
         subswarm_best: list[float] = []
         for j in range(swarm.n_swarms):
@@ -239,7 +259,7 @@ def update_velocity_step(
             velocity[begin:end] = new_vel
             subswarm_best.append(swarm_chisqd.min())
         swarm.best_subswarm_chisqd = subswarm_best
-        swarm.swarm_progress.append(swarm.best_subswarm_chisqd)
+        swarm.swarm_progress.append(list(swarm.best_subswarm_chisqd))
     if swarm.limit_velocity:
         updated_velocity = swarm.velocity
         if updated_velocity is None:
@@ -284,8 +304,6 @@ def update_position_step(
         raise ValueError("external, internal and chisqd must all be supplied")
     position = swarm.representation.position_from_dof(external, internal)
     swarm.position = position
-    if swarm.n_particles is None:
-        swarm.n_particles = external.shape[0]
     if n_swarms is not None:
         swarm.n_swarms = n_swarms
     if swarm.particle_best_position is None:

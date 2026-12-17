@@ -535,12 +535,10 @@ def test_minimise_loop_applies_learning_rate_schedules(
         assert recorded[0][3] == pytest.approx(float(initial_rate))
 
 
-def test_minimise_unknown_schedule_falls_back_then_raises(
+def test_minimise_unknown_schedule_raises_before_first_step(
     _famotidine: Crystal,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An unknown schedule warns, uses one-cycle on the first iteration and fails on the next."""
-    caplog.set_level("WARNING", logger="gallop.optim.schedules")
+    """An unknown schedule is rejected at entry before the optimiser takes a step."""
     external, internal = _fixed_dofs(_famotidine)
     external = external[:4]
     internal = internal[:4]
@@ -563,14 +561,9 @@ def test_minimise_unknown_schedule_falls_back_then_raises(
             learning_rate_schedule="mystery",
             learning_rate=0.5,
         )
-    assert any(
-        record.levelname == "WARNING"
-        and "Learning rate scheduler unknown, using 1cycle" in record.getMessage()
-        for record in caplog.records
-    )
-    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.05)
-    assert optimizer.zero_grad_calls == 2
-    assert optimizer.step_calls == 1
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.5)
+    assert optimizer.zero_grad_calls == 1
+    assert optimizer.step_calls == 0
 
 
 def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:

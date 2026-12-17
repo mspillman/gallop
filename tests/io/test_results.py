@@ -65,6 +65,33 @@ def test_write_best_result_cif_returns_path_and_writes_parseable_cif(
     assert parsed.space_group_number == structure.sg_number
 
 
+def test_write_best_result_cif_handles_missing_crystal_source(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    """A crystal without a parsed data source still writes a result CIF."""
+    structure = _structure(data_dir)
+    structure.source = None
+    external = np.zeros(
+        (2, structure.total_external_degrees_of_freedom), dtype=np.float32
+    )
+    external[:, structure.total_position_degrees_of_freedom :] = np.array(
+        [1.0, 0.0, 0.0, 0.0]
+    )
+    result = RunResult(
+        external=external,
+        internal=np.zeros(
+            (2, structure.total_internal_degrees_of_freedom), dtype=np.float32
+        ),
+        chisqd=np.array([4.0, 2.0], dtype=np.float32),
+        iteration=0,
+        profile_chisqd=1.5,
+    )
+    path = write_best_result_cif(
+        structure, result, n_reflections=16, filename_root=str(tmp_path / "result")
+    )
+    assert path.exists()
+
+
 def test_trajectory_cif_frames_returns_one_parseable_cif_per_frame(
     data_dir: Path, tmp_path: Path
 ) -> None:

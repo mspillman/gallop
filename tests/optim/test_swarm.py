@@ -461,6 +461,63 @@ def test_get_new_velocities_global_and_subswarm_paths(
         assert swarm.swarm_progress[-1] == expected_chisqd
 
 
+def test_global_update_progress_history_is_snapshotted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Global-update progress entries preserve the history at each velocity update."""
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=4,
+        n_swarms=2,
+        inertia=0.0,
+        c1=1.0,
+        c2=0.0,
+        limit_velocity=False,
+        settings=_pso_settings(wrap=True, quat=False, asu=False, perm=False),
+    )
+    swarm.position = np.zeros((4, 2))
+    swarm.particle_best_position = np.array(
+        [[10.0, 10.0], [1.0, 1.0], [5.0, 5.0], [2.0, 2.0]]
+    )
+    swarm.best_chisqd = np.array([4.0, 1.0, 9.0, 2.0])
+    swarm.velocity = np.zeros((4, 2))
+    swarm.get_new_velocities(global_update=True, verbose=False)
+    swarm.get_new_velocities(global_update=True, verbose=False)
+    assert swarm.best_subswarm_chisqd == [1.0, 2.0, 1.0, 2.0]
+    assert swarm.swarm_progress == [[1.0, 2.0], [1.0, 2.0, 1.0, 2.0]]
+
+
+@pytest.mark.parametrize(
+    ("inertia", "pattern"),
+    [
+        ("constant", "constant.*numeric inertia value"),
+        ("mystery", "unknown inertia strategy"),
+    ],
+)
+def test_swarm_rejects_invalid_inertia_strategies(
+    monkeypatch: pytest.MonkeyPatch,
+    inertia: str,
+    pattern: str,
+) -> None:
+    """Swarm velocity updates surface clear ValueErrors for invalid inertia names."""
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=2,
+        n_swarms=1,
+        inertia=inertia,
+        limit_velocity=False,
+        settings=_pso_settings(wrap=True, quat=False, asu=False, perm=False),
+    )
+    swarm.position = np.zeros((2, 2))
+    swarm.particle_best_position = np.zeros((2, 2))
+    swarm.best_chisqd = np.array([1.0, 2.0])
+    swarm.velocity = np.ones((2, 2))
+    with pytest.raises(ValueError, match=pattern):
+        swarm.get_new_velocities(global_update=True, verbose=False)
+
+
 def test_get_new_velocities_clipping_and_ranked_all(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
