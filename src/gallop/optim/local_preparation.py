@@ -299,6 +299,6 @@ def prefer_atom_major_layout(
     resolved = backends.resolve_chain_capability(
         config.backend.geometry_backend,
         unavailable_reason,
-        fused_disabled=geometry._fused_disabled,
+        fused_disabled=geometry.fused_disabled(),
     )
     return resolved is backends.Backend.FUSED

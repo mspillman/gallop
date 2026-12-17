@@ -9,6 +9,8 @@ import numpy as np
 import torch
 from torch import Tensor
 import gallop.core.backends.selector as backends
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.state import BackendDomain
 import gallop.core.chisqd_inputs as chisqd_inputs
 
 logger = logging.getLogger(__name__)
@@ -289,9 +291,8 @@ def get_asymmetric_coords_from_numpy(
 # capability predicate holds and falls back to the reference implementation
 # otherwise. Configuration arrives explicitly through backend and
 # triton_block_s; an explicit incapable backend raises BackendUnavailableError.
+# Process-global failure/fallback state is held in core/backends/state.py.
 # ---------------------------------------------------------------------------
-_triton_unavailable_announced = False
-_fused_disabled = False
 
 
 def asymmetric_coords(
@@ -331,7 +332,6 @@ def asymmetric_coords(
         backends.BackendUnavailableError: If an explicitly requested backend
             cannot handle the input.
     """
-    global _triton_unavailable_announced, _fused_disabled
     external = inputs.external
     internal = inputs.internal
     if external is None or internal is None:
@@ -341,7 +341,9 @@ def asymmetric_coords(
     reason = backends.chain_unavailable_reason(inputs)
     explicit_backend = backends.parse_backend(backend)
     resolved = backends.resolve_chain_capability(
-        backend, reason, fused_disabled=_fused_disabled
+        backend,
+        reason,
+        fused_disabled=backend_state.fused_disabled(BackendDomain.GEOMETRY),
     )
     use_triton = resolved is backends.Backend.FUSED
     if use_triton:
@@ -353,9 +355,7 @@ def asymmetric_coords(
                 raise backends.BackendUnavailableError(
                     f"fused ZM->Cart backend unavailable: {_exc}"
                 ) from _exc
-            _fused_disabled = True
-            if not _triton_unavailable_announced:
-                _triton_unavailable_announced = True
+            if backend_state.mark_fused_disabled(BackendDomain.GEOMETRY):
                 logger.warning(
                     "fused Triton kernels unavailable (%s); using the reference implementation",
                     _exc,
@@ -392,9 +392,7 @@ def asymmetric_coords(
             except Exception as _exc:
                 if explicit_backend is backends.Backend.FUSED:
                     raise
-                _fused_disabled = True
-                if not _triton_unavailable_announced:
-                    _triton_unavailable_announced = True
+                if backend_state.mark_fused_disabled(BackendDomain.GEOMETRY):
                     logger.warning(
                         "fused Triton ZM->Cart kernels failed (%s: %s); "
                         "using the reference implementation for the rest of this process",
@@ -410,4 +408,4 @@ def asymmetric_coords(
 
 def fused_disabled() -> bool:
     """Return whether the fused geometry tier has been disabled in this process."""
-    return bool(_fused_disabled)
+    return backend_state.fused_disabled(BackendDomain.GEOMETRY)

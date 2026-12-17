@@ -11,6 +11,8 @@ import pytest
 import torch
 
 from gallop.core import chisqd, chisqd_inputs
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.state import BackendDomain
 from gallop.io.zmatrix import add_zmatrix
 
 
@@ -459,7 +461,7 @@ def test_get_chisqd_layout_matches_chain_backend_availability(
     )
 
     monkeypatch.setattr(chisqd.backends, "triton_available", lambda: True)
-    monkeypatch.setattr(chisqd.geometry, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
     chisqd.get_chisqd(inputs, backend="auto")
     assert geometry_calls[-1]["atom_major"] is True
     assert intensity_calls[-1]["coords_sample_major"] is False
@@ -474,7 +476,7 @@ def test_get_chisqd_layout_matches_chain_backend_availability(
     geometry_calls.clear()
     intensity_calls.clear()
     monkeypatch.setattr(chisqd.backends, "triton_available", lambda: True)
-    monkeypatch.setattr(chisqd.geometry, "_fused_disabled", True)
+    backend_state.mark_fused_disabled(BackendDomain.GEOMETRY)
     chisqd.get_chisqd(inputs, backend="auto")
     assert geometry_calls[-1]["atom_major"] is False
     assert intensity_calls[-1]["coords_sample_major"] is True

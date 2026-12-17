@@ -40,6 +40,7 @@ DATA = SRC / "gallop" / "example_data"
 DEFAULT_OUTPUT = REPO / "tests" / "baselines" / "compile_vs_reference.json"
 
 from gallop.core import chisqd_inputs, geometry, intensities  # noqa: E402
+from gallop.core.backends import state as backend_state  # noqa: E402
 from gallop.core.crystal import Crystal  # noqa: E402
 from gallop.core.device import resolve_device  # noqa: E402
 from gallop.io.zmatrix import add_zmatrix  # noqa: E402
@@ -184,10 +185,7 @@ def _measure_variant(
 
 def _reset_compile_state() -> None:
     """Clear the compile-tier process cache and Dynamo caches for a first-call measurement."""
-    intensities._compiled_intensities = None
-    intensities._compiled_mode = None
-    intensities._compile_warmed = False
-    intensities._compile_disabled = False
+    backend_state.reset_compilation_state()
     torch._dynamo.reset()
 
 

@@ -41,7 +41,9 @@ import torch
 import triton
 import triton.language as tl
 from gallop.core import geometry
-from gallop.core.backends.cache import active_run_cache
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.cache import backend_cache
+from gallop.core.backends.state import BackendAnnouncement
 
 logger = logging.getLogger(__name__)
 
@@ -714,11 +716,6 @@ class _Fragment:
         self._keepalive = keepalive
 
 
-_FRAGMENT_CACHE: dict[tuple[Any, ...], _Fragment] = {}
-_FRAGMENT_CACHE_ORDER: list[tuple[Any, ...]] = []
-_MAX_CACHED = 8
-
-
 def _build_fragment(
     initial_D2: torch.Tensor,
     ref_indices: torch.Tensor,
@@ -795,22 +792,12 @@ def _get_fragment(
     tors: torch.Tensor,
 ) -> _Fragment:
     """Return a cached fragment topology, building it on first use."""
-    run_cache = active_run_cache("fragment")
-    frag: _Fragment | None
-    if run_cache is not None:
-        frag = run_cache.get(key)
-    else:
-        frag = _FRAGMENT_CACHE.get(key)
+    cache = backend_cache("fragment")
+    frag: _Fragment | None = cache.get(key)
     if frag is not None:
         return frag
     frag = _build_fragment(initial_D2, ref_indices, bond, angle, tors)
-    if run_cache is not None:
-        run_cache[key] = frag
-    else:
-        _FRAGMENT_CACHE[key] = frag
-        _FRAGMENT_CACHE_ORDER.append(key)
-        while len(_FRAGMENT_CACHE_ORDER) > _MAX_CACHED:
-            _FRAGMENT_CACHE.pop(_FRAGMENT_CACHE_ORDER.pop(0), None)
+    cache[key] = frag
     return frag
 
 
@@ -1070,24 +1057,13 @@ def rigid_backward_kernel(
     )
 
 
-_CART_SHARED_CACHE: dict[
-    tuple[Any, ...], tuple[torch.Tensor, tuple[torch.Tensor, ...]]
-] = {}
-_CART_ORDER: list[tuple[Any, ...]] = []
-_MAX_CART = 8
-
-
 def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
     """Collapse a sample-repeated (n_samples, n_atoms, 3) rigid-coordinate
     tensor to the shared (n_atoms, 3), verifying sample-invariance once per
     tensor (cached, so the torch.equal sync runs once, not per iteration)."""
     key = (cart.data_ptr(), tuple(cart.shape), str(cart.device))
-    run_cache = active_run_cache("cart")
-    hit: tuple[torch.Tensor, tuple[torch.Tensor, ...]] | None
-    if run_cache is not None:
-        hit = run_cache.get(key)
-    else:
-        hit = _CART_SHARED_CACHE.get(key)
+    cache = backend_cache("cart")
+    hit: tuple[torch.Tensor, tuple[torch.Tensor, ...]] | None = cache.get(key)
     if hit is not None:
         return hit
     if cart.dim() != 3 or cart.shape[2] != 3:
@@ -1096,13 +1072,7 @@ def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, 
         raise Unsupported("rigid cart coords are not sample-invariant")
     shared = cart[0].contiguous()
     hit = (shared, (cart,))  # keepalive: data_ptr is part of the key
-    if run_cache is not None:
-        run_cache[key] = hit
-    else:
-        _CART_SHARED_CACHE[key] = hit
-        _CART_ORDER.append(key)
-        while len(_CART_ORDER) > _MAX_CART:
-            _CART_SHARED_CACHE.pop(_CART_ORDER.pop(0), None)
+    cache[key] = hit
     return hit
 
 
@@ -1182,14 +1152,9 @@ class _RigidTransform(torch.autograd.Function):
 # ---------------------------------------------------------------------------
 # drop-in replacement for gallop.core.geometry.asymmetric_coords
 # ---------------------------------------------------------------------------
-_ANNOUNCED = False
-
-
 def _announce(block_s: int) -> None:
     """Log the one-time notice that the fused Triton ZM-to-Cart path is active."""
-    global _ANNOUNCED
-    if not _ANNOUNCED:
-        _ANNOUNCED = True
+    if backend_state.announce_once(BackendAnnouncement.GEOMETRY_FUSED_ACTIVE):
         logger.info(
             "using fused Triton ZM->Cart kernels (block size %s)",
             block_s,

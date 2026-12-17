@@ -169,6 +169,15 @@ def _restore_global_seeding_state() -> Iterator[None]:
             torch.cuda.set_rng_state_all(cuda_states)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_backend_dispatch_state() -> Iterator[None]:
+    """Reset process-global backend state and fallback caches around every test."""
+    from gallop.core.backends.state import isolated_backend_state
+
+    with isolated_backend_state():
+        yield
+
+
 @pytest.fixture
 def app_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Run a test in an empty temporary CWD (uploads, zips, plots, settings)."""

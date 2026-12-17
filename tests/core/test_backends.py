@@ -16,6 +16,9 @@ import torch
 
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities
 from gallop.core.backends import selector as backends
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.cache import backend_cache, clear_process_caches
+from gallop.core.backends.state import BackendDomain
 from gallop.io import cif as io_cif
 from gallop.core import restraints
 from gallop.core.crystal import Crystal
@@ -670,10 +673,8 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
     monkeypatch.setattr(backends, "triton_available", lambda: True)
-    monkeypatch.setattr(geometry, "_fused_disabled", False)
-    monkeypatch.setattr(geometry, "_triton_unavailable_announced", False)
-    monkeypatch.setattr(intensities, "_fused_disabled", False)
-    monkeypatch.setattr(intensities, "_triton_unavailable_announced", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
+    backend_state.reset_fused_state(BackendDomain.INTENSITIES)
     monkeypatch.setattr(
         intensities, "_intensities_from_symmetry_expansion", fake_reference
     )
@@ -692,13 +693,13 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
     monkeypatch.setattr(geometry, "_get_asymmetric_coords_reference", fake_reference)
     caplog.set_level("WARNING", logger="gallop.core.geometry")
     assert geometry.asymmetric_coords(_geometry_bundle(zm)) is reference_sentinel
-    assert geometry._fused_disabled is True
+    assert geometry.fused_disabled() is True
     assert calls.count("fused") == 1
     assert any("failed" in record.getMessage() for record in caplog.records)
     assert geometry.asymmetric_coords(_geometry_bundle(zm)) is reference_sentinel
     assert calls.count("fused") == 1
     # Explicit fused still surfaces the runtime error.
-    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
     with pytest.raises(RuntimeError, match="launch failure"):
         geometry.asymmetric_coords(_geometry_bundle(zm), backend="fused")
 
@@ -726,7 +727,7 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
         _intensity_bundle(intt), coords, allow_compile=False
     )
     assert out is reference_sentinel
-    assert intensities._fused_disabled is True
+    assert intensities.fused_disabled() is True
     assert calls.count("intensity_fused") == 1
     assert any("failed" in record.getMessage() for record in caplog.records)
     assert (
@@ -736,7 +737,7 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
         is reference_sentinel
     )
     assert calls.count("intensity_fused") == 1
-    monkeypatch.setattr(intensities, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.INTENSITIES)
     with pytest.raises(RuntimeError, match="intensity launch failure"):
         intensities.calculate_intensities(
             _intensity_bundle(intt), coords, backend="fused"
@@ -812,20 +813,17 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
         return torch.full((1,), 9.0)
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
+    backend_state.reset_compilation_state()
     monkeypatch.setattr(
         intensities, "_intensities_from_symmetry_expansion", fake_reference
     )
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
     caplog.set_level("WARNING", logger="gallop.core.intensities")
 
     first = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="compile"
     )
     assert torch.equal(first, torch.full((1,), 9.0))
-    assert intensities._compile_disabled is True
+    assert intensities.compilation_disabled() is True
     assert compile_calls == ["compile", "call"]
     assert eager_calls == ["eager"]
     second = intensities.calculate_intensities(_intensity_bundle(intt), coords)
@@ -867,10 +865,7 @@ def test_compile_tier_construction_failure_disables_compile_and_falls_back(
     monkeypatch.setattr(
         intensities, "_intensities_from_symmetry_expansion", fake_reference
     )
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
     caplog.set_level("WARNING", logger="gallop.core.intensities")
 
     first = intensities.calculate_intensities(
@@ -911,10 +906,7 @@ def test_compile_tier_compiles_generic_expansion_for_every_space_group(
         return lambda *args, **kwargs: sentinel
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
     out = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="compile"
     )
@@ -976,22 +968,19 @@ def test_compile_tier_warm_call_failure_disables_compile_and_falls_back(
     monkeypatch.setattr(
         intensities, "_intensities_from_symmetry_expansion", fake_reference
     )
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
     caplog.set_level("WARNING", logger="gallop.core.intensities")
 
     first = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="compile"
     )
     assert torch.equal(first, compiled_sentinel)
-    assert intensities._compile_warmed is True
+    assert backend_state.compiled_intensities_state().warmed is True
     second = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="compile"
     )
     assert torch.equal(second, eager_sentinel)
-    assert intensities._compile_disabled is True
+    assert intensities.compilation_disabled() is True
     assert compiled_calls == ["call", "call"]
     assert eager_calls == ["eager"]
     assert any("failed to run" in record.getMessage() for record in caplog.records)
@@ -1028,11 +1017,8 @@ def test_cpu_auto_selection_skips_compile_and_uses_reference(
     monkeypatch.setattr(
         intensities, "_intensities_from_symmetry_expansion", fake_reference
     )
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
-    monkeypatch.setattr(intensities, "_fused_disabled", False)
+    backend_state.reset_compilation_state()
+    backend_state.reset_fused_state(BackendDomain.INTENSITIES)
 
     out = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="auto", allow_compile=True
@@ -1064,12 +1050,9 @@ def test_cuda_auto_selection_compiles_generic_expansion_when_fused_unavailable(
         return lambda *args, **kwargs: compiled_sentinel
 
     monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
-    monkeypatch.setattr(intensities, "_fused_disabled", True)
+    backend_state.mark_fused_disabled(BackendDomain.INTENSITIES)
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
 
     out = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="auto", allow_compile=True
@@ -1101,10 +1084,7 @@ def test_compile_selection_logs_once_without_stdout(
         return fake_compiled
 
     monkeypatch.setattr(intensities.torch, "compile", fake_compile)
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
     caplog.set_level("INFO", logger="gallop.core.intensities")
 
     first = intensities.calculate_intensities(
@@ -1213,8 +1193,7 @@ def test_static_intensity_cache_reuses_coset_analysis_and_keys_dtype(
         calls.append("coset")
         return original(affine_in)
 
-    monkeypatch.setattr(ti, "_STATIC_CACHE", {})
-    monkeypatch.setattr(ti, "_STATIC_ORDER", [])
+    clear_process_caches()
     monkeypatch.setattr(ti, "_coset_halving", counted)
     first = ti._static_tensors(affine, hkl, prefix, True)
     for _ in range(199):
@@ -1222,7 +1201,7 @@ def test_static_intensity_cache_reuses_coset_analysis_and_keys_dtype(
         assert again is first
     assert len(calls) == 1
     cache_key = ti._static_cache_key(affine, hkl, prefix, True)
-    keepalive = ti._STATIC_CACHE[cache_key][-1]
+    keepalive = backend_cache("static")[cache_key][-1]
     assert keepalive[0] is affine
     assert keepalive[1] is hkl
     assert keepalive[2] is prefix
@@ -1290,7 +1269,6 @@ def test_fused_chain_matches_reference_and_is_selected_on_cuda(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Fused ZM->Cart matches reference coordinates and weighted grads and logs its selection."""
-    import gallop
     import logging
 
     _structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=32)
@@ -1307,8 +1285,7 @@ def test_fused_chain_matches_reference_and_is_selected_on_cuda(
     assert _rel_max(fused_zm["external"].grad, reference_zm["external"].grad) <= 5e-5
     assert _rel_max(fused_zm["internal"].grad, reference_zm["internal"].grad) <= 5e-5
 
-    module = gallop.core.backends.zmchain_triton
-    monkeypatch.setattr(module, "_ANNOUNCED", False)
+    backend_state.reset_backend_state()
     caplog.set_level(logging.INFO, logger="gallop.core.backends.zmchain_triton")
     caplog.clear()
     auto_out = geometry.asymmetric_coords(_geometry_bundle(_clone_zm(zm)))
@@ -1620,10 +1597,7 @@ def test_compile_tier_first_call_cost_is_characterised(
     coords = geometry.asymmetric_coords(
         _geometry_bundle(zm), backend="reference"
     ).detach()
-    monkeypatch.setattr(intensities, "_compiled_intensities", None)
-    monkeypatch.setattr(intensities, "_compiled_mode", None)
-    monkeypatch.setattr(intensities, "_compile_warmed", False)
-    monkeypatch.setattr(intensities, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
     start = time.perf_counter()
     first = intensities.calculate_intensities(
         _intensity_bundle(intt), coords, backend="compile"

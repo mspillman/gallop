@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from dataclasses import FrozenInstanceError, replace
 import sys
 from types import SimpleNamespace
@@ -12,7 +11,10 @@ import pytest
 import torch
 
 from gallop.core import backends, restraints
+from gallop.core.backends import state as backend_state
 from gallop.core.backends import selector
+from gallop.core.backends.cache import backend_cache
+from gallop.core.backends.state import BackendDomain
 
 
 def _torsion_sin_cos(coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -503,15 +505,8 @@ def test_restraint_index_validation_cache_avoids_repeat_checks_and_invalidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cached index validations reuse clean bundles and revalidate on any identity or state change."""
-    cache: OrderedDict[
-        tuple[int, int],
-        tuple[
-            restraints.RestraintInputs,
-            tuple[torch.Tensor, torch.Tensor, torch.Tensor],
-            tuple[int, int, int],
-        ],
-    ] = OrderedDict()
-    monkeypatch.setattr(restraints, "_atom_index_validation_cache", cache)
+    cache = backend_cache("restraint_validation")
+    cache.clear()
     calls: list[tuple[int, int]] = []
     original = restraints._validate_atom_index_blocks
 
@@ -541,11 +536,10 @@ def test_restraint_index_validation_cache_avoids_repeat_checks_and_invalidates(
     other = _mixed_bundle(torch.device("cpu"))
     restraints.validate_atom_indices(other, 6)
     assert calls[-1] == (id(other), 6)
-    limit = restraints._ATOM_INDEX_VALIDATION_CACHE_LIMIT
-    for _ in range(limit + 4):
+    for _ in range(12):
         fresh = _mixed_bundle(torch.device("cpu"))
         restraints.validate_atom_indices(fresh, 6)
-    assert len(cache) <= limit
+    assert len(cache) <= 8
 
 
 def test_repeated_reference_penalties_validate_indices_once(
@@ -621,10 +615,10 @@ def test_fused_restraint_path_rejects_out_of_range_and_negative_indices_cuda(
     expected_positive = (
         "angle_atoms contains atom index 6 at row 0, column 2, out of range for 6 atoms"
     )
-    monkeypatch.setattr(restraints, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     with pytest.raises(ValueError, match=expected_positive):
         restraints.get_restraint_penalties(coords, positive)
-    assert restraints._fused_disabled is False
+    assert restraints.fused_disabled() is False
     with pytest.raises(ValueError, match=expected_positive):
         restraints.get_restraint_penalties(coords, positive, backend="fused")
     with pytest.raises(ValueError, match=expected_positive):
@@ -1041,8 +1035,7 @@ def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
 ) -> None:
     """A missing fused restraint module logs once, disables fused and uses reference."""
     monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
-    monkeypatch.setattr(restraints, "_fused_disabled", False)
-    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     monkeypatch.delattr(backends, "restraints_triton", raising=False)
     monkeypatch.setitem(sys.modules, "gallop.core.backends.restraints_triton", None)
     calls: list[str] = []
@@ -1059,7 +1052,7 @@ def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
     bundle = _mixed_bundle(torch.device("cpu"))
     caplog.set_level("WARNING", logger="gallop.core.restraints")
     assert restraints.get_restraint_penalties(coords, bundle) is sentinel
-    assert restraints._fused_disabled is True
+    assert restraints.fused_disabled() is True
     assert calls == ["reference"]
     messages = [record.getMessage() for record in caplog.records]
     assert sum("unavailable" in message for message in messages) == 1
@@ -1073,7 +1066,7 @@ def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
         backends.BackendUnavailableError, match="fused restraint backend unavailable"
     ):
         restraints.get_restraint_penalties(coords, bundle, backend="fused")
-    assert restraints._fused_disabled is True
+    assert restraints.fused_disabled() is True
 
 
 def test_auto_restraint_dispatch_falls_back_after_mid_run_fused_failure(
@@ -1103,8 +1096,7 @@ def test_auto_restraint_dispatch_falls_back_after_mid_run_fused_failure(
         calculate_restraint_penalties=failing_fused, Unsupported=FakeUnsupported
     )
     monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
-    monkeypatch.setattr(restraints, "_fused_disabled", False)
-    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     monkeypatch.setitem(
         sys.modules, "gallop.core.backends.restraints_triton", fake_module
     )
@@ -1114,14 +1106,14 @@ def test_auto_restraint_dispatch_falls_back_after_mid_run_fused_failure(
     bundle = _mixed_bundle(torch.device("cpu"))
     caplog.set_level("WARNING", logger="gallop.core.restraints")
     assert restraints.get_restraint_penalties(coords, bundle) is sentinel
-    assert restraints._fused_disabled is True
+    assert restraints.fused_disabled() is True
     assert calls.count("fused") == 1
     assert calls.count("reference") == 1
     assert any("failed" in record.getMessage() for record in caplog.records)
     assert restraints.get_restraint_penalties(coords, bundle) is sentinel
     assert calls.count("fused") == 1
     assert calls.count("reference") == 2
-    monkeypatch.setattr(restraints, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     with pytest.raises(RuntimeError, match="launch failure"):
         restraints.get_restraint_penalties(coords, bundle, backend="fused")
     assert calls.count("fused") == 2
@@ -1162,8 +1154,7 @@ def test_auto_restraint_dispatch_invalid_bundle_keeps_fused_enabled(
         Unsupported=FakeUnsupported,
     )
     monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
-    monkeypatch.setattr(restraints, "_fused_disabled", False)
-    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     monkeypatch.setitem(
         sys.modules, "gallop.core.backends.restraints_triton", fake_module
     )
@@ -1180,14 +1171,14 @@ def test_auto_restraint_dispatch_invalid_bundle_keeps_fused_enabled(
     )
     with pytest.raises(ValueError, match=expected):
         restraints.get_restraint_penalties(coords, invalid)
-    assert restraints._fused_disabled is False
+    assert restraints.fused_disabled() is False
     assert calls == ["fused"]
     with pytest.raises(ValueError, match=expected):
         restraints.get_restraint_penalties(coords, invalid, backend="fused")
-    assert restraints._fused_disabled is False
+    assert restraints.fused_disabled() is False
     assert calls == ["fused", "fused"]
     assert restraints.get_restraint_penalties(coords, valid) is fused_sentinel
-    assert restraints._fused_disabled is False
+    assert restraints.fused_disabled() is False
     assert calls == ["fused", "fused", "fused"]
 
 
@@ -1217,8 +1208,7 @@ def test_restraint_dispatch_handles_fused_unsupported_without_disabling(
         calculate_restraint_penalties=unsupported_fused, Unsupported=FakeUnsupported
     )
     monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
-    monkeypatch.setattr(restraints, "_fused_disabled", False)
-    monkeypatch.setattr(restraints, "_triton_unavailable_announced", False)
+    backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     monkeypatch.setitem(
         sys.modules, "gallop.core.backends.restraints_triton", fake_module
     )
@@ -1227,7 +1217,7 @@ def test_restraint_dispatch_handles_fused_unsupported_without_disabling(
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
     bundle = _mixed_bundle(torch.device("cpu"))
     assert restraints.get_restraint_penalties(coords, bundle) is sentinel
-    assert restraints._fused_disabled is False
+    assert restraints.fused_disabled() is False
     assert calls == ["fused", "reference"]
     assert restraints.get_restraint_penalties(coords, bundle) is sentinel
     assert calls == ["fused", "reference", "fused", "reference"]

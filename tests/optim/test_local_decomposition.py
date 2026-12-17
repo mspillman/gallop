@@ -13,8 +13,9 @@ from pydantic import ValidationError
 from gallop.config.settings import RunSettings
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs
-from gallop.core import geometry
 from gallop.core.backends import selector as backend_selector
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.state import BackendDomain
 from gallop.optim import (
     local,
     local_config,
@@ -344,7 +345,7 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
         lambda inputs: None,
     )
     monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
-    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
     inputs = _bundle()
     auto_config = _base_config(settings=Settings(backend="auto"))
     assert local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is True
@@ -386,7 +387,7 @@ def test_prefer_atom_major_layout_falls_back_without_available_fused_backend(
         lambda inputs: None,
     )
     monkeypatch.setattr(backend_selector, "triton_available", lambda: False)
-    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
     inputs = _bundle()
     auto_config = _base_config(settings=Settings(backend="auto"))
     assert (
@@ -394,12 +395,12 @@ def test_prefer_atom_major_layout_falls_back_without_available_fused_backend(
     )
 
     monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
-    monkeypatch.setattr(geometry, "_fused_disabled", True)
+    backend_state.mark_fused_disabled(BackendDomain.GEOMETRY)
     assert (
         local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is False
     )
 
-    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
     monkeypatch.setattr(
         local_preparation.backends,
         "chain_unavailable_reason",
@@ -458,7 +459,7 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
         lambda inputs: None,
     )
     monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
-    monkeypatch.setattr(geometry, "_fused_disabled", False)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
     monkeypatch.setattr(local_loop.geometry, "asymmetric_coords", fake_coords)
     monkeypatch.setattr(
         local_loop.intensities, "calculate_intensities", fake_intensities

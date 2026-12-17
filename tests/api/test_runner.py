@@ -21,7 +21,13 @@ from gallop.api.metadata import (
 from gallop.api.results import RunResult
 from gallop.api.runner import Runner, is_out_of_memory_error
 from gallop.config import DistanceRestraint, RunRequest, RunSettings
-from gallop.core.backends import Backend, BackendUnavailableError, active_run_cache
+from gallop.core.backends import (
+    Backend,
+    BackendDomain,
+    BackendUnavailableError,
+    active_run_cache,
+)
+from gallop.core.backends import state as backend_state
 from gallop.optim.settings import Settings
 
 
@@ -491,7 +497,7 @@ def test_runner_refreshes_metadata_when_compile_self_disables_mid_run(
     ) -> RunResult:
         """Disable the compile tier mid-run and return a typed result."""
         del structure, kwargs
-        monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
+        backend_state.disable_compilation()
         return RunResult(
             external=np.asarray(external),
             internal=np.asarray(internal),
@@ -1048,18 +1054,16 @@ def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+    backend_state.reset_backend_state()
 
     def fake_minimise(
         structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
     ) -> RunResult:
         """Disable fused core tiers mid-run and return a typed result."""
         del structure, kwargs
-        monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
-        monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
-        monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
+        backend_state.mark_fused_disabled(BackendDomain.GEOMETRY)
+        backend_state.mark_fused_disabled(BackendDomain.INTENSITIES)
+        backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS)
         return RunResult(
             external=np.asarray(external),
             internal=np.asarray(internal),

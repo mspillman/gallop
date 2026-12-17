@@ -1,10 +1,16 @@
-"""Public backend capability and selection interface.
+"""Public backend capability, state and selection interface.
 
 Triton imports live only in the backend modules, never in this package
 initialiser.
 """
 
-from .cache import active_run_cache, run_cache_scope
+from .cache import (
+    active_run_cache,
+    backend_cache,
+    clear_backend_caches,
+    clear_process_caches,
+    run_cache_scope,
+)
 from .selector import (
     Backend,
     BackendChoice,
@@ -26,27 +32,72 @@ from .selector import (
     restraint_unavailable_reason,
     triton_available,
 )
+from .state import (
+    BackendAnnouncement,
+    BackendDomain,
+    BackendStateSnapshot,
+    CompiledIntensitiesState,
+    announce_once,
+    clear_compiled_intensities,
+    compilation_disabled,
+    compiled_intensities_guard,
+    compiled_intensities_state,
+    disable_compilation,
+    fused_disabled,
+    isolated_backend_state,
+    mark_compiled_warmed,
+    mark_fused_disabled,
+    reset_backend_state,
+    reset_compilation_state,
+    reset_fused_state,
+    restore_backend_state,
+    set_compiled_intensities,
+    snapshot_backend_state,
+)
 
 __all__ = [
     "Backend",
-    "active_run_cache",
+    "BackendAnnouncement",
     "BackendChoice",
+    "BackendDomain",
+    "BackendStateSnapshot",
     "BackendUnavailableError",
+    "CompiledIntensitiesState",
     "FUSED_DISABLED_REASON",
     "TRITON_UNAVAILABLE_REASON",
+    "active_run_cache",
+    "announce_once",
+    "backend_cache",
     "chain_capable",
     "chain_unavailable_reason",
+    "clear_backend_caches",
+    "clear_compiled_intensities",
+    "clear_process_caches",
+    "compilation_disabled",
     "compile_capable",
     "compile_unavailable_reason",
+    "compiled_intensities_guard",
+    "compiled_intensities_state",
+    "disable_compilation",
+    "fused_disabled",
     "intensities_capable",
     "intensities_unavailable_reason",
+    "isolated_backend_state",
+    "mark_compiled_warmed",
+    "mark_fused_disabled",
     "parse_backend",
+    "reset_backend_state",
+    "reset_compilation_state",
+    "reset_fused_state",
     "resolve_chain_backend",
     "resolve_chain_capability",
     "resolve_intensity_backend",
     "resolve_restraint_backend",
+    "restore_backend_state",
     "restraint_capable",
     "restraint_unavailable_reason",
     "run_cache_scope",
+    "set_compiled_intensities",
+    "snapshot_backend_state",
     "triton_available",
 ]

@@ -10,8 +10,6 @@ Triton forward/backward backend selected through the shared backend predicate.
 from __future__ import annotations
 
 import logging
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, cast
@@ -20,6 +18,9 @@ import torch
 from torch import Tensor
 
 from gallop.core import backends
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.cache import backend_cache
+from gallop.core.backends.state import BackendDomain
 
 logger = logging.getLogger(__name__)
 
@@ -173,14 +174,6 @@ def _validate_index_block(
             )
 
 
-_ATOM_INDEX_VALIDATION_CACHE_LIMIT = 8
-_atom_index_validation_cache: OrderedDict[
-    tuple[int, int],
-    tuple[RestraintInputs, tuple[Tensor, Tensor, Tensor], tuple[int, int, int]],
-] = OrderedDict()
-_atom_index_validation_lock = threading.Lock()
-
-
 def _index_tensor_versions(
     tensors: tuple[Tensor, Tensor, Tensor],
 ) -> tuple[int, int, int] | None:
@@ -239,10 +232,11 @@ def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
         raise ValueError(f"n_atoms must be non-negative, got {n_atoms}")
     tensors = (inputs.distance_atoms, inputs.angle_atoms, inputs.torsion_atoms)
     versions = _index_tensor_versions(tensors)
+    cache = backend_cache("restraint_validation")
     key = (id(inputs), n_atoms)
     if versions is not None:
-        with _atom_index_validation_lock:
-            cached = _atom_index_validation_cache.get(key)
+        with cache.locked():
+            cached = cache.get(key)
             if cached is not None:
                 cached_inputs, cached_tensors, cached_versions = cached
                 if (
@@ -252,18 +246,12 @@ def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
                     and cached_tensors[1] is tensors[1]
                     and cached_tensors[2] is tensors[2]
                 ):
-                    _atom_index_validation_cache.move_to_end(key)
                     return
-                del _atom_index_validation_cache[key]
+                del cache[key]
     _validate_atom_index_blocks(inputs, n_atoms)
     if versions is not None:
-        with _atom_index_validation_lock:
-            _atom_index_validation_cache[key] = (inputs, tensors, versions)
-            _atom_index_validation_cache.move_to_end(key)
-            while (
-                len(_atom_index_validation_cache) > _ATOM_INDEX_VALIDATION_CACHE_LIMIT
-            ):
-                _atom_index_validation_cache.popitem(last=False)
+        with cache.locked():
+            cache[key] = (inputs, tensors, versions)
 
 
 def _validate_value_block(
@@ -357,10 +345,6 @@ def _reference_restraint_penalties(
     return penalty
 
 
-_triton_unavailable_announced = False
-_fused_disabled = False
-
-
 def get_restraint_penalties(
     asymmetric_frac_coords: Tensor,
     inputs: RestraintInputs,
@@ -395,7 +379,6 @@ def get_restraint_penalties(
         backends.BackendUnavailableError: If an explicitly requested backend
             cannot handle the input.
     """
-    global _triton_unavailable_announced, _fused_disabled
     if asymmetric_frac_coords.ndim != 3:
         raise ValueError("restraint coordinates must be a three-dimensional tensor")
     if coords_sample_major:
@@ -424,7 +407,9 @@ def get_restraint_penalties(
         asymmetric_frac_coords, coords_sample_major=coords_sample_major
     )
     explicit_backend = backends.parse_backend(backend)
-    if explicit_backend is None and _fused_disabled:
+    if explicit_backend is None and backend_state.fused_disabled(
+        BackendDomain.RESTRAINTS
+    ):
         reason = reason or "fused kernels disabled after an earlier failure"
     resolved = backends.resolve_restraint_backend(backend, reason)
     if resolved is backends.Backend.FUSED:
@@ -436,9 +421,7 @@ def get_restraint_penalties(
                 raise backends.BackendUnavailableError(
                     f"fused restraint backend unavailable: {exc}"
                 ) from exc
-            _fused_disabled = True
-            if not _triton_unavailable_announced:
-                _triton_unavailable_announced = True
+            if backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS):
                 logger.warning(
                     "fused restraint kernels unavailable (%s); using the eager "
                     "reference implementation",
@@ -468,9 +451,7 @@ def get_restraint_penalties(
             except Exception as exc:
                 if explicit_backend is backends.Backend.FUSED:
                     raise
-                _fused_disabled = True
-                if not _triton_unavailable_announced:
-                    _triton_unavailable_announced = True
+                if backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS):
                     logger.warning(
                         "fused restraint kernels failed (%s: %s); using the eager "
                         "reference implementation for the rest of this process",
@@ -490,4 +471,4 @@ def get_restraint_penalties(
 
 def fused_disabled() -> bool:
     """Return whether the fused restraint tier has been disabled for this process."""
-    return bool(_fused_disabled)
+    return backend_state.fused_disabled(BackendDomain.RESTRAINTS)

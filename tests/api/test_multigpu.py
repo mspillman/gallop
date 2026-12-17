@@ -17,7 +17,9 @@ from gallop.api.metadata import (
     intensity_fused_fallback_note,
 )
 from gallop.api.results import RunResult
+from gallop.core.backends import state as backend_state
 from gallop.core.backends.selector import Backend
+from gallop.core.backends.state import BackendDomain
 from gallop.optim.settings import Settings
 
 
@@ -560,10 +562,10 @@ def test_run_gpu_worker_reports_compile_and_fused_fallback_metadata(
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
+    backend_state.mark_fused_disabled(BackendDomain.GEOMETRY)
+    backend_state.mark_fused_disabled(BackendDomain.INTENSITIES)
+    backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS)
+    backend_state.disable_compilation()
     settings = Settings(
         backend="auto",
         allow_compile=True,

@@ -4,12 +4,13 @@ Calculates PXRD intensities given fractional atomic coordinates.
 """
 
 import logging
-from collections.abc import Callable
 from typing import Any, cast
 
 import torch
 from torch import Tensor
 import gallop.core.backends.selector as backends
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.state import BackendDomain
 import gallop.core.chisqd_inputs as chisqd_inputs
 
 logger = logging.getLogger(__name__)
@@ -174,13 +175,6 @@ def apply_MD_PO_correction(
 
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
 
-_compiled_intensities: Callable[..., Tensor] | None = None
-_compiled_mode: str | None = None
-_compile_warmed = False
-_compile_disabled = False
-_triton_unavailable_announced = False
-_fused_disabled = False
-
 
 def calculate_intensities(
     inputs: chisqd_inputs.ChisqdInputs,
@@ -230,10 +224,6 @@ def calculate_intensities(
         backends.BackendUnavailableError: If an explicitly requested backend
             cannot handle the input.
     """
-    global _compiled_intensities, _compiled_mode
-    global _compile_warmed, _compile_disabled
-    global _triton_unavailable_announced, _fused_disabled
-
     hkl = inputs.hkl
     intensity_calc_prefix_fs = inputs.prefix_full
     affine_matrices = inputs.affine
@@ -254,13 +244,16 @@ def calculate_intensities(
         coords_sample_major=coords_sample_major,
     )
     compile_reason = backends.compile_unavailable_reason(allow_compile=allow_compile)
-    if requested_backend is None and _fused_disabled:
+    if requested_backend is None and backend_state.fused_disabled(
+        BackendDomain.INTENSITIES
+    ):
         fused_reason = fused_reason or "fused kernels disabled after an earlier failure"
+    compile_state = backend_state.compiled_intensities_state()
     resolved = backends.resolve_intensity_backend(
         backend,
         fused_reason,
         compile_reason,
-        compile_available=not _compile_disabled,
+        compile_available=not compile_state.disabled,
         is_cuda=is_cuda_input,
     )
     want_triton = resolved is backends.Backend.FUSED
@@ -279,9 +272,7 @@ def calculate_intensities(
                 raise backends.BackendUnavailableError(
                     f"fused intensity backend unavailable: {_exc}"
                 ) from _exc
-            _fused_disabled = True
-            if not _triton_unavailable_announced:
-                _triton_unavailable_announced = True
+            if backend_state.mark_fused_disabled(BackendDomain.INTENSITIES):
                 logger.warning(
                     "fused intensity kernels unavailable (%s); using the next tier",
                     _exc,
@@ -310,10 +301,8 @@ def calculate_intensities(
             except Exception as _exc:
                 if requested_backend is backends.Backend.FUSED:
                     raise
-                _fused_disabled = True
                 want_triton = False
-                if not _triton_unavailable_announced:
-                    _triton_unavailable_announced = True
+                if backend_state.mark_fused_disabled(BackendDomain.INTENSITIES):
                     logger.warning(
                         "fused intensity kernels failed (%s: %s); "
                         "using the next tier for the rest of this process",
@@ -327,7 +316,9 @@ def calculate_intensities(
         and not want_triton
     ):
         want_compile = (
-            is_cuda_input and compile_reason is None and not _compile_disabled
+            is_cuda_input
+            and compile_reason is None
+            and not backend_state.compilation_disabled()
         )
 
     if coords_sample_major:
@@ -336,9 +327,7 @@ def calculate_intensities(
         # the compiled/eager implementations expect (n_samples, n_atoms, 3)
         coords = asymmetric_frac_coords.permute(2, 0, 1).contiguous()
 
-    if want_compile and not _compile_disabled:
-        recompiled = False
-        constructing = _compiled_intensities is None or _compiled_mode != compile_mode
+    if want_compile and not backend_state.compilation_disabled():
         body_args = (
             coords,
             hkl,
@@ -346,45 +335,58 @@ def calculate_intensities(
             affine_matrices,
             centrosymmetric,
         )
-        # Construction, tracing and warm calls are all guarded: any failure
+        # Construction, tracing and warm calls are guarded: any failure
         # disables compilation for the rest of the process and falls back to the
-        # eager reference rather than failing a live run.
-        try:
-            if constructing:
-                _compiled_intensities = torch.compile(
-                    _intensities_from_symmetry_expansion,
-                    mode=compile_mode,
-                    dynamic=False,
-                )
-                _compiled_mode = compile_mode
-                recompiled = True
-            assert _compiled_intensities is not None
-            out = _compiled_intensities(*body_args)
-        except Exception as exc:
-            _compile_disabled = True
-            if constructing and not recompiled:
-                stage = "construct"
-                _compiled_intensities = None
-                _compiled_mode = None
-            elif recompiled or not _compile_warmed:
-                stage = "trace"
+        # eager reference rather than failing a live run. The central state guard
+        # serialises concurrent threads so only one trace and warm-up runs.
+        with backend_state.compiled_intensities_guard():
+            compile_state = backend_state.compiled_intensities_state()
+            if compile_state.disabled:
+                if requested_backend is backends.Backend.COMPILE:
+                    raise backends.BackendUnavailableError(
+                        "compile intensity backend unavailable: compilation is disabled"
+                    )
             else:
-                stage = "run"
-            logger.warning(
-                "torch.compile for intensities failed to %s (%s: %s); "
-                "using the eager reference implementation",
-                stage,
-                type(exc).__name__,
-                str(exc)[:200],
-            )
-        else:
-            if not _compile_warmed:
-                _compile_warmed = True
-                logger.info(
-                    "using torch.compile for the intensity calculation (mode %s)",
-                    compile_mode,
+                recompiled = False
+                constructing = (
+                    compile_state.callable is None or compile_state.mode != compile_mode
                 )
-            return out
+                compiled = compile_state.callable
+                try:
+                    if constructing:
+                        compiled = torch.compile(
+                            _intensities_from_symmetry_expansion,
+                            mode=compile_mode,
+                            dynamic=False,
+                        )
+                        backend_state.set_compiled_intensities(compiled, compile_mode)
+                        recompiled = True
+                    assert compiled is not None
+                    out = compiled(*body_args)
+                except Exception as exc:
+                    backend_state.disable_compilation()
+                    if constructing and not recompiled:
+                        stage = "construct"
+                        backend_state.clear_compiled_intensities()
+                    elif recompiled or not compile_state.warmed:
+                        stage = "trace"
+                    else:
+                        stage = "run"
+                    logger.warning(
+                        "torch.compile for intensities failed to %s (%s: %s); "
+                        "using the eager reference implementation",
+                        stage,
+                        type(exc).__name__,
+                        str(exc)[:200],
+                    )
+                else:
+                    if backend_state.mark_compiled_warmed():
+                        logger.info(
+                            "using torch.compile for the intensity calculation "
+                            "(mode %s)",
+                            compile_mode,
+                        )
+                    return out
 
     return _intensities_from_symmetry_expansion(
         coords,
@@ -397,9 +399,9 @@ def calculate_intensities(
 
 def compilation_disabled() -> bool:
     """Return whether the compile intensity tier has been disabled for this process."""
-    return bool(_compile_disabled)
+    return backend_state.compilation_disabled()
 
 
 def fused_disabled() -> bool:
     """Return whether the fused intensity tier has been disabled for this process."""
-    return bool(_fused_disabled)
+    return backend_state.fused_disabled(BackendDomain.INTENSITIES)

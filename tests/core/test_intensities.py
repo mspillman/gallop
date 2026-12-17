@@ -23,6 +23,7 @@ from pymatgen.symmetry import groups
 from gallop.core.space_group import ResolvedSpaceGroup, resolve_space_group
 
 import gallop.core.intensities as I
+from gallop.core.backends import state as backend_state
 import gallop.core.scattering as scattering
 import gallop.core.chisqd_inputs as chisqd_inputs
 
@@ -526,10 +527,7 @@ def test_compile_tier_matches_reference_forward_and_weighted_gradients(
     expected_centric = {(14, None): True, (5, None): False, (48, "1"): False}
     assert centric is expected_centric[(sg_number, setting)]
     inputs = _make_inputs(coords, hkl, full_prefix, affine, centric)
-    monkeypatch.setattr(I, "_compiled_intensities", None)
-    monkeypatch.setattr(I, "_compiled_mode", None)
-    monkeypatch.setattr(I, "_compile_warmed", False)
-    monkeypatch.setattr(I, "_compile_disabled", False)
+    backend_state.reset_compilation_state()
 
     compile_leaf = coords.detach().clone().requires_grad_(True)
     reference_leaf = coords.detach().clone().requires_grad_(True)

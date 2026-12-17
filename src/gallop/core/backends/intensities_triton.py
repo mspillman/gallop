@@ -49,7 +49,9 @@ import triton
 import triton.language as tl
 from triton.language.extra import libdevice
 
-from gallop.core.backends.cache import active_run_cache
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.cache import backend_cache
+from gallop.core.backends.state import BackendAnnouncement
 
 logger = logging.getLogger(__name__)
 
@@ -238,11 +240,6 @@ def _coset_halving(affine: torch.Tensor) -> tuple[Any, ...]:
     return Ainv[:3, 3].astype(np.float64), np.asarray(reps, dtype=np.int64)
 
 
-_STATIC_CACHE: dict[tuple[Any, ...], tuple[Any, ...]] = {}
-_STATIC_ORDER: list[tuple[Any, ...]] = []
-_MAX_STATIC = 4
-
-
 def _static_cache_key(
     affine: torch.Tensor,
     hkl: torch.Tensor,
@@ -292,12 +289,8 @@ def _static_tensors(
     their data_ptrs (part of the key) cannot be recycled while the entry lives.
     """
     key = _static_cache_key(affine, hkl, full_prefix, centrosymmetric)
-    run_cache = active_run_cache("static")
-    hit: tuple[Any, ...] | None
-    if run_cache is not None:
-        hit = run_cache.get(key)
-    else:
-        hit = _STATIC_CACHE.get(key)
+    cache = backend_cache("static")
+    hit: tuple[Any, ...] | None = cache.get(key)
     if hit is not None:
         return hit
 
@@ -334,13 +327,7 @@ def _static_tensors(
     prefixf = (fp_c.t() * fac[None, :]).contiguous()
 
     hit = (rep, psi, fac, prefixf, hkl_c, fp_c, affine_c, (affine, hkl, full_prefix))
-    if run_cache is not None:
-        run_cache[key] = hit
-    else:
-        _STATIC_CACHE[key] = hit
-        _STATIC_ORDER.append(key)
-        while len(_STATIC_ORDER) > _MAX_STATIC:
-            _STATIC_CACHE.pop(_STATIC_ORDER.pop(0), None)
+    cache[key] = hit
     return hit
 
 
@@ -697,8 +684,7 @@ def calculate_fallback_intensities(
     if fp_c.shape[1] != n_cell:
         raise Unsupported("full-cell prefix does not match n_symops * n_atoms")
 
-    if "fallback" not in _ANNOUNCED_FB:
-        _ANNOUNCED_FB.add("fallback")
+    if backend_state.announce_once(BackendAnnouncement.INTENSITY_FALLBACK_KERNEL):
         halving = rep.numel() < affine_c.shape[0]
         logger.info(
             "fused intensity fallback kernel: n_symops=%s%s",
@@ -708,8 +694,9 @@ def calculate_fallback_intensities(
             else ", no halving",
         )
     fast_trig = _FAST_TRIG
-    if fast_trig and "fast_trig" not in _ANNOUNCED_FB:
-        _ANNOUNCED_FB.add("fast_trig")
+    if fast_trig and backend_state.announce_once(
+        BackendAnnouncement.INTENSITY_FAST_TRIG
+    ):
         logger.info("fast-trig intensity kernels active")
     return cast(Callable[..., torch.Tensor], _FusedFallback.apply)(
         coords,
@@ -724,6 +711,3 @@ def calculate_fallback_intensities(
         coords_sample_major,
         fast_trig,
     )
-
-
-_ANNOUNCED_FB: set[str] = set()
