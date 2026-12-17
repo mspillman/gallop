@@ -177,6 +177,34 @@ def test_resolved_backend_metadata_strict_raises_for_unavailable_explicit_tier()
     assert "fallback_note" not in fallback
 
 
+def test_resolved_backend_metadata_explicit_geometry_fused_ignores_runtime_disable() -> (
+    None
+):
+    """Strict geometry resolution matches core capability: runtime disable only affects auto selection."""
+    settings = Settings(backend=Backend.FUSED, allow_compile=False)
+    disable_state = {"geometry_fused_disabled": True}
+    initial = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=True,
+        disable_state=disable_state,
+        strict=True,
+    )
+    assert initial["geometry_backend"] == "fused"
+    assert initial["geometry_fused_disabled"] is True
+    assert "fallback_note" not in initial
+    fallback = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=True,
+        disable_state=disable_state,
+    )
+    assert fallback["geometry_backend"] == "reference"
+    assert fallback["intensities_backend"] == "fused"
+    assert fallback["resolved_backend"] == "reference+fused"
+    assert fallback["fallback_note"] == GEOMETRY_FUSED_FALLBACK_NOTE
+
+
 def test_merge_backend_metadata_deduplicates_real_note_constants() -> None:
     """Merging keeps full note constants intact while removing cross-slice duplicates."""
     geometry_note = GEOMETRY_FUSED_FALLBACK_NOTE

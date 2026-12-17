@@ -159,8 +159,8 @@ def update_learning_rate(
 
     Raises:
         ValueError: If the schedule is unknown, the ``array`` schedule is given
-            a non-sequence rate or an empty array, or the ``1cycle`` window
-            leaves fewer than two iterations outside cooldown.
+            a non-sequence rate or an empty array, or the ``1cycle`` cooldown
+            window is invalid.
     """
     schedule = learning_rate_schedule.lower()
     if schedule not in {"1cycle", "sqrt", "constant", "array"}:
@@ -172,12 +172,7 @@ def update_learning_rate(
     if schedule in {"1cycle", "sqrt", "constant"}:
         scalar_rate = cast(float, learning_rate)
         if schedule == "1cycle":
-            if n_cooldown < 1 or n_iterations - n_cooldown < 2:
-                raise ValueError(
-                    "1cycle learning-rate schedule requires n_cooldown >= 1 and "
-                    "at least 2 iterations outside cooldown, got "
-                    f"n_iterations={n_iterations}, n_cooldown={n_cooldown}"
-                )
+            validate_one_cycle_window(schedule, n_iterations, n_cooldown)
             lr = adjust_lr_1_cycle(
                 optimizer,
                 i,

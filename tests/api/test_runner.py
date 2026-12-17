@@ -1358,7 +1358,7 @@ def test_runner_legacy_umbrella_metadata_infers_only_unfused_stages(
 ) -> None:
     """Legacy umbrella metadata infers only stages whose reported backend is not fused."""
     _FakeSwarm.instances.clear()
-    monkeypatch.setattr(runner_module, "_triton_available", lambda: True)
+    monkeypatch.setattr(runner_module, "triton_available", lambda: True)
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)

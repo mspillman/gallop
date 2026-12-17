@@ -22,6 +22,10 @@ from gallop.config import (
     load_settings_document,
     save_settings_document,
 )
+from gallop.optim.schedules import (
+    MIN_ONE_CYCLE_COOLDOWN,
+    MIN_ONE_CYCLE_WARMUP_ITERATIONS,
+)
 
 
 _Option = TypeVar("_Option")
@@ -39,8 +43,7 @@ def get_options(value: _Option, options: list[_Option]) -> list[_Option]:
 
 DEFAULT_SETTINGS_FILENAME = "Default.json"
 MEMORY_OPT_LABEL = "Reduce local optimisation speed to improve GPU memory use"
-MIN_ONE_CYCLE_COOLDOWN = 1
-MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS = 2
+MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS = MIN_ONE_CYCLE_WARMUP_ITERATIONS
 MIN_ONE_CYCLE_LO_ITERS = MIN_ONE_CYCLE_COOLDOWN + MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS
 MIN_POSITIVE_WIDGET_VALUE = 0.0001
 

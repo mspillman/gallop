@@ -9,6 +9,8 @@ from gallop.core import geometry as geometry_core
 from gallop.core import intensities as intensities_core
 from gallop.core import restraints as restraints_core
 from gallop.core.backends import (
+    FUSED_DISABLED_REASON,
+    TRITON_UNAVAILABLE_REASON,
     Backend,
     compile_unavailable_reason,
     parse_backend,
@@ -17,7 +19,6 @@ from gallop.core.backends import (
 )
 from gallop.optim.settings import Settings
 
-FUSED_DISABLED_REASON = "fused kernels disabled after an earlier failure"
 GEOMETRY_FUSED_FALLBACK_NOTE = (
     "fused geometry fallback: the fused ZM->Cart kernels were disabled after a "
     "failure; geometry fell back to the reference implementation"
@@ -113,20 +114,29 @@ def _resolve_geometry_tier(
     geometry_fused_disabled: bool,
     strict: bool,
 ) -> Backend:
-    """Resolve the geometry tier for a request, optionally raising for explicit tiers."""
+    """Resolve the geometry tier for a request, optionally raising for explicit tiers.
+
+    Strict initial resolution follows the core capability contract: a runtime
+    fused-disable flag only suppresses automatic selection, while an explicit
+    fused request still surfaces its capability reason or attempts the kernel.
+    After-run resolution treats a disabled tier as an observed fallback.
+    """
     explicit = parse_backend(request)
     if not is_cuda:
-        fused_reason: str | None = "device is not CUDA"
+        capability_reason: str | None = "device is not CUDA"
     elif not triton_available:
-        fused_reason = "Triton kernels are not available"
+        capability_reason = TRITON_UNAVAILABLE_REASON
     else:
-        fused_reason = None
+        capability_reason = None
     if geometry_fused_disabled:
-        fused_reason = fused_reason or FUSED_DISABLED_REASON
-    if not strict and explicit is Backend.FUSED and fused_reason is not None:
+        if explicit is None:
+            capability_reason = capability_reason or FUSED_DISABLED_REASON
+        elif explicit is Backend.FUSED and not strict:
+            return Backend.REFERENCE
+    if not strict and explicit is Backend.FUSED and capability_reason is not None:
         return Backend.REFERENCE
     return resolve_chain_backend(
-        explicit, fused_reason, fused_available=triton_available
+        explicit, capability_reason, fused_available=triton_available
     )
 
 
@@ -145,7 +155,7 @@ def _resolve_intensity_tier(
     if not is_cuda:
         fused_reason: str | None = "device is not CUDA"
     elif not triton_available:
-        fused_reason = "Triton kernels are not available"
+        fused_reason = TRITON_UNAVAILABLE_REASON
     else:
         fused_reason = None
     compile_reason = compile_unavailable_reason(allow_compile=allow_compile)
