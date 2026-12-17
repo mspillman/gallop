@@ -397,6 +397,8 @@ configuration using the tables below.
 | `chi2` / `chi_2` identifiers and result keys | `chisqd` | Examples: `best_subswarm_chisqd`, `profile_chisqd`, `min_chisqd`, `chisqd_solved`; canonical `chisqd` spelling throughout. |
 | `get_asymmetric_coords(...)` | `asymmetric_coords(...)` | Consumes a `ChisqdInputs` bundle. |
 | `get_chi_2(...)`, `get_chi2_from_CIF(...)` | `get_chisqd(...)`, `get_chisqd_from_cif(...)` | Use `calc_int_chisqd` / `calc_prof_chisqd` for direct intensity/profile terms. |
+| `DASHCifWriter(significant_figures=...)` | `DASHCifWriter(decimal_places=...)` | Precision keyword renamed; still writes fixed decimal places (default 8). |
+| `save_animation_from_trajectory(Crystal=...)` | `save_animation_from_trajectory(crystal=...)` | Crystal argument is lowercase and optional when `cifs` are supplied. |
 | `Structure.get_expanded`, `get_coords_occus_elements`, `get_coeffs_dwfactors_occus`, `generate_intensity_calculation_prefix` | `gallop.core.scattering` helpers | The corresponding `Crystal` methods moved to the scattering module. |
 | `get_minimiser_settings`, `load_settings_file`, `split_settings_mapping`, flat settings JSON | `RunSettings` sections + `UIState`; `load_settings_document` / `save_settings_document` | `RunSettings` composes `run`, `structure`, `calculation`, `optimiser`, `pso` and `backend`; `UIState` is separate. |
 | `RunResult` legacy dictionary API (`LEGACY_KEY_MAP`, `from_legacy_dict`, `to_legacy_dict`) | `RunResult` dataclass fields and `RunSummary` | Results are typed; consume attributes directly. |

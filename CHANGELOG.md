@@ -20,6 +20,11 @@ adapters are removed rather than aliased. See the migration table in
   `get_asymmetric_coords` → `asymmetric_coords`, and canonical `chisqd`
   spelling throughout (`chi2`/`chi_2` removed; `get_chi_2` → `get_chisqd`,
   `get_chi2_from_CIF` → `get_chisqd_from_cif`).
+- **Keyword renames:** `DASHCifWriter(significant_figures=...)` becomes
+  `DASHCifWriter(decimal_places=...)` (fixed decimal places, default 8), and
+  `save_animation_from_trajectory(Crystal=...)` becomes
+  `save_animation_from_trajectory(crystal=...)`. The old keywords are removed,
+  not aliased.
 - **Typed settings and results:** `RunSettings` is composed from six validated
   sections (`run`, `structure`, `calculation`, `optimiser`, `pso`, `backend`)
   and converted once to the frozen `gallop.optim.settings.Settings`; `UIState`

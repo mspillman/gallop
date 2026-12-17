@@ -665,6 +665,9 @@ def test_dash_cif_writer_emits_optional_metadata_precision_and_labels(
     output = tmp_path / "metadata.cif"
     writer.write_file(str(output))
     assert output.read_text(encoding="utf-8") == text
+    path_output = tmp_path / "metadata_path.cif"
+    writer.write_file(path_output)
+    assert path_output.read_text(encoding="utf-8") == text
     parsed = io_cif.read_cif_data(str(output))
     assert parsed.block_name == "metadata_case"
     assert parsed.wavelength == pytest.approx(1.54056)
@@ -695,6 +698,36 @@ def test_dash_cif_writer_writes_atom_type_loop_for_oxidised_species() -> None:
         coords=[[0.0, 0.0, 0.0]],
     )
     assert "_atom_type_symbol" not in str(DASHCifWriter(plain))
+
+
+def test_dash_cif_writer_dedupes_mixed_fe_oxidation_state_rows() -> None:
+    """Mixed Fe oxidation states emit one ordered atom-type row per species symbol."""
+    from pymatgen.core import Species
+
+    structure = Structure(
+        lattice=Lattice.cubic(8.0),
+        species=[
+            Species("Fe", 2),
+            Species("Fe", 2),
+            Species("Fe", 3),
+            Species("O", -2),
+        ],
+        coords=[
+            [0.0, 0.0, 0.0],
+            [0.25, 0.25, 0.25],
+            [0.5, 0.5, 0.5],
+            [0.75, 0.75, 0.75],
+        ],
+    )
+    writer = DASHCifWriter(structure, data_name="mixed_oxidation")
+    table = writer.document[0].find(
+        ["_atom_type_symbol", "_atom_type_oxidation_number"]
+    )
+    assert [list(row) for row in table] == [
+        ["Fe2+", "2.0"],
+        ["Fe3+", "3.0"],
+        ["O2-", "-2.0"],
+    ]
 
 
 def test_dash_cif_writer_emits_setting_specific_symbol_hall_and_operations(

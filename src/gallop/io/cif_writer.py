@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -163,17 +164,18 @@ def _oxidation_state_rows(composition: Composition) -> list[list[str]] | None:
     Pymatgen compositions built from plain elements have no oxidation state on
     their ``Element`` members; such compositions intentionally omit the
     ``_atom_type_`` loop. A composition whose members are all oxidised species
-    with a numeric oxidation state yields the symbol/oxidation-number rows.
+    with a numeric oxidation state yields one symbol/oxidation-number row per
+    distinct species symbol, preserving sorted symbol order.
     """
-    rows: list[list[str]] = []
+    rows: OrderedDict[str, str] = OrderedDict()
     for element in sorted(composition.elements):
         oxidation_state = getattr(element, "oxi_state", None)
         if isinstance(oxidation_state, bool) or not isinstance(
             oxidation_state, (int, float)
         ):
             return None
-        rows.append([str(element), str(float(oxidation_state))])
-    return rows
+        rows[str(element)] = str(float(oxidation_state))
+    return [[symbol, oxidation] for symbol, oxidation in rows.items()]
 
 
 def _atom_site_rows(

@@ -65,6 +65,9 @@ def test_save_animation_writes_expected_html_for_each_mode(
         assert "animate" in text
         assert "data_frame_a" in text
         assert "data_frame_b" in text
+        assert ".render();" in text
+        assert ".js();" not in text
+        assert "UNIQUEID" not in text
 
 
 def test_save_animation_returns_py3dmol_view_when_requested(

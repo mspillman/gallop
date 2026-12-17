@@ -186,6 +186,8 @@ jobs:
         run: uv sync --frozen --extra ui
       - name: UI test suite
         run: uv run --frozen --extra ui pytest tests/app -m "ui and not slow"
+      - name: Animation UI test suite
+        run: uv run --frozen --extra ui pytest tests/report/test_viz.py -m ui
 
   ui-slow:
     runs-on: ubuntu-latest

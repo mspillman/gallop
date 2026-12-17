@@ -115,11 +115,9 @@ def _animation_path(
 
 
 def _write_animation_html(path: Path, view: Any) -> None:
-    """Write one py3Dmol view as a standalone HTML fragment."""
-    script = view.js()
+    """Write one py3Dmol view as a standalone HTML page."""
     with path.open("w", encoding="utf-8") as handle:
-        handle.write(script.startjs)
-        handle.write(script.endjs)
+        view.write_html(handle)
 
 
 def save_animation_from_trajectory(
