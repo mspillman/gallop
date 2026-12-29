@@ -18,6 +18,8 @@ from gallop.api.metadata import (
     resolved_backend_metadata,
 )
 from gallop.core.backends import Backend, BackendUnavailableError
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.state import BackendDomain
 from gallop.optim.settings import Settings
 
 _ALL_DISABLED = {
@@ -132,14 +134,12 @@ def test_resolved_backend_metadata_omits_notes_for_explicit_reference() -> None:
     assert "fallback_note" not in metadata
 
 
-def test_resolved_backend_metadata_disable_state_overrides_core_flags(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_resolved_backend_metadata_disable_state_overrides_core_flags() -> None:
     """A supplied disable_state replaces process-local flags instead of OR-ing them."""
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.intensities._compile_disabled", True)
+    backend_state.mark_fused_disabled(BackendDomain.GEOMETRY)
+    backend_state.mark_fused_disabled(BackendDomain.INTENSITIES)
+    backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS)
+    backend_state.disable_compilation()
     settings = Settings(backend="auto", allow_compile=False)
     metadata = resolved_backend_metadata(
         settings,

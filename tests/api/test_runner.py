@@ -1108,7 +1108,7 @@ def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
 
 @pytest.mark.parametrize(
     (
-        "flag_target",
+        "flag_domain",
         "with_restraint",
         "expected_resolved",
         "expected_note",
@@ -1116,21 +1116,21 @@ def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
     ),
     [
         (
-            "gallop.core.geometry._fused_disabled",
+            BackendDomain.GEOMETRY,
             False,
             "reference+fused",
             GEOMETRY_FUSED_FALLBACK_NOTE,
             "geometry_fused_disabled",
         ),
         (
-            "gallop.core.intensities._fused_disabled",
+            BackendDomain.INTENSITIES,
             False,
             "fused+reference",
             intensity_fused_fallback_note(Backend.REFERENCE),
             "intensities_fused_disabled",
         ),
         (
-            "gallop.core.restraints._fused_disabled",
+            BackendDomain.RESTRAINTS,
             True,
             "fused",
             RESTRAINTS_FUSED_FALLBACK_NOTE,
@@ -1141,7 +1141,7 @@ def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
 def test_runner_partial_fused_disable_stays_scoped_across_iterations(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    flag_target: str,
+    flag_domain: BackendDomain,
     with_restraint: bool,
     expected_resolved: str,
     expected_note: str,
@@ -1158,9 +1158,7 @@ def test_runner_partial_fused_disable_stays_scoped_across_iterations(
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+    backend_state.reset_backend_state()
 
     def fake_minimise(
         structure: Any,
@@ -1173,7 +1171,7 @@ def test_runner_partial_fused_disable_stays_scoped_across_iterations(
         """Disable one fused stage on the first iteration and return typed results."""
         del structure, kwargs
         if run == 0:
-            monkeypatch.setattr(flag_target, True)
+            backend_state.mark_fused_disabled(flag_domain)
         return RunResult(
             external=np.asarray(external),
             internal=np.asarray(internal),
@@ -1221,9 +1219,8 @@ def test_runner_records_pre_disabled_geometry_metadata(
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", True)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+    backend_state.reset_backend_state()
+    backend_state.mark_fused_disabled(BackendDomain.GEOMETRY)
 
     def fake_minimise(
         structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
@@ -1267,9 +1264,8 @@ def test_runner_restraint_fused_disable_without_restraints_omits_note(
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", True)
+    backend_state.reset_backend_state()
+    backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS)
 
     def fake_minimise(
         structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
@@ -1366,9 +1362,7 @@ def test_runner_legacy_umbrella_metadata_infers_only_unfused_stages(
     monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr("gallop.core.geometry._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.intensities._fused_disabled", False)
-    monkeypatch.setattr("gallop.core.restraints._fused_disabled", False)
+    backend_state.reset_backend_state()
 
     def fake_minimise(
         structure: Any,
