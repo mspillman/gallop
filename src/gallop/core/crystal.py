@@ -48,6 +48,10 @@ class Crystal:
     TOPAS, helper functions are available to automate the population of
     the required arrays and parameters.
 
+    Reflection, Z-matrix and restraint arrays are treated as immutable
+    snapshots during a run; replace arrays instead of editing them in place so
+    identity-keyed backend tensor caches cannot serve stale data.
+
     """
 
     intensities: np.ndarray

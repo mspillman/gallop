@@ -53,9 +53,6 @@ def _calc_int_chisqd_reference(
     """
     sum_1_2 = torch.einsum("ij,j->i", calculated_intensities, chisqd_scale_sum_1_1)
 
-    # sum_2_1 = torch.einsum("ij,kj->ki",inverse_covariance_matrix,
-    #                                    calculated_intensities)
-    # sum_2_2 = torch.einsum("ij,ij->i",calculated_intensities,sum_2_1)
     sum_2_2 = torch.einsum(
         "ij,jk,ik->i",
         calculated_intensities,
@@ -66,16 +63,12 @@ def _calc_int_chisqd_reference(
     # Scaling factor for calculated intensities.
     scale = (sum_1_2 / sum_2_2).reshape(-1, 1)
 
-    # Difference between observed and scaled calculated intensities
-    # diff = observed_intensities.repeat(calculated_intensities.shape[0],1)\
-    #        - (calculated_intensities*scale)
+    # Difference between observed and scaled calculated intensities.
     diff = observed_intensities.view(1, observed_intensities.shape[0]) - (
         scale * calculated_intensities
     )
 
-    # Finally calculate chisqd - d.A.d
-    # chi_1 = torch.einsum("ij,kj->ki",inverse_covariance_matrix,diff) # A.d
-    # chisqd = torch.einsum("ij,ij->i",diff,chi_1) # d.(A.d)
+    # Finally calculate chisqd = d.A.d.
     chisqd = torch.einsum("ij,jk,ik->i", diff, inverse_covariance_matrix, diff)
     return chisqd / (calculated_intensities.shape[1] - 2)
 

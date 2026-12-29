@@ -149,7 +149,10 @@ class _FakeSwarm:
     def __init__(self, **kwargs: Any) -> None:
         """Store construction arguments and initialise mutable swarm state."""
         self.kwargs = kwargs
-        self.n_particles = int(kwargs["n_particles"])
+        settings = kwargs["settings"]
+        self.n_particles = int(
+            kwargs.get("n_particles", settings.swarm_size * settings.n_swarms)
+        )
         self.crystal = kwargs["crystal"]
         if self.crystal.total_external_degrees_of_freedom is None:
             self.crystal.get_total_degrees_of_freedom(verbose=False)
@@ -743,16 +746,17 @@ def test_runner_builds_swarm_from_frozen_pso_settings(
     )
     swarm = runner._make_swarm()
     kwargs = swarm.kwargs  # type: ignore[attr-defined]
-    assert kwargs["n_particles"] == 12
-    assert kwargs["n_swarms"] == 3
-    assert kwargs["inertia"] == "ranked"
-    assert kwargs["inertia_bounds"] == (0.1, 0.5)
-    assert kwargs["c1"] == 1.25
-    assert kwargs["c2"] == 1.75
-    assert kwargs["limit_velocity"] is False
-    assert kwargs["vmax"] == 0.5
-    assert kwargs["global_update"] is True
-    assert kwargs["global_update_freq"] == 4
+    assert kwargs["settings"] is runner.settings
+    assert kwargs["settings"].n_swarms == 3
+    assert kwargs["settings"].swarm_size == 4
+    assert kwargs["settings"].inertia_type == "ranked"
+    assert kwargs["settings"].inertia_bounds == (0.1, 0.5)
+    assert kwargs["settings"].c1 == 1.25
+    assert kwargs["settings"].c2 == 1.75
+    assert kwargs["settings"].limit_velocity is False
+    assert kwargs["settings"].vmax == 0.5
+    assert kwargs["settings"].global_update is True
+    assert kwargs["settings"].global_update_freq == 4
     constant_settings = _settings(
         pso={
             "inertia_type": "constant",
@@ -772,8 +776,9 @@ def test_runner_builds_swarm_from_frozen_pso_settings(
     )
     constant_swarm = constant_runner._make_swarm()
     constant_kwargs = constant_swarm.kwargs  # type: ignore[attr-defined]
-    assert constant_kwargs["inertia"] == 0.55
-    assert constant_kwargs["n_particles"] == 10
+    assert constant_kwargs["settings"] is constant_runner.settings
+    assert constant_kwargs["settings"].inertia_type == "constant"
+    assert constant_kwargs["settings"].inertia == 0.55
 
 
 def test_runner_seeds_only_at_run_start(

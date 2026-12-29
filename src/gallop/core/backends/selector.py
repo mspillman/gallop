@@ -171,17 +171,11 @@ def resolve_intensity_backend(
 
     Explicit requests are validated against the capability reasons for that
     tier. Automatic selection tries fused, then compile, then reference. The
-    compile tier is only selected automatically for CUDA inputs. On the
-    packaged Famotidine example (tests/baselines/compile_vs_reference.json) CPU
-    warm compile is roughly an order of magnitude faster than the eager
-    reference (~8-13x depending on the run), but the first compiled call costs
-    several seconds (~6 s), a break-even of a few hundred calls (~200-260)
-    against ~50,000 intensity calls in a default run; automatic CPU
-    compilation would impose that multi-second first call and a C++/Inductor
-    toolchain dependency on every CPU install and single-call use, so explicit
-    ``compile`` requests remain the route for long CPU runs. On non-Triton CUDA
-    the measured warm compile/reference ratio is ~0.35 and automatic selection
-    uses the compiled tier when the fused tier is unavailable.
+    compile tier is only selected automatically for CUDA inputs; on CPU the
+    first compiled call cost and toolchain requirement make eager execution
+    the default, while explicit ``compile`` requests remain available for long
+    CPU runs. Measured first-call, break-even and warm speedups are recorded
+    in ``tests/baselines/compile_vs_reference.json``.
     """
     explicit = parse_backend(requested)
     if explicit is not None:
@@ -288,7 +282,15 @@ def chain_unavailable_reason(inputs: ChisqdInputs) -> str | None:
         id(_is_cuda),
         id(external),
         tuple(external.shape) if isinstance(external, torch.Tensor) else None,
+        str(external.dtype) if isinstance(external, torch.Tensor) else None,
+        str(external.device) if isinstance(external, torch.Tensor) else None,
         tuple(internal.shape) if isinstance(internal, torch.Tensor) else None,
+        str(internal.dtype) if isinstance(internal, torch.Tensor) else None,
+        str(internal.device) if isinstance(internal, torch.Tensor) else None,
+        bool(internal.requires_grad) if isinstance(internal, torch.Tensor) else None,
+        tuple(id(tensor) for tensor in inputs.position),
+        tuple(id(tensor) for tensor in inputs.rotation),
+        tuple(id(tensor) for tensor in inputs.torsion),
         tuple(id(tensor) for tensor in inputs.initial_D2),
         tuple(id(tensor) for tensor in inputs.init_cart_coords),
         tuple(id(tensor) for tensor in inputs.torsion_refinable_indices),

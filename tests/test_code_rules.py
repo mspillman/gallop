@@ -263,7 +263,7 @@ SEMANTIC_SIGNATURES: dict[str, set[str]] = {
 
 
 def test_semantic_signatures_have_no_variadic_arguments() -> None:
-    """The four numerical entry points expose explicit typed keyword signatures."""
+    """The four numerical entry points expose explicit annotations without variadic arguments."""
     problems: list[str] = []
     for relative, names in SEMANTIC_SIGNATURES.items():
         tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))

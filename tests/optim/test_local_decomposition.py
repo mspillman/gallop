@@ -343,6 +343,16 @@ def test_iteration_geometry_inputs_expands_shadowed_torsions_without_mutating_so
     assert torch.equal(source_internal, torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
 
 
+def test_iteration_geometry_inputs_expands_torsions_in_copy_major_order() -> None:
+    """Multi-torsion shadowing keeps each fragment block coherent per Z' copy."""
+    source = torch.tensor([[10.0, 20.0]])
+    inputs = _inputs(internal=source)
+    permutations = torch.tensor([[1.0, -1.0]])
+    shadowed = local_preparation.iteration_geometry_inputs(inputs, permutations, 2)
+    assert shadowed.expanded_internal is not None
+    assert shadowed.expanded_internal.tolist() == [[10.0, 20.0, -10.0, -20.0]]
+
+
 def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

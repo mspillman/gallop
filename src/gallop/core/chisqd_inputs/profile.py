@@ -26,7 +26,9 @@ def get_profile_tensors(
 
     The cache lives on the crystal, is bounded (LRU, evicting the oldest
     entry), and holds references to the source NumPy arrays whose ids are in
-    the key so a replaced profile array cannot produce a stale hit.
+    the key so a replaced profile array cannot produce a stale hit. Treat
+    profile, baseline and contributing arrays as immutable snapshots: replace
+    them instead of mutating them in place for the lifetime of a run.
 
     Args:
         crystal: GALLOP structure carrying profile, baseline and contributing

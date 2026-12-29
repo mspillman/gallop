@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import numbers
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -42,6 +44,16 @@ def validate_restraint_spec(
         raise ValueError("You must supply a restraint value")
     if "weight" not in specification:
         raise ValueError("You must supply a restraint weight")
+    raw_value = specification["value"]
+    raw_weight = specification["weight"]
+    if isinstance(raw_value, bool) or not isinstance(raw_value, numbers.Real):
+        raise ValueError("Restraint value must be a finite real number")
+    if isinstance(raw_weight, bool) or not isinstance(raw_weight, numbers.Real):
+        raise ValueError("Restraint weight must be a finite positive real number")
+    if not math.isfinite(float(raw_value)):
+        raise ValueError("Restraint value must be finite")
+    if not math.isfinite(float(raw_weight)) or float(raw_weight) <= 0.0:
+        raise ValueError("Restraint weight must be finite and greater than zero")
     n_atoms = RESTRAINT_ATOM_COUNTS[str(restraint_type)]
     missing_atoms = [
         f"atom{index + 1}"

@@ -51,50 +51,6 @@ def _convert_coordinate_input(
     return tensor
 
 
-def _static_input_key(
-    crystal: Crystal,
-) -> tuple[Any, ...]:
-    """Return a stable cache key for immutable per-run crystal inputs."""
-    zmat_ids = tuple(
-        (
-            id(zmat),
-            id(getattr(zmat, "initial_D2", None)),
-            id(getattr(zmat, "initial_D2_no_H", None)),
-            id(getattr(zmat, "initial_cartesian", None)),
-            id(getattr(zmat, "initial_cartesian_no_H", None)),
-            id(getattr(zmat, "bond_connection", None)),
-            id(getattr(zmat, "angle_connection", None)),
-            id(getattr(zmat, "torsion_connection", None)),
-            id(getattr(zmat, "bond_connection_no_H", None)),
-            id(getattr(zmat, "angle_connection_no_H", None)),
-            id(getattr(zmat, "torsion_connection_no_H", None)),
-            id(getattr(zmat, "torsion_refinable_indices", None)),
-            id(getattr(zmat, "torsion_refinable_indices_no_H", None)),
-        )
-        for zmat in crystal.zmatrices
-    )
-    return (
-        zmat_ids,
-        bool(getattr(crystal, "ignore_H_atoms", True)),
-        bool(getattr(crystal, "absorb_H_Z_increase", False)),
-        bool(getattr(crystal, "absorb_H_occu_increase", False)),
-        str(getattr(crystal, "radiation", "")),
-        id(getattr(crystal, "hkl", None)),
-        id(getattr(crystal, "intensities", None)),
-        id(getattr(crystal, "inverse_covariance_matrix", None)),
-        id(getattr(crystal, "affine_matrices", None)),
-        id(getattr(crystal, "lattice", None)),
-        id(getattr(crystal, "cif_frac_coords", None)),
-        id(getattr(crystal, "cif_frac_coords_no_H", None)),
-        id(getattr(crystal, "cif_species", None)),
-        id(getattr(crystal, "cif_species_no_H", None)),
-        id(getattr(crystal, "cif_dw_factors", None)),
-        id(getattr(crystal, "cif_occus", None)),
-        id(getattr(crystal, "cif_occus_no_H", None)),
-        id(getattr(crystal, "space_group", None)),
-    )
-
-
 _STATIC_CRYSTAL_ATTRIBUTES = (
     "hkl",
     "intensities",
@@ -124,6 +80,32 @@ _ZMAT_ARRAY_ATTRIBUTES = (
     "torsion_refinable_indices",
     "torsion_refinable_indices_no_H",
 )
+
+
+def _static_input_key(
+    crystal: Crystal,
+) -> tuple[Any, ...]:
+    """Return a stable cache key for immutable per-run crystal inputs.
+
+    Arrays are treated as immutable snapshots: replace them rather than
+    editing in place, because the key is based on object identity while the
+    cache retains those objects.
+    """
+    zmat_ids = tuple(
+        (
+            id(zmat),
+            *(id(getattr(zmat, name, None)) for name in _ZMAT_ARRAY_ATTRIBUTES),
+        )
+        for zmat in crystal.zmatrices
+    )
+    return (
+        zmat_ids,
+        bool(getattr(crystal, "ignore_H_atoms", True)),
+        bool(getattr(crystal, "absorb_H_Z_increase", False)),
+        bool(getattr(crystal, "absorb_H_occu_increase", False)),
+        str(getattr(crystal, "radiation", "")),
+        *(id(getattr(crystal, name, None)) for name in _STATIC_CRYSTAL_ATTRIBUTES),
+    )
 
 
 def _static_input_keepalive(crystal: Crystal) -> tuple[Any, ...]:

@@ -327,3 +327,17 @@ def test_intensity_capability_predicate_matrix(
             intt["affine_matrices"],
         )
     )
+
+
+def test_capability_cache_key_distinguishes_internal_dtype_and_device(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cached capability results are invalidated when internal dtype or device changes."""
+    _structure, zm, _intt = _cpu_problem(data_dir)
+    monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
+    inputs = _geometry_inputs(zm)
+    assert backends.chain_unavailable_reason(inputs) is None
+    replaced = dataclasses.replace(inputs, internal=inputs.internal.double())
+    reason = backends.chain_unavailable_reason(replaced)
+    assert reason is not None and "internal dtype" in reason

@@ -292,6 +292,8 @@ def iteration_geometry_inputs(
     if tensors.internal is None:
         raise ValueError("torsion shadowing requires internal coordinates")
     internal = tensors.internal
+    # Output axis order (sample, copy, torsion) puts each Z' copy in one
+    # contiguous block: [t0, t1, p*t0, p*t1] for two torsions and two copies.
     expanded_internal = torch.einsum(
         "ij,ik->ikj", internal, torsion_permutations
     ).reshape(internal.shape[0], internal.shape[1] * z_prime)

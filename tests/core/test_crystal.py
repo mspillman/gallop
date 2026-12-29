@@ -31,6 +31,29 @@ def _famotidine(data_dir: Path) -> Crystal:
     return structure
 
 
+def test_add_restraint_rejects_non_finite_values_and_non_positive_weights(
+    data_dir: Path,
+) -> None:
+    """Direct add_restraint validates finite values and strictly positive weights."""
+    structure = _famotidine(data_dir)
+    for value, weight, match in (
+        (float("nan"), 1.0, "finite"),
+        (float("inf"), 1.0, "finite"),
+        (2.0, 0.0, "greater than zero"),
+        (2.0, -1.0, "greater than zero"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            structure.add_restraint(
+                {
+                    "type": "distance",
+                    "atom1": "N1",
+                    "atom2": "C1",
+                    "value": value,
+                    "weight": weight,
+                }
+            )
+
+
 def test_structure_defaults_and_radiation_normalisation() -> None:
     """A fresh Crystal initialises documented empty state and lower-cases radiation."""
     s = Crystal(name="Example", radiation="Neutron")

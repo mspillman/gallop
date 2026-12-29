@@ -310,11 +310,11 @@ class Swarm:
         position: np.ndarray,
         particle_best_pos: np.ndarray,
         best_chisqd: np.ndarray,
-        inertia: InertiaValue = "ranked",
-        c1: float = 1.5,
-        c2: float = 1.5,
-        inertia_bounds: tuple[float, float] = (0.4, 0.9),
-        use_matrix: bool = True,
+        inertia: InertiaValue | None = None,
+        c1: float | None = None,
+        c2: float | None = None,
+        inertia_bounds: tuple[float, float] | None = None,
+        use_matrix: bool | None = None,
         col_period: np.ndarray | None = None,
         quat_slices: list[tuple[int, int]] | None = None,
     ) -> np.ndarray:
@@ -338,16 +338,17 @@ class Swarm:
                 ranked_all are programmatic-only strategies. A per-particle
                 numpy array or numeric scalar (int, float or NumPy
                 integer/floating) assigns the supplied inertia directly.
-                Defaults to "ranked".
+                Defaults to the swarm's configured ``inertia``.
             c1 (float, optional): c1 (social) parameter in PSO equation.
-                Defaults to 1.5.
+                Defaults to the swarm's configured ``c1``.
             c2 (float, optional): c2 (cognitive) parameter in PSO equation.
-                Defaults to 1.5.
+                Defaults to the swarm's configured ``c2``.
             inertia_bounds (tuple, optional): The upper and lower bound of the
                 values that inertia can take if inertia is "random", "ranked"
-                or "r_ranked". Defaults to (0.4,0.9)
+                or "r_ranked". Defaults to the swarm's configured
+                ``inertia_bounds``.
             use_matrix (bool, optional): Take a different step size in every
-                degree of freedom. Defaults to True.
+                degree of freedom. Defaults to the swarm's configured value.
             col_period (numpy array, optional): Per-column periodic span used
                 for wrapped (minimal-image) pull differences; non-positive
                 entries mark non-periodic columns. Defaults to None.
@@ -375,11 +376,13 @@ class Swarm:
             particle_best_pos=particle_best_pos,
             global_best_pos=global_best_pos,
             best_chisqd=best_chisqd,
-            inertia=inertia,
-            c1=c1,
-            c2=c2,
-            inertia_bounds=inertia_bounds,
-            use_matrix=use_matrix,
+            inertia=self.inertia if inertia is None else inertia,
+            c1=self.c1 if c1 is None else c1,
+            c2=self.c2 if c2 is None else c2,
+            inertia_bounds=self.inertia_bounds
+            if inertia_bounds is None
+            else inertia_bounds,
+            use_matrix=self.use_matrix if use_matrix is None else use_matrix,
             col_period=col_period,
             quat_slices=quat_slices,
         )

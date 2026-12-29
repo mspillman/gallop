@@ -224,26 +224,7 @@ class Runner:
 
     def _make_swarm(self) -> Swarm:
         """Construct a Swarm from the frozen run settings."""
-        settings = self.settings
-        inertia: str | float = (
-            settings.inertia
-            if settings.inertia_type == "constant"
-            else settings.inertia_type
-        )
-        return Swarm(
-            crystal=self.structure,
-            settings=settings,
-            n_particles=int(settings.swarm_size * settings.n_swarms),
-            n_swarms=int(settings.n_swarms),
-            global_update=settings.global_update,
-            global_update_freq=settings.global_update_freq,
-            inertia_bounds=settings.inertia_bounds,
-            inertia=inertia,
-            c1=settings.c1,
-            c2=settings.c2,
-            limit_velocity=settings.limit_velocity,
-            vmax=settings.vmax,
-        )
+        return Swarm(crystal=self.structure, settings=self.settings)
 
     def _initial_positions(self) -> tuple[np.ndarray, np.ndarray]:
         """Generate initial particle positions from the current swarm."""
