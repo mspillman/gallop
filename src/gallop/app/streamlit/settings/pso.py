@@ -6,8 +6,8 @@ import streamlit as st
 
 from gallop.app.streamlit.settings.constants import MIN_POSITIVE_WIDGET_VALUE
 from gallop.app.streamlit.settings.widgets import (
-    _clamp_float,
-    _clamp_int,
+    clamp_float,
+    clamp_int,
     get_options,
 )
 from gallop.config import InertiaType, RunSettings, UIState
@@ -63,13 +63,13 @@ def pso_settings(
             )
             n_GALLOP_iters = int(run_settings.run.n_GALLOP_iters)
             if run_settings.pso.global_update:
-                run_settings.pso.global_update_freq = _clamp_int(
+                run_settings.pso.global_update_freq = clamp_int(
                     int(
                         st.number_input(
                             "All-swarm global update frequency",
                             min_value=1,
                             max_value=n_GALLOP_iters,
-                            value=_clamp_int(
+                            value=clamp_int(
                                 int(loaded_run.pso.global_update_freq),
                                 1,
                                 n_GALLOP_iters,
@@ -90,12 +90,12 @@ def pso_settings(
                 key=None,
             )
             if run_settings.pso.randomise_worst:
-                run_settings.pso.randomise_percentage = _clamp_float(
+                run_settings.pso.randomise_percentage = clamp_float(
                     st.number_input(
                         "Percentage of worst performing particles to randomise",
                         min_value=0.0,
                         max_value=100.0,
-                        value=_clamp_float(
+                        value=clamp_float(
                             float(loaded_run.pso.randomise_percentage), 0.0, 100.0
                         ),
                         step=10.0,
@@ -105,13 +105,13 @@ def pso_settings(
                     0.0,
                     100.0,
                 )
-                run_settings.pso.randomise_freq = _clamp_int(
+                run_settings.pso.randomise_freq = clamp_int(
                     int(
                         st.number_input(
                             "Randomisation frequency",
                             min_value=1,
                             max_value=n_GALLOP_iters,
-                            value=_clamp_int(
+                            value=clamp_int(
                                 int(loaded_run.pso.randomise_freq),
                                 1,
                                 n_GALLOP_iters,

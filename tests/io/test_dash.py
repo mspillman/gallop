@@ -42,12 +42,12 @@ def test_dash_sdi_loads_expected_arrays_and_metadata(data_dir: Path) -> None:
 
 def test_dash_auxiliary_readers(data_dir: Path) -> None:
     """DSL, TIC and HCV readers extract wavelength, two-theta and peak covariance arrays."""
-    assert dash.read_DASH_dsl(str(data_dir / "Famotidine.dsl")) == pytest.approx(
+    assert dash.read_dash_dsl(str(data_dir / "Famotidine.dsl")) == pytest.approx(
         1.54056
     )
-    tic = dash.read_DASH_tic(str(data_dir / "Famotidine.tic"))
+    tic = dash.read_dash_tic(str(data_dir / "Famotidine.tic"))
     assert tic.shape == (228,)
-    hkl, intensities, sigma, inv_cov = dash.read_DASH_hcv(
+    hkl, intensities, sigma, inv_cov = dash.read_dash_hcv(
         str(data_dir / "Famotidine.hcv")
     )
     assert hkl.shape == (228, 3)
@@ -62,7 +62,7 @@ def test_dash_hcv_allows_trailing_zero_correlations(tmp_path: Path) -> None:
     path.write_text(
         "1 0 0 10.0 1.0 1 50.0 0.0 0.0\n0 1 0 8.0 1.0 2 25.0 0.0\n0 0 1 5.0 1.0 3 0.0\n"
     )
-    hkl, intensity, sigma, inv_cov = dash.read_DASH_hcv(str(path))
+    hkl, intensity, sigma, inv_cov = dash.read_dash_hcv(str(path))
     assert hkl.shape == (3, 3)
     assert intensity.tolist() == [10.0, 8.0, 5.0]
     assert sigma.tolist() == [1.0, 1.0, 1.0]
@@ -71,18 +71,29 @@ def test_dash_hcv_allows_trailing_zero_correlations(tmp_path: Path) -> None:
     assert inv_cov[1, 2] == pytest.approx(0.25)
 
 
+def test_dash_inverse_covariance_matrix_keeps_negative_correlations() -> None:
+    """Negative correlations above the magnitude cutoff are retained symmetrically."""
+    matrix = dash.get_dash_inverse_covariance_matrix(
+        [[-30.0], []],
+        np.array([2.0, 4.0]),
+        percentage_cutoff_inv_cov=20,
+    )
+    assert matrix[0, 1] == pytest.approx(0.01 * 2.0 * 4.0 * -30.0)
+    assert matrix[1, 0] == pytest.approx(matrix[0, 1])
+
+
 def test_dash_inverse_covariance_matrix_cutoff_and_diagonal() -> None:
     """Inverse covariance populates diagonals as sigma squared and honours the correlation cutoff."""
     off_diag = [[50.0], [10.0], []]
     sigma = np.array([2.0, 3.0, 4.0])
-    full = dash.get_DASH_inverse_covariance_matrix(
+    full = dash.get_dash_inverse_covariance_matrix(
         off_diag, sigma, percentage_cutoff_inv_cov=0
     )
     assert full.shape == (3, 3)
     assert np.allclose(np.diag(full), sigma**2)
     assert full[0, 1] == pytest.approx(0.01 * 2.0 * 3.0 * 50.0)
     assert full[1, 0] == pytest.approx(full[0, 1])
-    cut = dash.get_DASH_inverse_covariance_matrix(
+    cut = dash.get_dash_inverse_covariance_matrix(
         off_diag, sigma, percentage_cutoff_inv_cov=20
     )
     assert cut[0, 1] == pytest.approx(full[0, 1])
@@ -93,7 +104,7 @@ def test_read_dash_pik_direct_profile_rows_and_offsets(
     data_dir: Path, tmp_path: Path
 ) -> None:
     """The .pik reader returns profile, contributing counts and offset peak rows directly."""
-    profile, baseline_peaks, n_contributing = dash.read_DASH_pik(
+    profile, baseline_peaks, n_contributing = dash.read_dash_pik(
         str(data_dir / "Famotidine.pik")
     )
     assert profile.shape == (6015, 3)
@@ -132,7 +143,7 @@ def test_read_dash_pik_direct_profile_rows_and_offsets(
         "1 0.5 2 2.0\n"
         "12.0 40.0 4.0 0\n"
     )
-    profile, baseline_peaks, n_contributing = dash.read_DASH_pik(str(pik))
+    profile, baseline_peaks, n_contributing = dash.read_dash_pik(str(pik))
     assert np.allclose(
         profile,
         [[9.0, 10.0, 1.0], [10.0, 20.0, 2.0], [11.0, 30.0, 3.0], [12.0, 40.0, 4.0]],

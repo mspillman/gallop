@@ -7,7 +7,7 @@ import importlib.metadata
 import torch
 
 
-def _triton_version() -> str:
+def triton_version() -> str:
     """Return the installed Triton package version, or 'absent'."""
     try:
         return importlib.metadata.version("triton")
@@ -15,7 +15,7 @@ def _triton_version() -> str:
         return "absent"
 
 
-def _cuda_arch(device: torch.device) -> str:
+def cuda_arch(device: torch.device) -> str:
     """Return the CUDA compute-capability label for a device, or 'cpu'."""
     if device.type != "cuda" or not torch.cuda.is_available():
         return "cpu"

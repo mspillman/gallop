@@ -13,24 +13,13 @@ from gallop.app.streamlit.settings.general import general_settings
 from gallop.app.streamlit.settings.local import local_settings
 from gallop.app.streamlit.settings.pso import pso_settings
 from gallop.app.streamlit.settings.storage import (
-    _available_settings_filenames as _available_settings_filenames,
-)
-from gallop.app.streamlit.settings.storage import (
-    _load_settings_path as _load_settings_path,
-)
-from gallop.app.streamlit.settings.storage import (
-    _platform_data_root as _platform_data_root,
-)
-from gallop.app.streamlit.settings.storage import (
     load_settings,
-    packaged_default_settings_path,
     save_settings,
     settings_path,
     user_settings_dir,
 )
-from gallop.app.streamlit.settings.widgets import _clamp_float as _clamp_float
-from gallop.app.streamlit.settings.widgets import _clamp_int as _clamp_int
 from gallop.app.streamlit.settings.widgets import get_options
+from gallop.config import packaged_default_settings_path
 
 __all__ = [
     "DEFAULT_SETTINGS_FILENAME",

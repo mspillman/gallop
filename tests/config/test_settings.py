@@ -296,13 +296,9 @@ def test_restraint_union_discriminates_distance_angle_and_torsion() -> None:
 
 def test_default_settings_document_round_trip_and_ui_state(tmp_path: Path) -> None:
     """The shipped document validates separate run settings and UI state and saves back identically."""
-    default_path = (
-        Path(__file__).resolve().parents[2]
-        / "src"
-        / "gallop"
-        / "user_settings"
-        / "Default.json"
-    )
+    from gallop.config import packaged_default_settings_path
+
+    default_path = packaged_default_settings_path()
     run_settings, ui_state = load_settings_document(default_path)
     assert run_settings.run.device == "auto"
     assert run_settings.run.n_GALLOP_iters == 100

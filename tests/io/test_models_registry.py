@@ -283,7 +283,7 @@ def test_gsas_registry_contract(monkeypatch: pytest.MonkeyPatch) -> None:
         ["Instrument", "a", "b", "c", "data"],
         ["Phases", "Famotidine"],
     ]
-    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (raw, names))
+    monkeypatch.setattr(gsas, "index_gpx", lambda _filename: (raw, names))
     parsed = parse_pxrd_data("synthetic.gpx", "GSAS-II")
     assert parsed.source is DataSource.GSAS
     assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
@@ -384,7 +384,7 @@ def test_synthetic_sources_load_end_to_end_through_crystal_add_data(
         ["Instrument", "a", "b", "c", "data"],
         ["Phases", "Famotidine"],
     ]
-    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (raw, names))
+    monkeypatch.setattr(gsas, "index_gpx", lambda _filename: (raw, names))
     gsas_crystal = Crystal(ignore_H_atoms=True)
     gsas_crystal.add_data("synthetic.gpx", source="GSAS-II")
     assert gsas_crystal.source == "gsas"

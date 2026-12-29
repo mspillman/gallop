@@ -295,7 +295,7 @@ class Swarm:
         """
         return self.representation.dof_from_position(position)
 
-    def PSO_velocity_update(
+    def pso_velocity_update(
         self,
         previous_velocity: np.ndarray,
         position: np.ndarray,

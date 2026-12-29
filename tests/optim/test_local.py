@@ -678,6 +678,30 @@ def test_minimise_profile_h_inclusive_chisqd_contract(_famotidine: Crystal) -> N
     assert result.best_chisqd_with_h != pytest.approx(result.profile_chisqd)
 
 
+def test_minimise_profile_clamps_oversized_n_reflections(_famotidine: Crystal) -> None:
+    """Profile post-processing clamps requested reflections to the available data."""
+    external, internal = _fixed_dofs(_famotidine)
+    result = local.minimise(
+        _famotidine,
+        external=external[:4],
+        internal=internal[:4],
+        n_samples=4,
+        n_reflections=len(_famotidine.hkl) + 5,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_cif=False,
+        use_progress_bar=False,
+        verbose=False,
+        profile=True,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert result.calculated_profile is not None
+    assert np.isfinite(result.profile_chisqd)
+
+
 def test_minimise_restraint_objective_and_gradients(_famotidine: Crystal) -> None:
     """Active distance, angle and torsion restraints enter the objective and gradients."""
     _add_core_restraints(_famotidine)
@@ -984,6 +1008,42 @@ def test_minimise_torsion_shadowing_restores_full_internal_width_and_signs(
         assert result.internal.shape == internal.shape
         expected = base if (centrosymmetric and not mapping) else base * expected_signs
         assert np.allclose(result.internal, expected)
+
+
+def test_minimise_torsion_shadowing_saves_expanded_trajectory_and_gradients(
+    _famotidine: Crystal,
+) -> None:
+    """Shadowed trajectories, gradients and CIF frames use the expanded internal width."""
+    from gallop.io.results import trajectory_cif_frames
+
+    external, internal = _fixed_dofs(_famotidine)
+    result = local.minimise(
+        _famotidine,
+        external=external[:4],
+        internal=internal[:4],
+        n_samples=4,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_cif=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+        torsion_shadowing=True,
+        Z_prime=7,
+        save_trajectories=True,
+        save_grad=True,
+    )
+    assert result.trajectories is not None
+    assert result.trajectories[0][1].shape == result.internal.shape
+    assert result.gradients is not None
+    assert result.gradients[0][1].shape == result.internal.shape
+    frames = trajectory_cif_frames(_famotidine, result)
+    assert len(frames) == 1
+    assert "data_" in frames[0]
 
 
 def test_minimise_leaves_ignore_h_unchanged_after_post_processing_failure(

@@ -51,7 +51,7 @@ class SwarmState(Protocol):
     global_update_freq: int
     representation: SwarmRepresentation
 
-    def PSO_velocity_update(
+    def pso_velocity_update(
         self,
         previous_velocity: np.ndarray,
         position: np.ndarray,
@@ -242,7 +242,7 @@ def update_velocity_step(
             inertia: InertiaValue = ranked_inertia
         else:
             inertia = swarm.inertia
-        swarm.velocity = swarm.PSO_velocity_update(
+        swarm.velocity = swarm.pso_velocity_update(
             velocity,
             position,
             particle_best_position,
@@ -279,7 +279,7 @@ def update_velocity_step(
                 inertia = swarm.inertia[begin:end]
             else:
                 inertia = swarm.inertia
-            new_vel = swarm.PSO_velocity_update(
+            new_vel = swarm.pso_velocity_update(
                 swarm_v,
                 swarm_pos,
                 swarm_best_pos,

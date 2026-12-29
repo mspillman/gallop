@@ -380,7 +380,7 @@ def test_velocity_update_matches_seeded_formula(data_dir: Path) -> None:
         + 0.7 * r2 * (best - position)
     )
     np.random.seed(17)
-    out = sw.PSO_velocity_update(
+    out = sw.pso_velocity_update(
         previous,
         position,
         best,
@@ -685,7 +685,7 @@ def test_update_velocity_step_rejects_non_divisible_subswarms_and_slices_inertia
     good_swarm.particle_best_position = np.zeros((4, 2))
     good_swarm.best_chisqd = np.array([4.0, 1.0, 9.0, 2.0])
     good_swarm.inertia = np.array([[0.1], [0.2], [0.3], [0.4]])
-    actual_update = good_swarm.PSO_velocity_update
+    actual_update = good_swarm.pso_velocity_update
 
     def recording_update(
         previous_velocity: np.ndarray,
@@ -705,7 +705,7 @@ def test_update_velocity_step_rejects_non_divisible_subswarms_and_slices_inertia
         )
 
     seen: list[tuple[int, ...]] = []
-    good_swarm.PSO_velocity_update = recording_update  # type: ignore[method-assign]
+    good_swarm.pso_velocity_update = recording_update  # type: ignore[method-assign]
     swarm_updates.update_velocity_step(good_swarm, global_update=False)
     assert seen == [(2, 1), (2, 1)]
 
@@ -723,7 +723,7 @@ def test_velocity_update_wraps_translation_and_torsion_antipodal_differences(
     )
     position = np.array([[0.99, -np.pi + 0.05]])
     best = np.array([[0.01, np.pi - 0.05]])
-    velocity = swarm.PSO_velocity_update(
+    velocity = swarm.pso_velocity_update(
         np.zeros((1, 2)),
         position,
         best,
@@ -766,7 +766,7 @@ def test_velocity_update_canonicalises_quaternion_sign_and_projects_tangent(
     )
     position = np.array([[1.0, 0.0, 0.0, 0.0]])
     opposite = np.array([[-1.0, 0.0, 0.0, 0.0]])
-    sign_velocity = swarm.PSO_velocity_update(
+    sign_velocity = swarm.pso_velocity_update(
         np.zeros((1, 4)),
         position,
         opposite,
@@ -782,7 +782,7 @@ def test_velocity_update_canonicalises_quaternion_sign_and_projects_tangent(
 
     position = np.array([[0.0, 1.0, 0.0, 0.0]])
     previous = np.array([[3.0, 2.0, 4.0, 5.0]])
-    projected = swarm.PSO_velocity_update(
+    projected = swarm.pso_velocity_update(
         previous,
         position,
         position,

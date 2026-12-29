@@ -285,6 +285,8 @@ def run_forward_optimisation(
             chisqd, restraint_penalty, optimiser.loss, model.restraint_weight_type
         )
 
+        if output.save_grad and geometry_inputs.expanded_internal is not None:
+            geometry_inputs.expanded_internal.retain_grad()
         # Backward pass to calculate gradients
         torch.autograd.backward(loss_value)
         if output.save_loss:
@@ -323,22 +325,26 @@ def run_forward_optimisation(
                 )
         if tensors.external is None or tensors.internal is None:
             raise ValueError("optimisation requires external and internal coordinates")
+        saved_external = geometry_inputs.tensors.external
+        saved_internal = geometry_inputs.tensors.internal
+        if saved_external is None or saved_internal is None:
+            raise ValueError("optimisation requires external and internal coordinates")
         if output.save_trajectories:
             trajectories.append(
                 [
-                    tensors.external.detach().cpu().numpy(),
-                    tensors.internal.detach().cpu().numpy(),
+                    saved_external.detach().cpu().numpy(),
+                    saved_internal.detach().cpu().numpy(),
                     chisqd.detach().cpu().numpy(),
                     loss_value.detach().cpu().numpy(),
                 ]
             )
         if output.save_grad:
-            if tensors.external.grad is None or tensors.internal.grad is None:
+            if saved_external.grad is None or saved_internal.grad is None:
                 raise RuntimeError("gradients were not populated")
             gradients.append(
                 [
-                    tensors.external.grad.detach().cpu().numpy(),
-                    tensors.internal.grad.detach().cpu().numpy(),
+                    saved_external.grad.detach().cpu().numpy(),
+                    saved_internal.grad.detach().cpu().numpy(),
                 ]
             )
         if iteration != optimiser.n_iterations:

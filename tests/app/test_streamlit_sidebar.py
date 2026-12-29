@@ -170,8 +170,9 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
         settings=settings,
         device=torch.device("cpu"),
         n_reflections=10,
+        request=SimpleNamespace(profile=False, step=1),
     )
-    result = sidebar_ui.improve_GPU_memory_use(runner)
+    result = sidebar_ui.improve_gpu_memory_use(runner)
     assert result is None
     assert calls["swarm"]["crystal"] is struct
     assert calls["swarm"]["n_particles"] == 1
@@ -186,6 +187,7 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
     assert calls["build_inputs"]["include_dw_factors"] is True
     assert calls["get_chisqd"] == "inputs"
     assert calls["get_chisqd_kwargs"] == {
+        "profile": None,
         "backend": settings.backend,
         "geometry_backend": settings.geometry_backend,
         "intensities_backend": settings.intensities_backend,

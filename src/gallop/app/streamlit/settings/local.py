@@ -8,7 +8,7 @@ from gallop.app.streamlit.settings.local_devices import select_device
 from gallop.app.streamlit.settings.local_optimiser import render_optimiser_controls
 from gallop.app.streamlit.settings.local_restraints import render_restraint_family
 from gallop.app.streamlit.settings.widgets import (
-    _clamp_int,
+    clamp_int,
     get_options,
 )
 from gallop.config import (
@@ -117,13 +117,13 @@ def local_settings(
                     ),
                 )
                 n_GALLOP_iters = int(run_settings.run.n_GALLOP_iters)
-                shadow_iters = _clamp_int(
+                shadow_iters = clamp_int(
                     int(
                         st.number_input(
                             "Number of shadowing iterations",
                             min_value=0,
                             max_value=n_GALLOP_iters,
-                            value=_clamp_int(
+                            value=clamp_int(
                                 int(loaded_run.optimiser.shadow_iters),
                                 0,
                                 n_GALLOP_iters,

@@ -6,7 +6,7 @@ import streamlit as st
 import torch
 
 from gallop.app.streamlit.settings.constants import MIN_POSITIVE_WIDGET_VALUE
-from gallop.app.streamlit.settings.widgets import _clamp_float, get_options
+from gallop.app.streamlit.settings.widgets import clamp_float, get_options
 from gallop.config import RunSettings
 
 
@@ -80,12 +80,12 @@ def select_device(
         division_values.append(
             (
                 int(name.split(" = ")[0]),
-                _clamp_float(
+                clamp_float(
                     st.number_input(
                         "Enter % of particles to run on " + name,
                         min_value=MIN_POSITIVE_WIDGET_VALUE,
                         max_value=100.0,
-                        value=_clamp_float(
+                        value=clamp_float(
                             float(default_percentage),
                             MIN_POSITIVE_WIDGET_VALUE,
                             100.0,

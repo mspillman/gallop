@@ -15,7 +15,7 @@ __all__ = [
     "display_info",
     "files",
     "get_itertext",
-    "improve_GPU_memory_use",
+    "improve_gpu_memory_use",
     "launcher",
     "plots",
     "reporter",
@@ -42,7 +42,7 @@ _EXPORTS = {
     "browse_solved_zips": ("results", "browse_solved_zips"),
     "display_info": ("sidebar_ui", "display_info"),
     "get_itertext": ("text", "get_itertext"),
-    "improve_GPU_memory_use": ("sidebar_ui", "improve_GPU_memory_use"),
+    "improve_gpu_memory_use": ("sidebar_ui", "improve_gpu_memory_use"),
     "sidebar": ("sidebar_ui", "sidebar"),
 }
 

@@ -13,7 +13,6 @@ import torch
 from gallop.core import chisqd, chisqd_inputs
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendAnnouncement, BackendDomain
-from gallop.core.chisqd_inputs.profile import _PROFILE_TENSOR_CACHE_MAX
 from gallop.io.zmatrix import add_zmatrix
 
 
@@ -276,7 +275,6 @@ def test_profile_tensor_constants_and_lru_cache() -> None:
     # Bound is 4: five distinct steps evict the oldest key.
     for step in (2, 3, 4, 5):
         chisqd_inputs.get_profile_tensors(s, step, torch.float32, torch.device("cpu"))
-    assert _PROFILE_TENSOR_CACHE_MAX == 4
     assert (
         chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
         is not pt

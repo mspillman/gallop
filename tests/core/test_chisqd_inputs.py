@@ -293,9 +293,9 @@ def test_restraint_inputs_selects_hydrogen_filtered_or_full_indices(
 def test_po_tensors_shapes_and_cos_sin_relation(data_dir: Path) -> None:
     """Preferred-orientation tensors have reflection shape and unit cos/sin relation."""
     s = _famotidine(data_dir)
-    cos_p, sin_p, factor = chisqd_inputs.get_PO_tensors(
+    cos_p, sin_p, factor = chisqd_inputs.get_po_tensors(
         s,
-        PO_axis=(0, 0, 1),
+        po_axis=(0, 0, 1),
         n_reflections=14,
         n_samples=4,
         device=torch.device("cpu"),
@@ -307,6 +307,28 @@ def test_po_tensors_shapes_and_cos_sin_relation(data_dir: Path) -> None:
     assert torch.allclose(
         cos_p * cos_p + sin_p * sin_p, torch.ones(14, dtype=torch.float64), atol=1e-10
     )
+
+
+def test_po_tensors_normalise_axis_reciprocal_length() -> None:
+    """Preferred-orientation cosine is properly normalised for non-unit reciprocal lengths."""
+    from types import SimpleNamespace
+
+    from pymatgen.core.lattice import Lattice
+
+    structure = SimpleNamespace(
+        hkl=np.array([[0, 0, 1], [1, 0, 0], [1, 0, 1]], dtype=np.int64),
+        lattice=Lattice.cubic(10.0),
+    )
+    cos_p, sin_p, _factor = chisqd_inputs.get_po_tensors(
+        structure,
+        po_axis=(0, 0, 1),
+        n_reflections=None,
+        n_samples=2,
+        device=torch.device("cpu"),
+        dtype=torch.float64,
+    )
+    assert cos_p.tolist() == pytest.approx([1.0, 0.0, 1.0 / np.sqrt(2.0)], abs=1e-12)
+    assert sin_p.tolist() == pytest.approx([0.0, 1.0, 1.0 / np.sqrt(2.0)], abs=1e-12)
 
 
 def test_normalise_rejects_non_finite_float_inputs(data_dir: Path) -> None:

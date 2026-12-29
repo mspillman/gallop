@@ -31,7 +31,7 @@ def _parse_topas_row_values(item: str, line_no: int) -> list[float]:
     return values
 
 
-def get_TOPAS_matrix(lines: list[list[str]]) -> np.ndarray:
+def get_topas_matrix(lines: list[list[str]]) -> np.ndarray:
     """Parse covariance-matrix rows from a TOPAS output file into a numpy array."""
     matrix: list[list[float]] = []
     for line_no, line in enumerate(lines, start=1):
@@ -190,7 +190,7 @@ class TopasParser:
                         f"{filename}:{line_no}: C_matrix has {len(matrix_lines)} "
                         f"rows, expected {n_peaks}"
                     )
-                covariance_matrix = get_TOPAS_matrix(matrix_lines)
+                covariance_matrix = get_topas_matrix(matrix_lines)
         missing_cell = [
             key for key in ("a", "b", "c", "al", "be", "ga") if key not in cell
         ]

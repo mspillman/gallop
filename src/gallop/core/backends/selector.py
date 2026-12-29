@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Literal
 
 import torch
 
+from gallop.core.backends.cache import backend_cache
+
 if TYPE_CHECKING:
     from gallop.core.chisqd_inputs import ChisqdInputs
 
@@ -272,6 +274,23 @@ def _sample_invariant(tensor: torch.Tensor) -> bool:
 
 
 def chain_unavailable_reason(inputs: ChisqdInputs) -> str | None:
+    """Return why the fused ZM->Cart path cannot handle this input, or None if capable.
+
+    Static topology and sample-invariance checks are cached per input container
+    within the active run scope so the hot forward loop does not repeat device
+    comparisons and host synchronisations on unchanged inputs.
+    """
+    cache = backend_cache("capability")
+    key = ("chain", id(inputs))
+    hit: tuple[str | None, ChisqdInputs] | None = cache.get(key)
+    if hit is not None:
+        return hit[0]
+    reason = _chain_unavailable_reason_uncached(inputs)
+    cache[key] = (reason, inputs)
+    return reason
+
+
+def _chain_unavailable_reason_uncached(inputs: ChisqdInputs) -> str | None:
     """Return why the fused ZM->Cart path cannot handle this input, or None if capable."""
     external = inputs.external
     internal = inputs.internal

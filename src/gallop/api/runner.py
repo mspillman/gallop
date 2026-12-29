@@ -21,7 +21,7 @@ from gallop.api.metadata import (
 )
 from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
-from gallop.api.runner_devices import _cuda_arch, _triton_version
+from gallop.api.runner_devices import cuda_arch, triton_version
 from gallop.api.runner_models import LearningRateSearch as LearningRateSearch
 from gallop.api.runner_models import NullReporter as NullReporter
 from gallop.api.runner_models import ProgressUpdate as ProgressUpdate
@@ -175,8 +175,8 @@ class Runner:
             "requested_backend": requested_backend,
             **backend_metadata,
             "torch_version": torch.__version__,
-            "triton_version": _triton_version(),
-            "cuda_arch": _cuda_arch(self.device),
+            "triton_version": triton_version(),
+            "cuda_arch": cuda_arch(self.device),
             "seed": self.settings.seed,
             "device": str(self.device),
         }
@@ -452,41 +452,17 @@ class Runner:
                         )
                         external = np.asarray(external)
                         internal = np.asarray(internal)
-                        if self.settings.randomise_worst and (
-                            (iteration + 1) % self.settings.randomise_freq == 0
-                        ):
-                            percentage = self.settings.randomise_percentage / 100.0
-                            if percentage > 0.0:
-                                best_chisqd = swarm.best_chisqd
-                                velocity = swarm.velocity
-                                if best_chisqd is None or velocity is None:
-                                    raise RuntimeError(
-                                        "swarm has no state before randomise-worst"
-                                    )
-                                threshold = np.percentile(
-                                    best_chisqd, 100.0 - percentage
-                                )
-                                to_randomise = best_chisqd >= threshold
-                                external[to_randomise] = np.random.uniform(
-                                    -1.0, 1.0, size=external[to_randomise].shape
-                                )
-                                internal[to_randomise] = np.random.uniform(
-                                    -np.pi,
-                                    np.pi,
-                                    size=internal[to_randomise].shape,
-                                )
-                                best_chisqd[to_randomise] = np.inf
-                                velocity[to_randomise] *= 0
-                        if (
-                            iteration + 1
-                        ) == self.settings.shadow_iters and torsion_shadowing:
-                            torsion_shadowing = False
-                            current_settings = replace(
-                                current_settings, torsion_shadowing=False
+                        self._maybe_randomise_worst(
+                            swarm, iteration, external, internal
+                        )
+                        torsion_shadowing, current_settings = (
+                            self._maybe_finish_torsion_shadowing(
+                                iteration,
+                                torsion_shadowing,
+                                current_settings,
+                                internal,
                             )
-                            internal += np.random.uniform(
-                                -0.157, 0.157, size=internal.shape
-                            )
+                        )
             finally:
                 if pool is not None:
                     pool.close()
@@ -495,6 +471,55 @@ class Runner:
         if last_result is None:
             raise RuntimeError("Runner completed no optimisation iterations")
         return last_result
+
+    def _maybe_randomise_worst(
+        self,
+        swarm: Swarm,
+        iteration: int,
+        external: np.ndarray,
+        internal: np.ndarray,
+    ) -> None:
+        """Randomise the worst swarm particles when the configured cadence triggers."""
+        if not self.settings.randomise_worst:
+            return
+        if (iteration + 1) % self.settings.randomise_freq != 0:
+            return
+        percentage = self.settings.randomise_percentage / 100.0
+        if percentage <= 0.0:
+            return
+        best_chisqd = swarm.best_chisqd
+        velocity = swarm.velocity
+        if best_chisqd is None or velocity is None:
+            raise RuntimeError("swarm has no state before randomise-worst")
+        threshold = np.percentile(best_chisqd, 100.0 - percentage)
+        to_randomise = best_chisqd >= threshold
+        external[to_randomise] = np.random.uniform(
+            -1.0, 1.0, size=external[to_randomise].shape
+        )
+        internal[to_randomise] = np.random.uniform(
+            -np.pi,
+            np.pi,
+            size=internal[to_randomise].shape,
+        )
+        best_chisqd[to_randomise] = np.inf
+        velocity[to_randomise] *= 0
+
+    def _maybe_finish_torsion_shadowing(
+        self,
+        iteration: int,
+        torsion_shadowing: bool,
+        current_settings: Settings,
+        internal: np.ndarray,
+    ) -> tuple[bool, Settings]:
+        """Disable torsion shadowing after its configured iterations and perturb torsions."""
+        if torsion_shadowing and (iteration + 1) == self.settings.shadow_iters:
+            internal += np.random.uniform(
+                -TORSION_SHADOW_PERTURBATION_RAD,
+                TORSION_SHADOW_PERTURBATION_RAD,
+                size=internal.shape,
+            )
+            return False, replace(current_settings, torsion_shadowing=False)
+        return torsion_shadowing, current_settings
 
     def _report(
         self,

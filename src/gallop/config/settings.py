@@ -77,6 +77,11 @@ class RestraintWeightType(StrEnum):
     CONSTANT = "constant"
 
 
+def packaged_default_settings_path() -> Path:
+    """Return the path of the read-only shipped default settings document."""
+    return Path(__file__).resolve().parent.parent / "user_settings" / "Default.json"
+
+
 def _normalise_device(value: Any) -> str:
     """Normalise a user-facing device label to auto, cpu, multi or cuda:N."""
     if isinstance(value, str):

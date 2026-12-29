@@ -13,12 +13,12 @@ from pymatgen.core.lattice import Lattice
 
 import gallop.core.fragments as fragments
 from gallop.core.restraint_selectors import (
-    _resolve_atom_label_indices,
-    _resolve_zmatrix_indices,
-    _restraint_to_dict,
-    _RestraintConfig,
-    _uses_zmatrix_selectors,
-    _validate_restraint_spec,
+    RestraintConfig,
+    resolve_atom_label_indices,
+    resolve_zmatrix_indices,
+    restraint_to_dict,
+    uses_zmatrix_selectors,
+    validate_restraint_spec,
 )
 from gallop.core.space_group import ResolvedSpaceGroup, validate_space_group_operations
 
@@ -394,7 +394,7 @@ class Crystal:
 
     def add_restraint(
         self,
-        restraint: Mapping[str, Any] | _RestraintConfig,
+        restraint: Mapping[str, Any] | RestraintConfig,
         indexing: int = 1,
     ) -> None:
         """
@@ -446,16 +446,16 @@ class Crystal:
         """
         if indexing not in (0, 1):
             raise ValueError("indexing must be 0 or 1")
-        specification = _restraint_to_dict(restraint)
+        specification = restraint_to_dict(restraint)
         restraint_type, restraint_value, restraint_weight, n_atoms = (
-            _validate_restraint_spec(specification)
+            validate_restraint_spec(specification)
         )
-        if _uses_zmatrix_selectors(specification, n_atoms):
-            atom_idx, atom_idx_no_H = _resolve_zmatrix_indices(
+        if uses_zmatrix_selectors(specification, n_atoms):
+            atom_idx, atom_idx_no_H = resolve_zmatrix_indices(
                 self.zmatrices, specification, n_atoms, indexing
             )
         else:
-            atom_idx, atom_idx_no_H = _resolve_atom_label_indices(
+            atom_idx, atom_idx_no_H = resolve_atom_label_indices(
                 self.zmatrices, specification, n_atoms
             )
         row: list[Any] = [*atom_idx, restraint_value, restraint_weight]

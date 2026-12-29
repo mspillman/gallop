@@ -105,7 +105,9 @@ def dash_profile_fields(
             "and n_contributing_peaks arrays"
         )
     intensity_values = best_intensities.detach().cpu().numpy().reshape(-1)
-    n_refl = int(intensity_values.shape[0]) if n_reflections is None else n_reflections
+    n_refl = int(intensity_values.shape[0])
+    if n_reflections is not None:
+        n_refl = min(n_refl, int(n_reflections), int(crystal.baseline_peaks.shape[0]))
     baseline = crystal.baseline_peaks[:n_refl]
     subset = crystal.n_contributing_peaks != 0
     profile_subset = crystal.profile[subset][::step]

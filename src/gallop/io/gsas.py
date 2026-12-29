@@ -34,7 +34,7 @@ class GsasParser:
     ) -> PxrdData:
         """Parse one trusted GSAS-II .gpx project into validated PXRD data."""
         del hklfile
-        data, names = IndexGPX(filename)
+        data, names = index_gpx(filename)
         try:
             instrument_params = data[names[-2][0]][names[-2][4]][0]
             phase = data["Phases"][names[-1][-1]]
@@ -73,7 +73,7 @@ class GsasParser:
         dspacing_array = np.asarray(dspacing, dtype=np.float64)
         intensity_array = np.asarray(intensities, dtype=np.float64)
         try:
-            intensities_mod, inverse_covariance = get_GSAS_inv_cov_matrix(
+            intensities_mod, inverse_covariance = get_gsas_inv_cov_matrix(
                 np.asarray(covariance_matrix, dtype=np.float64),
                 list(vary_list_start),
                 list(vary_list),
@@ -111,7 +111,7 @@ class GsasParser:
         )
 
 
-def IndexGPX(GPXfile: str) -> tuple[dict[str, Any], list[list[Any]]]:
+def index_gpx(GPXfile: str) -> tuple[dict[str, Any], list[list[Any]]]:
     """Read a trusted GSAS-II .gpx pickle stream into an indexed project dictionary.
 
     The file is opened with ``pickle.load``; only trusted files may be passed
@@ -134,7 +134,7 @@ def IndexGPX(GPXfile: str) -> tuple[dict[str, Any], list[list[Any]]]:
     return project, name_list
 
 
-def get_GSAS_inv_cov_matrix(
+def get_gsas_inv_cov_matrix(
     cov_subset: np.ndarray,
     names_all: list[str],
     names_subset: list[str],

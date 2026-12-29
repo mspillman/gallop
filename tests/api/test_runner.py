@@ -314,7 +314,7 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
     monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(runner_module.mp, "get_context", lambda _method: _FakeContext())
     monkeypatch.setattr(runner_module.MultiGpuBackend, "minimise", fake_dispatch)
     settings = _settings(
@@ -635,7 +635,7 @@ def test_runner_warns_and_falls_back_when_multi_gpu_devices_are_insufficient(
     reporter = _RecordingReporter()
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     runner = Runner(
         RunRequest(
             data_file=str(data_dir / "Famotidine.sdi"),
@@ -1010,7 +1010,7 @@ def test_runner_rejects_zero_first_particle_split_for_learning_rate(
     """A zero-particle first GPU split cannot run a multi-GPU learning-rate search."""
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     called: list[bool] = []
 
     def fail_find_lr(*args: Any, **kwargs: Any) -> Any:
@@ -1052,7 +1052,7 @@ def test_runner_refreshes_metadata_when_fused_kernels_self_disable_mid_run(
     """Disabled fused geometry, intensity and restraint tiers report exact fallbacks."""
     _FakeSwarm.instances.clear()
     monkeypatch.setattr(runner_module, "triton_available", lambda: True)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
     backend_state.reset_backend_state()
@@ -1156,7 +1156,7 @@ def test_runner_partial_fused_disable_stays_scoped_across_iterations(
         "restraints_fused_disabled",
     )
     monkeypatch.setattr(runner_module, "triton_available", lambda: True)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
     backend_state.reset_backend_state()
@@ -1217,7 +1217,7 @@ def test_runner_records_pre_disabled_geometry_metadata(
     """A geometry tier disabled before Runner construction still reports its fallback."""
     _FakeSwarm.instances.clear()
     monkeypatch.setattr(runner_module, "triton_available", lambda: True)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
     backend_state.reset_backend_state()
@@ -1262,7 +1262,7 @@ def test_runner_restraint_fused_disable_without_restraints_omits_note(
     """A restraint disable flag without any restraints carries no restraint fallback note."""
     _FakeSwarm.instances.clear()
     monkeypatch.setattr(runner_module, "triton_available", lambda: True)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
     backend_state.reset_backend_state()
@@ -1304,7 +1304,7 @@ def test_runner_reflects_multigpu_worker_fallback_metadata(
     """Metadata reported by a multi-GPU worker updates the parent result and runner."""
     _FakeSwarm.instances.clear()
     monkeypatch.setattr(runner_module, "triton_available", lambda: True)
-    monkeypatch.setattr(runner_module, "_cuda_arch", lambda _device: "sm_fake")
+    monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
 

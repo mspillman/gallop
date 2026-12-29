@@ -14,7 +14,7 @@ def test_gsas_inverse_covariance_rebuilds_missing_peak_entries() -> None:
     names_all = ["PWLref1", "PWLref3", "PWLref2"]
     names_subset = ["PWLref1", "PWLref2"]
     intensities = np.array([100.0, 300.0, 200.0])
-    rebuilt_intensities, inverse = gsas.get_GSAS_inv_cov_matrix(
+    rebuilt_intensities, inverse = gsas.get_gsas_inv_cov_matrix(
         cov, names_all, names_subset, intensities, percentage_cutoff_inv_cov=20
     )
     assert inverse.shape == (3, 3)
@@ -57,7 +57,7 @@ def test_gsas_gpx_loader_reads_phase_reflections_and_covariance(
         ["Instrument", "a", "b", "c", "data"],
         ["Phases", "Famotidine"],
     ]
-    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: (data, names))
+    monkeypatch.setattr(gsas, "index_gpx", lambda _filename: (data, names))
     parsed = gsas.GsasParser().parse("synthetic.gpx")
     assert parsed.wavelength == 1.54056
     assert parsed.hkl.tolist() == [[1, 0, 0], [0, 1, 0]]
@@ -70,6 +70,6 @@ def test_gsas_gpx_loader_reads_phase_reflections_and_covariance(
 
 def test_gsas_parser_rejects_malformed_project(monkeypatch: pytest.MonkeyPatch) -> None:
     """Malformed GSAS project structures raise a clear ValueError with the filename."""
-    monkeypatch.setattr(gsas, "IndexGPX", lambda _filename: ({}, []))
+    monkeypatch.setattr(gsas, "index_gpx", lambda _filename: ({}, []))
     with pytest.raises(ValueError, match="synthetic.gpx"):
         gsas.GsasParser().parse("synthetic.gpx")

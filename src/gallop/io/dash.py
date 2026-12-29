@@ -13,12 +13,21 @@ from gallop.io.models import DataSource, PxrdData
 from gallop.io.parsing import parse_float, parse_int
 
 
-def get_DASH_inverse_covariance_matrix(
+def get_dash_inverse_covariance_matrix(
     off_diag_elements: list[list[float]],
     sigma: np.ndarray,
     percentage_cutoff_inv_cov: float = 20,
 ) -> np.ndarray:
-    """Build a DASH-style inverse covariance matrix from sigma and off-diagonal correlations."""
+    """Build the DASH inverse-covariance weighting matrix from an ``.hcv`` file.
+
+    DASH's ``.hcv`` representation stores the diagonal standard deviations of
+    the inverse covariance matrix together with its off-diagonal correlation
+    percentages. Following the historical DASH/GALLOP convention, the returned
+    matrix has diagonal ``sigma_i**2`` and off-diagonals
+    ``0.01 * sigma_i * sigma_j * correlation_percentage`` for correlations
+    whose magnitude reaches the cutoff; the matrix is not an ordinary
+    covariance matrix and is not inverted again.
+    """
     sigma_array = np.asarray(sigma, dtype=np.float64)
     n_refl = len(off_diag_elements)
     if sigma_array.shape != (n_refl,):
@@ -36,17 +45,17 @@ def get_DASH_inverse_covariance_matrix(
                         "too many non-zero correlation entries for the reflection count"
                     )
                 continue
-            if float(corr) >= percentage_cutoff_inv_cov:
+            if abs(float(corr)) >= percentage_cutoff_inv_cov:
                 matrix[i, j] = 0.01 * sigma_array[i] * sigma_array[j] * float(corr)
                 matrix[j, i] += matrix[i, j]
             j += 1
     return matrix
 
 
-def read_DASH_hcv(
+def read_dash_hcv(
     filename: str, percentage_cutoff_inv_cov: float = 20
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Read a DASH .hcv file into hkl, intensity, sigma and inverse covariance arrays."""
+    """Read a DASH .hcv file into hkl, intensity, sigma and inverse covariance weighting arrays."""
     hkl_rows: list[list[int]] = []
     intensities: list[float] = []
     sigma_values: list[float] = []
@@ -111,7 +120,7 @@ def read_DASH_hcv(
         row_correlations[: max(n_refl - 1 - index, 0)]
         for index, row_correlations in enumerate(correlations)
     ]
-    inverse_covariance = get_DASH_inverse_covariance_matrix(
+    inverse_covariance = get_dash_inverse_covariance_matrix(
         trimmed_correlations,
         sigma,
         percentage_cutoff_inv_cov=percentage_cutoff_inv_cov,
@@ -119,7 +128,7 @@ def read_DASH_hcv(
     return hkl, intensity, sigma, inverse_covariance
 
 
-def read_DASH_dsl(filename: str) -> float:
+def read_dash_dsl(filename: str) -> float:
     """Read the radiation wavelength from a DASH .dsl file."""
     with open(filename, encoding="utf-8") as handle:
         for line_no, raw_line in enumerate(handle, start=1):
@@ -135,7 +144,7 @@ def read_DASH_dsl(filename: str) -> float:
     raise ValueError(f"{filename}: no radiation wavelength ('rad') line found")
 
 
-def read_DASH_tic(filename: str) -> np.ndarray:
+def read_dash_tic(filename: str) -> np.ndarray:
     """Read the two-theta positions for each reflection from a DASH .tic file."""
     twotheta: list[float] = []
     with open(filename, encoding="utf-8") as handle:
@@ -158,7 +167,7 @@ def read_DASH_tic(filename: str) -> np.ndarray:
     return np.asarray(twotheta, dtype=np.float64)
 
 
-def read_DASH_pik(
+def read_dash_pik(
     filename: str,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Read a DASH .pik file into profile, baseline-peak and contributing-count arrays."""
@@ -415,12 +424,12 @@ class DashParser:
         """Parse one DASH data set into validated PXRD data."""
         del hklfile
         metadata = _read_sdi_metadata(filename)
-        wavelength = read_DASH_dsl(metadata.dsl_path)
-        hkl, intensities, sigma, inverse_covariance = read_DASH_hcv(
+        wavelength = read_dash_dsl(metadata.dsl_path)
+        hkl, intensities, sigma, inverse_covariance = read_dash_hcv(
             metadata.hcv_path, percentage_cutoff_inv_cov=percentage_cutoff
         )
-        twotheta = read_DASH_tic(metadata.tic_path)
-        profile, baseline_peaks, n_contributing = read_DASH_pik(metadata.pik_path)
+        twotheta = read_dash_tic(metadata.tic_path)
+        profile, baseline_peaks, n_contributing = read_dash_pik(metadata.pik_path)
         lattice = Lattice.from_parameters(*metadata.unit_cell)
         try:
             space_group = resolve_space_group(

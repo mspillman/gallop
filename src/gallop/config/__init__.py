@@ -22,6 +22,7 @@ from gallop.config.settings import (
     StructureSettings,
     UIState,
     load_settings_document,
+    packaged_default_settings_path,
     save_settings_document,
 )
 
@@ -46,5 +47,6 @@ __all__ = [
     "TorsionRestraint",
     "UIState",
     "load_settings_document",
+    "packaged_default_settings_path",
     "save_settings_document",
 ]

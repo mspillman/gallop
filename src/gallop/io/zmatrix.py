@@ -317,11 +317,18 @@ def _validate_connection_indices(data: ZMatrixData, filename: str | None) -> Non
                     f"invalid {name} {int(connection)}; expected an atom index "
                     f"in [0, {n_atoms}]"
                 )
-            if atom_index >= 3 and connection < 1:
-                raise ValueError(
-                    f"{filename or '<zmatrix>'}: atom {atom_index + 1} has "
-                    f"invalid {name} {int(connection)}; expected an earlier atom"
+            if atom_index >= 3 and not (1 <= connection <= atom_index):
+                forward_hydrogen_torsion = (
+                    name == "torsion_connection"
+                    and connection <= n_atoms
+                    and data.elements[int(connection) - 1] == "H"
                 )
+                if not forward_hydrogen_torsion:
+                    raise ValueError(
+                        f"{filename or '<zmatrix>'}: atom {atom_index + 1} has "
+                        f"invalid {name} {int(connection)}; expected an earlier atom "
+                        f"in [1, {atom_index}]"
+                    )
 
 
 def fragment_from_zmatrix(data: ZMatrixData, filename: str | None = None) -> Fragment:

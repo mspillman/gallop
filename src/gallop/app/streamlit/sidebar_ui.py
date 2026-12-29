@@ -20,17 +20,17 @@ from gallop.core.crystal import Crystal
 from . import settings
 
 
-def improve_GPU_memory_use(runner: Runner) -> None:
+def improve_gpu_memory_use(runner: Runner) -> None:
     """
-    Warm the configured chi-squared path with one gradient-free evaluation.
+    Warm the configured geometry, intensity and profile chi-squared path.
 
-    The ``Reduce local optimisation speed to improve GPU memory use`` option
-    uses this best-effort warm-up before the run starts: it front-loads kernel
-    and tensor-allocation work without building a gradient graph, at a small
-    start-up cost, and does not alter run settings or backend selection. The
-    configured backend policy (backend, stage overrides, compile policy, block
-    size) is forwarded so the warm-up matches the run and never triggers
-    compilation when it is disabled.
+    The ``Warm up kernels before the run`` option uses this best-effort
+    warm-up before the run starts: it front-loads kernel and tensor-allocation
+    work without building a gradient graph, at a small start-up cost, and does
+    not alter run settings or backend selection. The configured backend policy
+    (backend, stage overrides, compile policy, block size) and profile
+    objective (when enabled) are forwarded so the warm-up matches the run and
+    never triggers compilation when it is disabled.
     """
     runner_settings = runner.settings
     swarm = optim.swarm.Swarm(
@@ -52,8 +52,20 @@ def improve_GPU_memory_use(runner: Runner) -> None:
         include_dw_factors=runner_settings.include_dw_factors,
         requires_grad=False,
     )
+    profile_tensors = (
+        chisqd_inputs.get_profile_tensors(
+            runner.structure,
+            runner.request.step,
+            torch.float32,
+            runner.device,
+            n_reflections=runner.n_reflections,
+        )
+        if runner.request.profile
+        else None
+    )
     chisqd_result = chisqd.get_chisqd(
         inputs,
+        profile=profile_tensors,
         backend=runner_settings.backend,
         geometry_backend=runner_settings.geometry_backend,
         intensities_backend=runner_settings.intensities_backend,
@@ -61,7 +73,7 @@ def improve_GPU_memory_use(runner: Runner) -> None:
         compile_mode=runner_settings.compile_mode,
         triton_block_s=runner_settings.triton_block_s,
     )
-    del inputs, chisqd_result
+    del inputs, profile_tensors, chisqd_result
 
 
 def reset_app_state() -> None:

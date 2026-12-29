@@ -31,7 +31,7 @@ iprm 2 0.0 0.16
 def test_topas_matrix_parses_negative_values() -> None:
     """The covariance matrix parser reads floats, including adjacent negative tokens."""
     lines = [["iprm", "1", "0.5", "-1.5", "2.0"], ["iprm", "2", "0.25", "0.75", "0.0"]]
-    matrix = topas.get_TOPAS_matrix(lines)
+    matrix = topas.get_topas_matrix(lines)
     assert matrix.shape == (2, 3)
     assert matrix[0, 0] == 0.5
     assert matrix[0, 1] == -1.5
@@ -45,7 +45,7 @@ def test_topas_matrix_parses_concatenated_positive_and_negative_tokens() -> None
         ["iprm", "1", "0.5-0.25-0.125"],
         ["iprm", "2", "-1.0-2.0-3.0"],
     ]
-    matrix = topas.get_TOPAS_matrix(lines)
+    matrix = topas.get_topas_matrix(lines)
     assert matrix.tolist() == [[0.5, -0.25, -0.125], [-1.0, -2.0, -3.0]]
 
 

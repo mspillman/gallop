@@ -238,7 +238,7 @@ for i in range(gallop_iters):
         settings=settings,
         learning_rate=learning_rate,
         n_iterations=500,
-        save_CIF=True,
+        save_cif=True,
         run=i,
         start_time=start_time,
     )

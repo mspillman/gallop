@@ -265,6 +265,18 @@ def _zmatrix_payload(**overrides: object) -> dict[str, object]:
     return payload
 
 
+def test_zmatrix_data_rejects_self_and_future_connections() -> None:
+    """Fourth-or-later atoms may only reference earlier atoms, never self or future rows."""
+    with pytest.raises(ValueError, match="expected an earlier atom"):
+        fragment_from_zmatrix(
+            ZMatrixData(**_zmatrix_payload(bond_connection=np.array([0, 1, 2, 4])))
+        )
+    with pytest.raises(ValueError, match="invalid angle_connection 5"):
+        fragment_from_zmatrix(
+            ZMatrixData(**_zmatrix_payload(angle_connection=np.array([0, 0, 1, 5])))
+        )
+
+
 def test_zmatrix_data_rejects_out_of_range_or_self_connections() -> None:
     """Connection indices must reference earlier one-based atoms and stay in bounds."""
     with pytest.raises(ValueError, match="atom index"):

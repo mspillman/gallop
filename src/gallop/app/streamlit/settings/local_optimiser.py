@@ -13,7 +13,7 @@ from gallop.app.streamlit.settings.constants import (
     MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS,
     MIN_POSITIVE_WIDGET_VALUE,
 )
-from gallop.app.streamlit.settings.widgets import _clamp_float, _clamp_int, get_options
+from gallop.app.streamlit.settings.widgets import clamp_float, clamp_int, get_options
 from gallop.config import RunSettings, UIState
 
 
@@ -106,13 +106,13 @@ def render_optimiser_controls(
             run_settings.optimiser.n_LO_iters = n_LO_iters
         min_cooldown = MIN_ONE_CYCLE_COOLDOWN
         max_cooldown = n_LO_iters - MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS
-        n_cooldown = _clamp_int(
+        n_cooldown = clamp_int(
             int(
                 st.number_input(
                     "Cooldown iters",
                     min_value=min_cooldown,
                     max_value=max_cooldown,
-                    value=_clamp_int(
+                    value=clamp_int(
                         int(loaded_run.optimiser.n_cooldown),
                         min_cooldown,
                         max_cooldown,
@@ -126,16 +126,16 @@ def render_optimiser_controls(
             max_cooldown,
         )
     else:
-        n_cooldown = _clamp_int(int(loaded_run.optimiser.n_cooldown), 0, n_LO_iters)
+        n_cooldown = clamp_int(int(loaded_run.optimiser.n_cooldown), 0, n_LO_iters)
 
     options = get_options(loaded_run.optimiser.loss.value, ["sum", "xlogx", "sse"])
     loss = st.selectbox("Loss function to minimise", options)
-    reflection_percentage = _clamp_float(
+    reflection_percentage = clamp_float(
         st.number_input(
             "% of reflections to include",
             min_value=0.1,
             max_value=100.0,
-            value=_clamp_float(
+            value=clamp_float(
                 float(loaded_run.calculation.reflection_percentage),
                 0.1,
                 100.0,
@@ -148,12 +148,12 @@ def render_optimiser_controls(
         100.0,
     )
 
-    percentage_cutoff = _clamp_float(
+    percentage_cutoff = clamp_float(
         st.number_input(
             "% correlation to ignore",
             min_value=0.0,
             max_value=100.0,
-            value=_clamp_float(
+            value=clamp_float(
                 float(loaded_run.calculation.percentage_cutoff), 0.0, 100.0
             ),
             step=20.0,

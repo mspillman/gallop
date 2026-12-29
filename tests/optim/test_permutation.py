@@ -203,7 +203,7 @@ def test_permutation_dispatch_runs_when_asu_is_disabled(
             pso_perm=True,
         ),
     )
-    update = sw.PSO_velocity_update(
+    update = sw.pso_velocity_update(
         np.zeros_like(vec),
         vec,
         vec,

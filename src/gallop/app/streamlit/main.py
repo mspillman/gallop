@@ -100,7 +100,7 @@ elif function == "GALLOP":
             st.stop()
         su.files.remove_uploaded_files(clear_files, uploaded_files)
         if ui_state.memory_opt:
-            su.improve_GPU_memory_use(runner)
+            su.improve_gpu_memory_use(runner)
             st.write("Running a one-sample kernel warm-up before the run")
         su.display_info(
             runner.structure, run_settings, runner.n_reflections, pawley_program

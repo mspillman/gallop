@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 import numpy as np
 import torch
@@ -22,6 +22,8 @@ from gallop.core.device import resolve_device
 
 if TYPE_CHECKING:
     from gallop.core.crystal import Crystal
+
+_T = TypeVar("_T")
 
 
 def _convert_coordinate_input(
@@ -93,6 +95,19 @@ def _static_input_key(
     )
 
 
+def _cached_static_value(
+    key: tuple[Any, ...], crystal: Crystal, compute: Callable[[], _T]
+) -> _T:
+    """Return one cached static tensor value, computing and retaining inputs on miss."""
+    cache = backend_cache("chisqd_static")
+    hit: tuple[_T, Crystal] | None = cache.get(key)
+    if hit is not None:
+        return hit[0]
+    value = compute()
+    cache[key] = (value, crystal)
+    return value
+
+
 def _cached_zm_tensors(
     crystal: Crystal,
     n_samples: int,
@@ -107,13 +122,11 @@ def _cached_zm_tensors(
         str(dtype),
         str(device),
     )
-    cache = backend_cache("chisqd_static")
-    hit: tuple[ZmTensors, Crystal] | None = cache.get(key)
-    if hit is not None:
-        return hit[0]
-    tensors = get_zm_related_tensors(crystal, n_samples, dtype, device)
-    cache[key] = (tensors, crystal)
-    return tensors
+    return _cached_static_value(
+        key,
+        crystal,
+        lambda: get_zm_related_tensors(crystal, n_samples, dtype, device),
+    )
 
 
 def _cached_reflection_tensors(
@@ -130,19 +143,17 @@ def _cached_reflection_tensors(
         str(dtype),
         str(device),
     )
-    cache = backend_cache("chisqd_static")
-    hit: tuple[ReflectionTensors, Crystal] | None = cache.get(key)
-    if hit is not None:
-        return hit[0]
-    tensors = get_data_related_tensors(
+    return _cached_static_value(
+        key,
         crystal,
-        n_reflections,
-        dtype,
-        device,
-        verbose=False,
+        lambda: get_data_related_tensors(
+            crystal,
+            n_reflections,
+            dtype,
+            device,
+            verbose=False,
+        ),
     )
-    cache[key] = (tensors, crystal)
-    return tensors
 
 
 def _cached_prefix_tensor(
@@ -164,40 +175,38 @@ def _cached_prefix_tensor(
         str(dtype),
         str(device),
     )
-    cache = backend_cache("chisqd_static")
-    hit: tuple[Tensor, Crystal] | None = cache.get(key)
-    if hit is not None:
-        return hit[0]
-    full_prefix: np.ndarray | None
-    if from_cif:
-        asymm_prefix = scattering.generate_intensity_calculation_prefix(
-            crystal,
-            debye_waller_factors=dw_factors,
-            just_asymmetric=True,
-            from_cif=True,
+
+    def compute_prefix() -> Tensor:
+        """Build the uncached full-cell scattering prefix tensor."""
+        full_prefix: np.ndarray | None
+        if from_cif:
+            asymm_prefix = scattering.generate_intensity_calculation_prefix(
+                crystal,
+                debye_waller_factors=dw_factors,
+                just_asymmetric=True,
+                from_cif=True,
+            )
+            if asymm_prefix is None:
+                raise ValueError("intensity calculation prefix could not be generated")
+            n_ops = int(np.asarray(crystal.affine_matrices).shape[0])
+            full_prefix = np.tile(asymm_prefix, (1, n_ops))
+        else:
+            full_prefix = scattering.generate_intensity_calculation_prefix(
+                crystal,
+                debye_waller_factors=dw_factors,
+                just_asymmetric=False,
+                from_cif=False,
+            )
+            if full_prefix is None:
+                raise ValueError("intensity calculation prefix could not be generated")
+        return (
+            torch.from_numpy(np.ascontiguousarray(full_prefix))
+            .type(dtype)
+            .to(device)
+            .contiguous()
         )
-        if asymm_prefix is None:
-            raise ValueError("intensity calculation prefix could not be generated")
-        n_ops = int(np.asarray(crystal.affine_matrices).shape[0])
-        full_prefix = np.tile(asymm_prefix, (1, n_ops))
-    else:
-        full_prefix = scattering.generate_intensity_calculation_prefix(
-            crystal,
-            debye_waller_factors=dw_factors,
-            just_asymmetric=False,
-            from_cif=False,
-        )
-        if full_prefix is None:
-            raise ValueError("intensity calculation prefix could not be generated")
-    assert full_prefix is not None
-    tensor = (
-        torch.from_numpy(np.ascontiguousarray(full_prefix))
-        .type(dtype)
-        .to(device)
-        .contiguous()
-    )
-    cache[key] = (tensor, crystal)
-    return tensor
+
+    return _cached_static_value(key, crystal, compute_prefix)
 
 
 def build_chisqd_inputs(
@@ -409,9 +418,9 @@ def build_chisqd_inputs(
     return normalise_chisqd_inputs(inputs, dtype=resolved_dtype, device=resolved_device)
 
 
-def get_PO_tensors(
+def get_po_tensors(
     crystal: Crystal,
-    PO_axis: tuple[int, int, int],
+    po_axis: tuple[int, int, int],
     n_reflections: int | None,
     n_samples: int,
     device: torch.device | str,
@@ -423,7 +432,7 @@ def get_PO_tensors(
 
     Args:
         crystal: GALLOP crystal object.
-        PO_axis: Miller indices for the orientation axis.
+        po_axis: Miller indices for the orientation axis.
         n_reflections: Reflection count; ``None`` uses all and oversized values
             are clamped.
         n_samples: Number of independent samples.
@@ -446,15 +455,25 @@ def get_PO_tensors(
             n_reflections = total_reflections
     else:
         n_reflections = total_reflections
-    PO_axis_array = np.array(PO_axis)
+    axis_array = np.asarray(po_axis, dtype=np.float64)
+    if axis_array.shape != (3,):
+        raise ValueError("PO axis must contain three Miller indices")
     hkl = crystal.hkl[:n_reflections]
     metric = crystal.lattice.reciprocal_lattice.metric_tensor
-    u = hkl / np.sqrt(
+    reciprocal_norms = np.sqrt(
         np.einsum("kj,kj->k", hkl, np.einsum("ij,kj->ki", metric, hkl))
-    ).reshape(-1, 1)
-    cosP = np.einsum("ij,j->i", u, np.inner(metric, PO_axis_array))
+    )
+    if np.any(reciprocal_norms <= 0.0):
+        raise ValueError("reflection reciprocal vectors must have positive length")
+    u = hkl / reciprocal_norms.reshape(-1, 1)
+    axis_vector = metric @ axis_array
+    axis_norm = float(np.sqrt(axis_array @ axis_vector))
+    if not np.isfinite(axis_norm) or axis_norm <= 0.0:
+        raise ValueError("PO axis must have positive reciprocal length")
+    cosP = np.einsum("ij,j->i", u, axis_vector) / axis_norm
+    cosP = np.clip(cosP, -1.0, 1.0)
     one_minus_cosPsqd = 1.0 - cosP**2
-    one_minus_cosPsqd[one_minus_cosPsqd < 0.0] *= 0.0
+    one_minus_cosPsqd = np.maximum(one_minus_cosPsqd, 0.0)
     sinP = np.sqrt(one_minus_cosPsqd)
     cosP_t = torch.from_numpy(cosP).type(dtype).to(device)
     sinP_t = torch.from_numpy(sinP).type(dtype).to(device)

@@ -12,7 +12,7 @@ import gallop.core.fragments as fragments
 from gallop.core.restraints import RESTRAINT_ATOM_COUNTS
 
 
-class _RestraintConfig(Protocol):
+class RestraintConfig(Protocol):
     """Structural protocol for validated restraint models from the config boundary."""
 
     def model_dump(self, *, exclude_none: bool = ...) -> dict[str, Any]:
@@ -20,8 +20,8 @@ class _RestraintConfig(Protocol):
         ...
 
 
-def _restraint_to_dict(
-    restraint: Mapping[str, Any] | _RestraintConfig,
+def restraint_to_dict(
+    restraint: Mapping[str, Any] | RestraintConfig,
 ) -> dict[str, Any]:
     """Convert a restraint mapping or validated model into a plain specification dict."""
     if isinstance(restraint, Mapping):
@@ -29,7 +29,7 @@ def _restraint_to_dict(
     return restraint.model_dump(exclude_none=True)
 
 
-def _validate_restraint_spec(
+def validate_restraint_spec(
     specification: Mapping[str, Any],
 ) -> tuple[str, Any, Any, int]:
     """Validate required restraint keys and return type, value, weight and atom count."""
@@ -61,7 +61,7 @@ def _validate_restraint_spec(
     )
 
 
-def _uses_zmatrix_selectors(specification: Mapping[str, Any], n_atoms: int) -> bool:
+def uses_zmatrix_selectors(specification: Mapping[str, Any], n_atoms: int) -> bool:
     """Return whether all atoms specify a Z-matrix selector, rejecting partial use."""
     specified: list[bool] = []
     for index in range(1, n_atoms + 1):
@@ -114,7 +114,7 @@ def _resolve_zmatrix_index(
     )
 
 
-def _resolve_zmatrix_atom_index(
+def resolve_zmatrix_atom_index(
     zmat: fragments.Fragment, selector: int | str, indexing: int
 ) -> int:
     """Resolve an atom index or label within one Z-matrix to a zero-based local index."""
@@ -138,7 +138,7 @@ def _resolve_zmatrix_atom_index(
         ) from exc
 
 
-def _resolve_atom_label_indices(
+def resolve_atom_label_indices(
     zmatrices: list[fragments.Fragment],
     specification: Mapping[str, Any],
     n_atoms: int,
@@ -175,7 +175,7 @@ def _resolve_atom_label_indices(
     return atom_idx, atom_idx_no_H
 
 
-def _resolve_zmatrix_indices(
+def resolve_zmatrix_indices(
     zmatrices: list[fragments.Fragment],
     specification: Mapping[str, Any],
     n_atoms: int,
@@ -199,7 +199,7 @@ def _resolve_zmatrix_indices(
     atom_idx_no_H: list[int] = []
     for index, zm_index in enumerate(zm_indices):
         zmat = zmatrices[zm_index]
-        local_index = _resolve_zmatrix_atom_index(
+        local_index = resolve_zmatrix_atom_index(
             zmat, specification[f"atom{index + 1}"], indexing
         )
         if zmat.elements[local_index] == "H":

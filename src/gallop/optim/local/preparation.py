@@ -178,7 +178,7 @@ def make_po_tensors(
 ) -> POTensors:
     """Build the preferred-orientation tensors for this run."""
     model = config.model
-    cos_p, sin_p, factor = chisqd_inputs.get_PO_tensors(
+    cos_p, sin_p, factor = chisqd_inputs.get_po_tensors(
         crystal,
         model.po_axis,
         model.n_reflections,

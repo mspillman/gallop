@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -321,3 +322,46 @@ def test_package_modules_do_not_use_torch_jit() -> None:
     assert not problems, "TorchScript references in package modules:\n" + "\n".join(
         problems
     )
+
+
+def test_package_initialisers_do_not_export_private_names() -> None:
+    """Package initialisers must only expose public interface names, never private re-exports."""
+    problems: list[str] = []
+    for path in sorted((ROOT / "src" / "gallop").rglob("__init__.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if bound.startswith("_"):
+                    problems.append(
+                        f"{path.relative_to(ROOT)}:{node.lineno}: private re-export {bound}"
+                    )
+    assert not problems, "Private __init__ re-exports:\n" + "\n".join(problems)
+
+
+_PLAN_JARGON = re.compile(
+    r"\b(?:Phase\s+\d+|refactor gate|workstream)\b", re.IGNORECASE
+)
+
+
+def test_active_files_contain_no_plan_ids_or_workstream_jargon() -> None:
+    """Active code, tests and docs must be self-contained without internal plan labels."""
+    problems: list[str] = []
+    for path in _python_files():
+        if path.name == "test_code_rules.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for match in _PLAN_JARGON.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            problems.append(
+                f"{path.relative_to(ROOT)}:{line}: forbidden plan/workstream wording {match.group(0)!r}"
+            )
+    for doc in (ROOT / "README.md", ROOT / "tests" / "tools" / "README.md"):
+        text = doc.read_text(encoding="utf-8")
+        for match in _PLAN_JARGON.finditer(text):
+            problems.append(
+                f"{doc.relative_to(ROOT)}: forbidden plan/workstream wording {match.group(0)!r}"
+            )
+    assert not problems, "Plan/jargon violations:\n" + "\n".join(problems)

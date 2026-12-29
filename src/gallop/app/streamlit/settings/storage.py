@@ -7,13 +7,13 @@ from pathlib import Path
 
 import streamlit as st
 
-import gallop
 from gallop.app.streamlit.settings.constants import DEFAULT_SETTINGS_FILENAME
 from gallop.app.streamlit.settings.widgets import get_options
 from gallop.config import (
     RunSettings,
     UIState,
     load_settings_document,
+    packaged_default_settings_path,
     save_settings_document,
 )
 
@@ -35,12 +35,6 @@ def _platform_data_root() -> Path:
 def user_settings_dir() -> Path:
     """Return the user-writable directory holding saved settings documents."""
     return _platform_data_root() / "gallop" / "user_settings"
-
-
-def packaged_default_settings_path() -> Path:
-    """Return the path of the read-only shipped default settings document."""
-    package_dir = Path(gallop.__file__).resolve().parent
-    return package_dir / "user_settings" / DEFAULT_SETTINGS_FILENAME
 
 
 def settings_path(filename: str) -> Path:
