@@ -890,6 +890,8 @@ mid-rename.
 
 ### Backlog — explicitly not scheduled (do not start before 1.6 reports)
 
+- **Profile χ² objective ablation — `log(sum(chisqd))` loss.** Observation: minima found when optimising profile χ² appear approximately lognormal rather than normally distributed. Test `log(sum(chisqd))` as a candidate local-minimiser loss/objective and ablate it against `sum`, `sse` and `xlogx` on profile-χ² runs when selecting the profile-χ² objective form. Evaluate convergence quality, solve rate, distribution of minima/tail behaviour and numerical stability near zero χ² (clamped/`xlogy` handling); default remains unchanged pending evidence.
+
 - **B1 CUDA graphs for the ZM glue.** ~1 ms of PyTorch slicing/`cat` around the
   chain; sm_75 + CUDA 12.6 + torch 2.7.1 support capture. Needs static input
   buffers, copy-in/replay/copy-out and a captured backward. Trigger: 1.6
