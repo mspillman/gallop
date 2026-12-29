@@ -366,10 +366,10 @@ function ResultsHelp() {
           optimisation.
         </p>
       </Card>
-      <Card title="Learning rate, shadowing and PSO flags">
+      <Card title="Learning rate and PSO flags">
         <ul className="help-list">
           <li><strong>Learning-rate search</strong> — optional pre-run sweep chooses a learning rate (and optionally multiplication factor). It runs as a distinct phase before iterations.</li>
-          <li><strong>Torsion shadowing</strong> — withholds torsion DoF during early iterations; removal at the configured iteration is marked on the timeline with a small random internal offset.</li>
+          <li><strong>Loss function</strong> — <code>sum</code>, <code>sse</code>, <code>xlogx</code>, <code>log_sum</code> (log of summed χ²) and <code>log_mean</code> (log of mean χ²) aggregate particle χ² values for local optimisation.</li>
           <li><strong>Global update / randomise worst</strong> — periodic PSO events; markers appear on the convergence chart and iteration table when triggered.</li>
           <li><strong>Expert PSO flags</strong> — representation (<code>angles</code>/<code>sincos</code>), quaternion correction, Haar init, ASU placement, PERM and clamp fraction were JSON/env-only previously; they are exposed under Expert in Run settings.</li>
         </ul>

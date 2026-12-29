@@ -619,7 +619,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         >
           {snapshot.markers.length === 0 ? (
             <p className="muted">
-              No scheduled PSO events have triggered yet. Global update, torsion-shadowing removal and randomise-worst
+              No scheduled PSO events have triggered yet. Global update and randomise-worst
               markers appear here when their configured iterations complete.
             </p>
           ) : (

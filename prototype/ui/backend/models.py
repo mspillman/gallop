@@ -102,6 +102,58 @@ class UploadResult(ApiModel):
     file: FileRef
 
 
+class PreviewAtom(ApiModel):
+    """One atom in the setup structure preview used for restraint picking."""
+
+    serial: int
+    local_index: int
+    label: str
+    element: str
+    is_hydrogen: bool = False
+    x: float
+    y: float
+    z: float
+    in_no_h_model: bool = True
+
+
+class PreviewFragment(ApiModel):
+    """One parsed Z-matrix/fragment in initial coordinates."""
+
+    fragment_index: int
+    filename: str
+    atoms: list[PreviewAtom] = Field(default_factory=list)
+    bonds: list[list[int]] = Field(default_factory=list)
+
+
+class StructurePreview(ApiModel):
+    """Parsed structure geometry available before any optimisation run."""
+
+    ignore_h: bool = True
+    labels_unique: bool = True
+    fragments: list[PreviewFragment] = Field(default_factory=list)
+
+
+class LocalProgress(ApiModel):
+    """Live inner local-optimisation progress for one outer iteration."""
+
+    phase: str = "optimise"
+    run_index: int = 0
+    local_iteration: int = 0
+    local_total_iterations: int = 0
+    min_chisqd: float | None = None
+    elapsed_seconds: float | None = None
+    updated_at: str | None = None
+
+
+class LearningRateResult(ApiModel):
+    """Learning-rate search trial values, losses and selected result."""
+
+    trial_values: list[float] = Field(default_factory=list)
+    losses: list[float] = Field(default_factory=list)
+    multiplication_factor: float | None = None
+    learning_rate: float | None = None
+
+
 class StructureSummary(ApiModel):
     """Parse-only structure facts displayed in the Setup readiness rail."""
 
@@ -126,6 +178,7 @@ class StructureSummary(ApiModel):
     profile_available: bool = False
     effective_ignore_h_atoms: bool = True
     h_torsion_conflict: bool = False
+    preview: StructurePreview | None = None
 
 
 class BackendPreview(ApiModel):
@@ -357,6 +410,8 @@ class RunSnapshot(ApiModel):
     provenance: RunProvenance = Field(default_factory=RunProvenance)
     series: list[dict[str, Any]] = Field(default_factory=list)
     selected_lr: float | None = None
+    local_progress: LocalProgress | None = None
+    learning_rate: LearningRateResult | None = None
     settings_summary: dict[str, Any] = Field(default_factory=dict)
     input_hashes: dict[str, str] = Field(default_factory=dict)
     programme: str | None = None

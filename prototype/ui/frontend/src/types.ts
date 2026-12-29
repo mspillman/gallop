@@ -71,6 +71,48 @@ export interface FragmentSummary {
   atom_labels?: string[];
 }
 
+export interface PreviewAtom {
+  serial: number;
+  local_index: number;
+  label: string;
+  element: string;
+  is_hydrogen: boolean;
+  x: number;
+  y: number;
+  z: number;
+  in_no_h_model: boolean;
+}
+
+export interface PreviewFragment {
+  fragment_index: number;
+  filename: string;
+  atoms: PreviewAtom[];
+  bonds: number[][];
+}
+
+export interface StructurePreview {
+  ignore_h: boolean;
+  labels_unique: boolean;
+  fragments: PreviewFragment[];
+}
+
+export interface LocalProgress {
+  phase: string;
+  run_index: number;
+  local_iteration: number;
+  local_total_iterations: number;
+  min_chisqd?: number | null;
+  elapsed_seconds?: number | null;
+  updated_at?: string | null;
+}
+
+export interface LearningRateResult {
+  trial_values: number[];
+  losses: number[];
+  multiplication_factor?: number | null;
+  learning_rate?: number | null;
+}
+
 export interface StructureSummary {
   name: string;
   slug: string;
@@ -93,6 +135,7 @@ export interface StructureSummary {
   profile_available: boolean;
   effective_ignore_h_atoms: boolean;
   h_torsion_conflict: boolean;
+  preview?: StructurePreview | null;
 }
 
 export interface BackendPreview {
@@ -338,6 +381,8 @@ export interface RunSnapshot {
   provenance: RunProvenance;
   series: SeriesPoint[];
   selected_lr?: number | null;
+  local_progress?: LocalProgress | null;
+  learning_rate?: LearningRateResult | null;
   settings_summary: Record<string, any>;
   input_hashes: Record<string, string>;
   programme?: string | null;

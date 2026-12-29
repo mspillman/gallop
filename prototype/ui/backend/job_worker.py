@@ -125,13 +125,6 @@ def _markers_for(
     if global_update and global_update_freq > 0 and number % global_update_freq == 0:
         kinds.append("global_update")
         labels.append(f"Global update after iteration {number}")
-    torsion_shadowing = bool(
-        _get_value(optimiser, "torsion_shadowing", False)
-    )
-    shadow_iters = int(_get_value(optimiser, "shadow_iters", 0) or 0)
-    if torsion_shadowing and shadow_iters == number:
-        kinds.append("torsion_shadowing_removed")
-        labels.append(f"Torsion shadowing removed after iteration {number}")
     randomise_worst = bool(
         pso_dict.get("randomise_worst") if isinstance(pso, dict) else _get_value(pso, "randomise_worst", False)
     )

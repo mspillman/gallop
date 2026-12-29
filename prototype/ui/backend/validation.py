@@ -232,15 +232,6 @@ def _event_warnings(settings: RunSettings, issues: list[Issue]) -> None:
                 message=f"Randomise-worst will never trigger in {iters} iterations (frequency {pso.randomise_freq}).",
             )
         )
-    if optimiser.torsion_shadowing and optimiser.shadow_iters > iters:
-        issues.append(
-            Issue(
-                path="optimiser.shadow_iters",
-                severity="warning",
-                code="event_never_triggers",
-                message=f"Torsion shadowing removal is scheduled at iteration {optimiser.shadow_iters}, after the {iters}-iteration run ends.",
-            )
-        )
 
 
 def _aggregate_checks(

@@ -38,6 +38,8 @@ class Loss(StrEnum):
     SUM = "sum"
     SSE = "sse"
     XLOGX = "xlogx"
+    LOG_SUM = "log_sum"
+    LOG_MEAN = "log_mean"
 
 
 class LearningRateSchedule(StrEnum):

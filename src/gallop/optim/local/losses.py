@@ -138,7 +138,13 @@ def get_loss(
             return (
                 torch.xlogy(safe_chisqd, safe_chisqd.clamp_min(tiny)) + weighted_penalty
             ).sum()
-        raise ValueError(f"unknown loss {loss!r}; choose one of: sum, sse, xlogx")
+        if loss_key in {"log_sum", "log_mean"}:
+            total = chisqd + weighted_penalty
+            aggregate = total.sum() if loss_key == "log_sum" else total.mean()
+            return torch.log(aggregate.clamp_min(1e-12))
+        raise ValueError(
+            f"unknown loss {loss!r}; choose one of: sum, sse, xlogx, log_sum, log_mean"
+        )
     if loss is None:
         return (chisqd + weighted_penalty).sum()
     return call_custom_loss(loss, chisqd, weighted_penalty)

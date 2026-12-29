@@ -44,11 +44,17 @@ def test_system_metadata_defaults_and_examples(client) -> None:
     paths = {field["path"] for section in schema["sections"] for field in section["fields"]}
     from gallop.config import RunSettings
 
+    hidden_legacy_fields = {
+        "optimiser.torsion_shadowing",
+        "optimiser.shadow_iters",
+        "optimiser.Z_prime",
+    }
     expected_leaves: set[str] = set()
     for section_name, field in RunSettings.model_fields.items():
         section_type = field.annotation
         for key in section_type.model_fields:
             expected_leaves.add(f"{section_name}.{key}")
+    expected_leaves -= hidden_legacy_fields
     assert paths == expected_leaves, f"schema metadata drift: {expected_leaves ^ paths}"
     for section in schema["sections"]:
         for field in section["fields"]:

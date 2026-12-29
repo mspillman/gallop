@@ -178,13 +178,27 @@ export function SettingsStep({
     if (meta.kind === 'enum' || meta.kind === 'nullable_enum') {
       const rawOptions = meta.options ?? [];
       const selectValue = value == null ? '' : String(value);
+      const optionLabel = (option: string | null) => {
+        if (option == null) return 'Auto (inherit)';
+        if (path === 'optimiser.loss') {
+          const labels: Record<string, string> = {
+            sum: 'Sum',
+            sse: 'Sum of squared errors',
+            xlogx: 'x log x',
+            log_sum: 'Log sum χ²',
+            log_mean: 'Log mean χ²',
+          };
+          return labels[option] ?? option;
+        }
+        return String(option);
+      };
       const selectOptions =
         meta.kind === 'nullable_enum'
           ? rawOptions.map((option) => ({
               value: option == null ? '' : String(option),
-              label: option == null ? 'Auto (inherit)' : String(option),
+              label: optionLabel(option),
             }))
-          : rawOptions.map((option) => ({ value: String(option), label: String(option) }));
+          : rawOptions.map((option) => ({ value: String(option), label: optionLabel(option) }));
       return (
         <Field key={path} label={label} htmlFor={id} hint={fullHint} error={error} changed={changed} unit={meta.unit} expert={meta.level === 'expert'}>
           <SelectInput
@@ -297,7 +311,6 @@ export function SettingsStep({
   const findLr = Boolean(settings.optimiser?.find_lr);
   const schedule = settings.optimiser?.learning_rate_schedule ?? '1cycle';
   const inertiaType = settings.pso?.inertia_type ?? 'ranked';
-  const torsionShadowing = Boolean(settings.optimiser?.torsion_shadowing);
   const includePo = Boolean(settings.calculation?.include_PO);
   const device = settings.run?.device ?? 'auto';
   const availableDevices = (system?.devices ?? []).filter((deviceInfo) => deviceInfo.available);
@@ -777,24 +790,6 @@ export function SettingsStep({
               {renderField('optimiser.learning_rate_schedule')}
               {schedule === '1cycle' && renderField('optimiser.n_cooldown')}
               {renderField('optimiser.loss')}
-            </div>
-          )}
-          {level !== 'standard' && (
-            <div className="advanced-group">
-              <div className="advanced-group-title">Torsion shadowing</div>
-              <Toggle
-                checked={torsionShadowing}
-                onChange={(checked) => updateSetting('optimiser.torsion_shadowing', checked)}
-                label="Enable torsion shadowing"
-                description="Withhold torsion degrees of freedom during early iterations to simplify the search. Removal is marked on the run timeline."
-                changed={changedSet.has('optimiser.torsion_shadowing')}
-              />
-              {torsionShadowing && (
-                <div className="form-grid two-col">
-                  {renderField('optimiser.shadow_iters')}
-                  {renderField('optimiser.Z_prime')}
-                </div>
-              )}
             </div>
           )}
         </Card>
