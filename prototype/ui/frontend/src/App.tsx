@@ -3,6 +3,7 @@ import { useApp } from './state';
 import { Link, useRoute, useRouter } from './router';
 import { Badge, Button, Field, Modal, Spinner, TextInput, Toasts } from './components/ui';
 import { Icon, type IconName } from './components/Icon';
+import { BrandHorse } from './components/BrandMark';
 import { StartScreen } from './screens/Start';
 import { SetupScreen } from './screens/Setup';
 import { RunsScreen } from './screens/Runs';
@@ -129,9 +130,7 @@ export function App() {
     return (
       <div className="boot-screen" role="status" aria-live="polite">
         <div className="boot-card">
-          <div className="brand-mark brand-mark-lg" aria-hidden="true">
-            <span className="brand-diamond" />
-          </div>
+          <BrandHorse height={84} className="boot-brand-horse" />
           <h1>GALLOP</h1>
           <p>Starting the local workbench…</p>
           <Spinner size={20} label="Loading application" />
@@ -224,9 +223,7 @@ export function App() {
       <aside className={`rail ${railCollapsed ? 'is-collapsed' : ''}`} aria-label="Primary navigation">
         <div className="rail-brand">
           <Link to="/" className="brand-link" aria-label="GALLOP Start">
-            <span className="brand-mark" aria-hidden="true">
-              <span className="brand-diamond" />
-            </span>
+            <BrandHorse height={railCollapsed ? 32 : 40} />
             {!railCollapsed && (
               <span className="brand-text">
                 <strong>GALLOP</strong>

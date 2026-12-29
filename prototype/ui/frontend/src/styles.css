@@ -296,6 +296,50 @@ kbd {
   text-decoration: none;
 }
 
+.brand-horse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.brand-horse-img {
+  display: block;
+  height: 100%;
+  width: auto;
+}
+
+.brand-horse-dark {
+  display: none;
+}
+
+[data-theme='dark'] .brand-horse-light {
+  display: none;
+}
+
+[data-theme='dark'] .brand-horse-dark {
+  display: block;
+}
+
+.boot-brand-horse {
+  margin-bottom: 2px;
+}
+
+.hero-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding-right: 12px;
+  opacity: 0.95;
+}
+
+.eyebrow .brand-horse {
+  margin-top: -2px;
+}
+
 .brand-mark {
   width: 34px;
   height: 34px;
@@ -4817,6 +4861,10 @@ kbd {
 @media (max-width: 1024px) {
   .rail {
     width: 64px;
+  }
+
+  .hero-logo {
+    display: none;
   }
 
   .rail .brand-text,

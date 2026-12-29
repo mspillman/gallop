@@ -4,6 +4,7 @@ import { draftHasContent, useApp } from '../state';
 import { Link, useRoute } from '../router';
 import { Badge, Banner, Button, Card, EmptyState, Modal, Skeleton, StatusPill } from '../components/ui';
 import { Icon } from '../components/Icon';
+import { BrandHorse } from '../components/BrandMark';
 import type { ExampleSummary, RunSnapshot } from '../types';
 import {
   changedSettingsPaths,
@@ -150,7 +151,7 @@ export function StartScreen() {
       <section className="hero-card">
         <div className="hero-copy">
           <span className="eyebrow">
-            <span className="brand-diamond" aria-hidden="true" />
+            <BrandHorse height={24} />
             GALLOP
           </span>
           <h1>Structure solution workbench</h1>
@@ -173,6 +174,9 @@ export function StartScreen() {
               </span>
             </div>
           )}
+        </div>
+        <div className="hero-logo" aria-hidden="true">
+          <BrandHorse height={168} />
         </div>
       </section>
 
