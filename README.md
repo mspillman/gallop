@@ -247,6 +247,8 @@ for i in range(gallop_iters):
     # Inspect the best chi-squared value found by each subswarm
     print(swarm.best_subswarm_chisqd)
 ```
+Throughout the Python API, `chisqd` denotes the chi-squared agreement factor (χ²) between observed and calculated intensities.
+
 For more sophisticated control of the optimisation, add the following imports:
 
 ```python

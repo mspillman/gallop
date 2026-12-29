@@ -1,6 +1,6 @@
 """Atomic scattering factors and intensity-prefix construction.
 
-The functions in this module extract the scattering-factor work previously
+The functions in this module extract the scattering-factor work formerly
 embedded in :class:`gallop.core.crystal.Crystal`.  They operate on a crystal
 object (providing lattice, symmetry and atom/fragment state) and return the
 computed arrays without storing transient scattering intermediates on the
