@@ -1,4 +1,3 @@
-# coding: utf-8
 """Permutation (S_k) invariance for exactly-identical fragments.
 
 The space-group minimal-image comparison accounts for replacing each fragment

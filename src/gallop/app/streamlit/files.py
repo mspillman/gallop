@@ -8,11 +8,10 @@ import logging
 import os
 from collections.abc import Sequence
 from io import StringIO
-from typing import NamedTuple, Protocol, cast
+from typing import Any, ClassVar, NamedTuple, Protocol, cast
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import streamlit as st
-from pydantic import BaseModel
 
 import gallop
 from gallop.config import (
@@ -62,13 +61,19 @@ class FileSelection(NamedTuple):
     step: int
 
 
-_SECTION_MODELS: dict[str, type[BaseModel]] = {
-    "run": RunControlSettings,
-    "structure": StructureSettings,
-    "calculation": CalculationSettings,
-    "optimiser": LocalOptimiserSettings,
-    "pso": ParticleSwarmSettings,
-    "backend": BackendSettings,
+class _SectionModel(Protocol):
+    """Structural view of a pydantic settings section class."""
+
+    model_fields: ClassVar[dict[str, Any]]
+
+
+_SECTION_MODELS: dict[str, _SectionModel] = {
+    "run": cast(_SectionModel, RunControlSettings),
+    "structure": cast(_SectionModel, StructureSettings),
+    "calculation": cast(_SectionModel, CalculationSettings),
+    "optimiser": cast(_SectionModel, LocalOptimiserSettings),
+    "pso": cast(_SectionModel, ParticleSwarmSettings),
+    "backend": cast(_SectionModel, BackendSettings),
 }
 
 

@@ -1271,7 +1271,11 @@ def test_backend_selection_has_no_ambient_environment_access() -> None:
         core_dir / "geometry.py",
         core_dir / "intensities.py",
         backends_dir / "zmchain_triton.py",
+        backends_dir / "zmchain_triton_kernels.py",
         backends_dir / "intensities_triton.py",
+        backends_dir / "intensities_triton_kernels.py",
+        backends_dir / "restraints_triton.py",
+        backends_dir / "restraints_triton_kernels.py",
     ):
         assert "os.environ" not in path.read_text()
     from gallop.core.backends import zmchain_triton
@@ -1740,10 +1744,15 @@ def test_restraint_profile_artifact_pins_kernel_source_and_identifiers(
     path = baselines_dir / "restraint_profile.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     source_path = (
-        repo_root / "src" / "gallop" / "core" / "backends" / "restraints_triton.py"
+        repo_root
+        / "src"
+        / "gallop"
+        / "core"
+        / "backends"
+        / "restraints_triton_kernels.py"
     )
     kernels = data["triton_kernels"]
-    assert kernels["module"] == "gallop.core.backends.restraints_triton"
+    assert kernels["module"] == "gallop.core.backends.restraints_triton_kernels"
     assert (
         kernels["source_sha256"] == hashlib.sha256(source_path.read_bytes()).hexdigest()
     )
@@ -1754,7 +1763,7 @@ def test_restraint_profile_artifact_pins_kernel_source_and_identifiers(
         entry = kernels["kernels"][label]
         assert entry["name"] == kernel_name
         assert entry["entry_point"] == kernel_name
-        assert entry["module"] == "gallop.core.backends.restraints_triton"
+        assert entry["module"] == "gallop.core.backends.restraints_triton_kernels"
         assert isinstance(entry["jit_hash"], str) and entry["jit_hash"]
         assert entry["compiled"]
         for compiled in entry["compiled"]:

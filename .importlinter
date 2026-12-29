@@ -94,8 +94,11 @@ forbidden_modules =
     triton
 ignore_imports =
     gallop.core.backends.intensities_triton -> triton
+    gallop.core.backends.intensities_triton_kernels -> triton
     gallop.core.backends.restraints_triton -> triton
+    gallop.core.backends.restraints_triton_kernels -> triton
     gallop.core.backends.zmchain_triton -> triton
+    gallop.core.backends.zmchain_triton_kernels -> triton
 
 [importlinter:contract:optim-boundary]
 name = Optimiser modules do not import UI or Triton backend modules directly
@@ -108,8 +111,11 @@ source_modules =
 forbidden_modules =
     gallop.app
     gallop.core.backends.intensities_triton
+    gallop.core.backends.intensities_triton_kernels
     gallop.core.backends.restraints_triton
+    gallop.core.backends.restraints_triton_kernels
     gallop.core.backends.zmchain_triton
+    gallop.core.backends.zmchain_triton_kernels
     triton
 
 [importlinter:contract:core-boundary]

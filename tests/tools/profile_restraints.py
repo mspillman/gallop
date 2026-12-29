@@ -179,14 +179,14 @@ def _compiled_kernel_records(jit_fn: Any) -> list[dict[str, Any]]:
 
 def _triton_kernel_provenance() -> dict[str, Any]:
     """Return source and compiled-kernel identifiers for the fused restraint kernels."""
-    source_path = SRC / "gallop" / "core" / "backends" / "restraints_triton.py"
+    source_path = SRC / "gallop" / "core" / "backends" / "restraints_triton_kernels.py"
     info: dict[str, Any] = {
-        "module": "gallop.core.backends.restraints_triton",
+        "module": "gallop.core.backends.restraints_triton_kernels",
         "source_sha256": _sha256_file(source_path),
         "kernels": {},
     }
     try:
-        from gallop.core.backends import restraints_triton as rt
+        from gallop.core.backends import restraints_triton_kernels as rt
     except Exception as exc:
         info["import_error"] = f"{type(exc).__name__}: {exc}"
         return info

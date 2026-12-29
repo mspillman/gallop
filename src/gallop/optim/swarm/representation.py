@@ -1,4 +1,3 @@
-# coding: utf-8
 """Typed DoF representation, layout and quaternion helpers for the swarm.
 
 The swarm state is stored in one of two layouts:

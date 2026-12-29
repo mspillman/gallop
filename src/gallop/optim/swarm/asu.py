@@ -1,4 +1,3 @@
-# coding: utf-8
 """Asymmetric-unit (space-group) canonicalisation of swarm placements.
 
 The structural DoF are per fragment: a fractional translation, a quaternion

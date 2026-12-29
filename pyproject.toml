@@ -142,8 +142,11 @@ strict = true
 [[tool.mypy.overrides]]
 module = [
     "gallop.core.backends.intensities_triton",
+    "gallop.core.backends.intensities_triton_kernels",
     "gallop.core.backends.restraints_triton",
+    "gallop.core.backends.restraints_triton_kernels",
     "gallop.core.backends.zmchain_triton",
+    "gallop.core.backends.zmchain_triton_kernels",
 ]
 disallow_untyped_decorators = false
 

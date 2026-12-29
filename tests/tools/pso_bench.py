@@ -256,9 +256,10 @@ def _code_digest() -> str:
 
     h = _h.sha256()
     for rel in (
-        "src/gallop/optim/swarm.py",
+        "src/gallop/optim/swarm/coordinator.py",
         "src/gallop/optim/permutation.py",
         "src/gallop/core/backends/intensities_triton.py",
+        "src/gallop/core/backends/intensities_triton_kernels.py",
         "src/gallop/core/chisqd.py",
         "src/gallop/core/chisqd_inputs.py",
         "tests/tools/pso_bench.py",

@@ -18,13 +18,13 @@
     "capability": "sm75"
   },
   "triton_kernels": {
-    "module": "gallop.core.backends.restraints_triton",
-    "source_sha256": "ae78a1f1fd3c25fd67c4d8a538a16e688ddf2aeb68d00d199211bda53559b059",
+    "module": "gallop.core.backends.restraints_triton_kernels",
+    "source_sha256": "3b6df3b7d86ccbd2d7a01af13edc8ffb758bebef8cb9c114e04e57cb53f12277",
     "kernels": {
       "forward": {
         "name": "_restraint_forward_kernel",
         "entry_point": "_restraint_forward_kernel",
-        "module": "gallop.core.backends.restraints_triton",
+        "module": "gallop.core.backends.restraints_triton_kernels",
         "jit_hash": "0a10b37576d7cf5c02ffafa5e2f050224503a94cd1c365e216d338ade9cbc71b127",
         "compiled": [
           {
@@ -50,7 +50,7 @@
       "backward": {
         "name": "_restraint_backward_kernel",
         "entry_point": "_restraint_backward_kernel",
-        "module": "gallop.core.backends.restraints_triton",
+        "module": "gallop.core.backends.restraints_triton_kernels",
         "jit_hash": "0d17d16b8773a49f55980aab3d59460a6d3c86cee0b1e10af25fa1f6955647ba390",
         "compiled": [
           {
