@@ -311,18 +311,6 @@ kbd {
   width: auto;
 }
 
-.brand-horse-dark {
-  display: none;
-}
-
-[data-theme='dark'] .brand-horse-light {
-  display: none;
-}
-
-[data-theme='dark'] .brand-horse-dark {
-  display: block;
-}
-
 .boot-brand-horse {
   margin-bottom: 2px;
 }

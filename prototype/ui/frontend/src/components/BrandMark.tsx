@@ -1,6 +1,6 @@
 /**
- * GALLOP horse-head brand mark. Renders the light or dark SVG according to
- * the active document theme (`data-theme` on <html>).
+ * GALLOP horse-head brand mark (bitmap placeholder until theme-specific assets
+ * are prepared).
  */
 export function BrandHorse({
   height = 36,
@@ -11,8 +11,7 @@ export function BrandHorse({
 }) {
   return (
     <span className={`brand-horse ${className}`.trim()} style={{ height }} aria-hidden="true">
-      <img className="brand-horse-img brand-horse-light" src="/brand/gallop-horse-light.svg" alt="" />
-      <img className="brand-horse-img brand-horse-dark" src="/brand/gallop-horse-dark.svg" alt="" />
+      <img className="brand-horse-img" src="/brand/gallop-horse.png" alt="" />
     </span>
   );
 }
