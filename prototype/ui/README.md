@@ -15,8 +15,8 @@ existing `gallop.api.Runner` unchanged; the prototype is a thin adapter + browse
 |---|---|---|
 | Backend | **FastAPI + Uvicorn** (prototype-local install) | Typed Pydantic request/response contracts, OpenAPI at `/api/docs`, SSE streaming, static SPA hosting on the same origin. |
 | Compute | **Spawned worker process per run** calling `gallop.api.Runner` unchanged | Reporter bridge turns callbacks into queue events; no duplicated PSO/LO/learning-rate loop; cancellation is cooperative at iteration boundaries with a 5 s grace fallback to controlled process termination (no `pkill`). |
-| Frontend | **React 19 + Vite 6 + TypeScript** SPA | Hand-built design system, custom lightweight SVG charts (no chart library), vendored 3Dmol.js (offline), no CDN/fonts/network at runtime. |
-| Workspace | Filesystem store under `prototype/ui/var/` (override with `--workspace-root` or `GALLOP_UI_WORKSPACE_ROOT`) | Uploads, draft, runs, snapshots, artifacts, presets and settings docs. Nothing is written to the server process CWD. |
+| Frontend | **React 19 + Vite 6 + TypeScript** SPA | Hand-built design system, ECharts (offline-bundled) interactive charts, vendored 3Dmol.js (offline), no CDN/fonts/network at runtime. |
+| Workspace | Filesystem store under the platform user path (`~/Documents/gallop` by default; `~/gallop` on Linux without a Documents dir; override with `--workspace-root` or `GALLOP_UI_WORKSPACE_ROOT`) | Uploads, draft, runs, snapshots, artifacts, presets and settings docs. Nothing is written to the server process CWD. |
 
 The shared Python venv at `/home/mark/Documents/gallop-refactor/.venv` contains the scientific
 dependencies (`torch`, `pydantic`, `gemmi`, `spglib`, `pytest`, ...) but **not** FastAPI/Uvicorn.
@@ -83,7 +83,7 @@ cd prototype/ui/frontend && npm install && npm run build && cd ../../..
 ```
 
 Useful flags: `--host` (default `127.0.0.1`), `--port` (default `8765`), `--no-browser`,
-`--workspace-root <dir>` (default `prototype/ui/var`).
+`--workspace-root <dir>` (default: platform user location, e.g. `~/Documents/gallop`).
 
 `dist/` is not committed; run `npm run build` after a clean checkout. The frontend dist is
 already built in this worktree on disk (gitignored).
@@ -173,12 +173,12 @@ active-run status pill with progress, light/dark theme toggle, keyboard shortcut
 - **No duplicated science:** `job_worker.run_job` builds one `RunRequest` from the snapshot and
   calls `Runner(request, reporter=Reporter()).run()`. The server never imports optimiser
   internals to compute results.
-- **Reporter bridge:** `Runner` currently exposes `progress(update)` (before/after each
-  iteration) and `warn(message)`. The bridge converts those into `iteration.started`,
-  `iteration.completed`, `warning` and `log` events. After each iteration the worker moves the
-  CIF written by the optimiser from the run's `work/` directory into `outputs/cifs/`, writes
-  downsampled swarm/profile series, and records scheduled event markers (global update,
-  torsion-shadowing removal, randomise-worst).
+- **Reporter bridge:** `Runner` exposes `progress(update)`, `warn(message)`, plus optional
+  `local_progress` and `learning_rate` hooks. The bridge converts those into
+  `iteration.started`, `iteration.completed`, `local.progress`, `learning_rate.completed`,
+  `warning` and `log` events. After each iteration the worker moves the CIF written by the
+  optimiser from the run's `work/` directory into `outputs/cifs/`, writes downsampled
+  swarm/profile series, and records scheduled event markers (global update, randomise-worst).
 - **Input staging:** DASH `.sdi` files reference `.hcv/.pik/.tic/.dsl` by original filename.
   Uploads are content-addressed in `uploads/`; validation stages them into a temporary folder
   under the workspace root, and run snapshots copy them into `runs/<id>/inputs/` under their
@@ -322,12 +322,12 @@ while a 25-iteration CPU run is executing.
 
 | Area | Current prototype behaviour | Plan target |
 |---|---|---|
-| Local-step progress | Not streamed; monitor states iteration granularity honestly | Throttled `local_progress` stream |
-| Learning-rate phase | Distinct phase indicator + selected lr recorded in snapshot/provenance; no sweep curve or trial progress | Live LR progress + interactive sweep plot |
+| Local-step progress | Throttled `local.progress` stream with live min χ² during single-device runs; multi-GPU remains aggregate-only | Throttled `local_progress` stream |
+| Learning-rate phase | Distinct phase indicator, live trial progress, and persisted sweep curves rendered in Results | Live LR progress + interactive sweep plot |
 | Multi-GPU | Device cards, split editor, % validation, capability preview, aggregate-only messaging; no live multi-GPU run on this single-GPU host | Real multi-GPU split + aggregate progress verified on ≥2 GPUs |
 | Trajectory animation | Flag passed to `Runner` (`save_trajectories`) with cost/placeholder warning; no playback or HTML artifact generated | Playback controls + standalone HTML artifact |
 | GSAS-II / TOPAS / SHELX | Programme cards, role/extension validation, parse wiring through existing parsers; DASH exercised with repo examples; no external datasets used for other programmes | Parity test matrix per programme |
-| Structure viewer | Works in WebGL-capable browsers; headless Firefox without WebGL shows an explicit fallback panel (verified via screenshot) | Full 3D interactions (labels, selection, linked compare rotation) |
+| Structure viewer | Works in WebGL-capable browsers; atom picking and labels in Setup restraints, in-place iteration updates; headless Firefox without WebGL shows an explicit fallback panel | Full 3D interactions (labels, selection, linked compare rotation) |
 | Presets | `Library default` (canonical) + `Quick trial` and `Memory-friendly check` marked **Illustrative**; no domain-approved production presets | Maintainer-curated/approved preset values |
 | Types | Hand-maintained `types.ts` mirroring Pydantic models + contract tests | Generated TypeScript from OpenAPI in CI |
 | Settings metadata source | Curated `FIELD_META` map in `settings_schema.py`, coverage enforced by test | Field descriptions/metadata owned by typed config schema |
@@ -335,8 +335,8 @@ while a 25-iteration CPU run is executing.
 
 ### Deferred / not implemented in prototype
 
-- Trajectory animation playback/export; local-step and per-device multi-GPU progress; LR sweep
-  diagnostics (all blocked by current `Reporter` protocol surface — see maintainer questions).
+- Trajectory animation playback/export; per-device multi-GPU local-step progress (needs a core
+  multi-GPU callback extension).
 - Legacy `GALLOP_results/<date>/*.zip` folder reader (Archives lists run snapshots only).
 - Remote-mode token authentication / one-time URL for non-loopback binding.
 - Queue reordering, browser Notification API, command palette, density toggle, visual
@@ -366,11 +366,9 @@ while a 25-iteration CPU run is executing.
 
 1. **Preset policy:** `Quick trial` and `Memory-friendly check` are explicitly illustrative.
    Which built-in presets and exact scientific values should be approved/versioned?
-2. **Reporter protocol extension:** to move beyond iteration-granular progress, the plan's
-   local-progress and LR-sweep monitor elements need optional callbacks/events from `Runner`
-   (e.g. local progress, LR sweep samples, cooperative stop flag checked inside local
-   optimisation). The prototype deliberately does not modify `Runner`; adding those would
-   unlock real local progress, LR curve, and faster cancellation without supervisor termination.
+2. **Multi-GPU Reporter extension:** single-device local progress and the LR sweep are now
+   consumed from existing `Runner` reporter hooks. Multi-GPU local progress needs the core
+   `MultiGpuBackend.minimise` path to forward the same callback.
 3. **Settings metadata ownership:** should field labels/descriptions/units/levels move into
    `gallop.config` (or a package-owned metadata file) so UI help/defaults cannot drift from
    the Pydantic model? The prototype currently keeps them in a curated backend map with a

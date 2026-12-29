@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { useApp } from '../state';
+import { draftHasContent, useApp } from '../state';
 import { Link, useRoute } from '../router';
-import { Badge, Banner, Button, Card, EmptyState, Skeleton, StatusPill } from '../components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Modal, Skeleton, StatusPill } from '../components/ui';
 import { Icon } from '../components/Icon';
-import type { RunSnapshot } from '../types';
+import type { ExampleSummary, RunSnapshot } from '../types';
 import { formatBytes, formatChi, formatDuration, formatRelative, isActiveStatus } from '../utils';
+
+type ExampleAction = 'use' | 'solve';
 
 export function StartScreen() {
   const {
@@ -15,13 +17,23 @@ export function StartScreen() {
     workspaceId,
     activeRun,
     loadExample,
+    quickSolve,
+    resetDraft,
     pushToast,
     draft,
+    schema,
   } = useApp();
   const { navigate } = useRoute();
   const [recentRuns, setRecentRuns] = useState<RunSnapshot[] | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
-  const [openingExample, setOpeningExample] = useState<string | null>(null);
+  const [busyExample, setBusyExample] = useState<{ id: string; action: ExampleAction } | null>(null);
+  const [pendingExample, setPendingExample] = useState<{
+    id: string;
+    name: string;
+    action: ExampleAction;
+  } | null>(null);
+  const [confirmNewRun, setConfirmNewRun] = useState(false);
+  const [startingNewRun, setStartingNewRun] = useState(false);
   const [dismissed, setDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gallop-onboarding-dismissed') === '1';
@@ -51,16 +63,48 @@ export function StartScreen() {
     return () => window.clearInterval(timer);
   }, [activeRun, loadRuns]);
 
-  const handleExample = async (exampleId: string, goToSetup: boolean) => {
-    setOpeningExample(exampleId);
+  const runExampleAction = async (exampleId: string, action: ExampleAction) => {
+    setBusyExample({ id: exampleId, action });
     try {
-      await loadExample(exampleId);
-      if (goToSetup) navigate('/setup/data');
+      if (action === 'solve') {
+        const runId = await quickSolve(exampleId);
+        navigate(`/runs/${runId}`);
+      } else {
+        await loadExample(exampleId);
+        navigate('/setup/data');
+      }
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'Could not load example.', 'error');
     } finally {
-      setOpeningExample(null);
+      setBusyExample(null);
     }
+  };
+
+  const requestExampleAction = (example: ExampleSummary, action: ExampleAction) => {
+    if (draftHasContent(draft, schema)) {
+      setPendingExample({ id: example.id, name: example.name, action });
+      return;
+    }
+    void runExampleAction(example.id, action);
+  };
+
+  const startNewRun = async () => {
+    setStartingNewRun(true);
+    try {
+      await resetDraft();
+      setConfirmNewRun(false);
+      navigate('/setup/data');
+    } finally {
+      setStartingNewRun(false);
+    }
+  };
+
+  const handleNewRun = () => {
+    if (draftHasContent(draft, schema)) {
+      setConfirmNewRun(true);
+      return;
+    }
+    navigate('/setup/data');
   };
 
   const dismissOnboarding = () => {
@@ -97,17 +141,8 @@ export function StartScreen() {
             leave with a reproducible CIF and complete provenance.
           </p>
           <div className="hero-actions">
-            <Button variant="primary" size="lg" icon="play" onClick={() => navigate('/setup/data')}>
-              {draft?.files?.length ? 'Open setup' : 'New run'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="lg"
-              icon="sparkle"
-              loading={openingExample === 'famotidine-form-b'}
-              onClick={() => void handleExample('famotidine-form-b', true)}
-            >
-              Try Famotidine example
+            <Button variant="primary" size="lg" icon="play" onClick={handleNewRun}>
+              New run
             </Button>
           </div>
           {workspace && (
@@ -163,7 +198,10 @@ export function StartScreen() {
               <span className="checklist-num">2</span>
               <div>
                 <strong>Run an example</strong>
-                <p>Famotidine form B is a fast check. Review the plan and launch a real run from the Setup flow.</p>
+                <p>
+                  Famotidine form B is a fast check. Use <em>Solve with defaults</em> on any example card to launch
+                  without visiting Setup, or open the example in Setup to inspect its settings first.
+                </p>
               </div>
             </li>
             <li>
@@ -279,11 +317,19 @@ export function StartScreen() {
                   <div className="example-actions">
                     <Button
                       variant="primary"
-                      icon="arrow-right"
-                      loading={openingExample === example.id}
-                      onClick={() => void handleExample(example.id, true)}
+                      icon="play"
+                      loading={busyExample?.id === example.id && busyExample.action === 'solve'}
+                      onClick={() => requestExampleAction(example, 'solve')}
                     >
-                      Use example
+                      Solve with defaults
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon="arrow-right"
+                      loading={busyExample?.id === example.id && busyExample.action === 'use'}
+                      onClick={() => requestExampleAction(example, 'use')}
+                    >
+                      Use in Setup
                     </Button>
                     <span className="example-files mono">
                       {example.files.map((file) => file.filename).join(' · ')}
@@ -369,6 +415,59 @@ export function StartScreen() {
           </div>
         )}
       </Card>
+
+      <Modal
+        open={Boolean(pendingExample)}
+        onClose={() => setPendingExample(null)}
+        title="Replace the current draft?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPendingExample(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              icon={pendingExample?.action === 'solve' ? 'play' : 'arrow-right'}
+              onClick={() => {
+                const pending = pendingExample;
+                setPendingExample(null);
+                if (pending) void runExampleAction(pending.id, pending.action);
+              }}
+            >
+              {pendingExample?.action === 'solve' ? 'Load & solve' : 'Replace draft'}
+            </Button>
+          </>
+        }
+      >
+        <p>
+          The workspace draft already contains files, settings or restraints. Loading{' '}
+          <strong>{pendingExample?.name}</strong> replaces that draft with the packaged example
+          {pendingExample?.action === 'solve' ? ' and launches it with defaults.' : '.'}
+        </p>
+      </Modal>
+
+      <Modal
+        open={confirmNewRun}
+        onClose={() => setConfirmNewRun(false)}
+        title="Start a new run?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmNewRun(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" icon="plus" loading={startingNewRun} onClick={() => void startNewRun()}>
+              Reset draft & continue
+            </Button>
+          </>
+        }
+      >
+        <p>
+          This resets the workspace draft to library defaults (files, settings, restraints and acknowledgements are
+          cleared). Past runs keep their own snapshots.
+        </p>
+      </Modal>
     </div>
   );
 }

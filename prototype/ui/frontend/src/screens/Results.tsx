@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, triggerDownload } from '../api';
 import { useApp } from '../state';
 import { Link, useRoute } from '../router';
@@ -19,7 +19,14 @@ import {
   Toggle,
 } from '../components/ui';
 import { Icon } from '../components/Icon';
-import { LineChart, ProfileChart, SwarmPlot } from '../components/Charts';
+import {
+  alignProfileSeries,
+  LearningRateChart,
+  LineChart,
+  ProfileChart,
+  SwarmPlot,
+  summariseSwarms,
+} from '../components/Charts';
 import { StructureViewer, type ViewerStyle } from '../components/StructureViewer';
 import type { ProfileSeries, RunSnapshot, StructureResponse, SwarmSeries } from '../types';
 import {
@@ -36,6 +43,34 @@ import {
 } from '../utils';
 
 type ResultTab = 'structure' | 'convergence' | 'swarms' | 'profile' | 'iterations' | 'files';
+
+const HIDE_H_PREFERENCE_KEY = 'gallop-results-hide-h';
+
+function readHideHPreference(): boolean {
+  try {
+    const stored = localStorage.getItem(HIDE_H_PREFERENCE_KEY);
+    return stored == null ? true : stored !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function downloadProfileCsv(data: ProfileSeries, filename: string): void {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+  const rows = ['two_theta_deg,observed,calculated,residual'];
+  for (const point of alignProfileSeries(data)) {
+    rows.push([point.x, point.observed, point.calculated, point.residual].join(','));
+  }
+  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 const RESULT_TABS: { id: ResultTab; label: string; icon: any }[] = [
   { id: 'structure', label: 'Structure', icon: 'cube' },
@@ -56,8 +91,12 @@ export function ResultsScreen({ runId }: { runId: string }) {
     return raw && RESULT_TABS.some((item) => item.id === raw) ? raw : 'structure';
   });
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [followLatest, setFollowLatest] = useState(true);
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const swarmCache = useRef(new Map<number, SwarmSeries>());
+  const profileCache = useRef(new Map<number, ProfileSeries>());
+  const structureCache = useRef(new Map<string, StructureResponse>());
 
   const loadRun = useCallback(async () => {
     try {
@@ -74,7 +113,11 @@ export function ResultsScreen({ runId }: { runId: string }) {
   useEffect(() => {
     setRun(null);
     setSelectedIndex(null);
+    setFollowLatest(true);
     setError(null);
+    swarmCache.current.clear();
+    profileCache.current.clear();
+    structureCache.current.clear();
     try {
       localStorage.setItem('gallop-last-run', runId);
     } catch {
@@ -91,14 +134,24 @@ export function ResultsScreen({ runId }: { runId: string }) {
   }, [run, loadRun]);
 
   useEffect(() => {
-    if (!run) return;
+    if (!run || run.series.length === 0) return;
+    const latestIndex = run.series[run.series.length - 1].index;
+    if (isActiveStatus(run.status) && followLatest) {
+      if (selectedIndex !== latestIndex) setSelectedIndex(latestIndex);
+      return;
+    }
     if (selectedIndex != null && run.series.some((point) => point.index === selectedIndex)) return;
     if (run.best_iteration_index != null && run.series.some((point) => point.index === run.best_iteration_index)) {
       setSelectedIndex(run.best_iteration_index);
-    } else if (run.series.length > 0) {
-      setSelectedIndex(run.series[run.series.length - 1].index);
+    } else {
+      setSelectedIndex(latestIndex);
     }
-  }, [run, selectedIndex]);
+  }, [run, selectedIndex, followLatest]);
+
+  const selectIndex = useCallback((index: number) => {
+    setFollowLatest(false);
+    setSelectedIndex(index);
+  }, []);
 
   const changeTab = (next: ResultTab) => {
     setTab(next);
@@ -256,6 +309,17 @@ export function ResultsScreen({ runId }: { runId: string }) {
           streamed log.
         </Banner>
       )}
+      {active && run.series.length > 0 && (
+        <div className="results-live-row">
+          <Toggle
+            checked={followLatest}
+            onChange={setFollowLatest}
+            label="Follow latest iteration"
+            description="Select the newest completed iteration automatically as the run progresses."
+          />
+          <span className="muted mono">latest #{run.series[run.series.length - 1].index + 1}</span>
+        </div>
+      )}
       {run.status === 'failed' && run.error && (
         <Banner
           severity="danger"
@@ -346,7 +410,6 @@ export function ResultsScreen({ runId }: { runId: string }) {
         onChange={(id) => changeTab(id as ResultTab)}
         tabs={RESULT_TABS.map((item) => ({
           ...item,
-          disabled: item.id === 'profile' && !profileAvailable ? false : false,
           title:
             item.id === 'profile' && !profileAvailable
               ? `Profile plots are available for DASH data only (this run used ${run.programme}).`
@@ -376,23 +439,39 @@ export function ResultsScreen({ runId }: { runId: string }) {
             <StructureTab
               run={run}
               selectedIndex={selectedIndex}
-              onSelectIndex={setSelectedIndex}
+              onSelectIndex={selectIndex}
+              structureCache={structureCache.current}
             />
           )}
           {tab === 'convergence' && (
             <ConvergenceTab
               run={run}
+              active={active}
               selectedIndex={selectedIndex}
-              onSelectIndex={setSelectedIndex}
+              onSelectIndex={selectIndex}
             />
           )}
-          {tab === 'swarms' && <SwarmsTab run={run} selectedIndex={selectedIndex} onSelectIndex={setSelectedIndex} />}
-          {tab === 'profile' && <ProfileTab run={run} selectedIndex={selectedIndex} />}
+          {tab === 'swarms' && (
+            <SwarmsTab
+              run={run}
+              selectedIndex={selectedIndex}
+              onSelectIndex={selectIndex}
+              cache={swarmCache.current}
+            />
+          )}
+          {tab === 'profile' && (
+            <ProfileTab
+              run={run}
+              selectedIndex={selectedIndex}
+              onSelectIndex={selectIndex}
+              cache={profileCache.current}
+            />
+          )}
           {tab === 'iterations' && (
             <IterationsTab
               run={run}
               onViewStructure={(index) => {
-                setSelectedIndex(index);
+                selectIndex(index);
                 changeTab('structure');
               }}
             />
@@ -434,31 +513,64 @@ function StructureTab({
   run,
   selectedIndex,
   onSelectIndex,
+  structureCache,
 }: {
   run: RunSnapshot;
   selectedIndex: number | null;
   onSelectIndex: (index: number) => void;
+  structureCache: Map<string, StructureResponse>;
 }) {
   const { theme, pushToast } = useApp();
-  const [hideH, setHideH] = useState(true);
+  const [hideH, setHideH] = useState<boolean>(readHideHPreference);
   const [showCell, setShowCell] = useState(true);
   const [styleMode, setStyleMode] = useState<ViewerStyle>('sphere-stick');
   const [resetSignal, setResetSignal] = useState(0);
-  const [structure, setStructure] = useState<StructureResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const initialStructure =
+    selectedIndex != null
+      ? structureCache.get(`${run.id}:${selectedIndex}:${hideH ? 'noh' : 'all'}`) ?? null
+      : null;
+  const [structure, setStructure] = useState<StructureResponse | null>(initialStructure);
+  const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialStructure));
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const viewerStageRef = useRef<HTMLDivElement | null>(null);
   const bestIndex = run.best_iteration_index ?? null;
   const entry = run.series.find((point) => point.index === selectedIndex) ?? null;
   const structureSummary = run.provenance?.structure ?? {};
 
   useEffect(() => {
+    try {
+      localStorage.setItem(HIDE_H_PREFERENCE_KEY, hideH ? '1' : '0');
+    } catch {
+      /* ignore storage failures */
+    }
+  }, [hideH]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setFullscreen(Boolean(document.fullscreenElement && document.fullscreenElement === viewerStageRef.current));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  useEffect(() => {
     if (selectedIndex == null) return;
+    const cacheKey = `${run.id}:${selectedIndex}:${hideH ? 'noh' : 'all'}`;
+    const cached = structureCache.get(cacheKey);
+    if (cached) {
+      setStructure(cached);
+      setLoading(false);
+      setLoadError(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
     api
       .getStructure(run.id, selectedIndex, hideH)
       .then((response) => {
+        structureCache.set(cacheKey, response);
         if (!cancelled) setStructure(response);
       })
       .catch((err) => {
@@ -473,7 +585,51 @@ function StructureTab({
     return () => {
       cancelled = true;
     };
-  }, [run.id, selectedIndex, hideH]);
+  }, [run.id, selectedIndex, hideH, structureCache]);
+
+  const toggleFullscreen = async () => {
+    const node = viewerStageRef.current;
+    if (!node) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (typeof node.requestFullscreen === 'function') {
+        await node.requestFullscreen();
+      } else {
+        pushToast('Fullscreen is not available in this browser.', 'warning');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not enter fullscreen.', 'error');
+    }
+  };
+
+  const saveSnapshot = () => {
+    const stage = viewerStageRef.current;
+    const canvases = stage ? (Array.from(stage.querySelectorAll('canvas')) as HTMLCanvasElement[]) : [];
+    const canvas = canvases
+      .filter((item) => item.width > 0 && item.height > 0)
+      .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    if (!canvas) {
+      pushToast('The structure canvas is not ready for a snapshot yet.', 'warning');
+      return;
+    }
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      if (!dataUrl || dataUrl === 'data:,') throw new Error('empty canvas');
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `${run.slug || run.id}_iteration_${(selectedIndex ?? 0) + 1}${hideH ? '_noH' : ''}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      pushToast('Could not capture the 3D canvas. Use the CIF download for offline snapshots.', 'error');
+    }
+  };
+
+  const viewerHeight = fullscreen
+    ? Math.max(420, (typeof window !== 'undefined' ? window.innerHeight : 900) - 180)
+    : 440;
 
   const artifact = (run.artifacts ?? []).find(
     (item) =>
@@ -505,56 +661,84 @@ function StructureTab({
           </div>
         }
       >
-        <div className="viewer-toolbar">
-          <div className="row-gap-sm wrap">
-            <Toggle checked={hideH} onChange={setHideH} label="Hide hydrogens" />
-            <Toggle checked={showCell} onChange={setShowCell} label="Unit cell" />
-            <SelectInput
-              aria-label="Atom style"
-              value={styleMode}
-              onChange={(value) => setStyleMode(value as ViewerStyle)}
-              options={[
-                { value: 'sphere-stick', label: 'Spheres + sticks' },
-                { value: 'stick', label: 'Sticks' },
-                { value: 'line', label: 'Lines' },
-              ]}
-              style={{ width: 170 }}
-            />
-          </div>
-          <div className="row-gap-sm">
-            <Button size="sm" variant="secondary" icon="refresh" onClick={() => setResetSignal((n) => n + 1)}>
-              Reset view
-            </Button>
-            {artifact && (
+        <div
+          className={`viewer-stage${fullscreen ? ' viewer-stage-fullscreen' : ''}`}
+          ref={viewerStageRef}
+        >
+          <div className="viewer-toolbar">
+            <div className="row-gap-sm wrap">
+              <Toggle checked={hideH} onChange={setHideH} label="Hide hydrogens" />
+              <Toggle checked={showCell} onChange={setShowCell} label="Unit cell" />
+              <SelectInput
+                aria-label="Atom style"
+                value={styleMode}
+                onChange={(value) => setStyleMode(value as ViewerStyle)}
+                options={[
+                  { value: 'sphere-stick', label: 'Spheres + sticks' },
+                  { value: 'stick', label: 'Sticks' },
+                  { value: 'line', label: 'Lines' },
+                ]}
+                style={{ width: 170 }}
+              />
+              {loading && structure && (
+                <span className="chart-updating" role="status">
+                  Updating structure…
+                </span>
+              )}
+            </div>
+            <div className="row-gap-sm wrap">
+              <Button size="sm" variant="secondary" icon="refresh" onClick={() => setResetSignal((n) => n + 1)}>
+                Reset view
+              </Button>
               <Button
                 size="sm"
                 variant="secondary"
-                icon="download"
-                onClick={() => triggerDownload(api.artifactUrl(run.id, artifact.key), artifact.filename)}
+                icon="maximize"
+                aria-pressed={fullscreen}
+                onClick={() => void toggleFullscreen()}
               >
-                {selectedIndex === bestIndex ? 'Best CIF' : 'Iteration CIF'}
+                {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               </Button>
-            )}
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="eye"
+                disabled={!structure?.cif}
+                onClick={saveSnapshot}
+              >
+                Snapshot PNG
+              </Button>
+              {artifact && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="download"
+                  onClick={() => triggerDownload(api.artifactUrl(run.id, artifact.key), artifact.filename)}
+                >
+                  {selectedIndex === bestIndex ? 'Best CIF' : 'Iteration CIF'}
+                </Button>
+              )}
+            </div>
           </div>
+          <StructureViewer
+            cif={structure?.cif ?? null}
+            loading={loading && !structure}
+            error={loadError}
+            showCell={showCell}
+            styleMode={styleMode}
+            height={viewerHeight}
+            theme={theme}
+            resetSignal={resetSignal}
+            ariaLabel={`3D structure for ${run.name}, iteration ${(selectedIndex ?? 0) + 1}`}
+            emptyMessage="Iteration CIF is not available for this run state."
+          />
+          <p className="field-hint">
+            {hideH
+              ? 'Hydrogens are hidden for clarity (matching the existing app default). Toggle Hide hydrogens to show them.'
+              : 'All atoms including hydrogens are shown.'}{' '}
+            Canvas is not keyboard-trapped; all controls are regular accessible buttons and toggles.
+          </p>
         </div>
-        <StructureViewer
-          cif={structure?.cif ?? null}
-          loading={loading}
-          error={loadError}
-          showCell={showCell}
-          styleMode={styleMode}
-          height={440}
-          theme={theme}
-          resetSignal={resetSignal}
-          ariaLabel={`3D structure for ${run.name}, iteration ${(selectedIndex ?? 0) + 1}`}
-          emptyMessage="Iteration CIF is not available for this run state."
-        />
-        <p className="field-hint">
-          {hideH
-            ? 'Hydrogens are hidden for clarity (matching the existing app default). Toggle Hide hydrogens to show them.'
-            : 'All atoms including hydrogens are shown.'}{' '}
-          Canvas is not keyboard-trapped; all controls are regular accessible buttons and toggles.
-        </p>
       </Card>
 
       <div className="stack-md">
@@ -639,10 +823,12 @@ function StructureTab({
 
 function ConvergenceTab({
   run,
+  active,
   selectedIndex,
   onSelectIndex,
 }: {
   run: RunSnapshot;
+  active: boolean;
   selectedIndex: number | null;
   onSelectIndex: (index: number) => void;
 }) {
@@ -679,6 +865,9 @@ function ConvergenceTab({
   const settings = run.provenance?.settings ?? {};
   const findLr = Boolean(settings.optimiser?.find_lr);
   const convergenceCsv = (run.artifacts ?? []).find((item) => item.key === 'convergence_csv');
+  const lrResult = run.learning_rate ?? null;
+  const selectedLr = run.selected_lr ?? lrResult?.learning_rate ?? null;
+  const hasSweep = Boolean(lrResult && lrResult.trial_values.length > 0 && lrResult.losses.length > 0);
 
   return (
     <div className="stack-md">
@@ -770,48 +959,59 @@ function ConvergenceTab({
         )}
       </Card>
 
-      <Card title="Learning rate" subtitle="Search status and selected value recorded for this run.">
-        <div className="lr-summary">
-          {findLr ? (
-            <>
-              <StatTile
-                label="Selected learning rate"
-                value={run.selected_lr != null ? formatNumber(run.selected_lr, 5) : '—'}
-                sub={run.selected_lr != null ? 'chosen by pre-run search' : 'search result not recorded'}
-                tone={run.selected_lr != null ? 'success' : 'default'}
-              />
-              <div className="lr-notes">
-                <p>
-                  The prototype Executes the learning-rate search inside <code>Runner</code> as a real pre-run phase and
-                  records the selected rate in provenance.
-                </p>
-                <Banner severity="info" title="Learning-rate sweep curve is deferred">
-                  The current <code>Runner</code> does not expose per-trial sweep samples through the Reporter protocol,
-                  so the diagnostic sweep plot (raw/normalised loss vs lr) is a documented placeholder rather than
-                  fabricated data. Manual learning rate is available in Run settings.
-                </Banner>
-                <p className="field-hint">
-                  Auto multiplication: {settings.optimiser?.find_lr_auto_mult ? 'on' : 'off'} · configured mult{' '}
-                  {settings.optimiser?.mult ?? '—'} · schedule {settings.optimiser?.learning_rate_schedule ?? '—'} ·
-                  cooldown {settings.optimiser?.n_cooldown ?? '—'}.
-                </p>
-              </div>
-            </>
-          ) : (
-            <>
-              <StatTile
-                label="Manual learning rate"
-                value={formatNumber(settings.optimiser?.lr, 5)}
-                sub={`schedule ${settings.optimiser?.learning_rate_schedule ?? '—'} · cooldown ${settings.optimiser?.n_cooldown ?? '—'}`}
-              />
-              <div className="lr-notes">
-                <p>
-                  Learning-rate search was off for this run. The configured manual learning rate was used for every
-                  local-optimisation step.
-                </p>
-              </div>
-            </>
-          )}
+      <Card title="Learning rate" subtitle="Search status, sweep curve and selected value recorded for this run.">
+        <div className="lr-card">
+          <div className="lr-summary">
+            {findLr ? (
+              <>
+                <StatTile
+                  label="Selected learning rate"
+                  value={selectedLr != null ? formatNumber(selectedLr, 5) : '—'}
+                  sub={selectedLr != null ? 'chosen by pre-run search' : 'search result not recorded'}
+                  tone={selectedLr != null ? 'success' : 'default'}
+                />
+                <div className="lr-notes">
+                  <p>
+                    The selected rate was chosen by the pre-run sweep; the curve below plots raw loss and loss / min loss
+                    for each trial learning rate.
+                  </p>
+                  <p className="field-hint">
+                    Auto multiplication: {settings.optimiser?.find_lr_auto_mult ? 'on' : 'off'} · configured mult{' '}
+                    {settings.optimiser?.mult ?? '—'} · schedule {settings.optimiser?.learning_rate_schedule ?? '—'} ·
+                    cooldown {settings.optimiser?.n_cooldown ?? '—'}.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <StatTile
+                  label="Manual learning rate"
+                  value={formatNumber(settings.optimiser?.lr, 5)}
+                  sub={`schedule ${settings.optimiser?.learning_rate_schedule ?? '—'} · cooldown ${settings.optimiser?.n_cooldown ?? '—'}`}
+                />
+                <div className="lr-notes">
+                  <p>
+                    Learning-rate search was off for this run. The configured manual learning rate was used for every
+                    local-optimisation step.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+          {hasSweep && lrResult ? (
+            <LearningRateChart
+              data={lrResult}
+              selectedLr={selectedLr}
+              height={260}
+              ariaLabel="Learning-rate sweep: raw and normalised loss per trial learning rate"
+            />
+          ) : findLr ? (
+            <p className="field-hint">
+              {active
+                ? 'Per-trial sweep samples will appear here once the learning-rate phase completes.'
+                : 'No per-trial sweep samples were recorded for this run; only the selected rate is available.'}
+            </p>
+          ) : null}
         </div>
       </Card>
     </div>
@@ -845,27 +1045,40 @@ function SwarmsTab({
   run,
   selectedIndex,
   onSelectIndex,
+  cache,
 }: {
   run: RunSnapshot;
   selectedIndex: number | null;
   onSelectIndex: (index: number) => void;
+  cache: Map<number, SwarmSeries>;
 }) {
-  const [data, setData] = useState<SwarmSeries | null>(null);
-  const [loading, setLoading] = useState(false);
+  const initialCached = selectedIndex != null ? cache.get(selectedIndex) ?? null : null;
+  const [data, setData] = useState<SwarmSeries | null>(initialCached);
+  const [dataIndex, setDataIndex] = useState<number | null>(initialCached ? selectedIndex : null);
+  const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
   const [logScale, setLogScale] = useState(false);
-  const [showTable, setShowTable] = useState(false);
 
   useEffect(() => {
     if (selectedIndex == null) return;
+    const cached = cache.get(selectedIndex);
+    if (cached) {
+      setData(cached);
+      setDataIndex(selectedIndex);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setData(null);
     api
       .getSwarmSeries(run.id, selectedIndex)
       .then((series) => {
-        if (!cancelled) setData(series);
+        cache.set(selectedIndex, series);
+        if (cancelled) return;
+        setData(series);
+        setDataIndex(selectedIndex);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Swarm data unavailable.');
@@ -876,7 +1089,11 @@ function SwarmsTab({
     return () => {
       cancelled = true;
     };
-  }, [run.id, selectedIndex]);
+  }, [run.id, selectedIndex, cache]);
+
+  const summary = useMemo(() => (data ? summariseSwarms(data) : []), [data]);
+  const displayedIndex = dataIndex ?? selectedIndex;
+  const updating = loading && data != null && dataIndex !== selectedIndex;
 
   return (
     <Card
@@ -884,25 +1101,23 @@ function SwarmsTab({
       subtitle="Particle χ² grouped by sub-swarm for the selected iteration. Large runs are deterministically downsampled."
       actions={<IterationSelector run={run} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />}
     >
-      {loading ? (
+      {!data && loading ? (
         <Skeleton height={320} />
-      ) : error || !data ? (
+      ) : !data ? (
         <EmptyState icon="list" title="Swarm series unavailable">
           {error ?? 'No swarm distribution was retained for this iteration. It may have been cancelled before the first completed iteration.'}
         </EmptyState>
       ) : (
         <>
           <div className="row-gap-sm wrap swarm-controls">
-            <Toggle checked={logScale} onChange={setLogScale} label="Log χ² scale" />
-            <Toggle checked={showTable} onChange={setShowTable} label="Show table" />
             <Button
               size="sm"
               variant="secondary"
               icon="download"
               onClick={() =>
                 triggerDownload(
-                  `/api/v1/runs/${encodeURIComponent(run.id)}/series/swarm?index=${selectedIndex}`,
-                  `swarm_iter_${(selectedIndex ?? 0) + 1}.json`,
+                  `/api/v1/runs/${encodeURIComponent(run.id)}/series/swarm?index=${displayedIndex ?? 0}`,
+                  `swarm_iter_${(displayedIndex ?? 0) + 1}.json`,
                 )
               }
             >
@@ -911,64 +1126,118 @@ function SwarmsTab({
             <Badge tone={data.sampled ? 'warning' : 'neutral'}>
               {data.sampled ? `sampled ${data.points.length} of ${data.total_particles}` : `${data.total_particles} particles`}
             </Badge>
+            {updating && (
+              <span className="chart-updating" role="status">
+                Loading iteration #{selectedIndex != null ? selectedIndex + 1 : '…'}… currently showing #
+                {(dataIndex ?? 0) + 1}
+              </span>
+            )}
           </div>
+          {error && (
+            <Banner severity="warning" title="Could not refresh swarm data">
+              {error}
+            </Banner>
+          )}
           <div className="mini-stats">
             <StatTile label="Best particle χ²" value={formatChi(data.best_chisqd)} sub={`particle ${data.best_particle + 1}`} tone="primary" />
             <StatTile label="Median (p50)" value={formatChi(data.percentiles.p50)} sub={`p25 ${formatChi(data.percentiles.p25)}`} />
             <StatTile label="p90" value={formatChi(data.percentiles.p90)} sub={`max ${formatChi(data.percentiles.max)}`} />
             <StatTile label="Swarm layout" value={`${data.n_swarms} × ${data.swarm_size}`} sub="swarms × particles" />
           </div>
-          <SwarmPlot data={data} logScale={logScale} height={320} />
+          <SwarmPlot
+            data={data}
+            logScale={logScale}
+            onLogScaleChange={setLogScale}
+            height={320}
+            ariaLabel={`Swarm χ² distribution for iteration ${(displayedIndex ?? 0) + 1}`}
+          />
           {data.sampled && (
             <p className="field-hint">
               Showing a deterministic sample of {data.points.length} particles across {data.n_swarms} swarms (full
               distribution is retained in the optimiser; the series file notes the sampling).
             </p>
           )}
-          {showTable && (
-            <div className="table-scroll table-inline" style={{ maxHeight: 280 }}>
-              <table className="data-table">
+          <details className="chart-details">
+            <summary>
+              Per-swarm summary ({summary.length} swarm{summary.length === 1 ? '' : 's'})
+            </summary>
+            <div className="table-scroll table-inline">
+              <table className="data-table chart-summary-table">
                 <thead>
                   <tr>
                     <th>Swarm</th>
-                    <th>Particle</th>
-                    <th className="numeric">χ²</th>
+                    <th className="numeric">Particles shown</th>
+                    <th className="numeric">Best χ²</th>
+                    <th className="numeric">Median χ²</th>
+                    <th className="numeric">Max χ²</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.points.map((point) => (
-                    <tr key={`${point.swarm}-${point.particle}`}>
-                      <td className="mono">{point.swarm}</td>
-                      <td className="mono">{point.particle + 1}</td>
-                      <td className="numeric mono">{formatNumber(point.chisqd, 3)}</td>
+                  {summary.slice(0, 50).map((row) => (
+                    <tr key={row.swarm}>
+                      <td className="mono">S{row.swarm}</td>
+                      <td className="numeric mono">{row.count}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.min, 2) : '—'}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.median, 2) : '—'}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.max, 2) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              {summary.length > 50 && (
+                <p className="field-hint">Showing the first 50 of {summary.length} swarms.</p>
+              )}
+              {data.sampled && (
+                <p className="field-hint">
+                  Summary statistics use the {data.points.length}-particle deterministic sample.
+                </p>
+              )}
             </div>
-          )}
+          </details>
         </>
       )}
     </Card>
   );
 }
 
-function ProfileTab({ run, selectedIndex }: { run: RunSnapshot; selectedIndex: number | null }) {
-  const [data, setData] = useState<ProfileSeries | null>(null);
-  const [loading, setLoading] = useState(false);
+function ProfileTab({
+  run,
+  selectedIndex,
+  onSelectIndex,
+  cache,
+}: {
+  run: RunSnapshot;
+  selectedIndex: number | null;
+  onSelectIndex: (index: number) => void;
+  cache: Map<number, ProfileSeries>;
+}) {
+  const initialCached =
+    run.programme === 'DASH' && selectedIndex != null ? cache.get(selectedIndex) ?? null : null;
+  const [data, setData] = useState<ProfileSeries | null>(initialCached);
+  const [dataIndex, setDataIndex] = useState<number | null>(initialCached ? selectedIndex : null);
+  const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
-  const [showTable, setShowTable] = useState(false);
 
   useEffect(() => {
     if (run.programme !== 'DASH' || selectedIndex == null) return;
+    const cached = cache.get(selectedIndex);
+    if (cached) {
+      setData(cached);
+      setDataIndex(selectedIndex);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setData(null);
     api
       .getProfileSeries(run.id, selectedIndex)
       .then((series) => {
-        if (!cancelled) setData(series);
+        cache.set(selectedIndex, series);
+        if (cancelled) return;
+        setData(series);
+        setDataIndex(selectedIndex);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Profile data unavailable.');
@@ -979,7 +1248,7 @@ function ProfileTab({ run, selectedIndex }: { run: RunSnapshot; selectedIndex: n
     return () => {
       cancelled = true;
     };
-  }, [run.id, run.programme, selectedIndex]);
+  }, [run.id, run.programme, selectedIndex, cache]);
 
   if (run.programme !== 'DASH') {
     return (
@@ -992,23 +1261,34 @@ function ProfileTab({ run, selectedIndex }: { run: RunSnapshot; selectedIndex: n
     );
   }
 
+  const displayedIndex = dataIndex ?? selectedIndex;
+  const updating = loading && data != null && dataIndex !== selectedIndex;
+
   return (
     <Card
       title="Profile χ²"
       subtitle="Observed vs calculated DASH profile with normalised residual (ΔI/σ)."
       actions={
-        <div className="row-gap-sm">
+        <div className="row-gap-sm wrap">
+          <IterationSelector run={run} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />
           {data && (
             <>
-              <Toggle checked={showTable} onChange={setShowTable} label="Show table" />
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="download"
+                onClick={() => downloadProfileCsv(data, `profile_iter_${(displayedIndex ?? 0) + 1}.csv`)}
+              >
+                Download CSV
+              </Button>
               <Button
                 size="sm"
                 variant="secondary"
                 icon="download"
                 onClick={() =>
                   triggerDownload(
-                    `/api/v1/runs/${encodeURIComponent(run.id)}/series/profile?index=${selectedIndex}`,
-                    `profile_iter_${(selectedIndex ?? 0) + 1}.json`,
+                    `/api/v1/runs/${encodeURIComponent(run.id)}/series/profile?index=${displayedIndex ?? 0}`,
+                    `profile_iter_${(displayedIndex ?? 0) + 1}.json`,
                   )
                 }
               >
@@ -1019,14 +1299,25 @@ function ProfileTab({ run, selectedIndex }: { run: RunSnapshot; selectedIndex: n
         </div>
       }
     >
-      {loading ? (
+      {!data && loading ? (
         <Skeleton height={380} />
-      ) : error || !data ? (
+      ) : !data ? (
         <EmptyState icon="chart" title="Profile data unavailable for this iteration">
           {error ?? 'This run state did not retain profile series data. Profile plots are generated for completed DASH iterations.'}
         </EmptyState>
       ) : (
         <>
+          {updating && (
+            <p className="chart-updating" role="status">
+              Loading iteration #{selectedIndex != null ? selectedIndex + 1 : '…'}… currently showing #
+              {(dataIndex ?? 0) + 1}
+            </p>
+          )}
+          {error && (
+            <Banner severity="warning" title="Could not refresh profile data">
+              {error}
+            </Banner>
+          )}
           <div className="mini-stats">
             <StatTile
               label="χ² intensity"
@@ -1048,37 +1339,16 @@ function ProfileTab({ run, selectedIndex }: { run: RunSnapshot; selectedIndex: n
             />
             <StatTile label="Points" value={data.x.length} sub={data.downsampled ? `downsampled ×${data.stride}` : 'full profile'} />
           </div>
-          <ProfileChart data={data} height={400} ariaLabel="Observed and calculated profile with residual" />
+          <ProfileChart
+            data={data}
+            height={400}
+            ariaLabel={`Observed and calculated profile with residual for iteration ${(displayedIndex ?? 0) + 1}`}
+          />
           {data.downsampled && (
             <p className="field-hint">
               Displayed profile is downsampled ×{data.stride} for responsiveness; statistics are computed server-side
               from the full profile.
             </p>
-          )}
-          {showTable && (
-            <div className="table-scroll table-inline" style={{ maxHeight: 280 }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th className="numeric">2θ (°)</th>
-                    <th className="numeric">Observed</th>
-                    <th className="numeric">Calculated</th>
-                    <th className="numeric">ΔI/σ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.x.slice(0, 200).map((x, index) => (
-                    <tr key={index}>
-                      <td className="numeric mono">{formatNumber(x, 3)}</td>
-                      <td className="numeric mono">{formatNumber(data.observed[index], 2)}</td>
-                      <td className="numeric mono">{formatNumber(data.calculated[index], 2)}</td>
-                      <td className="numeric mono">{formatNumber(data.residual[index], 2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {data.x.length > 200 && <p className="field-hint">Showing first 200 of {data.x.length} plotted points.</p>}
-            </div>
           )}
         </>
       )}

@@ -330,7 +330,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
         subtitle="Structured distance, angle and torsion restraints stored as typed Restraint entries in the run settings."
         actions={<Badge tone={(validation?.planned?.restraints?.total ?? 0) > 0 ? 'primary' : 'neutral'}>{(validation?.planned?.restraints?.total ?? 0)} active</Badge>}
       >
-        <RestraintEditor />
+        <RestraintEditor preview={structure?.preview ?? null} ignoreH={effectiveIgnoreH} />
       </Card>
 
       <div className="step-footer-nav">

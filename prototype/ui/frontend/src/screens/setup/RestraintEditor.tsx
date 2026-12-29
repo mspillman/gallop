@@ -1,78 +1,218 @@
+import { useRef, useState } from 'react';
 import { useApp } from '../../state';
 import { Badge, Button, EmptyState, Field, IconButton, NumberInput, SelectInput } from '../../components/ui';
 import { Icon } from '../../components/Icon';
-import type { Issue } from '../../types';
+import {
+  RestraintPicker,
+  atomSelectorForPick,
+  isBlankSelector,
+  needsZmSelectors,
+  resolvePreviewAtom,
+  type SelectorValue,
+} from '../../components/RestraintPicker';
+import type { Issue, PreviewAtom, PreviewFragment, StructurePreview } from '../../types';
 
 type RestraintType = 'distance' | 'angle' | 'torsion';
 
 interface RestraintRow {
   type: RestraintType;
-  atom1?: string;
-  atom2?: string;
-  atom3?: string;
-  atom4?: string;
+  atom1?: SelectorValue;
+  atom2?: SelectorValue;
+  atom3?: SelectorValue;
+  atom4?: SelectorValue;
+  zm1?: SelectorValue;
+  zm2?: SelectorValue;
+  zm3?: SelectorValue;
+  zm4?: SelectorValue;
   value?: number;
   weight?: number;
   [key: string]: any;
 }
 
+interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
 const ATOM_COUNTS: Record<RestraintType, number> = { distance: 2, angle: 4, torsion: 4 };
+const ATOM_KEYS = ['atom1', 'atom2', 'atom3', 'atom4'] as const;
+const ZM_KEYS = ['zm1', 'zm2', 'zm3', 'zm4'] as const;
 const UNITS: Record<RestraintType, string> = { distance: 'Å', angle: '°', torsion: '°' };
 const DEFAULT_VALUES: Record<RestraintType, number> = { distance: 1.5, angle: 120, torsion: 180 };
 
+function copySelector(value: unknown): SelectorValue | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return undefined;
+}
+
 function cleanupRows(rows: any[]): RestraintRow[] {
   return rows.map((raw) => {
-    const type: RestraintType = ['distance', 'angle', 'torsion'].includes(raw?.type) ? raw.type : 'distance';
+    const type: RestraintType = ['distance', 'angle', 'torsion'].includes(raw?.type)
+      ? raw.type
+      : 'distance';
     const count = ATOM_COUNTS[type];
     const next: RestraintRow = {
       type,
-      value: typeof raw?.value === 'number' ? raw.value : DEFAULT_VALUES[type],
-      weight: typeof raw?.weight === 'number' ? raw.weight : 0.5,
+      value: typeof raw?.value === 'number' && Number.isFinite(raw.value) ? raw.value : DEFAULT_VALUES[type],
+      weight: typeof raw?.weight === 'number' && Number.isFinite(raw.weight) ? raw.weight : 0.5,
     };
-    for (let index = 1; index <= count; index += 1) {
-      const key = `atom${index}`;
-      next[key] = typeof raw?.[key] === 'string' ? raw[key] : raw?.[key] != null ? String(raw[key]) : '';
+    for (let index = 0; index < count; index += 1) {
+      const atom = copySelector(raw?.[ATOM_KEYS[index]]);
+      if (atom !== undefined) next[ATOM_KEYS[index]] = atom;
+      const zm = copySelector(raw?.[ZM_KEYS[index]]);
+      if (zm !== undefined && !isBlankSelector(zm)) next[ZM_KEYS[index]] = zm;
     }
     return next;
   });
 }
 
-export function RestraintEditor() {
-  const { draft, updateDraft, validation, schema } = useApp();
+function subtract(a: Vec3, b: Vec3): Vec3 {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function dot(a: Vec3, b: Vec3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function norm(a: Vec3): number {
+  return Math.sqrt(dot(a, a));
+}
+
+/** Compute the target from picked geometry using GALLOP's restraint definitions. */
+function computeRestraintValue(type: RestraintType, coords: Vec3[]): number | null {
+  if (type === 'distance') {
+    if (coords.length < 2) return null;
+    const distance = norm(subtract(coords[1], coords[0]));
+    return Number.isFinite(distance) ? Number(distance.toFixed(3)) : null;
+  }
+  if (coords.length < 4) return null;
+  if (type === 'angle') {
+    // Angle between the two bond vectors atom1->atom2 and atom3->atom4.
+    const u = subtract(coords[1], coords[0]);
+    const v = subtract(coords[3], coords[2]);
+    const denominator = norm(u) * norm(v);
+    if (denominator < 1e-9) return null;
+    const cosine = Math.min(1, Math.max(-1, dot(u, v) / denominator));
+    return Number(((Math.acos(cosine) * 180) / Math.PI).toFixed(2));
+  }
+  const u1 = subtract(coords[1], coords[0]);
+  const u2 = subtract(coords[2], coords[1]);
+  const u3 = subtract(coords[3], coords[2]);
+  const n1 = cross(u1, u2);
+  const n2 = cross(u2, u3);
+  const n1n2 = norm(n1) * norm(n2);
+  if (n1n2 < 1e-9) return null;
+  const sinphi = (norm(u2) * dot(u1, n2)) / n1n2;
+  const cosphi = dot(n1, n2) / n1n2;
+  if (!Number.isFinite(sinphi) || !Number.isFinite(cosphi)) return null;
+  return Number(((Math.atan2(sinphi, cosphi) * 180) / Math.PI).toFixed(2));
+}
+
+export function RestraintEditor({
+  preview: previewProp,
+  ignoreH: ignoreHProp,
+}: {
+  preview?: StructurePreview | null;
+  ignoreH?: boolean;
+} = {}) {
+  const { draft, updateDraft, validation, theme } = useApp();
+  const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
+  const pickFragmentsRef = useRef<Record<number, Array<string | undefined>>>({});
   if (!draft) return null;
+
   const optimiser = draft.settings.optimiser ?? {};
   const rawRows: any[] = Array.isArray(optimiser.restraints) ? optimiser.restraints : [];
   const rows: RestraintRow[] = cleanupRows(rawRows);
   const issues: Issue[] = validation?.issues ?? [];
-  const labels = validation?.structure?.atom_labels ?? [];
+  const structure = validation?.structure ?? null;
+  const preview = previewProp !== undefined ? previewProp : structure?.preview ?? null;
+  const ignoreHydrogens =
+    ignoreHProp ?? structure?.effective_ignore_h_atoms ?? draft.settings.structure?.ignore_H_atoms ?? true;
+  const labels = structure?.atom_labels ?? [];
   const weightType = optimiser.restraint_weight_type ?? 'chisqd';
+  const previewAvailable = Boolean(
+    preview && preview.fragments.some((fragment) => fragment.atoms.length > 0),
+  );
+  const currentActive =
+    activeRowIndex != null && activeRowIndex >= 0 && activeRowIndex < rows.length
+      ? activeRowIndex
+      : null;
 
   const errorForRow = (index: number): Issue[] =>
     issues.filter((issue) => {
       if (issue.restraint_index === index) return true;
       const path = issue.path ?? '';
-      return path === `optimiser.restraints.${index}` || path.startsWith(`optimiser.restraints.${index}.`);
+      return (
+        path === `optimiser.restraints.${index}` || path.startsWith(`optimiser.restraints.${index}.`)
+      );
     });
+
+  const buildCommittedRow = (row: RestraintRow, rowIndex: number): Record<string, any> => {
+    const count = ATOM_COUNTS[row.type];
+    const clean: Record<string, any> = {
+      type: row.type,
+      value: typeof row.value === 'number' && Number.isFinite(row.value) ? row.value : DEFAULT_VALUES[row.type],
+      weight: typeof row.weight === 'number' && Number.isFinite(row.weight) ? row.weight : 0.5,
+    };
+    const atomValues: SelectorValue[] = [];
+    const existingZm: SelectorValue[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const atom = copySelector(row[ATOM_KEYS[index]]);
+      atomValues.push(atom);
+      clean[ATOM_KEYS[index]] = atom === undefined ? '' : atom;
+      existingZm.push(copySelector(row[ZM_KEYS[index]]));
+    }
+    const atomsComplete = atomValues.every((value) => !isBlankSelector(value));
+    const pickedMeta = pickFragmentsRef.current[rowIndex] ?? [];
+    const hasExistingZm = existingZm.some((value) => !isBlankSelector(value));
+    const useZm = needsZmSelectors(preview) || hasExistingZm;
+    const zmValues: SelectorValue[] = existingZm.map((existing, index) =>
+      useZm && !isBlankSelector(pickedMeta[index]) ? pickedMeta[index] : existing,
+    );
+    if (atomsComplete && useZm && preview) {
+      for (let index = 0; index < count; index += 1) {
+        if (!isBlankSelector(zmValues[index])) continue;
+        const resolved = resolvePreviewAtom(preview, atomValues[index]);
+        if (resolved) zmValues[index] = resolved.fragment.filename;
+      }
+    }
+    if (zmValues.every((value) => !isBlankSelector(value))) {
+      for (let index = 0; index < count; index += 1) clean[ZM_KEYS[index]] = zmValues[index];
+    }
+    return clean;
+  };
 
   const commit = (nextRows: RestraintRow[]) => {
     updateDraft((next) => {
       if (!next.settings.optimiser) next.settings.optimiser = {};
-      next.settings.optimiser.restraints = cleanupRows(nextRows).map((row) => {
-        const clean: Record<string, any> = {
-          type: row.type,
-          value: row.value,
-          weight: row.weight,
-        };
-        for (let i = 1; i <= ATOM_COUNTS[row.type]; i += 1) {
-          clean[`atom${i}`] = (row[`atom${i}`] as string) ?? '';
-        }
-        return clean;
-      });
+      next.settings.optimiser.restraints = nextRows.map((row, index) => buildCommittedRow(row, index));
     });
   };
 
   const updateRow = (index: number, patch: Partial<RestraintRow>) => {
     const next = rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row));
+    commit(next);
+  };
+
+  const updateAtomInput = (index: number, slot: number, value: string) => {
+    const meta = pickFragmentsRef.current[index];
+    if (meta) meta[slot] = undefined;
+    const next = rows.map((row, rowIndex) => {
+      if (rowIndex !== index) return row;
+      const updated: RestraintRow = { ...row, [ATOM_KEYS[slot]]: value };
+      delete updated[ZM_KEYS[slot]];
+      return updated;
+    });
     commit(next);
   };
 
@@ -98,15 +238,121 @@ export function RestraintEditor() {
     commit([...rows, next]);
   };
 
+  const shiftMetaOnRemove = (index: number) => {
+    const next: Record<number, Array<string | undefined>> = {};
+    for (const [key, value] of Object.entries(pickFragmentsRef.current)) {
+      const rowIndex = Number(key);
+      if (rowIndex === index) continue;
+      next[rowIndex > index ? rowIndex - 1 : rowIndex] = value;
+    }
+    pickFragmentsRef.current = next;
+  };
+
+  const shiftMetaOnDuplicate = (index: number) => {
+    const next: Record<number, Array<string | undefined>> = {};
+    for (const [key, value] of Object.entries(pickFragmentsRef.current)) {
+      const rowIndex = Number(key);
+      next[rowIndex > index ? rowIndex + 1 : rowIndex] = value;
+    }
+    const source = pickFragmentsRef.current[index];
+    if (source) next[index + 1] = [...source];
+    pickFragmentsRef.current = next;
+  };
+
   const removeRow = (index: number) => {
+    shiftMetaOnRemove(index);
+    setActiveRowIndex((current) => {
+      if (current == null) return current;
+      if (current === index) return null;
+      return current > index ? current - 1 : current;
+    });
     commit(rows.filter((_row, rowIndex) => rowIndex !== index));
   };
 
   const duplicateRow = (index: number) => {
+    shiftMetaOnDuplicate(index);
+    setActiveRowIndex((current) =>
+      current != null && current > index ? current + 1 : current,
+    );
     const copy = { ...rows[index] };
     const next = [...rows.slice(0, index + 1), copy, ...rows.slice(index + 1)];
     commit(next);
   };
+
+  const clearPicks = (index: number) => {
+    delete pickFragmentsRef.current[index];
+    const next = rows.map((row, rowIndex) => {
+      if (rowIndex !== index) return row;
+      const updated: RestraintRow = { ...row };
+      for (const key of ATOM_KEYS) updated[key] = '';
+      for (const key of ZM_KEYS) delete updated[key];
+      return updated;
+    });
+    commit(next);
+  };
+
+  const handlePick = (atom: PreviewAtom, fragment: PreviewFragment) => {
+    if (currentActive == null) return;
+    if (ignoreHydrogens && atom.is_hydrogen) return;
+    const row = rows[currentActive];
+    if (!row) return;
+    const count = ATOM_COUNTS[row.type];
+    const values = Array.from({ length: count }, (_, index) => row[ATOM_KEYS[index]]);
+    const slot = values.findIndex((value) => isBlankSelector(value));
+    if (slot < 0) return;
+    const meta = [...(pickFragmentsRef.current[currentActive] ?? [])];
+    meta[slot] = fragment.filename;
+    pickFragmentsRef.current[currentActive] = meta;
+
+    const updated: RestraintRow = {
+      ...row,
+      [ATOM_KEYS[slot]]: atomSelectorForPick(fragment, atom),
+    };
+    delete updated[ZM_KEYS[slot]];
+
+    const pickValues = Array.from({ length: count }, (_, index) => updated[ATOM_KEYS[index]]);
+    if (preview && pickValues.every((value) => !isBlankSelector(value))) {
+      const coords: Vec3[] = [];
+      let complete = true;
+      for (let index = 0; index < count; index += 1) {
+        const resolved = resolvePreviewAtom(
+          preview,
+          pickValues[index],
+          meta[index] ?? updated[ZM_KEYS[index]],
+        );
+        if (!resolved) {
+          complete = false;
+          break;
+        }
+        coords.push({ x: resolved.atom.x, y: resolved.atom.y, z: resolved.atom.z });
+      }
+      if (complete) {
+        const target = computeRestraintValue(updated.type, coords);
+        if (target !== null) updated.value = target;
+      }
+    }
+
+    const next = rows.map((item, index) => (index === currentActive ? updated : item));
+    commit(next);
+  };
+
+  const togglePickRow = (index: number) => {
+    if (!previewAvailable) return;
+    setActiveRowIndex((current) => (current === index ? null : index));
+  };
+
+  const activeRow = currentActive != null ? rows[currentActive] : null;
+  const activeAtomCount = activeRow ? ATOM_COUNTS[activeRow.type] : 2;
+  const activeAtoms: SelectorValue[] = activeRow
+    ? Array.from({ length: activeAtomCount }, (_, index) => activeRow[ATOM_KEYS[index]])
+    : [];
+  const activePickMeta = currentActive != null ? pickFragmentsRef.current[currentActive] : undefined;
+  const activeZm: SelectorValue[] = activeRow
+    ? Array.from({ length: activeAtomCount }, (_, index) => {
+        const picked = activePickMeta?.[index];
+        return !isBlankSelector(picked) ? picked : activeRow[ZM_KEYS[index]];
+      })
+    : [];
 
   return (
     <div className="restraint-editor">
@@ -145,9 +391,7 @@ export function RestraintEditor() {
         </div>
         {labels.length > 0 && (
           <details className="atom-labels-details">
-            <summary>
-              Atom labels from loaded fragments ({labels.length})
-            </summary>
+            <summary>Atom labels from loaded fragments ({labels.length})</summary>
             <div className="label-chips">
               {labels.map((label) => (
                 <span key={label} className="label-chip mono">
@@ -158,6 +402,25 @@ export function RestraintEditor() {
           </details>
         )}
       </div>
+
+      {rows.length > 0 && (
+        <RestraintPicker
+          preview={preview}
+          theme={theme}
+          active={currentActive != null && previewAvailable}
+          rowNumber={currentActive != null ? currentActive + 1 : null}
+          rowType={activeRow?.type}
+          atomCount={activeAtomCount}
+          atoms={activeAtoms}
+          zmValues={activeZm}
+          ignoreH={ignoreHydrogens}
+          onPick={handlePick}
+          onClear={() => {
+            if (currentActive != null) clearPicks(currentActive);
+          }}
+          onClose={() => setActiveRowIndex(null)}
+        />
+      )}
 
       {rows.length === 0 ? (
         <EmptyState
@@ -171,7 +434,7 @@ export function RestraintEditor() {
           }
         >
           Click <strong>Add restraint</strong> to constrain bond lengths, angles or torsions. Empty means no restraints;
-          atom labels autocomplete from loaded fragments.
+          atom labels autocomplete from loaded fragments, or pick atoms directly in the 3D preview.
         </EmptyState>
       ) : (
         <div className="restraint-list">
@@ -180,6 +443,7 @@ export function RestraintEditor() {
             const atomCount = ATOM_COUNTS[row.type];
             const unit = UNITS[row.type];
             const firstAtomId = `restraint-${index}-atom1`;
+            const picking = currentActive === index;
             return (
               <fieldset key={index} className={`restraint-row ${rowIssues.length ? 'has-error' : ''}`}>
                 <legend className="sr-only">Restraint {index + 1}</legend>
@@ -189,8 +453,35 @@ export function RestraintEditor() {
                     {row.type}
                   </Badge>
                   <div className="restraint-head-actions">
-                    <IconButton icon="copy" label={`Duplicate restraint ${index + 1}`} size="sm" onClick={() => duplicateRow(index)} />
-                    <IconButton icon="trash" label={`Delete restraint ${index + 1}`} size="sm" onClick={() => removeRow(index)} />
+                    <Button
+                      size="sm"
+                      variant={picking ? 'primary' : 'secondary'}
+                      icon="cube"
+                      className="restraint-pick-button"
+                      aria-label={`Pick from viewer for restraint ${index + 1}`}
+                      aria-pressed={picking}
+                      disabled={!previewAvailable}
+                      title={
+                        previewAvailable
+                          ? `Pick atoms for restraint ${index + 1} from the 3D preview`
+                          : 'Structure preview unavailable until inputs parse'
+                      }
+                      onClick={() => togglePickRow(index)}
+                    >
+                      {picking ? 'Picking…' : 'Pick from viewer'}
+                    </Button>
+                    <IconButton
+                      icon="copy"
+                      label={`Duplicate restraint ${index + 1}`}
+                      size="sm"
+                      onClick={() => duplicateRow(index)}
+                    />
+                    <IconButton
+                      icon="trash"
+                      label={`Delete restraint ${index + 1}`}
+                      size="sm"
+                      onClick={() => removeRow(index)}
+                    />
                   </div>
                 </div>
                 <div className="restraint-grid">
@@ -207,23 +498,34 @@ export function RestraintEditor() {
                     />
                   </Field>
                   {Array.from({ length: atomCount }, (_, atomIndex) => {
-                    const key = `atom${atomIndex + 1}` as 'atom1' | 'atom2' | 'atom3' | 'atom4';
+                    const key = ATOM_KEYS[atomIndex];
                     const inputId = `restraint-${index}-${key}`;
+                    const value = row[key];
                     return (
-                      <Field key={key} label={`Atom ${atomIndex + 1}`} htmlFor={inputId} className="restraint-atom-field">
+                      <Field
+                        key={key}
+                        label={`Atom ${atomIndex + 1}`}
+                        htmlFor={inputId}
+                        className="restraint-atom-field"
+                      >
                         <input
                           id={inputId}
                           className="input mono"
                           list="restraint-atom-labels"
-                          value={(row[key] as string) ?? ''}
+                          value={value === null || value === undefined ? '' : String(value)}
                           placeholder={labels[atomIndex] ?? 'C1'}
                           aria-describedby={rowIssues.length ? `${firstAtomId}-row-error` : undefined}
-                          onChange={(event) => updateRow(index, { [key]: event.target.value })}
+                          onChange={(event) => updateAtomInput(index, atomIndex, event.target.value)}
                         />
                       </Field>
                     );
                   })}
-                  <Field label="Target" htmlFor={`restraint-${index}-value`} unit={unit} className="restraint-num-field">
+                  <Field
+                    label="Target"
+                    htmlFor={`restraint-${index}-value`}
+                    unit={unit}
+                    className="restraint-num-field"
+                  >
                     <NumberInput
                       id={`restraint-${index}-value`}
                       value={row.value ?? 0}
@@ -231,7 +533,11 @@ export function RestraintEditor() {
                       onChange={(value) => updateRow(index, { value })}
                     />
                   </Field>
-                  <Field label="Weight" htmlFor={`restraint-${index}-weight`} className="restraint-num-field">
+                  <Field
+                    label="Weight"
+                    htmlFor={`restraint-${index}-weight`}
+                    className="restraint-num-field"
+                  >
                     <NumberInput
                       id={`restraint-${index}-weight`}
                       value={row.weight ?? 0.5}
@@ -255,8 +561,8 @@ export function RestraintEditor() {
                   {row.type === 'distance'
                     ? 'Distance restraint between two atoms, target in Å.'
                     : row.type === 'angle'
-                      ? 'Angle restraint using four atoms (two bond vectors), target in degrees.'
-                      : 'Torsion restraint using four atoms, target in degrees.'}{' '}
+                      ? 'Angle restraint using four atoms (two bond vectors atom 1→2 and atom 3→4), target in degrees.'
+                      : 'Torsion restraint using four ordered atoms, target in degrees.'}{' '}
                   Weight must be greater than 0.
                 </p>
               </fieldset>

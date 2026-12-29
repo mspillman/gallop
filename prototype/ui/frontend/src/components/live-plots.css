@@ -1,0 +1,146 @@
+/* Live monitor plots and inner local-step progress (WS-D). */
+
+.live-plots-card .card-body {
+  gap: 12px;
+}
+
+.live-plots-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.live-plots-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.live-plots-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.live-plot-index {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.live-plot-updating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.live-plot-error {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-control);
+  background: var(--warning-subtle);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.live-plot-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.live-plot-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.live-plot-facts dt {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 650;
+  color: var(--text-muted);
+}
+
+.live-plot-facts dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.live-plot-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 180px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+  padding: 16px;
+}
+
+.local-progress-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.local-progress-panel.is-learning-rate {
+  border-color: var(--warning-border);
+  background: color-mix(in srgb, var(--warning-subtle) 45%, var(--surface-inset));
+}
+
+.local-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.local-progress-count {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.local-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.local-progress-meta strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.local-progress-idle .field-hint {
+  margin: 0;
+}

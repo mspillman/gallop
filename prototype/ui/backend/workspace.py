@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import platform
 import re
 import shutil
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -49,7 +52,10 @@ from settings_schema import (
 )
 
 DEFAULT_WORKSPACE_ID = "default"
+ENV_WORKSPACE_ROOT = "GALLOP_UI_WORKSPACE_ROOT"
+LEGACY_PROTOTYPE_WORKSPACES = Path(__file__).resolve().parent.parent / "var" / "workspaces"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+logger = logging.getLogger("gallop_ui_workspace")
 _WORKSPACE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 _FILE_ID_RE = re.compile(r"^[a-f0-9]{12}$")
@@ -148,6 +154,130 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _platform_default_workspace_root(
+    environment: Mapping[str, str],
+    *,
+    home: Path | None = None,
+    system: str | None = None,
+) -> Path:
+    """Return the platform default workspace root for the current user."""
+    home_dir = Path(home).expanduser() if home is not None else Path.home()
+    sys_name = system if system is not None else platform.system()
+    if sys_name == "Windows":
+        profile = environment.get("USERPROFILE")
+        base = Path(profile).expanduser() if profile else home_dir
+        return base / "Documents" / "gallop"
+    if sys_name == "Darwin":
+        return home_dir / "Documents" / "gallop"
+    xdg_documents = environment.get("XDG_DOCUMENTS_DIR")
+    if xdg_documents:
+        xdg_path = Path(xdg_documents).expanduser()
+        if xdg_path.is_dir():
+            return xdg_path / "gallop"
+    documents = home_dir / "Documents"
+    if documents.is_dir():
+        return documents / "gallop"
+    return home_dir / "gallop"
+
+
+def default_workspace_root(
+    explicit: str | Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    home: Path | None = None,
+    system: str | None = None,
+) -> Path:
+    """Resolve the workspace root: explicit flag > env var > platform default."""
+    environment = os.environ if env is None else env
+    if explicit is not None and str(explicit).strip():
+        return Path(explicit).expanduser()
+    configured = environment.get(ENV_WORKSPACE_ROOT)
+    if configured and configured.strip():
+        return Path(configured).expanduser()
+    return _platform_default_workspace_root(environment, home=home, system=system)
+
+
+def _streamlit_user_settings_dir(
+    *, home: Path | None = None, system: str | None = None
+) -> Path:
+    """Mirror the legacy Streamlit per-user settings directory path."""
+    home_dir = Path(home).expanduser() if home is not None else Path.home()
+    sys_name = system if system is not None else platform.system()
+    if sys_name == "Windows":
+        data_root = home_dir / "AppData" / "Local"
+    elif sys_name == "Darwin":
+        data_root = home_dir / "Library" / "Application Support"
+    else:
+        data_root = home_dir / ".local" / "share"
+    return data_root / "gallop" / "user_settings"
+
+
+def detect_legacy_workspace_data(
+    current_root: str | Path,
+    *,
+    var_workspaces: str | Path | None = None,
+    home: Path | None = None,
+    system: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return non-blocking notices for legacy data left outside the active root."""
+    root = Path(current_root).expanduser().resolve()
+    notices: list[dict[str, Any]] = []
+    legacy_var = (
+        Path(var_workspaces).expanduser()
+        if var_workspaces is not None
+        else LEGACY_PROTOTYPE_WORKSPACES
+    )
+    try:
+        legacy_var = legacy_var.resolve()
+    except OSError:
+        legacy_var = legacy_var.absolute()
+    if legacy_var not in {root, root / "workspaces"} and legacy_var.is_dir():
+        workspace_dirs = [
+            path
+            for path in legacy_var.iterdir()
+            if path.is_dir() and (path / "meta.json").is_file()
+        ]
+        if workspace_dirs:
+            notices.append(
+                {
+                    "kind": "prototype_var_workspaces",
+                    "path": str(legacy_var),
+                    "workspaces": len(workspace_dirs),
+                    "message": (
+                        f"Found {len(workspace_dirs)} existing workspace(s) from the earlier "
+                        f"prototype location at {legacy_var}. Files were left untouched; "
+                        f"move or copy them into {root} to keep using them."
+                    ),
+                }
+            )
+    legacy_settings = _streamlit_user_settings_dir(home=home, system=system)
+    try:
+        legacy_settings = legacy_settings.resolve()
+    except OSError:
+        legacy_settings = legacy_settings.absolute()
+    if legacy_settings.is_dir() and legacy_settings != root and not legacy_settings.is_relative_to(root):
+        documents = [
+            path
+            for path in legacy_settings.glob("*.json")
+            if path.is_file()
+        ]
+        if documents:
+            notices.append(
+                {
+                    "kind": "streamlit_user_settings",
+                    "path": str(legacy_settings),
+                    "documents": len(documents),
+                    "message": (
+                        f"Found {len(documents)} saved settings document(s) from the "
+                        f"previous Streamlit UI at {legacy_settings}. Files were left "
+                        f"untouched; import them via POST /api/v1/settings/import or copy "
+                        f"them into {root / 'library' / 'settings'}."
+                    ),
+                }
+            )
+    return notices
+
+
 def slugify(value: str, *, fallback: str = "structure") -> str:
     """Create a safe lowercase filesystem slug without stripping display names."""
     text = value.strip().lower()
@@ -195,7 +325,12 @@ def classify_upload(
 class WorkspaceStore:
     """Manage workspaces, uploads, drafts, presets, settings docs and run folders."""
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        legacy_notices: list[dict[str, Any]] | None = None,
+    ) -> None:
         """Prepare the root directories and ensure the default workspace exists."""
         self.root = Path(root).expanduser().resolve()
         self.workspaces_root = self.root / "workspaces"
@@ -205,6 +340,13 @@ class WorkspaceStore:
             directory.mkdir(parents=True, exist_ok=True)
         if not (self.workspaces_root / DEFAULT_WORKSPACE_ID / "meta.json").is_file():
             self._create_workspace_record("default", "Default workspace", is_default=True)
+        self.legacy_notices = (
+            list(legacy_notices)
+            if legacy_notices is not None
+            else detect_legacy_workspace_data(self.root)
+        )
+        for notice in self.legacy_notices:
+            logger.warning("Legacy workspace data notice: %s", notice.get("message"))
 
     # ------------------------------------------------------------------
     # Path safety helpers

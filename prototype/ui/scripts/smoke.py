@@ -154,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
 
         status, system = request_json(base, "GET", "/api/v1/system")
         assert status == 200
+        assert system["prototype_limits"]["local_progress_streaming"] is True
+        assert system["prototype_limits"]["lr_sweep_curve"] is True
         print(
             f"[ok] system: CUDA={system['cuda_available']} default backend={system['default_backend']['resolved']} "
             f"device={system['default_backend']['device']}"
@@ -208,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(0.2)
         assert snapshot["status"] == "completed", snapshot.get("error")
         assert snapshot["best_chisqd"] is not None and snapshot["best_chisqd"] < 1e6
+        assert snapshot["local_progress"] is not None
+        assert snapshot["local_progress"]["local_total_iterations"] == TINY_SETTINGS["optimiser"]["n_LO_iters"]
         print(
             f"[ok] completed: best χ²={snapshot['best_chisqd']:.3f} best_with_H={snapshot['best_chisqd_with_h']:.3f} "
             f"profile χ²={snapshot['profile_chisqd']:.2f} backend={snapshot['resolved_backend']} device={snapshot['device']}"

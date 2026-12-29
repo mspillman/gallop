@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useApp } from '../../state';
-import { Badge, Banner, Button, Card, IssueList, Spinner } from '../../components/ui';
+import { Badge, Button, Card, IssueList, Modal, Spinner } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { Issue, ValidationResult } from '../../types';
 import { changedSettingsPaths, formatCompact, issueStepForField } from '../../utils';
@@ -9,32 +10,37 @@ export function ReadinessRail({
   validation,
   validating,
   onNavigate,
-  onContinue,
-  onLaunch,
-  launching,
-  launchError,
-  launchIssues,
+  onQuickSolve,
+  quickSolving,
 }: {
   step: string;
   validation: ValidationResult | null;
   validating: boolean;
   onNavigate: (step: 'data' | 'structure' | 'settings' | 'review') => void;
-  onContinue: () => void;
-  onLaunch: (queue: boolean) => void;
-  launching: 'run' | 'queue' | null;
-  launchError: string | null;
-  launchIssues: Issue[];
+  onQuickSolve: () => void;
+  quickSolving: boolean;
 }) {
   const { schema, draft, system } = useApp();
+  const [confirmQuickSolve, setConfirmQuickSolve] = useState(false);
   const issues = validation?.issues ?? [];
   const blockers = issues.filter((issue) => issue.severity === 'error' || issue.requires_ack);
   const warnings = issues.filter((issue) => issue.severity === 'warning' && !issue.requires_ack);
   const structure = validation?.structure ?? null;
   const planned = validation?.planned ?? {};
-  const changed = draft && schema ? changedSettingsPaths(schema, draft.settings, schema.defaults) : [];
   const backendNotes = validation?.backend_preview?.notes ?? [];
   const isReview = step === 'review';
   const blocked = !validation?.ready || blockers.length > 0;
+  const changed = draft && schema ? changedSettingsPaths(schema, draft.settings, schema.defaults) : [];
+
+  const handleQuickSolve = () => {
+    // Settings that differ from the packaged defaults get an explicit confirmation; a plain
+    // upload-then-solve stays a single click.
+    if (changed.length > 0) {
+      setConfirmQuickSolve(true);
+      return;
+    }
+    onQuickSolve();
+  };
 
   return (
     <aside className="readiness-rail" aria-label="Readiness">
@@ -177,63 +183,72 @@ export function ReadinessRail({
           </div>
         )}
 
-        {launchError && (
-          <Banner severity="danger" title="Launch failed">
-            <div className="stack-xs">
-              <span>{launchError}</span>
-              {launchIssues.length > 0 && <IssueList issues={launchIssues} compact onIssueClick={(issue) => onNavigate(issueStepForField(issue as Issue))} />}
-            </div>
-          </Banner>
-        )}
-
         <div className="rail-actions">
-          {!isReview ? (
-            <Button variant="primary" full iconAfter="arrow-right" onClick={onContinue}>
-              {step === 'data' && 'Continue to Structure'}
-              {step === 'structure' && 'Continue to Run settings'}
-              {step === 'settings' && 'Continue to Review & launch'}
-            </Button>
-          ) : (
-            <>
-              {blocked && (
-                <Banner severity="warning" title="Launch is blocked">
-                  {blockers.length} blocking issue{blockers.length === 1 ? '' : 's'} must be resolved before a run can
-                  be snapshotted.
-                </Banner>
-              )}
-              <Button
-                variant="primary"
-                full
-                icon="play"
-                disabled={blocked || validating}
-                loading={launching === 'run'}
-                onClick={() => onLaunch(false)}
-              >
-                Launch run
-              </Button>
-              <Button
-                variant="secondary"
-                full
-                icon="queue"
-                disabled={blocked || validating}
-                loading={launching === 'queue'}
-                onClick={() => onLaunch(true)}
-              >
-                Add to queue
-              </Button>
-              <p className="rail-shortcut-hint">
-                <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> launches from Review.
+          {!isReview &&
+            (blocked ? (
+              <p className="rail-hint">
+                {blockers.length > 0
+                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — Launch with defaults unlocks once they are fixed.`
+                  : 'Waiting for a ready draft before Launch with defaults unlocks.'}
               </p>
-            </>
-          )}
-          {!isReview && blockers.length > 0 && (
-            <p className="rail-hint">
-              {blockers.length} blocking issue{blockers.length === 1 ? '' : 's'} remain — you can continue reviewing,
-              but Launch stays disabled until fixed.
-            </p>
-          )}
+            ) : (
+              <>
+                <Button
+                  variant="primary"
+                  full
+                  icon="play"
+                  disabled={blocked || validating}
+                  loading={quickSolving}
+                  onClick={handleQuickSolve}
+                >
+                  Launch with defaults
+                </Button>
+                <p className="rail-hint">
+                  Skips Review and launches the current draft immediately.{' '}
+                  {changed.length > 0
+                    ? `${changed.length} setting${changed.length === 1 ? '' : 's'} differ from packaged defaults.`
+                    : 'Matches packaged defaults.'}
+                </p>
+              </>
+            ))}
+          <p className="rail-shortcut-hint">
+            <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> launches from any Setup step when the draft is ready.
+          </p>
         </div>
       </Card>
+
+      <Modal
+        open={confirmQuickSolve}
+        onClose={() => setConfirmQuickSolve(false)}
+        title="Launch with defaults?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmQuickSolve(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              icon="play"
+              loading={quickSolving}
+              onClick={() => {
+                setConfirmQuickSolve(false);
+                onQuickSolve();
+              }}
+            >
+              Launch run
+            </Button>
+          </>
+        }
+      >
+        <p>
+          {changed.length} setting{changed.length === 1 ? '' : 's'} differ from the packaged defaults.{' '}
+          {draft?.files.length
+            ? `${draft.files.length} file${draft.files.length === 1 ? '' : 's'} are attached to this draft. `
+            : ''}
+          Launching now snapshots the current draft exactly as it stands and skips Review.
+        </p>
+      </Modal>
     </aside>
   );
 }

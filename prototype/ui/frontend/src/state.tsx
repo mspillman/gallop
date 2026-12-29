@@ -21,7 +21,7 @@ import type {
   ValidationResult,
   WorkspaceOverview,
 } from './types';
-import { deepClone } from './utils';
+import { changedSettingsPaths, deepClone, valuesEqual } from './utils';
 
 export interface ToastItem {
   id: number;
@@ -29,6 +29,25 @@ export interface ToastItem {
   tone: 'success' | 'error' | 'info' | 'warning';
   action?: { label: string; onClick: () => void };
   persistent?: boolean;
+}
+
+/**
+ * True when the draft holds anything a user would lose by loading an example or resetting it:
+ * files, an example/preset selection, acknowledgements, or settings/launch values that differ
+ * from the packaged defaults.
+ */
+export function draftHasContent(draft: Draft | null, schema: SettingsSchema | null): boolean {
+  if (!draft) return false;
+  if (draft.files.length > 0) return true;
+  if (draft.example_id) return true;
+  if (draft.preset_id) return true;
+  if (draft.acknowledgements.length > 0) return true;
+  if (draft.h_torsion_choice) return true;
+  if (!schema) return false;
+  if (changedSettingsPaths(schema, draft.settings, schema.defaults).length > 0) return true;
+  const launchDefaults = schema.launch_defaults as unknown as Record<string, any>;
+  const launch = draft.launch as unknown as Record<string, any>;
+  return Object.keys(launchDefaults).some((key) => !valuesEqual(launch[key], launchDefaults[key]));
 }
 
 interface AppStateValue {
@@ -67,6 +86,7 @@ interface AppStateValue {
   updateDraft: (mutator: (draft: Draft) => void) => void;
   applyDraft: (envelope: DraftEnvelope, options?: { validate?: boolean }) => Promise<void>;
   loadExample: (exampleId: string) => Promise<void>;
+  quickSolve: (exampleId?: string | null) => Promise<string>;
   resetDraft: () => Promise<void>;
   refreshValidation: () => Promise<void>;
   flushSave: () => Promise<void>;
@@ -399,6 +419,41 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [applyDraft, examples, pushToast],
   );
 
+  /**
+   * Load (optionally) a packaged example, then launch the draft with the server-side defaults,
+   * skipping the Review step. Returns the new run id so callers can navigate to the monitor.
+   */
+  const quickSolve = useCallback(
+    async (exampleId?: string | null): Promise<string> => {
+      const ws = workspaceIdRef.current;
+      if (!ws) throw new Error('No workspace is selected.');
+      let targetDraft = draftRef.current;
+      if (exampleId) {
+        const envelope = await api.loadExample(ws, exampleId);
+        targetDraft = envelope.draft;
+        await applyDraft(envelope, { validate: false });
+        const overview = await api.getWorkspace(ws);
+        setWorkspace(overview);
+      }
+      if (!targetDraft) throw new Error('There is no draft to launch yet.');
+      const result = await api.validate(ws, targetDraft);
+      applyValidation(result);
+      const blocking = result.issues.filter(
+        (issue) => issue.severity === 'error' || issue.requires_ack,
+      );
+      if (!result.ready || blocking.length > 0) {
+        throw new Error(
+          'This draft is not ready to launch with defaults — resolve the blocking issues in Setup first.',
+        );
+      }
+      const response = await api.launchRun(ws, false, targetDraft);
+      await refreshActiveRun();
+      pushToast('Run launched with default settings.', 'success');
+      return response.run_id;
+    },
+    [applyDraft, applyValidation, pushToast, refreshActiveRun],
+  );
+
   const resetDraft = useCallback(async () => {
     const ws = workspaceIdRef.current;
     if (!ws || !schema) return;
@@ -542,6 +597,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       updateDraft,
       applyDraft,
       loadExample,
+      quickSolve,
       resetDraft,
       refreshValidation,
       flushSave,
@@ -582,6 +638,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       updateDraft,
       applyDraft,
       loadExample,
+      quickSolve,
       resetDraft,
       refreshValidation,
       flushSave,

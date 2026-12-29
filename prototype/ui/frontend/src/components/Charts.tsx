@@ -1,26 +1,135 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ProfileSeries, SwarmSeries } from '../types';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import * as echarts from 'echarts/core';
+import { LineChart as EChartsLineChart, ScatterChart } from 'echarts/charts';
+import {
+  AxisPointerComponent,
+  DataZoomInsideComponent,
+  GridComponent,
+  MarkLineComponent,
+  TooltipComponent,
+} from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
+import type { EChartsCoreOption, EChartsType } from 'echarts/core';
+import type { LearningRateResult, ProfileSeries, SwarmSeries } from '../types';
 
-function useElementWidth<T extends HTMLElement>(fallback = 640) {
-  const ref = useRef<T | null>(null);
-  const [width, setWidth] = useState(fallback);
+echarts.use([
+  EChartsLineChart,
+  ScatterChart,
+  AxisPointerComponent,
+  DataZoomInsideComponent,
+  GridComponent,
+  MarkLineComponent,
+  TooltipComponent,
+  CanvasRenderer,
+]);
+
+export interface LineSeries {
+  name: string;
+  color: string;
+  points: { x: number; y: number }[];
+  dashed?: boolean;
+  area?: boolean;
+}
+
+export interface LogAxisTick {
+  position: number;
+  value: number;
+  label: string;
+}
+
+export interface LogAxis {
+  low: number;
+  high: number;
+  ticks: LogAxisTick[];
+}
+
+export interface SwarmSummaryRow {
+  swarm: number;
+  count: number;
+  min: number;
+  median: number;
+  max: number;
+}
+
+export interface ProfileDatum {
+  x: number;
+  observed: number;
+  calculated: number;
+  residual: number;
+}
+
+export interface LrSweepPoint {
+  learningRate: number;
+  loss: number;
+  normalised: number;
+  selected: boolean;
+}
+
+export interface NormalisedLrSweep {
+  points: LrSweepPoint[];
+  minLoss: number | null;
+  selectedLr: number | null;
+  selected: LrSweepPoint | null;
+}
+
+export interface ChartPalette {
+  observed: string;
+  calculated: string;
+  residual: string;
+  marker: string;
+  grid: string;
+  axis: string;
+  text: string;
+  textMuted: string;
+  surface: string;
+  border: string;
+  primary: string;
+}
+
+const FALLBACK_PALETTE: ChartPalette = {
+  observed: '#0072b2',
+  calculated: '#d55e00',
+  residual: '#64748b',
+  marker: '#b96e00',
+  grid: '#dde5ef',
+  axis: '#a9b7c9',
+  text: '#0f172a',
+  textMuted: '#5b677a',
+  surface: '#ffffff',
+  border: '#d6dee9',
+  primary: '#1d4ed8',
+};
+
+export function readChartPalette(): ChartPalette {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !document.documentElement) {
+    return FALLBACK_PALETTE;
+  }
+  const style = window.getComputedStyle(document.documentElement);
+  const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+  return {
+    observed: read('--chart-observed', FALLBACK_PALETTE.observed),
+    calculated: read('--chart-calculated', FALLBACK_PALETTE.calculated),
+    residual: read('--chart-residual', FALLBACK_PALETTE.residual),
+    marker: read('--chart-marker', FALLBACK_PALETTE.marker),
+    grid: read('--chart-grid', FALLBACK_PALETTE.grid),
+    axis: read('--chart-axis', FALLBACK_PALETTE.axis),
+    text: read('--text', FALLBACK_PALETTE.text),
+    textMuted: read('--text-muted', FALLBACK_PALETTE.textMuted),
+    surface: read('--surface', FALLBACK_PALETTE.surface),
+    border: read('--border', FALLBACK_PALETTE.border),
+    primary: read('--primary', FALLBACK_PALETTE.primary),
+  };
+}
+
+function useChartPalette(): ChartPalette {
+  const [palette, setPalette] = useState<ChartPalette>(() => readChartPalette());
   useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const update = () => {
-      const next = node.clientWidth;
-      if (next > 0) setWidth(next);
-    };
-    update();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', update);
-      return () => window.removeEventListener('resize', update);
-    }
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+    const observer = new MutationObserver(() => setPalette(readChartPalette()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
-  return { ref, width };
+  return palette;
 }
 
 function niceTicks(min: number, max: number, count = 5): number[] {
@@ -41,9 +150,9 @@ function niceTicks(min: number, max: number, count = 5): number[] {
   else if (normalized <= 5) step = 5;
   else step = 10;
   step *= magnitude;
-  const start = Math.ceil(min / step) * step;
+  const start = Math.ceil(min / step - 1e-9) * step;
   const ticks: number[] = [];
-  for (let value = start; value <= max + step * 0.001; value += step) {
+  for (let value = start; value <= max + step * 1e-9; value += step) {
     ticks.push(Number(value.toPrecision(12)));
     if (ticks.length > 20) break;
   }
@@ -51,6 +160,7 @@ function niceTicks(min: number, max: number, count = 5): number[] {
 }
 
 function fmtTick(value: number): string {
+  if (!Number.isFinite(value)) return '';
   const abs = Math.abs(value);
   if (abs === 0) return '0';
   if (abs >= 1_000_000 || abs < 0.001) return value.toExponential(1);
@@ -60,12 +170,443 @@ function fmtTick(value: number): string {
   return value.toFixed(2);
 }
 
-export interface LineSeries {
-  name: string;
-  color: string;
-  points: { x: number; y: number }[];
-  dashed?: boolean;
-  area?: boolean;
+function fmtMetric(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs !== 0 && (abs < 0.001 || abs >= 1_000_000)) return value.toExponential(2);
+  return value.toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+function fmtLr(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs !== 0 && abs < 0.0001) return value.toExponential(1);
+  if (abs >= 1) return String(Number(value.toPrecision(4)));
+  return value.toPrecision(3).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+/**
+ * Build a log10 domain and tick positions for a log-scaled value axis.
+ * Padding is applied in log space so ticks stay evenly spaced on screen,
+ * and tick labels are formatted from the original (non-log) values.
+ */
+export function buildLogAxis(min: number, max: number, count = 5): LogAxis {
+  const positive = [min, max].filter((value) => Number.isFinite(value) && value > 0);
+  if (positive.length === 0) return { low: 0, high: 1, ticks: [] };
+  const lowValue = Math.max(Math.min(...positive), 1e-12);
+  const highValue = Math.max(Math.max(...positive), lowValue * 1.000001);
+  const lo = Math.log10(lowValue);
+  const hi = Math.log10(highValue);
+  const span = hi - lo;
+  const pad = Math.max(0.05, span * 0.08);
+  const low = lo - pad;
+  const high = hi + pad;
+  const ticks = niceTicks(low, high, count).map((position) => {
+    const value = Number(Math.pow(10, position).toPrecision(6));
+    return { position, value, label: fmtTick(value) };
+  });
+  return { low, high, ticks };
+}
+
+/** Deterministic per-swarm statistics from the displayed (possibly sampled) swarm points. */
+export function summariseSwarms(data: SwarmSeries): SwarmSummaryRow[] {
+  const nSwarms = Math.max(1, data.n_swarms);
+  const grouped: number[][] = Array.from({ length: nSwarms }, () => []);
+  for (const point of data.points) {
+    if (!Number.isFinite(point.chisqd)) continue;
+    const index = Math.max(0, Math.min(nSwarms - 1, Math.round(point.swarm) - 1));
+    grouped[index].push(point.chisqd);
+  }
+  return grouped.map((values, index) => {
+    if (values.length === 0) {
+      return { swarm: index + 1, count: 0, min: NaN, median: NaN, max: NaN };
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+    return {
+      swarm: index + 1,
+      count: sorted.length,
+      min: sorted[0],
+      median,
+      max: sorted[sorted.length - 1],
+    };
+  });
+}
+
+/** Align observed/calculated/residual profile arrays to the shortest length, dropping non-finite rows. */
+export function alignProfileSeries(data: ProfileSeries): ProfileDatum[] {
+  const n = Math.min(data.x.length, data.observed.length, data.calculated.length, data.residual.length);
+  const points: ProfileDatum[] = [];
+  for (let index = 0; index < n; index++) {
+    const x = data.x[index];
+    const observed = data.observed[index];
+    const calculated = data.calculated[index];
+    const residual = data.residual[index];
+    if (![x, observed, calculated, residual].every(Number.isFinite)) continue;
+    points.push({ x, observed, calculated, residual });
+  }
+  return points;
+}
+
+/**
+ * Transform learning-rate sweep samples into raw and loss/min-loss curves,
+ * marking the trial nearest to the selected learning rate.
+ */
+export function normaliseLrSweep(
+  data: LearningRateResult,
+  selectedLr?: number | null,
+): NormalisedLrSweep {
+  const pairs = data.trial_values
+    .map((learningRate, index) => ({ learningRate, loss: data.losses[index] }))
+    .filter((pair) => Number.isFinite(pair.learningRate) && pair.learningRate > 0 && Number.isFinite(pair.loss))
+    .sort((a, b) => a.learningRate - b.learningRate);
+  if (pairs.length === 0) {
+    return { points: [], minLoss: null, selectedLr: null, selected: null };
+  }
+  const minLoss = Math.min(...pairs.map((pair) => pair.loss));
+  const scale = Math.abs(minLoss) > Number.EPSILON ? minLoss : 1;
+  const target = selectedLr ?? data.learning_rate ?? null;
+  let selectedIndex = -1;
+  if (target != null && Number.isFinite(target)) {
+    let bestDistance = Infinity;
+    pairs.forEach((pair, index) => {
+      const distance = Math.abs(pair.learningRate - target);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        selectedIndex = index;
+      }
+    });
+  }
+  const points: LrSweepPoint[] = pairs.map((pair, index) => ({
+    learningRate: pair.learningRate,
+    loss: pair.loss,
+    normalised: pair.loss / scale,
+    selected: index === selectedIndex,
+  }));
+  return {
+    points,
+    minLoss,
+    selectedLr: target != null && Number.isFinite(target) ? target : null,
+    selected: selectedIndex >= 0 ? points[selectedIndex] : null,
+  };
+}
+
+function tooltipBase(palette: ChartPalette) {
+  return {
+    backgroundColor: palette.surface,
+    borderColor: palette.border,
+    borderWidth: 1,
+    padding: [6, 8],
+    confine: true,
+    textStyle: { color: palette.text, fontSize: 11, fontFamily: 'IBM Plex Mono, SFMono-Regular, Consolas, monospace' },
+    extraCssText: 'box-shadow: 0 8px 22px rgba(15, 23, 42, 0.18); border-radius: 6px;',
+  };
+}
+
+function tooltipRow(color: string, label: string, value: string): string {
+  return `<div class="chart-echart-row"><span class="chart-echart-dot" style="background:${color}"></span><span>${label}</span><span class="chart-echart-value">${value}</span></div>`;
+}
+
+function tooltipHtml(title: string, rows: string[]): string {
+  return `<div class="chart-echart-tip"><div class="chart-echart-title">${title}</div>${rows.join('')}</div>`;
+}
+
+function axisLabelStyle(palette: ChartPalette) {
+  return {
+    color: palette.textMuted,
+    fontSize: 10.5,
+    fontFamily: 'IBM Plex Mono, SFMono-Regular, Consolas, monospace',
+  };
+}
+
+function axisLineStyle(palette: ChartPalette) {
+  return {
+    axisLine: { lineStyle: { color: palette.axis } },
+    axisTick: { lineStyle: { color: palette.axis } },
+  };
+}
+
+type ChartEventHandlers = Record<string, (params: any) => void>;
+
+const CHART_EVENTS = ['click', 'mouseover', 'globalout', 'datazoom', 'updateAxisPointer'];
+
+function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {}) {
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const chartRef = useRef<EChartsType | null>(null);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!container) return;
+    let chart: EChartsType;
+    try {
+      chart = echarts.getInstanceByDom(container) ?? echarts.init(container, undefined, { renderer: 'canvas' });
+    } catch {
+      setFailed(true);
+      return;
+    }
+    chartRef.current = chart;
+    setFailed(false);
+    setReady(true);
+    for (const name of CHART_EVENTS) {
+      chart.on(name, (params: any) => handlersRef.current[name]?.(params));
+    }
+    const resize = () => {
+      try {
+        chart.resize();
+      } catch {
+        /* ignore resize before layout settles */
+      }
+    };
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(resize);
+      observer.observe(container);
+    } else if (typeof window !== 'undefined') {
+      window.addEventListener('resize', resize);
+    }
+    return () => {
+      observer?.disconnect();
+      if (typeof window !== 'undefined') window.removeEventListener('resize', resize);
+      try {
+        chart.dispose();
+      } catch {
+        /* ignore */
+      }
+      chartRef.current = null;
+      setReady(false);
+    };
+  }, [container]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!ready || !chart) return;
+    try {
+      chart.setOption(option, { notMerge: true, lazyUpdate: false });
+    } catch {
+      setFailed(true);
+    }
+  }, [option, ready]);
+
+  const resetZoom = useCallback(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    try {
+      chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  return { containerRef: setContainer, chartRef, ready, failed, resetZoom };
+}
+
+function useChartZoom() {
+  const zoomRef = useRef({ start: 0, end: 100 });
+  const [zoomed, setZoomed] = useState(false);
+  const onDataZoom = useCallback((params: any) => {
+    const payload = Array.isArray(params?.batch) ? params.batch[0] : params;
+    const start = typeof payload?.start === 'number' ? payload.start : zoomRef.current.start;
+    const end = typeof payload?.end === 'number' ? payload.end : zoomRef.current.end;
+    zoomRef.current = { start, end };
+    setZoomed(start > 0.01 || end < 99.99);
+  }, []);
+  const resetZoomState = useCallback(() => {
+    zoomRef.current = { start: 0, end: 100 };
+    setZoomed(false);
+  }, []);
+  return { zoom: zoomRef.current, zoomed, onDataZoom, resetZoomState };
+}
+
+function ChartSurface({
+  containerRef,
+  height,
+  ariaLabel,
+  failed,
+  fallback,
+  hidden = false,
+}: {
+  containerRef: (node: HTMLDivElement | null) => void;
+  height: number;
+  ariaLabel: string;
+  failed: boolean;
+  fallback: ReactNode;
+  hidden?: boolean;
+}) {
+  if (hidden) {
+    return (
+      <div className="chart-empty" style={{ height }} role="img" aria-label={ariaLabel}>
+        Waiting for data to plot.
+      </div>
+    );
+  }
+  return (
+    <div className="chart-surface" style={{ height }}>
+      <div
+        ref={containerRef}
+        className="chart-canvas"
+        style={{ height, display: failed ? 'none' : undefined }}
+        role="img"
+        aria-label={ariaLabel}
+      />
+      {failed && (
+        <div className="chart-fallback" role="img" aria-label={ariaLabel}>
+          {fallback}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function buildLineOption({
+  series,
+  markers,
+  xLabel,
+  yLabel,
+  logY,
+  selectedX,
+  palette,
+  zoom,
+}: {
+  series: LineSeries[];
+  markers: { x: number; label?: string; color?: string; dashed?: boolean }[];
+  xLabel: string;
+  yLabel: string;
+  logY: boolean;
+  selectedX?: number | null;
+  palette: ChartPalette;
+  zoom: { start: number; end: number };
+}): EChartsCoreOption {
+  const finiteSeries = series.map((item) => ({
+    ...item,
+    points: item.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y)),
+  }));
+  const allPoints = finiteSeries.flatMap((item) => item.points);
+  if (allPoints.length === 0) return {};
+  let xMin = Math.min(...allPoints.map((point) => point.x));
+  let xMax = Math.max(...allPoints.map((point) => point.x));
+  if (xMin === xMax) {
+    xMin -= 0.5;
+    xMax += 0.5;
+  }
+  const positiveYs = allPoints.map((point) => point.y).filter((value) => value > 0);
+  const effectiveLogY = logY && positiveYs.length > 0;
+  const markLineData: any[] = [];
+  for (const marker of markers) {
+    markLineData.push({
+      xAxis: marker.x,
+      lineStyle: {
+        color: marker.color ?? palette.marker,
+        width: 1.2,
+        type: marker.dashed === false ? 'solid' : 'dashed',
+        opacity: 0.75,
+      },
+      label: marker.label
+        ? {
+            show: true,
+            formatter: marker.label,
+            color: palette.marker,
+            fontSize: 10,
+            fontWeight: 600,
+            position: 'insideEndTop',
+          }
+        : { show: false },
+    });
+  }
+  if (selectedX != null && selectedX >= xMin && selectedX <= xMax) {
+    markLineData.push({
+      xAxis: selectedX,
+      lineStyle: { color: palette.primary, width: 1.6, type: 'dashed' },
+      label: { show: false },
+    });
+  }
+  const chartSeries = finiteSeries.map((item, index) => {
+    const points = item.points.filter((point) => !effectiveLogY || point.y > 0);
+    const seriesOption: any = {
+      name: item.name,
+      type: 'line',
+      data: points.map((point) => [point.x, point.y]),
+      showSymbol: points.length <= 40,
+      symbol: 'circle',
+      symbolSize: 5,
+      lineStyle: { color: item.color, width: 2.2, type: item.dashed ? 'dashed' : 'solid' },
+      itemStyle: { color: item.color },
+      emphasis: { focus: 'series' },
+      animation: false,
+    };
+    if (item.area) {
+      seriesOption.areaStyle = { color: item.color, opacity: 0.08 };
+    }
+    if (index === 0 && markLineData.length > 0) {
+      seriesOption.markLine = {
+        silent: true,
+        symbol: 'none',
+        data: markLineData,
+      };
+    }
+    return seriesOption;
+  });
+  return {
+    animation: false,
+    grid: { left: 64, right: 22, top: 20, bottom: 46 },
+    tooltip: {
+      ...tooltipBase(palette),
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' } },
+      formatter: (params: any) => {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return '';
+        const first = items[0];
+        const xValue = Array.isArray(first.value) ? Number(first.value[0]) : Number(first.axisValue);
+        const rows = items.map((item: any) => {
+          const itemSeries = finiteSeries.find((entry) => entry.name === item.seriesName);
+          const yValue = Array.isArray(item.value) ? Number(item.value[1]) : Number(item.value);
+          return tooltipRow(itemSeries?.color ?? palette.observed, item.seriesName ?? '', fmtMetric(yValue));
+        });
+        return tooltipHtml(`x ${fmtTick(xValue)}`, rows);
+      },
+    },
+    xAxis: {
+      type: 'value',
+      min: xMin,
+      max: xMax,
+      name: xLabel,
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    yAxis: {
+      type: effectiveLogY ? 'log' : 'value',
+      logBase: 10,
+      name: yLabel,
+      nameLocation: 'middle',
+      nameRotate: 90,
+      nameGap: 44,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        start: zoom.start,
+        end: zoom.end,
+        filterMode: 'none',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+      },
+    ],
+    series: chartSeries,
+  };
 }
 
 export function LineChart({
@@ -91,256 +632,121 @@ export function LineChart({
   ariaLabel: string;
   showLegend?: boolean;
 }) {
-  const { ref, width } = useElementWidth<HTMLDivElement>(620);
-  const [hover, setHover] = useState<{ px: number; py: number; text: string } | null>(null);
-  const margin = { top: 18, right: 18, bottom: 40, left: 56 };
-  const innerW = Math.max(120, width - margin.left - margin.right);
-  const innerH = height - margin.top - margin.bottom;
-  const allPoints = series.flatMap((item) => item.points).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-  const hasData = allPoints.length > 0;
-  let xMin = hasData ? Math.min(...allPoints.map((p) => p.x)) : 0;
-  let xMax = hasData ? Math.max(...allPoints.map((p) => p.x)) : 1;
-  if (xMin === xMax) {
-    xMin -= 0.5;
-    xMax += 0.5;
-  }
-  const yValues = allPoints
-    .map((p) => p.y)
-    .filter((v) => (logY ? v > 0 : true));
-  let yMin = yValues.length ? Math.min(...yValues) : 0;
-  let yMax = yValues.length ? Math.max(...yValues) : 1;
-  if (logY) {
-    const logMin = Math.log10(Math.max(yMin, 0.0001));
-    const logMax = Math.log10(Math.max(yMax, logMin + 0.01));
-    const pad = Math.max(0.05, (logMax - logMin) * 0.08);
-    yMin = Math.pow(10, logMin - pad);
-    yMax = Math.pow(10, logMax + pad);
-  } else if (yMin === yMax) {
-    yMin = yMin - Math.abs(yMin) * 0.05 - 1;
-    yMax = yMax + Math.abs(yMax) * 0.05 + 1;
-  } else {
-    const pad = (yMax - yMin) * 0.08;
-    yMin -= pad;
-    yMax += pad;
-  }
-  const xScale = (x: number) => margin.left + ((x - xMin) / (xMax - xMin)) * innerW;
-  const yScale = (y: number) => {
-    if (logY) {
-      const t = (Math.log10(Math.max(y, 0.0001)) - Math.log10(yMin)) / (Math.log10(yMax) - Math.log10(yMin));
-      return margin.top + innerH - t * innerH;
-    }
-    return margin.top + innerH - ((y - yMin) / (yMax - yMin)) * innerH;
-  };
-  const xTicks = useMemo(() => {
-    const raw = niceTicks(xMin, xMax, Math.max(3, Math.min(7, Math.floor(innerW / 90))));
-    return raw.filter((v) => Number.isFinite(v));
-  }, [xMin, xMax, innerW]);
-  const yTicks = niceTicks(yMin, yMax, 5);
-  const primary = series[0];
+  const palette = useChartPalette();
+  const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
+  const hasData = series.some((item) =>
+    item.points.some((point) => Number.isFinite(point.x) && Number.isFinite(point.y)),
+  );
+  const option = useMemo(
+    () =>
+      buildLineOption({
+        series,
+        markers,
+        xLabel,
+        yLabel,
+        logY,
+        selectedX,
+        palette,
+        zoom: { start: zoom.start, end: zoom.end },
+      }),
+    // `zoomed` changes when reset restores the zoom window; datazoom itself updates the ref only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [series, markers, xLabel, yLabel, logY, selectedX, palette, zoomed],
+  );
+  const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
+  const { containerRef, chartRef, ready, failed, resetZoom } = useEChart(option, handlers);
 
-  const handleMove = (event: React.MouseEvent<SVGSVGElement>) => {
-    if (!primary || !primary.points.length) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const px = event.clientX - rect.left;
-    const xValue = xMin + ((px - margin.left) / innerW) * (xMax - xMin);
-    let nearest = primary.points[0];
-    for (const point of primary.points) {
-      if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
-    }
-    const py = yScale(nearest.y);
-    const lines = series
-      .map((item) => {
-        const match = item.points.find((p) => p.x === nearest.x);
-        return match ? `${item.name}: ${match.y.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : null;
-      })
-      .filter(Boolean);
-    setHover({
-      px: xScale(nearest.x),
-      py,
-      text: `x ${nearest.x}${lines.length ? ` · ${lines.join(' · ')}` : ''}`,
-    });
-  };
+  useEffect(() => {
+    if (!ready || !onSelectX) return;
+    const chart = chartRef.current;
+    if (!chart) return;
+    const primary = series[0];
+    if (!primary || primary.points.length === 0) return;
+    const points = primary.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+    if (points.length === 0) return;
+    const zr = chart.getZr();
+    const handleClick = (event: any) => {
+      let xValue: number | null = null;
+      try {
+        if (!chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+        const converted = chart.convertFromPixel({ xAxisIndex: 0 }, event.offsetX);
+        if (typeof converted === 'number' && Number.isFinite(converted)) xValue = converted;
+        else if (Array.isArray(converted) && Number.isFinite(Number(converted[0]))) xValue = Number(converted[0]);
+      } catch {
+        return;
+      }
+      if (xValue == null) return;
+      let nearest = points[0];
+      for (const point of points) {
+        if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
+      }
+      onSelectX(nearest.x);
+    };
+    zr.on('click', handleClick);
+    return () => {
+      try {
+        zr.off('click', handleClick);
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [ready, onSelectX, series, chartRef]);
+
+  const fallbackSummary =
+    series
+      .map((item) => `${item.name}: ${item.points.length} point${item.points.length === 1 ? '' : 's'}`)
+      .join(' · ') || 'No chart data.';
 
   return (
-    <div className="chart-wrap" ref={ref}>
-      {showLegend && series.length > 0 && (
-        <div className="chart-legend" aria-hidden="true">
-          {series.map((item) => (
-            <span key={item.name} className="legend-item">
-              <span
-                className="legend-swatch"
-                style={{
-                  background: item.dashed ? 'transparent' : item.color,
-                  borderTop: item.dashed ? `2px dashed ${item.color}` : undefined,
-                  height: item.dashed ? 0 : undefined,
-                }}
-              />
-              {item.name}
-            </span>
-          ))}
-          {markers.some((m) => m.label) && (
-            <span className="legend-item">
-              <span className="legend-swatch legend-swatch-marker" /> Event
-            </span>
-          )}
-        </div>
-      )}
-      {!hasData ? (
-        <div className="chart-empty" style={{ height }}>
-          Waiting for data to plot.
-        </div>
-      ) : (
-        <svg
-          className="chart-svg"
-          width={width}
-          height={height}
-          role="img"
-          aria-label={ariaLabel}
-          onMouseMove={handleMove}
-          onMouseLeave={() => setHover(null)}
-          onClick={(event) => {
-            if (!onSelectX || !primary || !primary.points.length) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            const px = event.clientX - rect.left;
-            const xValue = xMin + ((px - margin.left) / innerW) * (xMax - xMin);
-            let nearest = primary.points[0];
-            for (const point of primary.points) {
-              if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
-            }
-            onSelectX(nearest.x);
-          }}
-        >
-          {yTicks.map((tick) => (
-            <g key={`y-${tick}`}>
-              <line
-                x1={margin.left}
-                x2={margin.left + innerW}
-                y1={yScale(tick)}
-                y2={yScale(tick)}
-                className="chart-grid"
-              />
-              <text x={margin.left - 8} y={yScale(tick) + 4} textAnchor="end" className="chart-tick">
-                {fmtTick(tick)}
-              </text>
-            </g>
-          ))}
-          {xTicks.map((tick) => (
-            <g key={`x-${tick}`}>
-              <line
-                x1={xScale(tick)}
-                x2={xScale(tick)}
-                y1={margin.top}
-                y2={margin.top + innerH}
-                className="chart-grid"
-              />
-              <text x={xScale(tick)} y={margin.top + innerH + 18} textAnchor="middle" className="chart-tick">
-                {fmtTick(tick)}
-              </text>
-            </g>
-          ))}
-          <line x1={margin.left} x2={margin.left + innerW} y1={margin.top + innerH} y2={margin.top + innerH} className="chart-axis" />
-          <line x1={margin.left} x2={margin.left} y1={margin.top} y2={margin.top + innerH} className="chart-axis" />
-          <text
-            x={margin.left + innerW / 2}
-            y={height - 6}
-            textAnchor="middle"
-            className="chart-axis-label"
-          >
-            {xLabel}
-          </text>
-          <text
-            transform={`translate(14 ${margin.top + innerH / 2}) rotate(-90)`}
-            textAnchor="middle"
-            className="chart-axis-label"
-          >
-            {yLabel}
-          </text>
-          {markers.map((marker, index) => (
-            <g key={`marker-${marker.x}-${index}`}>
-              <line
-                x1={xScale(marker.x)}
-                x2={xScale(marker.x)}
-                y1={margin.top}
-                y2={margin.top + innerH}
-                className="chart-marker"
-                style={{ stroke: marker.color }}
-                strokeDasharray={marker.dashed ? '4 4' : undefined}
-              />
-              {marker.label && (
-                <text x={xScale(marker.x) + 4} y={margin.top + 10} className="chart-marker-label">
-                  {marker.label}
-                </text>
+    <div className="chart-wrap">
+      {(showLegend || zoomed) && (
+        <div className="chart-toolbar">
+          {showLegend && series.length > 0 && (
+            <div className="chart-legend" aria-hidden="true">
+              {series.map((item) => (
+                <span key={item.name} className="legend-item">
+                  <span
+                    className="legend-swatch"
+                    style={{
+                      background: item.dashed ? 'transparent' : item.color,
+                      borderTop: item.dashed ? `2px dashed ${item.color}` : undefined,
+                      height: item.dashed ? 0 : undefined,
+                    }}
+                  />
+                  {item.name}
+                </span>
+              ))}
+              {markers.some((marker) => marker.label) && (
+                <span className="legend-item">
+                  <span className="legend-swatch legend-swatch-marker" /> Event
+                </span>
               )}
-            </g>
-          ))}
-          {selectedX != null && selectedX >= xMin && selectedX <= xMax && (
-            <line
-              x1={xScale(selectedX)}
-              x2={xScale(selectedX)}
-              y1={margin.top}
-              y2={margin.top + innerH}
-              className="chart-selected"
-            />
+            </div>
           )}
-          {series.map((item) => {
-            const filtered = item.points.filter((p) => Number.isFinite(p.x) && (!logY || p.y > 0));
-            if (!filtered.length) return null;
-            const path = filtered
-              .map((point, index) => `${index === 0 ? 'M' : 'L'}${xScale(point.x).toFixed(2)},${yScale(point.y).toFixed(2)}`)
-              .join(' ');
-            const areaPath = item.area
-              ? `${path} L${xScale(filtered[filtered.length - 1].x).toFixed(2)},${(margin.top + innerH).toFixed(2)} L${xScale(filtered[0].x).toFixed(2)},${(margin.top + innerH).toFixed(2)} Z`
-              : null;
-            return (
-              <g key={item.name}>
-                {areaPath && <path d={areaPath} fill={item.color} opacity={0.08} />}
-                <path
-                  d={path}
-                  fill="none"
-                  stroke={item.color}
-                  strokeWidth={2.2}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  strokeDasharray={item.dashed ? '6 4' : undefined}
-                />
-                {filtered.length <= 40 &&
-                  filtered.map((point) => (
-                    <circle
-                      key={`${item.name}-${point.x}`}
-                      cx={xScale(point.x)}
-                      cy={yScale(point.y)}
-                      r={2.6}
-                      fill={item.color}
-                    />
-                  ))}
-              </g>
-            );
-          })}
-          {hover && (
-            <g pointerEvents="none">
-              <line
-                x1={hover.px}
-                x2={hover.px}
-                y1={margin.top}
-                y2={margin.top + innerH}
-                className="chart-crosshair"
-              />
-              <circle cx={hover.px} cy={hover.py} r={4} fill="var(--surface)" stroke="var(--primary)" strokeWidth={2} />
-            </g>
+          {zoomed && (
+            <div className="chart-controls">
+              <button
+                type="button"
+                className="chart-btn"
+                onClick={() => {
+                  resetZoomState();
+                  resetZoom();
+                }}
+              >
+                Reset zoom
+              </button>
+            </div>
           )}
-        </svg>
-      )}
-      {hover && hasData && (
-        <div
-          className="chart-tooltip"
-          style={{
-            left: Math.min(Math.max(hover.px + 12, 8), width - 180),
-            top: Math.max(8, hover.py - 34),
-          }}
-        >
-          {hover.text}
         </div>
       )}
+      <ChartSurface
+        containerRef={containerRef}
+        height={height}
+        ariaLabel={ariaLabel}
+        failed={failed}
+        fallback={<p>{fallbackSummary}</p>}
+        hidden={!hasData}
+      />
     </div>
   );
 }
@@ -385,221 +791,811 @@ export function Sparkline({
 export function SwarmPlot({
   data,
   logScale = false,
+  onLogScaleChange,
   height = 300,
   ariaLabel,
 }: {
   data: SwarmSeries;
   logScale?: boolean;
+  onLogScaleChange?: (log: boolean) => void;
   height?: number;
   ariaLabel?: string;
 }) {
-  const { ref, width } = useElementWidth<HTMLDivElement>(620);
-  const margin = { top: 16, right: 18, bottom: 42, left: 54 };
-  const innerW = Math.max(120, width - margin.left - margin.right);
-  const innerH = Math.max(100, height - margin.top - margin.bottom);
-  const values = data.points.map((p) => (logScale ? Math.max(p.chisqd, 1e-6) : p.chisqd));
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const low = logScale ? Math.log10(min) : min - (max - min || 1) * 0.05;
-  const high = logScale ? Math.log10(max + (max - min || 1) * 0.05) : max + (max - min || 1) * 0.05;
-  const xScale = (value: number) => {
-    const v = logScale ? Math.log10(Math.max(value, 1e-6)) : value;
-    const denom = high - low || 1;
-    return margin.left + ((v - low) / denom) * innerW;
-  };
+  const palette = useChartPalette();
+  const [logState, setLogState] = useState(logScale);
+  const [hover, setHover] = useState<{ particle: number; swarm: number; chisqd: number; best: boolean } | null>(
+    null,
+  );
+  const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
+  const { containerRef, ready, failed, resetZoom } = useEChart(
+    useMemo(
+      () =>
+        buildSwarmOption({
+          data,
+          logScale: logState,
+          palette,
+          zoom: { start: zoom.start, end: zoom.end },
+        }),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [data, logState, palette, zoomed],
+    ),
+    useMemo<ChartEventHandlers>(
+      () => ({
+        datazoom: onDataZoom,
+        mouseover: (params: any) => {
+          const datum = params?.data;
+          if (datum && typeof datum.chisqd === 'number') {
+            setHover({
+              particle: datum.particle,
+              swarm: datum.swarm,
+              chisqd: datum.chisqd,
+              best: Boolean(datum.isBest),
+            });
+          }
+        },
+        globalout: () => setHover(null),
+      }),
+      [onDataZoom],
+    ),
+  );
+
+  useEffect(() => {
+    setLogState(logScale);
+  }, [logScale]);
+
+  useEffect(() => {
+    resetZoomState();
+    resetZoom();
+    setHover(null);
+  }, [data, resetZoomState, resetZoom]);
+
   const nSwarms = Math.max(1, data.n_swarms);
-  const band = innerH / nSwarms;
-  const xTicks = logScale
-    ? niceTicks(min, max, 5).map((tick) => Math.pow(10, tick))
-    : niceTicks(min, max, 5);
-  const best = data.points.find((p) => p.particle === data.best_particle);
+  const label = ariaLabel ?? `Swarm χ² distribution across ${nSwarms} swarms`;
+  const finite = data.points.filter((point) => Number.isFinite(point.chisqd));
+  const hasData = finite.length > 0;
+  const best = data.points.find((point) => point.particle === data.best_particle);
+  const toggleLog = () => {
+    const next = !logState;
+    setLogState(next);
+    onLogScaleChange?.(next);
+    resetZoomState();
+    resetZoom();
+    setHover(null);
+  };
+  const readout = hover
+    ? `Swarm S${hover.swarm} · particle ${hover.particle + 1} · χ² ${fmtMetric(hover.chisqd, 2)}${hover.best ? ' · global best' : ''}`
+    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ².`;
+  const fallbackText = `Swarm distribution: ${data.total_particles.toLocaleString()} particles across ${nSwarms} swarms${
+    data.sampled ? ' (sampled view)' : ''
+  }. Best χ² ${fmtMetric(data.best_chisqd, 2)}, median ${fmtMetric(data.percentiles?.p50, 2)}.`;
+
   return (
-    <div className="chart-wrap" ref={ref}>
-      <div className="chart-legend" aria-hidden="true">
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: 'var(--chart-observed)' }} /> Particle χ²
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch legend-swatch-best" /> Best particle
-        </span>
-        <span className="legend-meta">
-          {data.total_particles.toLocaleString()} particles · {nSwarms} swarms
-          {data.sampled ? ' · sampled view' : ''}
-          {logScale ? ' · log scale' : ''}
-        </span>
+    <div className="chart-wrap">
+      <div className="chart-toolbar">
+        <div className="chart-legend" aria-hidden="true">
+          <span className="legend-item">
+            <span className="legend-swatch" style={{ background: palette.observed }} /> Particle χ²
+          </span>
+          <span className="legend-item">
+            <span className="legend-swatch legend-swatch-best" /> Best particle
+          </span>
+          <span className="legend-meta">
+            {data.total_particles.toLocaleString()} particles · {nSwarms} swarms
+            {data.sampled ? ' · sampled view' : ''}
+            {logState ? ' · log scale' : ''}
+          </span>
+        </div>
+        <div className="chart-controls">
+          <button
+            type="button"
+            className={`chart-toggle${logState ? ' is-on' : ''}`}
+            aria-pressed={logState}
+            onClick={toggleLog}
+          >
+            Log χ² scale
+          </button>
+          <button
+            type="button"
+            className="chart-btn"
+            disabled={!zoomed}
+            onClick={() => {
+              resetZoomState();
+              resetZoom();
+            }}
+          >
+            Reset zoom
+          </button>
+        </div>
       </div>
-      <svg
-        className="chart-svg"
-        width={width}
+      <ChartSurface
+        containerRef={containerRef}
         height={height}
-        role="img"
-        aria-label={ariaLabel ?? `Swarm χ² distribution across ${nSwarms} swarms`}
-      >
-        {xTicks.map((tick) => (
-          <g key={`x-${tick}`}>
-            <line x1={xScale(tick)} x2={xScale(tick)} y1={margin.top} y2={margin.top + innerH} className="chart-grid" />
-            <text x={xScale(tick)} y={margin.top + innerH + 18} textAnchor="middle" className="chart-tick">
-              {fmtTick(tick)}
-            </text>
-          </g>
-        ))}
-        {Array.from({ length: nSwarms }, (_, index) => {
-          const y = margin.top + band * index + band / 2;
-          return (
-            <g key={`row-${index}`}>
-              <line x1={margin.left} x2={margin.left + innerW} y1={y} y2={y} className="chart-row-line" />
-              <text x={margin.left - 8} y={y + 4} textAnchor="end" className="chart-tick">
-                S{index + 1}
-              </text>
-            </g>
-          );
-        })}
-        <line x1={margin.left} x2={margin.left + innerW} y1={margin.top + innerH} y2={margin.top + innerH} className="chart-axis" />
-        <line x1={margin.left} x2={margin.left} y1={margin.top} y2={margin.top + innerH} className="chart-axis" />
-        <text x={margin.left + innerW / 2} y={height - 6} textAnchor="middle" className="chart-axis-label">
-          Particle χ²{logScale ? ' (log scale)' : ''}
-        </text>
-        {data.points.map((point) => {
-          const swarmIndex = Math.max(0, Math.min(nSwarms - 1, point.swarm - 1));
-          const centerY = margin.top + band * swarmIndex + band / 2;
-          const jitter = Math.sin(point.particle * 12.9898) * Math.min(band * 0.32, 10);
-          const isBest = point.particle === data.best_particle;
-          return (
-            <circle
-              key={`${point.swarm}-${point.particle}`}
-              cx={xScale(point.chisqd)}
-              cy={centerY + jitter}
-              r={isBest ? 4.2 : 2.4}
-              fill={isBest ? 'var(--chart-marker)' : 'var(--chart-observed)'}
-              opacity={isBest ? 1 : 0.62}
-              stroke={isBest ? 'var(--surface)' : undefined}
-              strokeWidth={isBest ? 1.5 : 0}
-            >
-              <title>{`Swarm ${point.swarm} · particle ${point.particle + 1} · χ² ${point.chisqd.toLocaleString(undefined, { maximumFractionDigits: 2 })}${isBest ? ' (global best)' : ''}`}</title>
-            </circle>
-          );
-        })}
-        {best && (
-          <text x={xScale(best.chisqd)} y={margin.top + band * Math.max(0, best.swarm - 1) - 2} textAnchor="middle" className="chart-marker-label">
-            best {fmtTick(best.chisqd)}
-          </text>
-        )}
-      </svg>
+        ariaLabel={label}
+        failed={failed}
+        fallback={<p>{fallbackText}</p>}
+        hidden={!hasData}
+      />
+      <div className="chart-readout" aria-live="polite">
+        {readout}
+      </div>
     </div>
   );
+}
+
+export function buildSwarmOption({
+  data,
+  logScale,
+  palette,
+  zoom,
+}: {
+  data: SwarmSeries;
+  logScale: boolean;
+  palette: ChartPalette;
+  zoom: { start: number; end: number };
+}): EChartsCoreOption {
+  const nSwarms = Math.max(1, data.n_swarms);
+  const finite = data.points.filter((point) => Number.isFinite(point.chisqd));
+  if (finite.length === 0) return {};
+  const positive = finite.filter((point) => point.chisqd > 0);
+  const effectiveLog = logScale && positive.length > 0;
+  let xMin: number;
+  let xMax: number;
+  let xPosition: (value: number) => number;
+  let xFormatter: (value: number) => string;
+  let tickValues: number[];
+  if (effectiveLog) {
+    const logAxis = buildLogAxis(
+      Math.min(...positive.map((point) => point.chisqd)),
+      Math.max(...positive.map((point) => point.chisqd)),
+      5,
+    );
+    xMin = logAxis.low;
+    xMax = logAxis.high;
+    xPosition = (value) => Math.log10(Math.max(value, 1e-12));
+    xFormatter = (value) => fmtTick(Math.pow(10, value));
+    tickValues = logAxis.ticks.map((tick) => tick.position);
+  } else {
+    const min = Math.min(...finite.map((point) => point.chisqd));
+    const max = Math.max(...finite.map((point) => point.chisqd));
+    const pad = min === max ? Math.max(Math.abs(min) * 0.1, 1) : (max - min) * 0.08;
+    xMin = min - pad;
+    xMax = max + pad;
+    xPosition = (value) => value;
+    xFormatter = (value) => fmtTick(value);
+    tickValues = niceTicks(xMin, xMax, 5);
+  }
+  const bestValue = data.best_chisqd;
+  const singleSwarm = nSwarms === 1;
+  const scatterData = finite
+    .filter((point) => !effectiveLog || point.chisqd > 0)
+    .map((point) => {
+      const swarmIndex = Math.max(0, Math.min(nSwarms - 1, Math.round(point.swarm) - 1));
+      const rawJitter = Math.sin((point.particle + 1) * 12.9898 + point.swarm * 3.17) * 0.26;
+      const baseY = singleSwarm ? 0.5 : swarmIndex;
+      const yMinBound = singleSwarm ? 0.1 : 0;
+      const yMaxBound = singleSwarm ? 0.9 : nSwarms - 1;
+      const yPosition = Math.max(yMinBound, Math.min(yMaxBound, baseY + rawJitter));
+      const isBest = point.particle === data.best_particle;
+      return {
+        value: [xPosition(point.chisqd), yPosition],
+        particle: point.particle,
+        swarm: point.swarm,
+        chisqd: point.chisqd,
+        isBest,
+        symbolSize: isBest ? 10 : 5,
+        itemStyle: isBest
+          ? { color: palette.marker, borderColor: palette.surface, borderWidth: 1.5, opacity: 1 }
+          : { color: palette.observed, opacity: 0.62 },
+        label: isBest
+          ? {
+              show: true,
+              position: 'top',
+              formatter: `best ${fmtMetric(bestValue, 2)}`,
+              color: palette.marker,
+              fontSize: 10,
+              fontWeight: 600,
+            }
+          : undefined,
+      };
+    });
+  const swarmTicks = Array.from({ length: nSwarms }, (_, index) => index);
+  return {
+    animation: false,
+    grid: { left: 54, right: 22, top: 18, bottom: 46 },
+    tooltip: {
+      ...tooltipBase(palette),
+      trigger: 'item',
+      formatter: (params: any) => {
+        const datum = params?.data;
+        if (!datum) return '';
+        const rows = [
+          tooltipRow(palette.residual, 'Sub-swarm', `S${datum.swarm}`),
+          tooltipRow(palette.calculated, 'Particle', String(datum.particle + 1)),
+          tooltipRow(palette.observed, 'χ²', fmtMetric(datum.chisqd, 3)),
+        ];
+        if (datum.isBest) rows.push(tooltipRow(palette.marker, 'Status', 'global best'));
+        return tooltipHtml(`Particle ${datum.particle + 1}`, rows);
+      },
+    },
+    xAxis: {
+      type: 'value',
+      min: xMin,
+      max: xMax,
+      name: `Particle χ²${effectiveLog ? ' (log scale)' : ''}`,
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisTick: { show: true, customValues: tickValues },
+      axisLabel: {
+        ...axisLabelStyle(palette),
+        customValues: tickValues,
+        formatter: (value: number) => xFormatter(value),
+        hideOverlap: true,
+      },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      max: singleSwarm ? 1 : nSwarms - 1,
+      interval: singleSwarm ? 0.5 : 1,
+      ...axisLineStyle(palette),
+      axisTick: { show: false },
+      axisLabel: {
+        ...axisLabelStyle(palette),
+        formatter: (value: number) => {
+          if (singleSwarm) return Math.abs(value - 0.5) < 1e-6 ? 'S1' : '';
+          return Number.isInteger(value) && value >= 0 && value < nSwarms ? `S${value + 1}` : '';
+        },
+      },
+      splitLine: { show: true, lineStyle: { color: palette.grid, type: 'dashed' } },
+    },
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        start: zoom.start,
+        end: zoom.end,
+        filterMode: 'none',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+      },
+    ],
+    series: [
+      {
+        name: 'Particle χ²',
+        type: 'scatter',
+        data: scatterData,
+        symbol: 'circle',
+        emphasis: { scale: 1.6 },
+        animation: false,
+      },
+    ],
+  };
+}
+
+export function buildProfileOption({
+  data,
+  palette,
+  visibility,
+  height,
+  zoom,
+}: {
+  data: ProfileSeries;
+  palette: ChartPalette;
+  visibility: { observed: boolean; calculated: boolean; residual: boolean };
+  height: number;
+  zoom: { start: number; end: number };
+}): EChartsCoreOption {
+  const points = alignProfileSeries(data);
+  if (points.length === 0) return {};
+  const xs = points.map((point) => point.x);
+  const xMin = Math.min(...xs);
+  const xMax = Math.max(...xs);
+  const topValues = points.flatMap((point) => [point.observed, point.calculated]);
+  let yMin = Math.min(...topValues);
+  let yMax = Math.max(...topValues);
+  const yPad = yMax === yMin ? Math.max(Math.abs(yMin) * 0.05, 1) : (yMax - yMin) * 0.08;
+  yMin -= yPad;
+  yMax += yPad;
+  const maxResidual = Math.max(...points.map((point) => Math.abs(point.residual)), 1e-6);
+  const residualLimit = maxResidual * 1.1;
+  const marginTop = 18;
+  const marginBottom = 38;
+  const plotTotal = height - marginTop - marginBottom;
+  const gap = 26;
+  const topHeight = Math.max(90, Math.round((plotTotal - gap) * 0.68));
+  const bottomHeight = Math.max(50, plotTotal - gap - topHeight);
+  const bottomTop = marginTop + topHeight + gap;
+  const axisName = data.x_label || '2θ (°)';
+  const nearestPoint = (xValue: number) => {
+    let nearest = points[0];
+    for (const point of points) {
+      if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
+    }
+    return nearest;
+  };
+  const series: any[] = [
+    {
+      name: 'Observed',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: visibility.observed ? points.map((point) => [point.x, point.observed]) : [],
+      showSymbol: false,
+      lineStyle: { color: palette.observed, width: 1.6 },
+      itemStyle: { color: palette.observed },
+      animation: false,
+      z: 3,
+    },
+    {
+      name: 'Calculated',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: visibility.calculated ? points.map((point) => [point.x, point.calculated]) : [],
+      showSymbol: false,
+      lineStyle: { color: palette.calculated, width: 1.4, type: 'dashed' },
+      itemStyle: { color: palette.calculated },
+      animation: false,
+      z: 2,
+    },
+    {
+      name: 'Residual ΔI/σ',
+      type: 'line',
+      xAxisIndex: 1,
+      yAxisIndex: 1,
+      data: visibility.residual ? points.map((point) => [point.x, point.residual]) : [],
+      showSymbol: false,
+      lineStyle: { color: palette.residual, width: 1.2 },
+      itemStyle: { color: palette.residual },
+      areaStyle: { color: palette.residual, opacity: 0.1 },
+      animation: false,
+      z: 2,
+    },
+  ];
+  const xAxisBase = {
+    type: 'value' as const,
+    min: xMin,
+    max: xMax,
+    ...axisLineStyle(palette),
+    axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+    axisPointer: { show: true, lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' } },
+  };
+  return {
+    animation: false,
+    axisPointer: {
+      link: [{ xAxisIndex: 'all' }],
+      lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' },
+    },
+    grid: [
+      { left: 64, right: 22, top: marginTop, height: topHeight },
+      { left: 64, right: 22, top: bottomTop, height: bottomHeight },
+    ],
+    tooltip: {
+      ...tooltipBase(palette),
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' } },
+      formatter: (params: any) => {
+        const items = Array.isArray(params) ? params : [params];
+        const first = items[0];
+        if (!first) return '';
+        const raw = first.axisValue ?? (Array.isArray(first.value) ? first.value[0] : undefined);
+        const xValue = Number(raw);
+        if (!Number.isFinite(xValue)) return '';
+        const point = nearestPoint(xValue);
+        const rows = [
+          tooltipRow(palette.observed, 'Observed', fmtMetric(point.observed, 2)),
+          tooltipRow(palette.calculated, 'Calculated', fmtMetric(point.calculated, 2)),
+          tooltipRow(palette.residual, 'Residual ΔI/σ', fmtMetric(point.residual, 2)),
+        ];
+        return tooltipHtml(`${axisName} ${fmtMetric(point.x, 3)}`, rows);
+      },
+    },
+    xAxis: [
+      { ...xAxisBase, gridIndex: 0, axisLabel: { show: false }, splitLine: { show: true, lineStyle: { color: palette.grid } } },
+      {
+        ...xAxisBase,
+        gridIndex: 1,
+        name: axisName,
+        nameLocation: 'middle',
+        nameGap: 26,
+        nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+        splitLine: { show: true, lineStyle: { color: palette.grid } },
+      },
+    ],
+    yAxis: [
+      {
+        type: 'value',
+        gridIndex: 0,
+        min: yMin,
+        max: yMax,
+        name: 'Intensity',
+        nameLocation: 'middle',
+        nameRotate: 90,
+        nameGap: 46,
+        nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+        ...axisLineStyle(palette),
+        axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+        splitLine: { show: true, lineStyle: { color: palette.grid } },
+      },
+      {
+        type: 'value',
+        gridIndex: 1,
+        min: -residualLimit,
+        max: residualLimit,
+        interval: residualLimit,
+        name: 'ΔI/σ',
+        nameLocation: 'middle',
+        nameRotate: 90,
+        nameGap: 42,
+        nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+        ...axisLineStyle(palette),
+        axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+        splitLine: { show: true, lineStyle: { color: palette.grid } },
+      },
+    ],
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: [0, 1],
+        start: zoom.start,
+        end: zoom.end,
+        filterMode: 'none',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+      },
+    ],
+    series,
+  };
 }
 
 export function ProfileChart({
   data,
   height = 380,
   ariaLabel,
+  showReadout = true,
 }: {
   data: ProfileSeries;
   height?: number;
   ariaLabel?: string;
+  showReadout?: boolean;
 }) {
-  const { ref, width } = useElementWidth<HTMLDivElement>(620);
-  const margin = { top: 18, right: 18, bottom: 38, left: 58 };
-  const innerW = Math.max(120, width - margin.left - margin.right);
-  const gap = 18;
-  const topH = Math.max(110, (height - margin.top - margin.bottom - gap) * 0.7);
-  const bottomY = margin.top + topH + gap;
-  const bottomH = Math.max(60, height - margin.top - margin.bottom - gap - topH);
-  const n = Math.min(data.x.length, data.observed.length, data.calculated.length, data.residual.length);
-  const xs = data.x.slice(0, n);
-  const xMin = xs.length ? xs[0] : 0;
-  const xMax = xs.length ? xs[xs.length - 1] : 1;
-  const xScale = (value: number) => margin.left + ((value - xMin) / (xMax - xMin || 1)) * innerW;
-  const topValues = [...data.observed.slice(0, n), ...data.calculated.slice(0, n)];
-  let yMin = topValues.length ? Math.min(...topValues) : 0;
-  let yMax = topValues.length ? Math.max(...topValues) : 1;
-  const pad = (yMax - yMin || 1) * 0.08;
-  yMin -= pad;
-  yMax += pad;
-  const yTop = (value: number) => margin.top + topH - ((value - yMin) / (yMax - yMin || 1)) * topH;
-  const residuals = data.residual.slice(0, n);
-  const maxResid = residuals.length ? Math.max(...residuals.map((v) => Math.abs(v)), 1) : 1;
-  const yResid = (value: number) => bottomY + bottomH / 2 - (value / maxResid) * (bottomH / 2) * 0.92;
-  const pathFor = (values: number[], scaleY: (value: number) => number) =>
-    values
-      .map((value, index) => `${index === 0 ? 'M' : 'L'}${xScale(xs[index]).toFixed(2)},${scaleY(value).toFixed(2)}`)
-      .join(' ');
-  const xTicks = niceTicks(xMin, xMax, Math.max(3, Math.min(7, Math.floor(innerW / 90))));
-  const topTicks = niceTicks(yMin, yMax, 4);
-  const residTicks = [-maxResid, 0, maxResid];
+  const palette = useChartPalette();
+  const [visibility, setVisibility] = useState({ observed: true, calculated: true, residual: true });
+  const [cursor, setCursor] = useState<ProfileDatum | null>(null);
+  const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
+  const points = useMemo(() => alignProfileSeries(data), [data]);
+  const label = ariaLabel ?? 'Observed and calculated diffraction profile with residual';
+  const axisName = data.x_label || '2θ (°)';
+
+  const option = useMemo(
+    () =>
+      buildProfileOption({
+        data,
+        palette,
+        visibility,
+        height,
+        zoom: { start: zoom.start, end: zoom.end },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, palette, visibility, height, zoomed],
+  );
+
+  const handlers = useMemo<ChartEventHandlers>(
+    () => ({
+      datazoom: onDataZoom,
+      updateAxisPointer: (params: any) => {
+        const axes: any[] = Array.isArray(params?.axesInfo) ? params.axesInfo : [];
+        const info = axes.find((entry) => entry?.axisDim === 'x') ?? axes[0];
+        if (!info) return;
+        const raw = info.value;
+        const xValue = Array.isArray(raw) ? Number(raw[0]) : Number(raw);
+        if (!Number.isFinite(xValue) || points.length === 0) return;
+        let nearest = points[0];
+        for (const point of points) {
+          if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
+        }
+        setCursor(nearest);
+      },
+      globalout: () => setCursor(null),
+    }),
+    [onDataZoom, points],
+  );
+
+  const { containerRef, failed, resetZoom } = useEChart(option, handlers);
+  useEffect(() => {
+    resetZoomState();
+    resetZoom();
+    setCursor(null);
+  }, [data, resetZoomState, resetZoom]);
+  const hasData = points.length > 0;
+  const toggleSeries = (key: keyof typeof visibility) =>
+    setVisibility((current) => ({ ...current, [key]: !current[key] }));
+  const readout = cursor
+    ? `Cursor · ${axisName} ${fmtMetric(cursor.x, 3)} · Observed ${fmtMetric(cursor.observed, 2)} · Calculated ${fmtMetric(cursor.calculated, 2)} · Residual ${fmtMetric(cursor.residual, 2)}`
+    : `Hover or drag across the profile to read ${axisName}, observed, calculated and residual values.`;
+  const fallbackText = `Profile series: ${points.length} points (${axisName}${
+    data.downsampled ? `, downsampled ×${data.stride}` : ''
+  }). ΔI/σ max ${fmtMetric(Math.max(...points.map((point) => Math.abs(point.residual)), 0), 2)}.`;
+
   return (
-    <div className="chart-wrap" ref={ref}>
-      <div className="chart-legend" aria-hidden="true">
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: 'var(--chart-observed)' }} /> Observed
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: 'var(--chart-calculated)' }} /> Calculated
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: 'var(--chart-residual)' }} /> Residual ΔI/σ
-        </span>
-        {data.downsampled && <span className="legend-meta">downsampled ×{data.stride}</span>}
+    <div className="chart-wrap">
+      <div className="chart-toolbar">
+        <div className="chart-legend" role="group" aria-label="Series visibility">
+          <button
+            type="button"
+            className={`legend-toggle${visibility.observed ? '' : ' is-off'}`}
+            aria-pressed={visibility.observed}
+            onClick={() => toggleSeries('observed')}
+          >
+            <span className="legend-swatch" style={{ background: palette.observed }} /> Observed
+          </button>
+          <button
+            type="button"
+            className={`legend-toggle${visibility.calculated ? '' : ' is-off'}`}
+            aria-pressed={visibility.calculated}
+            onClick={() => toggleSeries('calculated')}
+          >
+            <span className="legend-swatch" style={{ background: palette.calculated }} /> Calculated
+          </button>
+          <button
+            type="button"
+            className={`legend-toggle${visibility.residual ? '' : ' is-off'}`}
+            aria-pressed={visibility.residual}
+            onClick={() => toggleSeries('residual')}
+          >
+            <span className="legend-swatch" style={{ background: palette.residual }} /> Residual ΔI/σ
+          </button>
+          {data.downsampled && <span className="legend-meta">downsampled ×{data.stride}</span>}
+        </div>
+        <div className="chart-controls">
+          <button
+            type="button"
+            className="chart-btn"
+            disabled={!zoomed}
+            onClick={() => {
+              resetZoomState();
+              resetZoom();
+            }}
+          >
+            Reset zoom
+          </button>
+        </div>
       </div>
-      <svg
-        className="chart-svg"
-        width={width}
+      <ChartSurface
+        containerRef={containerRef}
         height={height}
-        role="img"
-        aria-label={ariaLabel ?? 'Observed and calculated diffraction profile with residual'}
-      >
-        {topTicks.map((tick) => (
-          <g key={`yt-${tick}`}>
-            <line x1={margin.left} x2={margin.left + innerW} y1={yTop(tick)} y2={yTop(tick)} className="chart-grid" />
-            <text x={margin.left - 8} y={yTop(tick) + 4} textAnchor="end" className="chart-tick">
-              {fmtTick(tick)}
-            </text>
-          </g>
-        ))}
-        {xTicks.map((tick) => (
-          <g key={`x-${tick}`}>
-            <line x1={xScale(tick)} x2={xScale(tick)} y1={margin.top} y2={margin.top + topH} className="chart-grid" />
-            <line x1={xScale(tick)} x2={xScale(tick)} y1={bottomY} y2={bottomY + bottomH} className="chart-grid" />
-            <text x={xScale(tick)} y={bottomY + bottomH + 17} textAnchor="middle" className="chart-tick">
-              {fmtTick(tick)}
-            </text>
-          </g>
-        ))}
-        <line x1={margin.left} x2={margin.left + innerW} y1={margin.top + topH} y2={margin.top + topH} className="chart-axis" />
-        <line x1={margin.left} x2={margin.left} y1={margin.top} y2={margin.top + topH} className="chart-axis" />
-        <text transform={`translate(14 ${margin.top + topH / 2}) rotate(-90)`} textAnchor="middle" className="chart-axis-label">
-          Intensity
-        </text>
-        <path d={pathFor(data.observed.slice(0, n), yTop)} fill="none" stroke="var(--chart-observed)" strokeWidth={1.8} />
-        <path d={pathFor(data.calculated.slice(0, n), yTop)} fill="none" stroke="var(--chart-calculated)" strokeWidth={1.6} strokeDasharray="5 3" />
-        {residTicks.map((tick) => (
-          <g key={`r-${tick}`}>
-            <line
-              x1={margin.left}
-              x2={margin.left + innerW}
-              y1={yResid(tick)}
-              y2={yResid(tick)}
-              className={tick === 0 ? 'chart-axis' : 'chart-grid'}
-            />
-            <text x={margin.left - 8} y={yResid(tick) + 4} textAnchor="end" className="chart-tick">
-              {fmtTick(tick)}
-            </text>
-          </g>
-        ))}
-        <line x1={margin.left} x2={margin.left} y1={bottomY} y2={bottomY + bottomH} className="chart-axis" />
-        <path
-          d={pathFor(data.residual.slice(0, n), yResid)}
-          fill="none"
-          stroke="var(--chart-residual)"
-          strokeWidth={1.3}
-        />
-        <text x={margin.left + innerW / 2} y={height - 5} textAnchor="middle" className="chart-axis-label">
-          {data.x_label || '2θ (°)'}
-        </text>
-        <text transform={`translate(14 ${bottomY + bottomH / 2}) rotate(-90)`} textAnchor="middle" className="chart-axis-label">
-          ΔI/σ
-        </text>
-      </svg>
+        ariaLabel={label}
+        failed={failed}
+        fallback={<p>{fallbackText}</p>}
+        hidden={!hasData}
+      />
+      {showReadout && (
+        <div className="chart-readout" aria-live="polite">
+          {readout}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function buildLrSweepOption({
+  sweep,
+  palette,
+}: {
+  sweep: NormalisedLrSweep;
+  palette: ChartPalette;
+}): EChartsCoreOption {
+  if (sweep.points.length === 0) return {};
+  const lrs = sweep.points.map((point) => point.learningRate);
+  const logAxis = buildLogAxis(Math.min(...lrs), Math.max(...lrs), 5);
+  const xPosition = (learningRate: number) => Math.log10(Math.max(learningRate, 1e-12));
+  const tickPositions = logAxis.ticks.map((tick) => tick.position);
+  const losses = sweep.points.map((point) => point.loss);
+  const normalised = sweep.points.map((point) => point.normalised);
+  let lossMin = Math.min(...losses);
+  let lossMax = Math.max(...losses);
+  const lossPad = lossMax === lossMin ? Math.max(Math.abs(lossMin) * 0.05, 1) : (lossMax - lossMin) * 0.1;
+  lossMin -= lossPad;
+  lossMax += lossPad;
+  let normMin = Math.min(...normalised);
+  let normMax = Math.max(...normalised);
+  const normPad = normMax === normMin ? Math.max(Math.abs(normMin) * 0.05, 0.1) : (normMax - normMin) * 0.1;
+  normMin -= normPad;
+  normMax += normPad;
+  const nearestPoint = (xValue: number) => {
+    let nearest = sweep.points[0];
+    for (const point of sweep.points) {
+      if (Math.abs(xPosition(point.learningRate) - xValue) < Math.abs(xPosition(nearest.learningRate) - xValue)) {
+        nearest = point;
+      }
+    }
+    return nearest;
+  };
+  const markLineData: any[] = [];
+  if (sweep.selected) {
+    markLineData.push({
+      xAxis: xPosition(sweep.selected.learningRate),
+      lineStyle: { color: palette.marker, width: 1.2, type: 'dashed', opacity: 0.8 },
+      label: { show: false },
+    });
+  }
+  const series: any[] = [
+    {
+      name: 'Raw loss',
+      type: 'line',
+      yAxisIndex: 0,
+      data: sweep.points.map((point) => [xPosition(point.learningRate), point.loss]),
+      symbol: 'circle',
+      symbolSize: 7,
+      lineStyle: { color: palette.observed, width: 2 },
+      itemStyle: { color: palette.observed },
+      animation: false,
+      markLine: { silent: true, symbol: 'none', data: markLineData },
+    },
+    {
+      name: 'Loss / min loss',
+      type: 'line',
+      yAxisIndex: 1,
+      data: sweep.points.map((point) => [xPosition(point.learningRate), point.normalised]),
+      symbol: 'circle',
+      symbolSize: 6,
+      lineStyle: { color: palette.calculated, width: 1.8, type: 'dashed' },
+      itemStyle: { color: palette.calculated },
+      animation: false,
+    },
+  ];
+  if (sweep.selected) {
+    series.push({
+      name: 'Selected learning rate',
+      type: 'scatter',
+      yAxisIndex: 0,
+      data: [
+        {
+          value: [xPosition(sweep.selected.learningRate), sweep.selected.loss],
+          learningRate: sweep.selected.learningRate,
+          loss: sweep.selected.loss,
+          normalised: sweep.selected.normalised,
+        },
+      ],
+      symbolSize: 12,
+      itemStyle: { color: palette.marker, borderColor: palette.surface, borderWidth: 2 },
+      label: {
+        show: true,
+        position: 'top',
+        formatter: `selected ${fmtLr(sweep.selected.learningRate)}`,
+        color: palette.marker,
+        fontSize: 10,
+        fontWeight: 600,
+      },
+      z: 10,
+      animation: false,
+    });
+  }
+  return {
+    animation: false,
+    grid: { left: 64, right: 64, top: 34, bottom: 46 },
+    tooltip: {
+      ...tooltipBase(palette),
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' } },
+      formatter: (params: any) => {
+        const items = Array.isArray(params) ? params : [params];
+        const first = items[0];
+        if (!first) return '';
+        const raw = first.axisValue ?? (Array.isArray(first.value) ? first.value[0] : undefined);
+        const xValue = Number(raw);
+        if (!Number.isFinite(xValue)) return '';
+        const point = nearestPoint(xValue);
+        const rows = [
+          tooltipRow(palette.observed, 'Raw loss', fmtMetric(point.loss, 2)),
+          tooltipRow(palette.calculated, 'Loss / min loss', fmtMetric(point.normalised, 3)),
+        ];
+        if (point.selected) rows.push(tooltipRow(palette.marker, 'Status', 'selected'));
+        return tooltipHtml(`lr ${fmtLr(point.learningRate)}`, rows);
+      },
+    },
+    xAxis: {
+      type: 'value',
+      min: logAxis.low,
+      max: logAxis.high,
+      name: 'Trial learning rate (log scale)',
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisTick: { show: true, customValues: tickPositions },
+      axisLabel: {
+        ...axisLabelStyle(palette),
+        customValues: tickPositions,
+        formatter: (value: number) => fmtTick(Math.pow(10, value)),
+        hideOverlap: true,
+      },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    yAxis: [
+      {
+        type: 'value',
+        min: lossMin,
+        max: lossMax,
+        name: 'Raw loss',
+        nameLocation: 'middle',
+        nameRotate: 90,
+        nameGap: 46,
+        nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+        ...axisLineStyle(palette),
+        axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+        splitLine: { show: true, lineStyle: { color: palette.grid } },
+      },
+      {
+        type: 'value',
+        min: normMin,
+        max: normMax,
+        name: 'Loss / min loss',
+        nameLocation: 'middle',
+        nameRotate: 90,
+        nameGap: 46,
+        nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+        ...axisLineStyle(palette),
+        axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+        splitLine: { show: false },
+      },
+    ],
+    series,
+  };
+}
+
+export function LearningRateChart({
+  data,
+  selectedLr,
+  height = 260,
+  ariaLabel = 'Learning-rate sweep: raw and normalised loss per trial learning rate',
+}: {
+  data: LearningRateResult;
+  selectedLr?: number | null;
+  height?: number;
+  ariaLabel?: string;
+}) {
+  const palette = useChartPalette();
+  const sweep = useMemo(() => normaliseLrSweep(data, selectedLr), [data, selectedLr]);
+  const option = useMemo(() => buildLrSweepOption({ sweep, palette }), [sweep, palette]);
+  const { containerRef, failed } = useEChart(option);
+  const hasData = sweep.points.length > 0;
+  const selectedLabel = sweep.selected
+    ? `Selected lr ${fmtLr(sweep.selected.learningRate)} · raw loss ${fmtMetric(sweep.selected.loss, 2)} · loss / min ${fmtMetric(sweep.selected.normalised, 3)}`
+    : sweep.selectedLr != null
+      ? `Selected learning rate ${fmtLr(sweep.selectedLr)} is not one of the recorded trial values.`
+      : `Minimum recorded loss ${fmtMetric(sweep.minLoss ?? NaN, 2)} across ${sweep.points.length} trials.`;
+  return (
+    <div className="chart-wrap">
+      <div className="chart-toolbar">
+        <div className="chart-legend" aria-hidden="true">
+          <span className="legend-item">
+            <span className="legend-swatch" style={{ background: palette.observed }} /> Raw loss
+          </span>
+          <span className="legend-item">
+            <span className="legend-swatch" style={{ background: palette.calculated }} /> Loss / min loss
+          </span>
+          <span className="legend-item">
+            <span className="legend-swatch legend-swatch-best" /> Selected trial
+          </span>
+        </div>
+      </div>
+      <ChartSurface
+        containerRef={containerRef}
+        height={height}
+        ariaLabel={ariaLabel}
+        failed={failed}
+        fallback={<p>{selectedLabel}</p>}
+        hidden={!hasData}
+      />
+      <div className="chart-readout" aria-live="polite">
+        {hasData ? selectedLabel : 'No per-trial sweep samples recorded.'}
+      </div>
     </div>
   );
 }

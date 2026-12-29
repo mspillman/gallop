@@ -24,7 +24,7 @@ const SHORTCUTS = [
   { keys: ['Esc'], description: 'Close dialogs, drawers and overlays' },
   { keys: ['Alt', '←'], description: 'Previous Setup step' },
   { keys: ['Alt', '→'], description: 'Next Setup step' },
-  { keys: ['Ctrl', 'Enter'], description: 'Launch run from Setup › Review & launch when ready' },
+  { keys: ['Ctrl', 'Enter'], description: 'Launch the current draft from any Setup step when it is ready' },
 ];
 
 export function App() {

@@ -387,8 +387,8 @@ function ResultsHelp() {
       </Card>
       <Card title="Prototype limits">
         <ul className="help-list">
-          <li>Local-optimiser step progress and per-device multi-GPU progress are not streamed by the current Runner; progress is iteration-granular with an honest note.</li>
-          <li>The learning-rate sweep curve is not emitted by Runner; the selected rate is recorded, the curve is deferred.</li>
+          <li>Local-optimiser step progress is streamed during single-device runs; per-device multi-GPU local progress is not yet streamed and multi-GPU runs report aggregate iteration progress only.</li>
+          <li>The learning-rate sweep curve and selected rate are saved after the learning-rate phase and shown in Results; live trial progress is streamed in the monitor.</li>
           <li>Trajectory animation playback/HTML artifacts are not generated; the flag is passed through and noted.</li>
           <li>Results structures are per-iteration CIFs written by the optimiser; best CIF copies the lowest-χ² iteration.</li>
         </ul>

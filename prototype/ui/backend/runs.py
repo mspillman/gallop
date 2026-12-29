@@ -140,6 +140,8 @@ class RunRecord:
     last_iteration_at: float | None = None
     completed_steps: int = 0
     payload: dict[str, Any] = field(default_factory=dict)
+    local_progress_seq: int = 0
+    local_progress_event: dict[str, Any] | None = None
 
 
 class RunManager:
@@ -334,6 +336,19 @@ class RunManager:
         snapshot = _read_json(run_dir / "snapshot.json") or {}
         terminal = snapshot.get("status") in TERMINAL_STATUSES
         return events, terminal
+
+    def read_local_progress_since(
+        self, run_id: str, after_seq: int = 0
+    ) -> tuple[dict[str, Any] | None, int]:
+        """Return the latest transient local-progress event newer than ``after_seq``."""
+        with self._lock:
+            record = self._records.get(run_id)
+            if record is None:
+                return None, after_seq
+            event = record.local_progress_event
+            if event is None or int(event["seq"]) <= after_seq:
+                return None, after_seq
+            return dict(event), int(event["seq"])
 
     # ------------------------------------------------------------------
     # Creating and launching runs
@@ -646,6 +661,8 @@ class RunManager:
         self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
     ) -> dict[str, Any]:
         """Apply one event to the snapshot, finalise on terminal events, and persist."""
+        if event_type == "local.progress":
+            return self._apply_local_progress_locked(record, data, timestamp)
         event_id = record.next_event_id
         record.next_event_id += 1
         event = {
@@ -671,6 +688,30 @@ class RunManager:
         self._persist_snapshot(record)
         self._condition.notify_all()
         return event
+
+    def _apply_local_progress_locked(
+        self, record: RunRecord, data: dict[str, Any], timestamp: str
+    ) -> dict[str, Any]:
+        """Update the in-memory snapshot and live SSE slot without persisting an event."""
+        event_data = {
+            "phase": str(data.get("phase", "optimise")),
+            "run_index": int(data.get("run_index", 0)),
+            "local_iteration": int(data.get("local_iteration", 0)),
+            "local_total_iterations": int(data.get("local_total_iterations", 0)),
+            "min_chisqd": data.get("min_chisqd"),
+            "elapsed_seconds": data.get("elapsed_seconds"),
+        }
+        record.snapshot["local_progress"] = {**event_data, "updated_at": timestamp}
+        record.local_progress_seq += 1
+        transient = {
+            "seq": record.local_progress_seq,
+            "type": "local.progress",
+            "data": event_data,
+            "timestamp": timestamp,
+        }
+        record.local_progress_event = transient
+        self._condition.notify_all()
+        return transient
 
     def _apply_nonterminal(
         self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
@@ -714,7 +755,22 @@ class RunManager:
             snapshot.setdefault("provenance", {})["warnings"] = snapshot.get("warnings", [])
             return
         if event_type == "learning_rate.completed":
-            snapshot["selected_lr"] = data.get("selected_lr")
+            raw = data or {}
+            try:
+                trial_values = [float(value) for value in raw.get("trial_values", [])]
+                losses = [float(value) for value in raw.get("losses", [])]
+            except (TypeError, ValueError):
+                trial_values, losses = [], []
+            selected_lr = raw.get("learning_rate")
+            if selected_lr is None:
+                selected_lr = raw.get("selected_lr")
+            snapshot["learning_rate"] = {
+                "trial_values": trial_values,
+                "losses": losses,
+                "multiplication_factor": raw.get("multiplication_factor"),
+                "learning_rate": selected_lr,
+            }
+            snapshot["selected_lr"] = selected_lr
             return
         if event_type == "iteration.started":
             snapshot["status"] = "running"

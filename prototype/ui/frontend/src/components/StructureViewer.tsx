@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PreviewAtom, PreviewFragment, StructurePreview } from '../types';
 import { Spinner } from './ui';
+import './restraint-picker.css';
 
 declare global {
   interface Window {
@@ -26,6 +28,116 @@ function load3Dmol(): Promise<boolean> {
 
 export type ViewerStyle = 'sphere-stick' | 'stick' | 'line';
 
+interface PreviewModelAtom {
+  atom: PreviewAtom;
+  fragment: PreviewFragment;
+}
+
+interface PreviewModel {
+  data: string;
+  atoms: PreviewModelAtom[];
+  bonds: Array<[number, number]>;
+}
+
+const LIGHT_BACKGROUND = '#FFFFFF';
+const DARK_BACKGROUND = '#0B1120';
+const PICK_COLORS = ['#f97316', '#0ea5e9', '#22c55e', '#a855f7'];
+
+function sanitizeCifToken(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return 'X';
+  return trimmed.replace(/\s+/g, '_').replace(/['"]/g, '');
+}
+
+function buildPreviewModel(preview: StructurePreview): PreviewModel | null {
+  const atoms: PreviewModelAtom[] = [];
+  const bonds: Array<[number, number]> = [];
+  for (const fragment of preview.fragments) {
+    for (const atom of fragment.atoms) atoms.push({ atom, fragment });
+    for (const pair of fragment.bonds) {
+      if (
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        Number.isFinite(pair[0]) &&
+        Number.isFinite(pair[1])
+      ) {
+        bonds.push([pair[0], pair[1]]);
+      }
+    }
+  }
+  if (!atoms.length) return null;
+  const lines = [
+    'data_preview',
+    'loop_',
+    '_atom_site_group_PDB',
+    '_atom_site_id',
+    '_atom_site_type_symbol',
+    '_atom_site_label',
+    '_atom_site_auth_atom_id',
+    '_atom_site_Cartn_x',
+    '_atom_site_Cartn_y',
+    '_atom_site_Cartn_z',
+    '_atom_site_occupancy',
+    '_atom_site_B_iso_or_equiv',
+  ];
+  for (const { atom } of atoms) {
+    const label = sanitizeCifToken(atom.label || `${atom.element}${atom.serial}`);
+    const element = sanitizeCifToken(atom.element || 'X');
+    lines.push(
+      `ATOM ${atom.serial} ${element} ${label} ${label} ${atom.x.toFixed(6)} ${atom.y.toFixed(6)} ${atom.z.toFixed(6)} 1.0 20.0`,
+    );
+  }
+  return { data: lines.join('\n'), atoms, bonds };
+}
+
+function baseStyleSpec(styleMode: ViewerStyle) {
+  if (styleMode === 'sphere-stick') {
+    return { sphere: { scale: 0.15 }, stick: { radius: 0.25 } };
+  }
+  if (styleMode === 'stick') return { stick: { radius: 0.18 } };
+  return { line: { linewidth: 2 } };
+}
+
+function tintedStyleSpec(styleMode: ViewerStyle, color: string, opacity?: number) {
+  const alpha = opacity === undefined ? {} : { opacity };
+  if (styleMode === 'sphere-stick') {
+    return { sphere: { scale: 0.15, color, ...alpha }, stick: { radius: 0.25, color, ...alpha } };
+  }
+  if (styleMode === 'stick') return { stick: { radius: 0.18, color, ...alpha } };
+  return { line: { linewidth: 2, color, ...alpha } };
+}
+
+function highlightStyleSpec(styleMode: ViewerStyle, color: string, scale = 0.27) {
+  if (styleMode === 'sphere-stick') {
+    return {
+      sphere: { scale, color },
+      stick: { radius: Math.max(0.25, scale * 0.85), color },
+    };
+  }
+  if (styleMode === 'stick') return { stick: { radius: Math.max(0.2, scale * 0.85), color } };
+  return { line: { linewidth: 4, color } };
+}
+
+function clearManagedLabels(viewer: any, labelsRef: { current: any[] }) {
+  for (const label of labelsRef.current) {
+    try {
+      viewer.removeLabel?.(label);
+    } catch {
+      /* ignore stale label handles */
+    }
+  }
+  labelsRef.current = [];
+}
+
+function previewAtomProperties(fragment: PreviewFragment, atom: PreviewAtom) {
+  return {
+    previewSerial: atom.serial,
+    label: atom.label,
+    hydrogen: atom.is_hydrogen,
+    fragmentIndex: fragment.fragment_index,
+  };
+}
+
 export function StructureViewer({
   cif,
   loading = false,
@@ -37,6 +149,12 @@ export function StructureViewer({
   resetSignal = 0,
   ariaLabel = 'Interactive 3D structure viewer',
   emptyMessage = 'Select a completed iteration to view its structure.',
+  preview = null,
+  pickMode = false,
+  pickedSerials,
+  onAtomPick,
+  showLabels = false,
+  hoveredSerial,
 }: {
   cif: string | null;
   loading?: boolean;
@@ -48,11 +166,46 @@ export function StructureViewer({
   resetSignal?: number;
   ariaLabel?: string;
   emptyMessage?: string;
+  preview?: StructurePreview | null;
+  pickMode?: boolean;
+  pickedSerials?: number[];
+  onAtomPick?: (atom: PreviewAtom, fragment: PreviewFragment) => void;
+  showLabels?: boolean;
+  hoveredSerial?: number | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<any>(null);
+  const modelRef = useRef<any>(null);
+  const managedLabelsRef = useRef<any[]>([]);
+  const savedViewRef = useRef<any>(null);
+  const hasLoadedRef = useRef(false);
+  const resetRequestedRef = useRef(false);
+  const lastModelSignatureRef = useRef('');
+  const themeRef = useRef(theme);
+  const onAtomPickRef = useRef(onAtomPick);
+  themeRef.current = theme;
+  onAtomPickRef.current = onAtomPick;
+
   const [engineReady, setEngineReady] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [viewerReady, setViewerReady] = useState(false);
+  const [modelVersion, setModelVersion] = useState(0);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [internalHovered, setInternalHovered] = useState<number | null>(null);
+
+  // Key preview model construction off content so validation responses that only
+  // change draft settings do not rebuild models or reset labels unnecessarily.
+  const previewSignature = useMemo(() => (preview ? JSON.stringify(preview) : ''), [preview]);
+  const previewModel = useMemo(
+    () => (preview ? buildPreviewModel(preview) : null),
+    [previewSignature],
+  );
+  const previewIgnoreH = Boolean(preview?.ignore_h);
+  const modelSignature = previewModel
+    ? `preview:${previewSignature}`
+    : cif
+      ? `cif:${pickMode ? 'pick' : 'assembly'}:${cif}`
+      : '';
+  const hasContent = modelSignature.length > 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -64,10 +217,9 @@ export function StructureViewer({
     };
   }, []);
 
+  // Create WebGL viewer once; all later updates mutate this instance in place.
   useEffect(() => {
-    if (engineReady !== 'ready' || !cif || !containerRef.current) return;
-    let disposed = false;
-    setRenderError(null);
+    if (engineReady !== 'ready' || !containerRef.current || viewerRef.current) return;
     try {
       const probe = document.createElement('canvas');
       const webgl =
@@ -80,117 +232,466 @@ export function StructureViewer({
         );
         return;
       }
-      if (viewerRef.current) {
-        try {
-          viewerRef.current.clear();
-        } catch {
-          /* ignore teardown errors */
-        }
-        viewerRef.current = null;
-      }
-      containerRef.current.innerHTML = '';
-      const backgroundColor = theme === 'dark' ? '#0B1120' : '#FFFFFF';
-      const viewer = window.$3Dmol.createViewer(containerRef.current, {
-        backgroundColor,
+      const viewer = window.$3Dmol!.createViewer(containerRef.current, {
+        backgroundColor: themeRef.current === 'dark' ? DARK_BACKGROUND : LIGHT_BACKGROUND,
         antialias: true,
       });
-      viewer.addModel(cif, 'cif', {
-        doAssembly: true,
-        normalizeAssembly: true,
-        duplicateAssemblyAtoms: true,
-      });
-      if (styleMode === 'sphere-stick') {
-        viewer.setStyle({}, { sphere: { scale: 0.15 }, stick: { radius: 0.25 } });
-      } else if (styleMode === 'stick') {
-        viewer.setStyle({}, { stick: { radius: 0.18 } });
-      } else {
-        viewer.setStyle({}, { line: { linewidth: 2 } });
-      }
-      if (showCell) viewer.addUnitCell();
-      viewer.zoomTo();
-      viewer.render();
       viewerRef.current = viewer;
+      setViewerReady(true);
     } catch {
       setRenderError(
         'The 3D structure could not be rendered in this browser. Use the structure summary and CIF download instead.',
       );
     }
-    return () => {
-      disposed = true;
-      if (disposed && viewerRef.current) {
+  }, [engineReady]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewerReady || !viewer) return;
+    if (!modelSignature) {
+      if (!modelRef.current && lastModelSignatureRef.current === '') return;
+      if (modelRef.current) {
         try {
-          viewerRef.current.clear();
+          const view = viewer.getView?.();
+          if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
         } catch {
           /* ignore */
         }
       }
-    };
-  }, [cif, showCell, styleMode, theme, engineReady]);
-
-  useEffect(() => {
-    if (resetSignal > 0 && viewerRef.current) {
+      clearManagedLabels(viewer, managedLabelsRef);
+      const previousModel = modelRef.current;
+      if (previousModel && typeof viewer.removeUnitCell === 'function') {
+        try {
+          viewer.removeUnitCell(previousModel);
+        } catch {
+          /* ignore */
+        }
+      }
       try {
-        viewerRef.current.zoomTo();
-        viewerRef.current.render();
+        viewer.removeAllModels?.();
+      } catch {
+        /* ignore */
+      }
+      modelRef.current = null;
+      lastModelSignatureRef.current = '';
+      setModelVersion((version) => version + 1);
+      try {
+        viewer.render?.();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    if (lastModelSignatureRef.current === modelSignature && modelRef.current) return;
+
+    if (modelRef.current) {
+      try {
+        const view = viewer.getView?.();
+        if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
       } catch {
         /* ignore */
       }
     }
-  }, [resetSignal]);
+    clearManagedLabels(viewer, managedLabelsRef);
+    const previousModel = modelRef.current;
+    if (previousModel && typeof viewer.removeUnitCell === 'function') {
+      try {
+        viewer.removeUnitCell(previousModel);
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      viewer.removeAllModels?.();
+    } catch {
+      /* ignore */
+    }
+    modelRef.current = null;
+    setRenderError(null);
 
-  useEffect(
-    () => () => {
-      if (viewerRef.current) {
+    const usePreview = Boolean(previewModel);
+    const modelData = usePreview ? previewModel!.data : cif;
+    try {
+      if (!modelData) return;
+      const options = usePreview
+        ? {
+            doAssembly: false,
+            duplicateAssemblyAtoms: false,
+            normalizeAssembly: false,
+            assignBonds: false,
+          }
+        : pickMode
+          ? { doAssembly: false, duplicateAssemblyAtoms: false, normalizeAssembly: false }
+          : { doAssembly: true, normalizeAssembly: true, duplicateAssemblyAtoms: true };
+      const model = viewer.addModel(modelData, 'cif', options);
+      if (usePreview && previewModel) {
+        const modelAtoms: any[] =
+          typeof model.selectedAtoms === 'function' ? model.selectedAtoms({}) : [];
+        const bySerial = new Map<number, any>();
+        previewModel.atoms.forEach((entry, index) => {
+          const target = modelAtoms[index];
+          if (!target) return;
+          target.index = index;
+          target.serial = entry.atom.serial;
+          target.atom = entry.atom.label;
+          target.elem = entry.atom.element;
+          target.properties = {
+            ...(target.properties ?? {}),
+            ...previewAtomProperties(entry.fragment, entry.atom),
+          };
+          target.bonds = [];
+          target.bondOrder = [];
+          bySerial.set(entry.atom.serial, target);
+        });
+        for (const [serialA, serialB] of previewModel.bonds) {
+          const atomA = bySerial.get(serialA);
+          const atomB = bySerial.get(serialB);
+          if (!atomA || !atomB) continue;
+          if (typeof atomA.index !== 'number' || typeof atomB.index !== 'number') continue;
+          if (!atomA.bonds.includes(atomB.index)) {
+            atomA.bonds.push(atomB.index);
+            atomA.bondOrder.push(1);
+          }
+          if (!atomB.bonds.includes(atomA.index)) {
+            atomB.bonds.push(atomA.index);
+            atomB.bondOrder.push(1);
+          }
+        }
+      }
+      modelRef.current = model;
+      const shouldZoom = !hasLoadedRef.current || resetRequestedRef.current;
+      resetRequestedRef.current = false;
+      if (shouldZoom) {
+        viewer.zoomTo?.();
+        hasLoadedRef.current = true;
         try {
-          viewerRef.current.clear();
+          const view = viewer.getView?.();
+          if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
         } catch {
           /* ignore */
         }
-        viewerRef.current = null;
+      } else if (savedViewRef.current && typeof viewer.setView === 'function') {
+        viewer.setView(savedViewRef.current);
       }
+      lastModelSignatureRef.current = modelSignature;
+      try {
+        viewer.render?.();
+      } catch {
+        /* ignore */
+      }
+    } catch {
+      modelRef.current = null;
+      lastModelSignatureRef.current = '';
+      setRenderError(
+        'The 3D structure could not be rendered in this browser. Use the structure summary and CIF download instead.',
+      );
+    }
+    setModelVersion((version) => version + 1);
+  }, [viewerReady, modelSignature, previewModel, cif, pickMode]);
+
+  // Apply style, highlight, labels and pick callbacks without touching the camera.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewerReady || !viewer || !modelRef.current) return;
+    try {
+      viewer.setStyle({}, baseStyleSpec(styleMode));
+      if (previewIgnoreH && previewModel) {
+        viewer.setStyle(
+          { properties: { hydrogen: true } },
+          tintedStyleSpec(styleMode, '#94a3b8', 0.25),
+        );
+      }
+      const entryBySerial = new Map<number, PreviewModelAtom>();
+      if (previewModel) {
+        for (const entry of previewModel.atoms) entryBySerial.set(entry.atom.serial, entry);
+      }
+      const pickedList = pickedSerials ?? [];
+      pickedList.forEach((serial, index) => {
+        if (!entryBySerial.has(serial)) return;
+        viewer.setStyle(
+          { serial },
+          highlightStyleSpec(styleMode, PICK_COLORS[index % PICK_COLORS.length]),
+        );
+      });
+      const effectiveHover = hoveredSerial !== undefined ? hoveredSerial : internalHovered;
+      if (effectiveHover != null) {
+        const entry = entryBySerial.get(effectiveHover);
+        if (entry && !(previewIgnoreH && entry.atom.is_hydrogen)) {
+          viewer.setStyle({ serial: effectiveHover }, highlightStyleSpec(styleMode, '#facc15', 0.24));
+        }
+      }
+
+      clearManagedLabels(viewer, managedLabelsRef);
+      const dark = theme === 'dark';
+      if (previewModel && showLabels) {
+        for (const entry of previewModel.atoms) {
+          if (previewIgnoreH && entry.atom.is_hydrogen) continue;
+          if (pickedList.includes(entry.atom.serial)) continue;
+          const label = viewer.addLabel?.(entry.atom.label, {
+            position: { x: entry.atom.x, y: entry.atom.y, z: entry.atom.z },
+            fontSize: 11,
+            fontColor: dark ? '#f8fafc' : '#0f172a',
+            backgroundColor: dark ? '#1e293b' : '#ffffff',
+            backgroundOpacity: 0.72,
+            borderThickness: 0,
+            inFront: true,
+          });
+          if (label) managedLabelsRef.current.push(label);
+        }
+      }
+      if (previewModel && pickedList.length) {
+        pickedList.forEach((serial, index) => {
+          const entry = entryBySerial.get(serial);
+          if (!entry) return;
+          const label = viewer.addLabel?.(`${index + 1} · ${entry.atom.label}`, {
+            position: { x: entry.atom.x, y: entry.atom.y, z: entry.atom.z },
+            fontSize: 12,
+            fontColor: '#ffffff',
+            backgroundColor: PICK_COLORS[index % PICK_COLORS.length],
+            backgroundOpacity: 0.95,
+            borderThickness: 0,
+            inFront: true,
+          });
+          if (label) managedLabelsRef.current.push(label);
+        });
+      }
+      if (previewModel && effectiveHover != null) {
+        const entry = entryBySerial.get(effectiveHover);
+        if (
+          entry &&
+          !(previewIgnoreH && entry.atom.is_hydrogen) &&
+          !showLabels &&
+          !pickedList.includes(effectiveHover)
+        ) {
+          const label = viewer.addLabel?.(`${entry.atom.label} (${entry.atom.element})`, {
+            position: { x: entry.atom.x, y: entry.atom.y, z: entry.atom.z },
+            fontSize: 11,
+            fontColor: dark ? '#f8fafc' : '#0f172a',
+            backgroundColor: dark ? '#334155' : '#e2e8f0',
+            backgroundOpacity: 0.9,
+            borderThickness: 0,
+            inFront: true,
+          });
+          if (label) managedLabelsRef.current.push(label);
+        }
+      }
+
+      viewer.render?.();
+    } catch {
+      setRenderError(
+        'The 3D structure could not be rendered in this browser. Use the structure summary and CIF download instead.',
+      );
+    }
+  }, [
+    viewerReady,
+    modelVersion,
+    styleMode,
+    previewIgnoreH,
+    previewModel,
+    pickedSerials,
+    hoveredSerial,
+    showLabels,
+    theme,
+    internalHovered,
+  ]);
+
+  // Register clickable/hoverable atoms for picking without re-running style updates on hover.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewerReady || !viewer || !modelRef.current) return;
+    try {
+      viewer.setClickable?.({}, false, () => {});
+      viewer.setHoverable?.(
+        {},
+        false,
+        () => {},
+        () => {},
+      );
+      if (pickMode && previewModel) {
+        const pickable = previewModel.atoms.filter(
+          (entry) => !(previewIgnoreH && entry.atom.is_hydrogen),
+        );
+        const serials = pickable.map((entry) => entry.atom.serial);
+        const lookup = new Map(pickable.map((entry) => [entry.atom.serial, entry]));
+        if (serials.length > 0) {
+          viewer.setClickable?.({ serial: serials }, true, (atomObj: any) => {
+            const serial = Number(
+              atomObj?.properties?.previewSerial ?? atomObj?.serial,
+            );
+            const entry = lookup.get(serial);
+            if (entry) onAtomPickRef.current?.(entry.atom, entry.fragment);
+          });
+          viewer.setHoverable?.(
+            { serial: serials },
+            true,
+            (atomObj: any) => {
+              const serial = Number(
+                atomObj?.properties?.previewSerial ?? atomObj?.serial,
+              );
+              setInternalHovered(Number.isFinite(serial) ? serial : null);
+            },
+            () => setInternalHovered(null),
+          );
+        }
+      }
+    } catch {
+      /* ignore interaction setup failures */
+    }
+  }, [viewerReady, modelVersion, pickMode, previewIgnoreH, previewModel]);
+
+  // Unit cell display toggles independently of the camera.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    const model = modelRef.current;
+    if (!viewerReady || !viewer || !model) return;
+    try {
+      if (typeof viewer.removeUnitCell === 'function') viewer.removeUnitCell(model);
+      if (showCell && !previewModel && typeof viewer.addUnitCell === 'function') {
+        viewer.addUnitCell(model);
+      }
+      viewer.render?.();
+    } catch {
+      /* ignore */
+    }
+  }, [viewerReady, modelVersion, showCell, previewModel]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewerReady || !viewer) return;
+    try {
+      viewer.setBackgroundColor?.(theme === 'dark' ? DARK_BACKGROUND : LIGHT_BACKGROUND);
+      viewer.render?.();
+    } catch {
+      /* ignore */
+    }
+  }, [theme, viewerReady]);
+
+  useEffect(() => {
+    if (resetSignal <= 0) return;
+    const viewer = viewerRef.current;
+    if (!viewerReady || !viewer || !modelRef.current) {
+      resetRequestedRef.current = true;
+      return;
+    }
+    try {
+      viewer.zoomTo?.();
+      const view = viewer.getView?.();
+      if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
+      viewer.render?.();
+    } catch {
+      /* ignore */
+    }
+  }, [resetSignal, viewerReady]);
+
+  useEffect(
+    () => () => {
+      const viewer = viewerRef.current;
+      if (viewer) {
+        try {
+          viewer.clear();
+        } catch {
+          /* ignore */
+        }
+      }
+      viewerRef.current = null;
+      modelRef.current = null;
+      managedLabelsRef.current = [];
     },
     [],
   );
 
   return (
-    <div className="viewer-shell" style={{ minHeight: height }}>
-      {loading && (
-        <div className="viewer-overlay">
-          <Spinner size={22} label="Loading structure" />
-          <span>Loading structure…</span>
+    <div className="viewer-with-fallback">
+      <div className="viewer-shell" style={{ minHeight: height }}>
+        {loading && (
+          <div className="viewer-overlay">
+            <Spinner size={22} label="Loading structure" />
+            <span>Loading structure…</span>
+          </div>
+        )}
+        {error && !loading && (
+          <div className="viewer-overlay viewer-error" role="alert">
+            <strong>Structure unavailable</strong>
+            <span>{error}</span>
+          </div>
+        )}
+        {!loading && !error && renderError && (
+          <div className="viewer-overlay viewer-error" role="alert">
+            <strong>3D viewer unavailable</strong>
+            <span>{renderError}</span>
+          </div>
+        )}
+        {!loading && !error && !renderError && !hasContent && engineReady !== 'unavailable' && (
+          <div className="viewer-overlay viewer-empty">{emptyMessage}</div>
+        )}
+        {engineReady === 'unavailable' && (
+          <div className="viewer-overlay viewer-error">
+            <strong>3D viewer unavailable offline</strong>
+            <span>
+              The vendored 3Dmol.js asset could not be loaded. The CIF download remains available in the
+              Files tab, and the structure summary above describes the model.
+            </span>
+          </div>
+        )}
+        <div
+          ref={containerRef}
+          className="viewer-canvas"
+          style={{
+            height,
+            display: engineReady === 'unavailable' || Boolean(renderError) ? 'none' : 'block',
+          }}
+          role="img"
+          aria-label={ariaLabel}
+        />
+      </div>
+      {pickMode && preview && previewModel && (
+        <div className="viewer-pick-fallback" role="group" aria-label="Accessible atom list for picking">
+          <div className="viewer-pick-fallback-head">
+            <strong>Atom list</strong>
+            <span>Use Tab and Enter or Space to pick atoms without the 3D canvas.</span>
+          </div>
+          {preview.fragments.map((fragment) => (
+            <div
+              key={`${fragment.fragment_index}-${fragment.filename}`}
+              className="viewer-pick-group"
+            >
+              <div className="viewer-pick-group-name mono">{fragment.filename}</div>
+              <div className="viewer-pick-atoms">
+                {fragment.atoms.map((atom) => {
+                  const disabled = Boolean(preview.ignore_h && atom.is_hydrogen);
+                  const picked = Boolean(pickedSerials?.includes(atom.serial));
+                  return (
+                    <button
+                      key={atom.serial}
+                      type="button"
+                      className={`viewer-pick-atom ${picked ? 'is-picked' : ''} ${disabled ? 'is-disabled' : ''}`}
+                      disabled={disabled}
+                      aria-pressed={picked}
+                      title={
+                        disabled
+                          ? 'Hydrogens are removed for this run'
+                          : `Pick ${atom.label} (${atom.element})`
+                      }
+                      onClick={() => onAtomPick?.(atom, fragment)}
+                      onMouseEnter={() => setInternalHovered(atom.serial)}
+                      onMouseLeave={() =>
+                        setInternalHovered((current) => (current === atom.serial ? null : current))
+                      }
+                      onFocus={() => setInternalHovered(atom.serial)}
+                      onBlur={() =>
+                        setInternalHovered((current) => (current === atom.serial ? null : current))
+                      }
+                    >
+                      <span className="mono">{atom.label}</span>
+                      <span className="viewer-pick-atom-el">{atom.element}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
-      {error && !loading && (
-        <div className="viewer-overlay viewer-error" role="alert">
-          <strong>Structure unavailable</strong>
-          <span>{error}</span>
-        </div>
-      )}
-      {!loading && !error && renderError && (
-        <div className="viewer-overlay viewer-error" role="alert">
-          <strong>3D viewer unavailable</strong>
-          <span>{renderError}</span>
-        </div>
-      )}
-      {!loading && !error && !renderError && !cif && engineReady !== 'unavailable' && (
-        <div className="viewer-overlay viewer-empty">{emptyMessage}</div>
-      )}
-      {engineReady === 'unavailable' && (
-        <div className="viewer-overlay viewer-error">
-          <strong>3D viewer unavailable offline</strong>
-          <span>
-            The vendored 3Dmol.js asset could not be loaded. The CIF download remains available in the
-            Files tab, and the structure summary above describes the model.
-          </span>
-        </div>
-      )}
-      <div
-        ref={containerRef}
-        className="viewer-canvas"
-        style={{ height, display: engineReady === 'unavailable' || !cif || Boolean(renderError) ? 'none' : 'block' }}
-        role="img"
-        aria-label={ariaLabel}
-      />
     </div>
   );
 }

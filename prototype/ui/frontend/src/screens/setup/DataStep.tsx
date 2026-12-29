@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { api } from '../../api';
 import { useApp } from '../../state';
+import { Link } from '../../router';
 import { Badge, Banner, Button, Card, EmptyState, Field, IconButton, NumberInput, Toggle } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { FileRef, Issue, Programme } from '../../types';
@@ -21,22 +22,11 @@ const KIND_BY_PROGRAMME: Record<Programme, Set<string>> = {
 };
 
 export function DataStep({ onNext }: { onNext: () => void }) {
-  const {
-    draft,
-    updateDraft,
-    validation,
-    workspaceId,
-    examples,
-    loadExample,
-    pushToast,
-    flushSave,
-    applyDraft,
-  } = useApp();
+  const { draft, updateDraft, validation, workspaceId, pushToast, flushSave, applyDraft } = useApp();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState<string[]>([]);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
-  const [openingExample, setOpeningExample] = useState<string | null>(null);
 
   if (!draft) return null;
   const required = programmeRequiredFiles(draft.programme);
@@ -116,49 +106,8 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     return { tone: 'ok', text: 'Parsed / ready' };
   };
 
-  const handleExample = async (exampleId: string) => {
-    setOpeningExample(exampleId);
-    try {
-      await loadExample(exampleId);
-    } catch (error) {
-      pushToast(error instanceof Error ? error.message : 'Could not load example.', 'error');
-    } finally {
-      setOpeningExample(null);
-    }
-  };
-
   return (
     <div className="step-content">
-      <Card
-        title="Start from a packaged example"
-        subtitle="Repo-owned DASH datasets with companion files and Z-matrices — no external data required."
-        className="example-strip"
-      >
-        <div className="example-mini-grid">
-          {examples.map((example) => (
-            <div key={example.id} className="example-mini">
-              <div>
-                <strong>{example.name}</strong>
-                <div className="example-mini-meta">
-                  <Badge tone="primary">{example.programme}</Badge>
-                  <Badge>{example.zmatrices.length} ZM</Badge>
-                  <Badge>{example.total_dof ?? '—'} DoF</Badge>
-                </div>
-              </div>
-              <Button
-                size="sm"
-                variant={draft.example_id === example.id ? 'primary' : 'secondary'}
-                icon={draft.example_id === example.id ? 'check' : 'arrow-right'}
-                loading={openingExample === example.id}
-                onClick={() => void handleExample(example.id)}
-              >
-                {draft.example_id === example.id ? 'Loaded' : 'Use example'}
-              </Button>
-            </div>
-          ))}
-        </div>
-      </Card>
-
       <Card
         title="Data programme"
         subtitle="Choose the source of the Pawley refinement or single-crystal data. Required files and accepted formats adapt to the selection."
@@ -302,9 +251,9 @@ export function DataStep({ onNext }: { onNext: () => void }) {
               </Button>
             }
           >
-            Drop a {draft.programme} dataset and at least one <code>.zmatrix</code> fragment, or pick an example above.
-            DASH datasets need the <code>.sdi</code> plus its <code>.hcv</code>, <code>.pik</code>, <code>.tic</code>{' '}
-            and <code>.dsl</code> companions.
+            Drop a {draft.programme} dataset and at least one <code>.zmatrix</code> fragment, or pick a packaged
+            example from <Link to="/" className="text-link">Start</Link>. DASH datasets need the <code>.sdi</code> plus
+            its <code>.hcv</code>, <code>.pik</code>, <code>.tic</code> and <code>.dsl</code> companions.
           </EmptyState>
         ) : (
           <div className="table-scroll">

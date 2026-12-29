@@ -19,10 +19,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from pydantic import ValidationError
 
 from gallop.config import RunSettings
 from gallop.core.crystal import Crystal
+from gallop.core.fragments import Fragment
 from gallop.io.zmatrix import add_zmatrix, read_fragment
 
 from capabilities import backend_issues, preview_backend, probe_devices
@@ -32,7 +34,10 @@ from models import (
     FileRef,
     FileRole,
     Issue,
+    PreviewAtom,
+    PreviewFragment,
     Programme,
+    StructurePreview,
     StructureSummary,
     ValidationResult,
 )
@@ -292,6 +297,88 @@ def _aggregate_checks(
     _event_warnings(settings, issues)
 
 
+def _build_structure_preview(
+    parsed_fragments: list[tuple[ResolvedFile, Fragment]],
+    ignore_h: bool,
+) -> StructurePreview | None:
+    """Build picking geometry from parsed fragments' initial Cartesian models.
+
+    Coordinates come from the full model so every atom has a position; H atoms
+    are flagged via ``is_hydrogen``/``in_no_h_model`` and the frontend disables
+    them when ``ignore_h`` is effective. Bonds are the Z-matrix bond-parent
+    connections expressed as global serial pairs. Any unexpected shape or
+    missing coordinate array omits the preview rather than failing validation.
+    """
+    preview_fragments: list[PreviewFragment] = []
+    all_labels: list[str] = []
+    next_serial = 1
+    try:
+        for fragment_index, (zm, fragment) in enumerate(parsed_fragments):
+            coords = fragment.initial_cartesian
+            elements = [str(element) for element in fragment.elements]
+            labels = [str(label) for label in fragment.atom_names]
+            if coords is None or len(elements) == 0 or len(labels) != len(elements):
+                return None
+            if int(coords.shape[0]) != len(elements) or int(coords.shape[1]) != 3:
+                return None
+            no_h_coords = getattr(fragment, "initial_cartesian_no_H", None)
+            has_no_h_model = (
+                no_h_coords is not None
+                and getattr(no_h_coords, "ndim", 0) == 2
+                and int(no_h_coords.shape[0]) == len(getattr(fragment, "elements_no_H", ()))
+                and int(no_h_coords.shape[1]) == 3
+            )
+            base_serial = next_serial
+            atoms: list[PreviewAtom] = []
+            for local_index, (label, element) in enumerate(zip(labels, elements)):
+                is_hydrogen = element.strip().upper() == "H"
+                x, y, z = (float(value) for value in coords[local_index])
+                atoms.append(
+                    PreviewAtom(
+                        serial=base_serial + local_index,
+                        local_index=local_index,
+                        label=label,
+                        element=element,
+                        is_hydrogen=is_hydrogen,
+                        x=x,
+                        y=y,
+                        z=z,
+                        in_no_h_model=bool(has_no_h_model and not is_hydrogen),
+                    )
+                )
+                all_labels.append(label)
+            next_serial = base_serial + len(atoms)
+            bonds: list[list[int]] = []
+            seen_bonds: set[tuple[int, int]] = set()
+            for index, parent in enumerate(np.asarray(fragment.bond_connection)):
+                parent_index = int(parent)
+                if parent_index < 0 or parent_index >= len(atoms) or parent_index == index:
+                    continue
+                pair = tuple(
+                    sorted((base_serial + parent_index, base_serial + int(index)))
+                )
+                if pair not in seen_bonds:
+                    seen_bonds.add(pair)
+                    bonds.append([pair[0], pair[1]])
+            preview_fragments.append(
+                PreviewFragment(
+                    fragment_index=fragment_index,
+                    filename=zm.ref.original_name,
+                    atoms=atoms,
+                    bonds=bonds,
+                )
+            )
+    except Exception:
+        return None
+    if not preview_fragments:
+        return None
+    return StructurePreview(
+        ignore_h=ignore_h,
+        labels_unique=len(set(all_labels)) == len(all_labels),
+        fragments=preview_fragments,
+    )
+
+
 def _parse_structure(
     draft: Draft,
     effective_settings: RunSettings,
@@ -305,6 +392,8 @@ def _parse_structure(
 ) -> tuple[StructureSummary | None, list[dict[str, Any]]]:
     """Build a preview Crystal from parsed inputs and collect fragment facts."""
     fragments: list[dict[str, Any]] = []
+    parsed_fragments: list[tuple[ResolvedFile, Fragment]] = []
+    preview_parse_failed = False
     atom_labels: set[str] = set()
     total_dof = 0
     h_conflict = False
@@ -313,6 +402,7 @@ def _parse_structure(
         try:
             fragment = read_fragment(str(zm.path))
         except Exception as exc:
+            preview_parse_failed = True
             issues.append(
                 Issue(
                     path="files",
@@ -323,6 +413,7 @@ def _parse_structure(
                 )
             )
             continue
+        parsed_fragments.append((zm, fragment))
         has_h_torsions = bool(fragment.H_atom_torsion_defs)
         if has_h_torsions:
             h_conflict = True
@@ -382,6 +473,7 @@ def _parse_structure(
         try:
             add_zmatrix(crystal, str(zm.path), verbose=False)
         except Exception as exc:
+            preview_parse_failed = True
             issues.append(
                 Issue(
                     path="files",
@@ -428,6 +520,9 @@ def _parse_structure(
         and pawley_value is not None
     )
     space_group = crystal.space_group
+    preview_payload = None
+    if not preview_parse_failed:
+        preview_payload = _build_structure_preview(parsed_fragments, preview_ignore_h)
     summary = StructureSummary(
         name=_display_name(draft, primary, cell)[0],
         slug=slug,
@@ -469,6 +564,7 @@ def _parse_structure(
         profile_available=profile_available,
         effective_ignore_h_atoms=preview_ignore_h,
         h_torsion_conflict=h_conflict,
+        preview=preview_payload,
     )
     return summary, fragments
 

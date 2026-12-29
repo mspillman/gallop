@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { api, ApiError, triggerDownload } from '../api';
 import { useApp } from '../state';
 import { useRoute, Link } from '../router';
@@ -17,9 +17,11 @@ import {
 } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LineChart, Sparkline } from '../components/Charts';
-import type { RunSnapshot } from '../types';
+import { LivePlots } from '../components/LivePlots';
+import type { LocalProgress, RunSnapshot } from '../types';
 import {
   ACTIVE_STATUSES,
+  classNames,
   formatBytes,
   formatChi,
   formatCompact,
@@ -31,23 +33,282 @@ import {
 } from '../utils';
 
 interface LogLine {
+  id: number;
   timestamp: string;
   level: string;
   message: string;
 }
 
-const TERMINAL = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted']);
+type ParsedLogLine = Omit<LogLine, 'id'>;
 
-function parseLogText(text: string): LogLine[] {
-  return text
-    .split('\n')
-    .filter((line) => line.trim())
-    .map((line) => {
-      const match = line.match(/^\[(.*?)\]\s+(\w+)\s+(.*)$/);
-      if (match) return { timestamp: match[1], level: match[2].toLowerCase(), message: match[3] };
-      return { timestamp: '', level: 'info', message: line };
-    });
+const TERMINAL = new Set(['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted']);
+const MAX_LOG_LINES = 500;
+const SNAPSHOT_REFRESH_COALESCE_MS = 300;
+
+function parseLogText(text: string, limit = MAX_LOG_LINES): ParsedLogLine[] {
+  const raw = text.split('\n').filter((line) => line.trim());
+  const lines = raw.length > limit ? raw.slice(raw.length - limit) : raw;
+  return lines.map((line) => {
+    const match = line.match(/^\[(.*?)\]\s+(\w+)\s+(.*)$/);
+    if (match) return { timestamp: match[1], level: match[2].toLowerCase(), message: match[3] };
+    return { timestamp: '', level: 'info', message: line };
+  });
 }
+
+function finiteNumber(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** Accept both the SSE envelope ({type, data, timestamp}) and a flat payload. */
+function parseLocalProgress(payload: any): LocalProgress | null {
+  const raw = payload && typeof payload.data === 'object' && payload.data !== null ? payload.data : payload;
+  if (!raw || typeof raw !== 'object') return null;
+  const localIteration = finiteNumber(raw.local_iteration ?? raw.iteration);
+  const localTotal = finiteNumber(raw.local_total_iterations ?? raw.total_iterations);
+  if (localIteration == null || localTotal == null || localTotal <= 0) return null;
+  return {
+    phase: typeof raw.phase === 'string' ? raw.phase : '',
+    run_index: finiteNumber(raw.run_index) ?? 0,
+    local_iteration: localIteration,
+    local_total_iterations: localTotal,
+    min_chisqd: finiteNumber(raw.min_chisqd),
+    elapsed_seconds: finiteNumber(raw.elapsed_seconds),
+    updated_at:
+      typeof raw.updated_at === 'string'
+        ? raw.updated_at
+        : typeof payload?.timestamp === 'string'
+          ? payload.timestamp
+          : null,
+  };
+}
+
+function localProgressTime(progress: LocalProgress | null): number {
+  if (!progress?.updated_at) return Number.NaN;
+  const time = Date.parse(progress.updated_at);
+  return Number.isFinite(time) ? time : Number.NaN;
+}
+
+/** Snapshot refreshes can lag live SSE samples; adopt only a non-older sample. */
+function preferLocalProgress(next: LocalProgress, current: LocalProgress | null): boolean {
+  if (!current) return true;
+  const nextTime = localProgressTime(next);
+  const currentTime = localProgressTime(current);
+  if (Number.isNaN(nextTime)) return false;
+  if (Number.isNaN(currentTime)) return true;
+  if (nextTime !== currentTime) return nextTime > currentTime;
+  return next.local_iteration >= current.local_iteration;
+}
+
+function LiveLocalProgress({
+  initial,
+  runStatus,
+  isActive,
+  latestRef,
+  sinkRef,
+}: {
+  initial: LocalProgress | null;
+  runStatus: RunSnapshot['status'];
+  isActive: boolean;
+  latestRef: RefObject<LocalProgress | null>;
+  sinkRef: RefObject<((progress: LocalProgress) => void) | null>;
+}) {
+  const [progress, setProgress] = useState<LocalProgress | null>(initial);
+  const currentRef = useRef<LocalProgress | null>(initial);
+
+  useEffect(() => {
+    const applyLive = (next: LocalProgress) => {
+      currentRef.current = next;
+      setProgress(next);
+    };
+    sinkRef.current = applyLive;
+    const pending = latestRef.current;
+    if (pending) applyLive(pending);
+    return () => {
+      if (sinkRef.current === applyLive) sinkRef.current = null;
+    };
+  }, [latestRef, sinkRef]);
+
+  useEffect(() => {
+    const next = initial ?? null;
+    if (!next) return;
+    if (preferLocalProgress(next, currentRef.current)) {
+      currentRef.current = next;
+      setProgress(next);
+    }
+  }, [initial]);
+
+  if (!isActive) return null;
+  if (!progress) {
+    if (runStatus === 'running' || runStatus === 'learning_rate') {
+      return (
+        <div className="local-progress-panel local-progress-idle">
+          <div className="local-progress-head">
+            <span className="fact-label">
+              {runStatus === 'learning_rate' ? 'Learning-rate trial progress' : 'Local-step progress'}
+            </span>
+          </div>
+          <p className="field-hint">
+            {runStatus === 'learning_rate'
+              ? 'Waiting for the first learning-rate trial update…'
+              : 'Waiting for the first local-optimisation step update…'}
+          </p>
+        </div>
+      );
+    }
+    return null;
+  }
+  const total = Math.max(1, progress.local_total_iterations);
+  const iteration = Math.max(0, Math.min(total, progress.local_iteration));
+  const fraction = iteration / total;
+  const phaseLabel = progress.phase.toLowerCase();
+  const learningRate =
+    phaseLabel.includes('learning') || (!phaseLabel && runStatus === 'learning_rate');
+  return (
+    <div className={classNames('local-progress-panel', learningRate && 'is-learning-rate')}>
+      <div className="local-progress-head">
+        <span className="fact-label">
+          {learningRate ? 'Learning-rate trial progress' : 'Local-step progress'}
+        </span>
+        <Badge tone={learningRate ? 'violet' : 'primary'}>{learningRate ? 'LR search' : 'Inner loop'}</Badge>
+        <span className="muted">run {progress.run_index > 0 ? progress.run_index : 1}</span>
+        <span className="local-progress-count mono tabular">
+          {iteration} / {total}
+        </span>
+      </div>
+      <ProgressBar
+        value={fraction}
+        tone={learningRate ? 'warning' : 'primary'}
+        label={learningRate ? 'Learning-rate trial progress' : 'Local-step progress'}
+        height={6}
+      />
+      <div className="local-progress-meta">
+        <span>
+          {learningRate ? 'Learning-rate trial' : 'Local optimisation step'} {iteration} of {total}
+        </span>
+        <span className="tabular">
+          live min χ² <strong>{formatChi(progress.min_chisqd)}</strong>
+        </span>
+        {progress.elapsed_seconds != null && (
+          <span>elapsed {formatDuration(progress.elapsed_seconds)}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ElapsedValue({
+  startedAt,
+  elapsedSeconds,
+  active,
+}: {
+  startedAt?: string | null;
+  elapsedSeconds: number;
+  active: boolean;
+}) {
+  const compute = useCallback(() => {
+    if (!startedAt || !active) return elapsedSeconds;
+    const started = new Date(startedAt).getTime();
+    if (!Number.isFinite(started)) return elapsedSeconds;
+    return Math.max(elapsedSeconds, (Date.now() - started) / 1000);
+  }, [startedAt, elapsedSeconds, active]);
+  const [seconds, setSeconds] = useState(compute);
+
+  useEffect(() => {
+    setSeconds(compute());
+    if (!active || !startedAt) return;
+    const timer = window.setInterval(() => setSeconds(compute()), 500);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt, compute]);
+
+  return <strong className="tabular">{formatDuration(seconds)}</strong>;
+}
+
+const ConvergenceCard = memo(function ConvergenceCard({
+  series,
+  markers,
+  status,
+}: {
+  series: RunSnapshot['series'];
+  markers: RunSnapshot['markers'];
+  status: RunSnapshot['status'];
+}) {
+  const bestValues = useMemo(
+    () =>
+      series
+        .map((point) => point.best_so_far ?? point.best_chisqd)
+        .filter((value): value is number => typeof value === 'number'),
+    [series],
+  );
+  const convergenceSeries = useMemo(
+    () => [
+      {
+        name: 'Best χ² so far',
+        color: 'var(--chart-observed)',
+        points: series
+          .filter((point) => typeof (point.best_so_far ?? point.best_chisqd) === 'number')
+          .map((point) => ({ x: point.index + 1, y: Number(point.best_so_far ?? point.best_chisqd) })),
+        area: true,
+      },
+      {
+        name: 'Iteration best',
+        color: 'var(--chart-calculated)',
+        points: series.map((point) => ({ x: point.index + 1, y: Number(point.best_chisqd) })),
+        dashed: true,
+      },
+    ],
+    [series],
+  );
+  const chartMarkers = useMemo(
+    () =>
+      markers.flatMap((marker) =>
+        marker.kinds.map((kind) => ({
+          x: marker.iteration_index + 1,
+          label: markerLabel(kind),
+          color: 'var(--chart-marker)',
+          dashed: true,
+        })),
+      ),
+    [markers],
+  );
+
+  return (
+    <Card
+      title="Convergence"
+      subtitle="Best χ² so far and per-iteration best from streamed iteration events."
+      actions={
+        bestValues.length > 0 && (
+          <span className="mini-metric">
+            latest <strong className="mono">{formatChi(bestValues[bestValues.length - 1])}</strong>
+          </span>
+        )
+      }
+    >
+      {series.length === 0 ? (
+        <EmptyState icon="chart" compact title="Waiting for the first completed iteration">
+          {status === 'queued'
+            ? 'The convergence curve will start when this run reaches the active slot.'
+            : 'Progress updates stream from the compute worker; the chart appears as soon as iteration 1 completes.'}
+        </EmptyState>
+      ) : (
+        <>
+          <div className="sparkline-row">
+            <Sparkline values={bestValues} height={38} ariaLabel="Best chi-squared trend" />
+          </div>
+          <LineChart
+            series={convergenceSeries}
+            markers={chartMarkers}
+            height={260}
+            xLabel="Global iteration"
+            yLabel="χ²"
+            ariaLabel="Convergence chart of best chi-squared per iteration"
+          />
+        </>
+      )}
+    </Card>
+  );
+});
 
 function phaseText(status: string, phase: string): string {
   switch (phase) {
@@ -74,6 +335,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
     updateDraft,
     pushToast,
     refreshActiveRun,
+    theme,
   } = useApp();
   const { navigate } = useRoute();
   const [snapshot, setSnapshot] = useState<RunSnapshot | null>(null);
@@ -81,22 +343,29 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   const [logLines, setLogLines] = useState<LogLine[]>([]);
   const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting' | 'snapshot' | 'done'>('connecting');
   const [autoScroll, setAutoScroll] = useState(true);
-  const [now, setNow] = useState(Date.now());
+  const [eventIterationIndex, setEventIterationIndex] = useState<number | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const logRef = useRef<HTMLDivElement | null>(null);
   const snapshotRef = useRef<RunSnapshot | null>(null);
   snapshotRef.current = snapshot;
+  const runIdRef = useRef(runId);
+  runIdRef.current = runId;
+  const localProgressRef = useRef<LocalProgress | null>(null);
+  const localProgressSink = useRef<((progress: LocalProgress) => void) | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const next = await api.getRun(runId);
+      if (runIdRef.current !== runId) return null;
       setSnapshot(next);
       setLoadError(null);
       return next;
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load the run.');
+      if (runIdRef.current === runId) {
+        setLoadError(error instanceof Error ? error.message : 'Could not load the run.');
+      }
       return null;
     }
   }, [runId]);
@@ -105,33 +374,87 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
     let cancelled = false;
     let source: EventSource | null = null;
     let pollTimer: number | null = null;
+    let refreshTimer: number | null = null;
+    let refreshInFlight = false;
+    let refreshPending = false;
+    let terminalHandled = false;
+    let logSeq = 0;
+
     setSnapshot(null);
     setLogLines([]);
+    setEventIterationIndex(null);
+    localProgressRef.current = null;
     setLoadError(null);
     setConnection('connecting');
 
-    const startPolling = () => {
-      if (pollTimer !== null) return;
+    const appendLog = (entry: ParsedLogLine) => {
+      logSeq += 1;
+      const line: LogLine = { id: logSeq, ...entry };
+      setLogLines((current) => {
+        if (current.length >= MAX_LOG_LINES) {
+          return [...current.slice(current.length - MAX_LOG_LINES + 1), line];
+        }
+        return [...current, line];
+      });
+    };
+
+    function stopPolling() {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function scheduleRefresh(delay = SNAPSHOT_REFRESH_COALESCE_MS) {
+      if (cancelled || refreshTimer !== null) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void flushRefresh();
+      }, delay);
+    }
+
+    async function flushRefresh() {
+      if (cancelled) return;
+      if (refreshInFlight) {
+        refreshPending = true;
+        return;
+      }
+      refreshInFlight = true;
+      try {
+        await refresh();
+      } finally {
+        refreshInFlight = false;
+        if (refreshPending && !cancelled) {
+          refreshPending = false;
+          scheduleRefresh(0);
+        }
+      }
+    }
+
+    function startPolling() {
+      if (cancelled || pollTimer !== null) return;
       pollTimer = window.setInterval(() => {
         void refresh().then((next) => {
-          if (next && !ACTIVE_STATUSES.includes(next.status)) {
-            if (pollTimer !== null) window.clearInterval(pollTimer);
-            pollTimer = null;
+          if (cancelled || !next) return;
+          if (!ACTIVE_STATUSES.includes(next.status)) {
+            stopPolling();
             setConnection('done');
           }
         });
       }, 1500);
-    };
+    }
 
     const connect = () => {
       if (cancelled || typeof EventSource === 'undefined') {
-        setConnection('snapshot');
+        if (!cancelled) setConnection('snapshot');
         startPolling();
         return;
       }
       source = new EventSource(api.eventsUrl(runId, 0));
       source.onopen = () => {
-        if (!cancelled) setConnection('live');
+        if (cancelled || terminalHandled) return;
+        setConnection('live');
+        stopPolling();
       };
       source.onmessage = (event) => {
         if (cancelled) return;
@@ -143,15 +466,32 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         }
         if (payload.type === 'log') {
           const data = payload.data ?? {};
-          setLogLines((current) => [
-            ...current,
-            { timestamp: payload.timestamp ?? '', level: String(data.level ?? 'info'), message: String(data.message ?? '') },
-          ]);
+          appendLog({
+            timestamp: payload.timestamp ?? '',
+            level: String(data.level ?? 'info'),
+            message: String(data.message ?? ''),
+          });
+          return;
+        }
+        if (payload.type === 'local.progress') {
+          const progress = parseLocalProgress(payload);
+          if (progress) {
+            localProgressRef.current = progress;
+            localProgressSink.current?.(progress);
+          }
           return;
         }
         if (TERMINAL.has(payload.type)) {
+          if (terminalHandled) return;
+          terminalHandled = true;
+          stopPolling();
+          if (refreshTimer !== null) {
+            window.clearTimeout(refreshTimer);
+            refreshTimer = null;
+          }
           setConnection('done');
           window.setTimeout(async () => {
+            if (cancelled) return;
             const next = await refresh();
             if (next) setSnapshot(next);
             if (source) {
@@ -162,11 +502,19 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           }, 180);
           return;
         }
-        // Lightweight snapshot refetch on lifecycle/iteration events.
-        void refresh();
+        if (payload.type === 'iteration.completed') {
+          const rawIndex = payload.data?.index ?? payload.index;
+          const index = finiteNumber(rawIndex);
+          if (index != null && index >= 0) {
+            setEventIterationIndex((current) => (current == null ? index : Math.max(current, index)));
+          }
+        }
+        // Coalesce lifecycle/iteration snapshot refetches so bursts of events
+        // do not trigger a GET per event.
+        scheduleRefresh();
       };
       source.onerror = () => {
-        if (cancelled) return;
+        if (cancelled || terminalHandled) return;
         setConnection('reconnecting');
         startPolling();
       };
@@ -179,7 +527,11 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         setConnection('done');
         try {
           const text = await api.getLog(runId);
-          if (!cancelled) setLogLines(parseLogText(text));
+          if (!cancelled) {
+            const parsed = parseLogText(text);
+            let seq = 0;
+            setLogLines(parsed.map((line) => ({ id: ++seq, ...line })));
+          }
         } catch {
           /* log may not exist for some terminal states */
         }
@@ -191,14 +543,10 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
     return () => {
       cancelled = true;
       if (source) source.close();
-      if (pollTimer !== null) window.clearInterval(pollTimer);
+      stopPolling();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
   }, [runId, refresh, refreshActiveRun]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (autoScroll && logRef.current) {
@@ -207,11 +555,6 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   }, [logLines, autoScroll]);
 
   const isActive = snapshot ? isActiveStatus(snapshot.status) : false;
-  const elapsed = useMemo(() => {
-    if (!snapshot) return 0;
-    if (!snapshot.started_at || !isActive) return snapshot.elapsed_seconds;
-    return Math.max(snapshot.elapsed_seconds, (now - new Date(snapshot.started_at).getTime()) / 1000);
-  }, [snapshot, isActive, now]);
 
   const handleCancel = async () => {
     if (!snapshot) return;
@@ -310,33 +653,6 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   }
 
   const summary = snapshot.settings_summary ?? {};
-  const bestValues = snapshot.series
-    .map((point) => point.best_so_far ?? point.best_chisqd)
-    .filter((value): value is number => typeof value === 'number');
-  const convergenceSeries = [
-    {
-      name: 'Best χ² so far',
-      color: 'var(--chart-observed)',
-      points: snapshot.series
-        .filter((point) => typeof (point.best_so_far ?? point.best_chisqd) === 'number')
-        .map((point) => ({ x: point.index + 1, y: Number(point.best_so_far ?? point.best_chisqd) })),
-      area: true,
-    },
-    {
-      name: 'Iteration best',
-      color: 'var(--chart-calculated)',
-      points: snapshot.series.map((point) => ({ x: point.index + 1, y: Number(point.best_chisqd) })),
-      dashed: true,
-    },
-  ];
-  const chartMarkers = snapshot.markers.flatMap((marker) =>
-    marker.kinds.map((kind) => ({
-      x: marker.iteration_index + 1,
-      label: markerLabel(kind),
-      color: 'var(--chart-marker)',
-      dashed: true,
-    })),
-  );
   const progress = snapshot.progress_fraction;
   const indeterminate = ['preparing', 'learning_rate', 'finalising'].includes(snapshot.status);
   const artifacts = snapshot.artifacts ?? [];
@@ -346,6 +662,20 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   const completedIterations = snapshot.series.length;
   const failed = snapshot.status === 'failed' || snapshot.status === 'interrupted';
   const error = snapshot.error;
+  const seriesLatestIndex = snapshot.series.length > 0 ? snapshot.series[snapshot.series.length - 1].index : null;
+  const latestIterationIndex =
+    seriesLatestIndex == null
+      ? eventIterationIndex
+      : eventIterationIndex == null
+        ? seriesLatestIndex
+        : Math.max(seriesLatestIndex, eventIterationIndex);
+  const bestIterationIndex = snapshot.best_iteration_index ?? latestIterationIndex;
+  const runSettings = (snapshot.provenance?.settings?.run ?? {}) as Record<string, any>;
+  const division = runSettings.particle_division;
+  const hasDivision = Array.isArray(division)
+    ? division.length > 1
+    : typeof division === 'string' && division.trim().length > 0;
+  const multiGpu = snapshot.metadata?.use_multi_gpu === true || (runSettings.device === 'multi' && hasDivision);
 
   return (
     <div className="screen monitor-screen">
@@ -543,7 +873,11 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
               </div>
               <div>
                 <span className="fact-label">Elapsed</span>
-                <strong className="tabular">{formatDuration(elapsed)}</strong>
+                <ElapsedValue
+                  startedAt={snapshot.started_at}
+                  elapsedSeconds={snapshot.elapsed_seconds}
+                  active={isActive}
+                />
               </div>
               <div>
                 <span className="fact-label">ETA</span>
@@ -565,53 +899,30 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
                 <span className="fact-label">Particles</span>
                 <strong className="tabular">{formatCompact(summary.total_particles ?? null)}</strong>
               </div>
-              <div>
-                <span className="fact-label">Local-step progress</span>
-                <strong className="mono">iteration grain</strong>
-              </div>
             </div>
-            <p className="field-hint">
-              The current Runner reports before/after each iteration. Local-step progress and per-device multi-GPU
-              progress are not streamed by this prototype; the bar reflects completed iterations only.
-            </p>
+            <LiveLocalProgress
+              initial={snapshot.local_progress ?? null}
+              runStatus={snapshot.status}
+              isActive={isActive}
+              latestRef={localProgressRef}
+              sinkRef={localProgressSink}
+            />
+            {multiGpu && (
+              <p className="field-hint">
+                Per-device local-step progress is not streamed in multi-GPU mode yet; progress remains at
+                outer-iteration granularity for multi-GPU runs.
+              </p>
+            )}
           </>
         )}
       </Card>
 
       <div className="monitor-grid">
-        <Card
-          title="Convergence"
-          subtitle="Best χ² so far and per-iteration best from streamed iteration events."
-          actions={
-            bestValues.length > 0 && (
-              <span className="mini-metric">
-                latest <strong className="mono">{formatChi(bestValues[bestValues.length - 1])}</strong>
-              </span>
-            )
-          }
-        >
-          {snapshot.series.length === 0 ? (
-            <EmptyState icon="chart" compact title="Waiting for the first completed iteration">
-              {snapshot.status === 'queued'
-                ? 'The convergence curve will start when this run reaches the active slot.'
-                : 'Progress updates stream from the compute worker; the chart appears as soon as iteration 1 completes.'}
-            </EmptyState>
-          ) : (
-            <>
-              <div className="sparkline-row">
-                <Sparkline values={bestValues} height={38} ariaLabel="Best chi-squared trend" />
-              </div>
-              <LineChart
-                series={convergenceSeries}
-                markers={chartMarkers}
-                height={260}
-                xLabel="Global iteration"
-                yLabel="χ²"
-                ariaLabel="Convergence chart of best chi-squared per iteration"
-              />
-            </>
-          )}
-        </Card>
+        <ConvergenceCard
+          series={snapshot.series}
+          markers={snapshot.markers}
+          status={snapshot.status}
+        />
 
         <Card
           title="Event timeline & artifacts"
@@ -664,6 +975,17 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         </Card>
       </div>
 
+      <LivePlots
+        key={snapshot.id}
+        runId={snapshot.id}
+        programme={snapshot.programme}
+        latestIndex={latestIterationIndex}
+        bestIndex={bestIterationIndex}
+        bestChisqd={snapshot.best_chisqd ?? null}
+        theme={theme}
+        isActive={isActive}
+      />
+
       <Card
         title="Live log"
         subtitle="Structured worker and supervisor events."
@@ -707,8 +1029,8 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           {logLines.length === 0 ? (
             <p className="muted">No log lines yet.</p>
           ) : (
-            logLines.map((line, index) => (
-              <div key={index} className={`log-line log-${line.level}`}>
+            logLines.map((line) => (
+              <div key={line.id} className={`log-line log-${line.level}`}>
                 <span className="log-time mono">{line.timestamp ? formatDateTime(line.timestamp) : ''}</span>
                 <span className={`log-level log-level-${line.level}`}>{line.level.toUpperCase()}</span>
                 <span className="log-message">{line.message}</span>

@@ -39,11 +39,13 @@ export function SetupScreen() {
     pushToast,
     reloadPresets,
     refreshActiveRun,
+    quickSolve,
   } = useApp();
   const { segments, navigate } = useRoute();
   const stepSegment = segments[1] as StepId | undefined;
   const step: StepId = STEPS.some((item) => item.id === stepSegment) ? (stepSegment as StepId) : 'data';
   const [launching, setLaunching] = useState<'run' | 'queue' | null>(null);
+  const [quickSolving, setQuickSolving] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchIssues, setLaunchIssues] = useState<Issue[]>([]);
   const [importOpen, setImportOpen] = useState(false);
@@ -89,6 +91,29 @@ export function SetupScreen() {
     }
   };
 
+  const handleQuickSolve = async () => {
+    if (quickSolving || launching !== null) return;
+    setQuickSolving(true);
+    setLaunchError(null);
+    setLaunchIssues([]);
+    try {
+      const runId = await quickSolve();
+      navigate(`/runs/${runId}`);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setLaunchError(error.message);
+        setLaunchIssues(error.issues);
+        pushToast(error.message, 'error');
+      } else {
+        const message = error instanceof Error ? error.message : 'Could not launch the run.';
+        setLaunchError(message);
+        pushToast(message, 'error');
+      }
+    } finally {
+      setQuickSolving(false);
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
@@ -97,8 +122,9 @@ export function SetupScreen() {
         else go(prevStep());
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && step === 'review') {
-        if (validation?.ready && launching === null) {
+      // Ctrl/Cmd+Enter launches the ready draft from any setup step, not just Review.
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        if (validation?.ready && launching === null && !quickSolving) {
           event.preventDefault();
           void handleLaunch(false);
         }
@@ -291,11 +317,8 @@ export function SetupScreen() {
           validation={validation}
           validating={validating}
           onNavigate={go}
-          onContinue={() => go(nextStep())}
-          onLaunch={handleLaunch}
-          launching={launching}
-          launchError={launchError}
-          launchIssues={launchIssues}
+          onQuickSolve={() => void handleQuickSolve()}
+          quickSolving={quickSolving}
         />
       </div>
 

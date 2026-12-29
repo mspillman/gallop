@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, triggerDownload } from '../api';
 import { useApp } from '../state';
-import { useRoute } from '../router';
+import { Link, useRoute } from '../router';
 import {
   Badge,
   Banner,
@@ -18,7 +18,7 @@ import {
   Toggle,
 } from '../components/ui';
 import { Icon } from '../components/Icon';
-import type { ExampleSummary, Issue, Preset, RunSnapshot, SettingsDocument } from '../types';
+import type { Issue, Preset, RunSnapshot, SettingsDocument } from '../types';
 import {
   deepClone,
   formatBytes,
@@ -484,26 +484,17 @@ function SettingsSection() {
 }
 
 function ExamplesSection() {
-  const { examples, loadExample, pushToast } = useApp();
-  const { navigate } = useRoute();
-  const [loadingId, setLoadingId] = useState<string | null>(null);
-
-  const useExample = async (example: ExampleSummary) => {
-    setLoadingId(example.id);
-    try {
-      await loadExample(example.id);
-      navigate('/setup/data');
-    } catch (error) {
-      pushToast(error instanceof Error ? error.message : 'Could not load example.', 'error');
-    } finally {
-      setLoadingId(null);
-    }
-  };
+  const { examples } = useApp();
 
   return (
     <Card
       title="Packaged examples"
-      subtitle="Repo-owned DASH datasets shipped with GALLOP. No external datasets are used."
+      subtitle="Read-only catalogue of the repo-owned DASH datasets shipped with GALLOP. Load an example from Start so the current draft is never replaced silently."
+      actions={
+        <Link to="/" className="text-link">
+          Load an example from Start <Icon name="arrow-right" size={14} />
+        </Link>
+      }
     >
       <div className="library-grid">
         {examples.map((example) => (
@@ -542,14 +533,9 @@ function ExamplesSection() {
               </table>
             </div>
             <div className="library-card-actions">
-              <Button
-                variant="primary"
-                icon="arrow-right"
-                loading={loadingId === example.id}
-                onClick={() => void useExample(example)}
-              >
-                Use example
-              </Button>
+              <span className="example-files mono">
+                {example.files.map((file) => file.filename).join(' · ')}
+              </span>
             </div>
           </article>
         ))}

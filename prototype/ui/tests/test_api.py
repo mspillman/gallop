@@ -30,7 +30,9 @@ def test_system_metadata_defaults_and_examples(client) -> None:
     assert isinstance(data["devices"], list)
     assert "default_backend" in data
     assert data["server"]["loopback"] is True
-    assert data["prototype_limits"]["local_progress_streaming"] is False
+    assert data["prototype_limits"]["local_progress_streaming"] is True
+    assert data["prototype_limits"]["lr_sweep_curve"] is True
+    assert isinstance(data["workspace_notices"], list)
 
     schema = client.get("/api/v1/meta/settings").json()
     assert [section["id"] for section in schema["sections"]] == [
@@ -390,6 +392,15 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert types[-1] == "run.completed"
     assert any(item["type"] == "log" for item in payloads)
     assert any(item["type"] == "iteration.completed" and item["data"]["artifacts"] for item in payloads)
+    # Local-progress samples are transient: forwarded live, never persisted to events.jsonl.
+    assert "local.progress" not in types
+    assert snapshot["local_progress"] is not None
+    assert snapshot["local_progress"]["phase"] == "optimise"
+    assert snapshot["local_progress"]["run_index"] == 1
+    assert snapshot["local_progress"]["local_iteration"] == 2
+    assert snapshot["local_progress"]["local_total_iterations"] == 2
+    assert snapshot["local_progress"]["min_chisqd"] is not None
+    assert snapshot["local_progress"]["updated_at"]
     assert client.get(f"/api/v1/runs/{run_id}").json()["events_revision"] == len(payloads)
 
     # Compare with a rerun from the same snapshot (same inputs => compatible).
@@ -489,6 +500,170 @@ def test_learning_rate_phase_is_running_and_bounded(client) -> None:
     assert snapshot["selected_lr"] is not None
     assert snapshot["selected_lr"] > 0
     assert snapshot["best_chisqd"] is not None
+    sweep = snapshot["learning_rate"]
+    assert sweep is not None
+    assert len(sweep["trial_values"]) == len(sweep["losses"])
+    assert len(sweep["trial_values"]) > 1
+    assert sweep["multiplication_factor"] is not None
+    assert sweep["learning_rate"] == snapshot["selected_lr"]
     events = client.get(f"/api/v1/runs/{run_id}/events").text
     assert "learning_rate" in events
     assert "learning_rate.completed" in events
+    payloads = [
+        json.loads(line[len("data: ") :])
+        for line in events.splitlines()
+        if line.startswith("data: ")
+    ]
+    lr_events = [item for item in payloads if item["type"] == "learning_rate.completed"]
+    assert len(lr_events) == 1
+    lr_data = lr_events[0]["data"]
+    assert lr_data["trial_values"] == sweep["trial_values"]
+    assert lr_data["losses"] == sweep["losses"]
+    assert lr_data["multiplication_factor"] == sweep["multiplication_factor"]
+    assert lr_data["learning_rate"] == sweep["learning_rate"]
+    local_progress = [item for item in payloads if item["type"] == "local.progress"]
+    assert local_progress == []
+
+
+def test_local_progress_live_sse_and_snapshot_updates(client) -> None:
+    """Live SSE forwards throttled local progress and GET/runs exposes the latest sample."""
+    load_example(client)
+    draft = apply_tiny_draft(client, iterations=1)
+    draft["settings"]["optimiser"].update(
+        {"n_LO_iters": 30, "n_cooldown": 10, "learning_rate_schedule": "constant"}
+    )
+    draft["settings"]["pso"].update({"n_swarms": 1, "swarm_size": 120})
+    launch = client.post("/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft})
+    assert launch.status_code == 201, launch.text
+    run_id = launch.json()["run_id"]
+    response = client.get(f"/api/v1/runs/{run_id}/events", params={"after": 0})
+    assert response.status_code == 200
+    payloads = [
+        json.loads(line[len("data: ") :])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    types = [item["type"] for item in payloads]
+    assert types[-1] == "run.completed"
+    local_events = [item["data"] for item in payloads if item["type"] == "local.progress"]
+    assert local_events, types
+    assert all(item["phase"] == "optimise" for item in local_events)
+    assert all(item["run_index"] == 1 for item in local_events)
+    assert all(item["local_total_iterations"] == 30 for item in local_events)
+    assert any(item["min_chisqd"] is not None and item["min_chisqd"] > 0 for item in local_events)
+    iterations = [item["local_iteration"] for item in local_events]
+    assert iterations == sorted(iterations)
+    assert 1 <= iterations[0] <= 30
+    assert iterations[-1] <= 30
+    # Throttled to roughly 5 Hz plus the final step, not one event per LO step.
+    assert len(local_events) < 30
+    final = poll_run(client, run_id, timeout=90)
+    assert final["status"] == "completed", final.get("error")
+    assert final["local_progress"]["local_iteration"] == 30
+    assert final["local_progress"]["local_total_iterations"] == 30
+
+
+def test_worker_local_progress_throttle_helper() -> None:
+    """Throttle allows ~5 samples/s and always emits the final local step."""
+    import job_worker
+
+    interval = job_worker.LOCAL_PROGRESS_MIN_INTERVAL_SECONDS
+    assert interval == pytest.approx(0.2)
+    last = -interval
+    assert job_worker._should_emit_local_progress(last, 0.0, 1, 100) is True
+    assert job_worker._should_emit_local_progress(0.0, 0.05, 2, 100) is False
+    assert job_worker._should_emit_local_progress(0.0, 0.25, 3, 100) is True
+    assert job_worker._should_emit_local_progress(99.95, 99.99, 100, 100) is True
+
+
+def test_default_workspace_root_precedence_and_platform_defaults(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Explicit root > env var > platform default; platform paths match OS conventions."""
+    import workspace
+
+    explicit = tmp_path / "explicit"
+    env_root = tmp_path / "env-root"
+    home = tmp_path / "home"
+    home.mkdir()
+    assert workspace.default_workspace_root(
+        explicit,
+        env={"GALLOP_UI_WORKSPACE_ROOT": str(env_root)},
+        home=home,
+        system="Linux",
+    ) == explicit
+    assert workspace.default_workspace_root(
+        None,
+        env={"GALLOP_UI_WORKSPACE_ROOT": str(env_root)},
+        home=home,
+        system="Linux",
+    ) == env_root
+
+    win_home = tmp_path / "win-home"
+    assert workspace.default_workspace_root(
+        None, env={"USERPROFILE": str(win_home)}, home=home, system="Windows"
+    ) == win_home / "Documents" / "gallop"
+    assert workspace.default_workspace_root(
+        None, env={}, home=home, system="Windows"
+    ) == home / "Documents" / "gallop"
+    assert workspace.default_workspace_root(
+        None, env={}, home=home, system="Darwin"
+    ) == home / "Documents" / "gallop"
+
+    (home / "Documents").mkdir()
+    assert workspace.default_workspace_root(
+        None, env={}, home=home, system="Linux"
+    ) == home / "Documents" / "gallop"
+    xdg_documents = tmp_path / "xdg-documents"
+    xdg_documents.mkdir()
+    assert workspace.default_workspace_root(
+        None, env={"XDG_DOCUMENTS_DIR": str(xdg_documents)}, home=home, system="Linux"
+    ) == xdg_documents / "gallop"
+
+    bare_home = tmp_path / "bare-home"
+    bare_home.mkdir()
+    assert workspace.default_workspace_root(
+        None, env={}, home=bare_home, system="Linux"
+    ) == bare_home / "gallop"
+
+    # Defaults read platform.system()/Path.home() when not injected.
+    monkeypatch.setattr(workspace.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delenv("GALLOP_UI_WORKSPACE_ROOT", raising=False)
+    assert workspace.default_workspace_root() == home / "Documents" / "gallop"
+
+
+def test_legacy_workspace_detection_is_non_destructive(tmp_path: Path) -> None:
+    """Legacy prototype and Streamlit data produce notices without moving files."""
+    import workspace
+
+    current_root = tmp_path / "fresh-root"
+    legacy_var = tmp_path / "legacy-var" / "workspaces"
+    (legacy_var / "default").mkdir(parents=True)
+    (legacy_var / "default" / "meta.json").write_text("{}", encoding="utf-8")
+    home = tmp_path / "home"
+    legacy_settings = home / ".local" / "share" / "gallop" / "user_settings"
+    legacy_settings.mkdir(parents=True)
+    (legacy_settings / "Saved.json").write_text("{}", encoding="utf-8")
+
+    notices = workspace.detect_legacy_workspace_data(
+        current_root, var_workspaces=legacy_var, home=home, system="Linux"
+    )
+    by_kind = {notice["kind"]: notice for notice in notices}
+    assert set(by_kind) == {"prototype_var_workspaces", "streamlit_user_settings"}
+    assert by_kind["prototype_var_workspaces"]["path"] == str(legacy_var.resolve())
+    assert by_kind["prototype_var_workspaces"]["workspaces"] == 1
+    assert by_kind["streamlit_user_settings"]["path"] == str(legacy_settings.resolve())
+    assert by_kind["streamlit_user_settings"]["documents"] == 1
+    assert "untouched" in by_kind["prototype_var_workspaces"]["message"]
+    assert (legacy_var / "default" / "meta.json").is_file()
+    assert (legacy_settings / "Saved.json").is_file()
+
+    # No notice when the legacy location is the active root and no Streamlit dir exists.
+    other_home = tmp_path / "other-home"
+    other_home.mkdir()
+    assert workspace.detect_legacy_workspace_data(
+        tmp_path / "legacy-var", var_workspaces=legacy_var, home=other_home, system="Linux"
+    ) == []
+    store = workspace.WorkspaceStore(tmp_path / "store-root", legacy_notices=notices)
+    assert store.legacy_notices == notices

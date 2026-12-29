@@ -37,12 +37,23 @@ if _SRC_DIR.is_dir():
 
 import numpy as np  # noqa: E402
 
-from gallop.api.runner import ProgressUpdate, Runner  # noqa: E402
+from gallop.api.runner import LearningRateSearch, ProgressUpdate, Runner  # noqa: E402
 from gallop.config import RunRequest  # noqa: E402
+
+LOCAL_PROGRESS_MIN_INTERVAL_SECONDS = 0.2
 
 
 class RunCancelled(Exception):
     """Raised from the reporter at an iteration boundary after cancel request."""
+
+
+def _should_emit_local_progress(
+    last_emitted: float, now: float, iteration: int, total_iterations: int
+) -> bool:
+    """Return whether a local-progress sample is due (~5 Hz plus each final step)."""
+    if total_iterations > 0 and iteration >= total_iterations:
+        return True
+    return (now - last_emitted) >= LOCAL_PROGRESS_MIN_INTERVAL_SECONDS
 
 
 def _now() -> str:
@@ -390,6 +401,8 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
     total_iterations = int(settings_payload.get("run", {}).get("n_GALLOP_iters", 1))
     pawley: float | None = None
     phase_logged = {"value": ""}
+    last_progress = {"run_index": 0}
+    last_local_emit = -LOCAL_PROGRESS_MIN_INTERVAL_SECONDS
 
     def set_phase(next_phase: str) -> None:
         nonlocal phase
@@ -406,11 +419,54 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             """Forward a non-fatal Runner warning."""
             emitter.warn(message)
 
+        def local_progress(
+            self, iteration: int, total_iterations: int, min_chisqd: float
+        ) -> None:
+            """Forward throttled inner local-optimiser progress samples."""
+            nonlocal last_local_emit
+            now = time.monotonic()
+            if not _should_emit_local_progress(
+                last_local_emit, now, int(iteration), int(total_iterations)
+            ):
+                return
+            last_local_emit = now
+            emitter.emit(
+                "local.progress",
+                phase="learning_rate" if phase == "learning_rate" else "optimise",
+                run_index=int(last_progress["run_index"]) + 1,
+                local_iteration=int(iteration),
+                local_total_iterations=int(total_iterations),
+                min_chisqd=_safe_float(min_chisqd),
+                elapsed_seconds=round(now - start_time, 3),
+            )
+
+        def learning_rate(self, search: LearningRateSearch) -> None:
+            """Emit the completed learning-rate sweep with full trial and loss arrays."""
+            payload = {
+                "trial_values": [
+                    float(value)
+                    for value in np.asarray(search.trial_values, dtype=float).reshape(-1)
+                ],
+                "losses": [
+                    float(value)
+                    for value in np.asarray(search.losses, dtype=float).reshape(-1)
+                ],
+                "multiplication_factor": _safe_float(search.multiplication_factor),
+                "learning_rate": _safe_float(search.learning_rate),
+            }
+            emitter.emit("learning_rate.completed", **payload)
+            selected = payload["learning_rate"]
+            if selected is not None:
+                emitter.log("info", f"Learning-rate search selected lr={selected:.5g}.")
+            else:
+                emitter.log("info", "Learning-rate search completed.")
+
         def progress(self, update: ProgressUpdate) -> None:
             """Handle pre/post iteration progress updates from Runner."""
             nonlocal best_chisqd, best_iteration_index, best_run_index
             nonlocal best_iteration_number, best_with_h, best_profile
             nonlocal best_profile_ratio, best_md_factor, global_index, pawley
+            last_progress["run_index"] = int(update.run_index)
             if update.result is None:
                 if cancel_event.is_set():
                     raise RunCancelled("Cancelled before next iteration")
@@ -578,17 +634,6 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
         else:
             set_phase("running")
         result = runner.run()
-        if runner.settings.find_lr:
-            emitter.emit(
-                "learning_rate.completed",
-                selected_lr=_safe_float(runner.learning_rate),
-                auto_mult=bool(runner.settings.find_lr_auto_mult),
-                mult=float(runner.settings.mult),
-            )
-            emitter.log(
-                "info",
-                f"Learning-rate search selected lr={runner.learning_rate:.5g}.",
-            )
         set_phase("finalising")
         elapsed_total = time.monotonic() - start_time
         metadata = dict(runner.metadata)

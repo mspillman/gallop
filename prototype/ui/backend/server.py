@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import json
 import logging
-import os
 import sys
 import threading
 import time
@@ -87,6 +86,7 @@ from workspace import (
     StoreError,
     UnsupportedFile,
     WorkspaceStore,
+    default_workspace_root,
 )
 
 logger = logging.getLogger("gallop_ui_prototype")
@@ -121,11 +121,7 @@ def create_app(
     static_dir: str | Path | None = None,
 ) -> FastAPI:
     """Create the prototype API application with an isolated workspace root."""
-    root = Path(
-        workspace_root
-        or os.environ.get("GALLOP_UI_WORKSPACE_ROOT")
-        or (_BACKEND_DIR.parent / "var")
-    ).expanduser().resolve()
+    root = default_workspace_root(workspace_root).resolve()
     store = WorkspaceStore(root)
     manager = RunManager(store)
     frontend_dist = (
@@ -272,7 +268,13 @@ def create_app(
     @app.get("/api/v1/system")
     def system() -> dict[str, Any]:
         """Return host capabilities, resolved backend preview and diagnostics."""
-        return gather_system(store.root, DEFAULT_WORKSPACE_ID, host, port)
+        return gather_system(
+            store.root,
+            DEFAULT_WORKSPACE_ID,
+            host,
+            port,
+            workspace_notices=store.legacy_notices,
+        )
 
     @app.get("/api/v1/meta/settings")
     def meta_settings() -> dict[str, Any]:
@@ -571,11 +573,13 @@ def create_app(
 
         async def event_stream():
             current = start_after
+            local_seq = 0
             idle = 0
             while True:
                 if await request.is_disconnected():
                     break
                 events, terminal = manager.read_events_since(run_id, current)
+                local_event, local_seq = manager.read_local_progress_since(run_id, local_seq)
                 terminal_sent = False
                 for event in events:
                     current = int(event["id"])
@@ -589,9 +593,17 @@ def create_app(
                     if event.get("type") in TERMINAL_EVENT_TYPES:
                         terminal_sent = True
                     idle = 0
+                if local_event is not None and not terminal_sent:
+                    transient_payload = {
+                        "type": "local.progress",
+                        "data": local_event.get("data", {}),
+                        "timestamp": local_event.get("timestamp"),
+                    }
+                    yield f"data: {json.dumps(transient_payload)}\n\n"
+                    idle = 0
                 if terminal_sent or (terminal and not events):
                     break
-                if not events:
+                if not events and local_event is None:
                     idle += 1
                     if idle % 20 == 0:
                         yield ": heartbeat\n\n"
@@ -746,7 +758,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--workspace-root",
         default=None,
-        help="Workspace storage root (default prototype/ui/var)",
+        help=(
+            "Workspace storage root. Precedence: --workspace-root > GALLOP_UI_WORKSPACE_ROOT "
+            "> platform default (Windows %USERPROFILE%/Documents/gallop; macOS "
+            "~/Documents/gallop; Linux ~/Documents/gallop when Documents exists, else ~/gallop)."
+        ),
     )
     parser.add_argument(
         "--no-browser", action="store_true", help="Do not open a browser window"
@@ -760,6 +776,7 @@ def main(argv: list[str] | None = None) -> None:
         host=args.host,
         port=args.port,
     )
+    resolved_root = app.state.store.root
     url_host = "localhost" if args.host in {"127.0.0.1", "0.0.0.0", "::"} else args.host
     url = f"http://{url_host}:{args.port}/"
     loopback = args.host in {"127.0.0.1", "localhost", "::1"}
@@ -770,7 +787,7 @@ def main(argv: list[str] | None = None) -> None:
             args.host,
         )
     logger.info("GALLOP UI prototype: %s", url)
-    logger.info("Workspace root: %s", Path(args.workspace_root or (_BACKEND_DIR.parent / "var")).resolve())
+    logger.info("Workspace root: %s", resolved_root)
     if not args.no_browser and loopback:
         def _open() -> None:
             time.sleep(0.8)

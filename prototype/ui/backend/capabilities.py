@@ -270,6 +270,7 @@ def gather_system(
     default_workspace: str,
     host: str = "127.0.0.1",
     port: int = 8765,
+    workspace_notices: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Collect host diagnostics, capability flags and the default backend preview."""
     devices = probe_devices()
@@ -305,6 +306,7 @@ def gather_system(
         "env_overrides": env_overrides(),
         "workspace_root": str(workspace_root),
         "default_workspace": default_workspace,
+        "workspace_notices": workspace_notices or [],
         "server": {
             "host": host,
             "port": port,
@@ -312,8 +314,8 @@ def gather_system(
             "bind_host": host,
         },
         "prototype_limits": {
-            "local_progress_streaming": False,
-            "lr_sweep_curve": False,
+            "local_progress_streaming": True,
+            "lr_sweep_curve": True,
             "animation_playback": False,
             "multi_gpu_progress_per_device": False,
             "remote_auth_token": False,
