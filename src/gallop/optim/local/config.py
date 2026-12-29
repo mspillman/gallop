@@ -248,6 +248,8 @@ def resolve_config(
         if settings.intensities_backend is not None
         else settings.backend
     )
+    if overrides.check_min < 1:
+        raise ValueError("check_min must be at least 1")
     resolved_device = _resolve_device(settings, overrides.device)
     resolved_dtype: torch.dtype = (
         torch.float32 if overrides.dtype is None else overrides.dtype

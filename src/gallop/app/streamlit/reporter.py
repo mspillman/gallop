@@ -15,7 +15,7 @@ import pandas as pd
 import streamlit as st
 
 from gallop.api.metadata import fallback_note_list
-from gallop.api.runner import LearningRateSearch, ProgressUpdate, Runner
+from gallop.api.runner import LearningRateSweep, ProgressUpdate, Runner
 from gallop.app.streamlit import files, plots, text
 from gallop.config import RunSettings, UIState, save_settings_document
 from gallop.io.results import write_best_result_cif
@@ -93,7 +93,7 @@ class StreamlitReporter:
                 )
         self._active_local_progress = make_local_progress_callback()
 
-    def learning_rate(self, result: LearningRateSearch) -> None:
+    def learning_rate(self, result: LearningRateSweep) -> None:
         """Plot a completed learning-rate sweep and update saved settings."""
         self._active_local_progress = None
         columns = self._learning_rate_columns

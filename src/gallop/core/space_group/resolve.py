@@ -7,19 +7,19 @@ from collections.abc import Sequence
 from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group.hall import (
-    _hall_type,
-    _HallType,
-    _operations_for_entry,
-    _operations_from_database,
-    _resolve_hall_candidates,
-    _split_hermann_mauguin_setting,
-    _standard_hall_number,
+    HallType,
+    hall_type,
+    operations_for_entry,
+    operations_from_database,
+    resolve_hall_candidates,
+    split_hermann_mauguin_setting,
+    standard_hall_number,
 )
 from gallop.core.space_group.model import ResolvedSpaceGroup
 from gallop.core.space_group.operations import (
-    _format_hermann_mauguin,
-    _operation_keys,
-    _parse_symmetry_operation,
+    format_hermann_mauguin,
+    operation_keys,
+    parse_symmetry_operation,
     validate_space_group_operations,
 )
 
@@ -67,7 +67,7 @@ def resolve_space_group(
     """
     settings: list[str] = []
     if hermann_mauguin is not None:
-        hermann_mauguin, suffix = _split_hermann_mauguin_setting(hermann_mauguin)
+        hermann_mauguin, suffix = split_hermann_mauguin_setting(hermann_mauguin)
         if suffix is not None:
             settings.append(suffix)
     if setting is not None:
@@ -82,7 +82,7 @@ def resolve_space_group(
     ):
         raise ValueError("no space-group identifiers supplied")
 
-    candidate_halls = _resolve_hall_candidates(
+    candidate_halls = resolve_hall_candidates(
         it_number=it_number,
         settings=settings,
         hall_number=hall_number,
@@ -92,15 +92,15 @@ def resolve_space_group(
 
     if symmetry_operations:
         explicit_ops = tuple(
-            _parse_symmetry_operation(raw) for raw in symmetry_operations
+            parse_symmetry_operation(raw) for raw in symmetry_operations
         )
         validate_space_group_operations(explicit_ops)
-        explicit_keys = _operation_keys(explicit_ops)
-        matched_halls: list[_HallType] = []
+        explicit_keys = operation_keys(explicit_ops)
+        matched_halls: list[HallType] = []
         for candidate in candidate_halls:
-            entry = _hall_type(candidate)
-            database_ops = _operations_from_database(entry.hall_number)
-            if _operation_keys(database_ops) == explicit_keys:
+            entry = hall_type(candidate)
+            database_ops = operations_from_database(entry.hall_number)
+            if operation_keys(database_ops) == explicit_keys:
                 matched_halls.append(entry)
         if not matched_halls:
             raise ValueError(
@@ -110,14 +110,14 @@ def resolve_space_group(
         entry = matched_halls[0]
         operations = explicit_ops
     else:
-        entry = _hall_type(candidate_halls[0])
-        operations = _operations_for_entry(entry)
+        entry = hall_type(candidate_halls[0])
+        operations = operations_for_entry(entry)
 
     validate_space_group_operations(operations, lattice=lattice)
-    standard_hall = _standard_hall_number(entry.number)
+    standard_hall = standard_hall_number(entry.number)
     return ResolvedSpaceGroup(
         int_number=entry.number,
-        symbol=_format_hermann_mauguin(entry.full_symbol),
+        symbol=format_hermann_mauguin(entry.full_symbol),
         point_group=entry.point_group,
         symmetry_ops=operations,
         hall_number=entry.hall_number,

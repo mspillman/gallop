@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from functools import lru_cache
 
 import torch
 
@@ -33,11 +34,43 @@ def weighted_restraint_penalty(
             "choose one of: chisqd, min_chisqd, constant"
         )
     with torch.no_grad():
+        safe_chisqd = chisqd.clamp_min(0.0)
         if restraint_weight_type == "min_chisqd":
-            scale = chisqd.min()
+            scale = safe_chisqd.min()
         else:
-            scale = chisqd.clone().detach()
+            scale = safe_chisqd.clone().detach()
     return scale * restraint_penalty
+
+
+@lru_cache(maxsize=64)
+def _callable_accepts_two_arguments(loss: Callable[..., torch.Tensor]) -> bool:
+    """Return whether a callable accepts chi-squared plus weighted penalty."""
+    try:
+        signature = inspect.signature(loss)
+    except (TypeError, ValueError):
+        return True
+    parameters = list(signature.parameters.values())
+    has_var_positional = any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL for parameter in parameters
+    )
+    positional_count = sum(
+        1
+        for parameter in parameters
+        if parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    )
+    return has_var_positional or positional_count >= 2
+
+
+def _accepts_two_arguments(loss: Callable[..., torch.Tensor]) -> bool:
+    """Return whether a callable accepts two arguments, caching standard callables."""
+    try:
+        return _callable_accepts_two_arguments(loss)
+    except TypeError:
+        return True
 
 
 def call_custom_loss(
@@ -56,24 +89,7 @@ def call_custom_loss(
     Returns:
         Scalar loss tensor returned by the callable.
     """
-    try:
-        signature = inspect.signature(loss)
-    except (TypeError, ValueError):
-        return loss(chisqd, weighted_penalty)
-    parameters = list(signature.parameters.values())
-    has_var_positional = any(
-        parameter.kind is inspect.Parameter.VAR_POSITIONAL for parameter in parameters
-    )
-    positional_count = sum(
-        1
-        for parameter in parameters
-        if parameter.kind
-        in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        )
-    )
-    if has_var_positional or positional_count >= 2:
+    if _accepts_two_arguments(loss):
         return loss(chisqd, weighted_penalty)
     return loss(chisqd)
 
@@ -108,11 +124,20 @@ def get_loss(
     if isinstance(loss, str):
         loss_key = loss.lower()
         if loss_key == "sse":
-            return ((chisqd + weighted_penalty) ** 2).sum()
+            penalty_total = (
+                weighted_penalty.sum()
+                if isinstance(weighted_penalty, torch.Tensor)
+                else weighted_penalty
+            )
+            return (chisqd**2).sum() + penalty_total
         if loss_key == "sum":
             return (chisqd + weighted_penalty).sum()
         if loss_key == "xlogx":
-            return ((torch.log(chisqd) * chisqd) + weighted_penalty).sum()
+            safe_chisqd = chisqd.clamp_min(0.0)
+            tiny = torch.finfo(safe_chisqd.dtype).tiny
+            return (
+                torch.xlogy(safe_chisqd, safe_chisqd.clamp_min(tiny)) + weighted_penalty
+            ).sum()
         raise ValueError(f"unknown loss {loss!r}; choose one of: sum, sse, xlogx")
     if loss is None:
         return (chisqd + weighted_penalty).sum()

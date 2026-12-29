@@ -1,9 +1,9 @@
 """Fixed-seed initial-state, trajectory and result regression tests for Swarm.
 
-Expected digests were recorded from the pre-decomposition implementation at
-baseline HEAD ``ed8f78b`` for deterministic pure-NumPy paths. Haar-seeded
-initialisation and uniform sampling are seeded from the global RNG; the legacy
-non-Haar LHC path is unseeded by construction and is therefore excluded.
+Expected digests are recorded for deterministic pure-NumPy paths. Haar-seeded
+initialisation and uniform sampling are seeded from the global RNG; the
+non-Haar Latin-hypercube path is unseeded by construction and is therefore
+excluded.
 """
 
 from __future__ import annotations
@@ -113,16 +113,6 @@ def _run_case(
 
 _CASES: dict[str, dict[str, object]] = {
     "default_angles_asu": {
-        "initial": "843087fac748aebb74b02ae4319d77dbca987b58b68281d3c40f6795201da0c5",
-        "final_ext": "07106ce699b8dfbef468b472897912efaed1ce01252ca9f6088b0003f5eaafe8",
-        "position": "0405dbe77d37736c5291121f9f0242eb7ccd22073fe9b7eab0703aa85f4a84d1",
-        "velocity": "df221909f6b3d318cef8fda30d9762b6621ce5cb4676650203675864a8c58ad7",
-        "pbest_pos": "6de34f1ca45142f1817cc3fdfb0d197cf2174d732fe13d863fb30f99ef63daa9",
-        "best": "fd01944f039319d63b8540fc8423b516b1336f079cc8ea3a10dfa342eefb0dca",
-        "progress": [np.float64(12.556238617807157), np.float64(11.925101403988663)],
-        "progress_len": 2,
-    },
-    "angles_perm_on_asu_off": {
         "initial": "843087fac748aebb74b02ae4319d77dbca987b58b68281d3c40f6795201da0c5",
         "final_ext": "07106ce699b8dfbef468b472897912efaed1ce01252ca9f6088b0003f5eaafe8",
         "position": "0405dbe77d37736c5291121f9f0242eb7ccd22073fe9b7eab0703aa85f4a84d1",

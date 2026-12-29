@@ -247,7 +247,7 @@ def test_get_initial_positions_with_synthetic_mdb_caches_distributions(
     )
     seed_everything(123)
     swarm = Swarm(structure, n_particles=4, n_swarms=2)
-    external, internal = swarm.get_initial_positions(method="latin", MDB=str(mdb_path))
+    external, internal = swarm.get_initial_positions(method="latin", mdb=str(mdb_path))
     assert external.shape == (4, 7)
     assert internal.shape == (4, 7)
     assert np.isfinite(internal).all()
@@ -292,7 +292,7 @@ def test_get_initial_positions_warns_and_preserves_torsions_when_mdb_count_misma
     swarm = Swarm(structure, n_particles=4, n_swarms=2)
     with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm.initialisation"):
         external, internal = swarm.get_initial_positions(
-            method="latin", MDB=str(mdb_path)
+            method="latin", mdb=str(mdb_path)
         )
     assert expected_warning in caplog.text
     assert np.array_equal(internal, baseline_internal)

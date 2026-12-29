@@ -166,9 +166,9 @@ class _FakeSwarm:
         self.updates: list[tuple[float, np.ndarray]] = []
         _FakeSwarm.instances.append(self)
 
-    def get_initial_positions(self, MDB: Any = None) -> tuple[np.ndarray, np.ndarray]:
+    def get_initial_positions(self, mdb: Any = None) -> tuple[np.ndarray, np.ndarray]:
         """Return deterministic initial particle positions."""
-        del MDB
+        del mdb
         return self.initial_external.copy(), self.initial_internal.copy()
 
     def update_position(

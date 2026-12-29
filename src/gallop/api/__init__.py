@@ -3,7 +3,7 @@
 from gallop.api import multigpu, results, runner
 from gallop.api.results import RunResult, RunSummary, run_settings_to_settings
 from gallop.api.runner import (
-    LearningRateSearch,
+    LearningRateSweep,
     NullReporter,
     ProgressUpdate,
     Reporter,
@@ -12,7 +12,7 @@ from gallop.api.runner import (
 )
 
 __all__ = [
-    "LearningRateSearch",
+    "LearningRateSweep",
     "NullReporter",
     "ProgressUpdate",
     "Reporter",

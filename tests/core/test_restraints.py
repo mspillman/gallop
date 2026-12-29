@@ -1251,3 +1251,51 @@ def test_restraint_atom_counts_match_config_models() -> None:
         ),
     }
     assert dict(RESTRAINT_ATOM_COUNTS) == counts
+
+
+def test_restraint_penalty_is_finite_for_collinear_atoms() -> None:
+    """Degenerate angle and torsion geometries clamp denominators and stay finite."""
+    coords = torch.tensor(
+        [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]]],
+        dtype=torch.float32,
+    )
+    inputs = _make_inputs(
+        angle_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long),
+        cos_angles=torch.tensor([1.0], dtype=torch.float32),
+        angle_weights=torch.tensor([1.0], dtype=torch.float32),
+        torsion_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long),
+        sin_torsions=torch.tensor([0.0], dtype=torch.float32),
+        cos_torsions=torch.tensor([1.0], dtype=torch.float32),
+        torsion_weights=torch.tensor([1.0], dtype=torch.float32),
+    )
+    penalty = restraints.get_restraint_penalties(coords, inputs, backend="reference")
+    assert torch.isfinite(penalty).all()
+
+
+def test_add_restraint_rejects_repeated_atoms_and_allows_h_when_kept() -> None:
+    """Repeated atom selectors fail clearly; H restraints work when H atoms are kept."""
+    from gallop.core.crystal import Crystal
+
+    zmat = SimpleNamespace(atom_names=["C1", "H1"], atom_names_no_H=["C1"])
+    structure = Crystal(ignore_H_atoms=False)
+    structure.zmatrices = [zmat]
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "atom1": "C1",
+            "atom2": "H1",
+            "value": 1.0,
+            "weight": 1.0,
+        }
+    )
+    assert structure.distance_restraints == [[0, 1, 1.0, 1.0]]
+    with pytest.raises(ValueError, match="distinct"):
+        structure.add_restraint(
+            {
+                "type": "distance",
+                "atom1": "C1",
+                "atom2": "C1",
+                "value": 1.0,
+                "weight": 1.0,
+            }
+        )

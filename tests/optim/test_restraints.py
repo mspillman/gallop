@@ -136,18 +136,13 @@ def test_get_loss_weighting_equivalence_and_gradients(weight_type: str) -> None:
         if loss == "sum":
             expected = (chisqd_leaf + expected_weighted).sum()
         elif loss == "sse":
-            expected = ((chisqd_leaf + expected_weighted) ** 2).sum()
+            expected = (chisqd_leaf**2).sum() + expected_weighted.sum()
         else:
             expected = (torch.log(chisqd_leaf) * chisqd_leaf + expected_weighted).sum()
         assert torch.allclose(result, expected, atol=1e-6)
         result.backward()
         assert chisqd_leaf.grad is not None and penalty_leaf.grad is not None
-        if loss == "sse":
-            expected_penalty_grad = (
-                2.0 * (chisqd_leaf.detach() + expected_weighted.detach()) * scale
-            )
-        else:
-            expected_penalty_grad = scale
+        expected_penalty_grad = scale
         assert torch.allclose(penalty_leaf.grad, expected_penalty_grad, atol=1e-6), (
             f"penalty gradient mismatch for {weight_type}/{loss}"
         )

@@ -11,7 +11,7 @@ anywhere with the project environment:
 
 ```bash
 uv run python tests/tools/final_bench.py
-uv run pytest tests/core/test_backends.py
+uv run pytest tests/core/test_backend_*.py
 uv run python tests/tools/pso_analyse.py
 ```
 
@@ -31,7 +31,7 @@ present in `src/gallop/example_data/` (see `tests/data/README.md`).
 
 The promoted ad-hoc check scripts have been ported to pytest and removed:
 
-- chain/intensity/compile backend gates, fast-trig, fallback, layouts, cache and N=1/CIF: `tests/core/test_backends.py`
+- chain/intensity/compile backend gates, fast-trig, fallback, layouts, cache and N=1/CIF: `tests/core/test_backend_*.py`
 - end-to-end minimiser loop: `tests/optim/test_local.py`
 - χ² identities: `tests/core/test_chisqd.py`
 - permutation invariance: `tests/optim/test_permutation.py`

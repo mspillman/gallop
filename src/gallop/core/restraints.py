@@ -320,9 +320,8 @@ def _reference_restraint_penalties(
         atom3 = torch.index_select(cart, 1, inputs.angle_atoms[:, 3])
         u = atom1 - atom0
         v = atom3 - atom2
-        atomic_cos_angles = (
-            (u * v).sum(dim=-1).div(u.norm(p=2, dim=-1) * v.norm(p=2, dim=-1))
-        )
+        denominator = (u.norm(p=2, dim=-1) * v.norm(p=2, dim=-1)).clamp_min(1e-12)
+        atomic_cos_angles = (u * v).sum(dim=-1).div(denominator)
         angle_penalty = (
             inputs.angle_weights.unsqueeze(0)
             * (inputs.cos_angles - atomic_cos_angles) ** 2
@@ -338,7 +337,7 @@ def _reference_restraint_penalties(
         u3 = atom3 - atom2
         u1u2 = torch.linalg.cross(u1, u2, dim=-1)
         u2u3 = torch.linalg.cross(u2, u3, dim=-1)
-        u1u2n_u2u3n = u1u2.norm(p=2, dim=-1) * u2u3.norm(p=2, dim=-1)
+        u1u2n_u2u3n = (u1u2.norm(p=2, dim=-1) * u2u3.norm(p=2, dim=-1)).clamp_min(1e-12)
         sinphi = u2.norm(p=2, dim=-1) * (u1 * u2u3).sum(dim=-1).div(u1u2n_u2u3n)
         cosphi = (u1u2 * u2u3).sum(dim=-1).div(u1u2n_u2u3n)
         torsion_penalty = inputs.torsion_weights.unsqueeze(0) * (

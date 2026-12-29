@@ -452,12 +452,21 @@ class Crystal:
         )
         if uses_zmatrix_selectors(specification, n_atoms):
             atom_idx, atom_idx_no_H = resolve_zmatrix_indices(
-                self.zmatrices, specification, n_atoms, indexing
+                self.zmatrices,
+                specification,
+                n_atoms,
+                indexing,
+                ignore_H_atoms=self.ignore_H_atoms,
             )
         else:
             atom_idx, atom_idx_no_H = resolve_atom_label_indices(
-                self.zmatrices, specification, n_atoms
+                self.zmatrices,
+                specification,
+                n_atoms,
+                ignore_H_atoms=self.ignore_H_atoms,
             )
+        if len(set(atom_idx)) != len(atom_idx):
+            raise ValueError("restraint atom indices must be distinct")
         row: list[Any] = [*atom_idx, restraint_value, restraint_weight]
         row_no_H: list[Any] = [*atom_idx_no_H, restraint_value, restraint_weight]
         if restraint_type == "distance":

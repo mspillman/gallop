@@ -19,6 +19,7 @@ from gallop.config import (
     RunSettings,
     UIState,
 )
+from gallop.config.settings import normalise_po_axis
 
 
 def local_settings(
@@ -76,13 +77,8 @@ def local_settings(
                     type="default",
                 )
                 try:
-                    PO_axis_split = PO_axis.replace(" ", "").split(",")
-                    run_settings.calculation.PO_axis = (
-                        int(PO_axis_split[0]),
-                        int(PO_axis_split[1]),
-                        int(PO_axis_split[2]),
-                    )
-                except (IndexError, ValueError):
+                    run_settings.calculation.PO_axis = normalise_po_axis(PO_axis)
+                except ValueError:
                     st.write("Invalid PO axis!")
         with advanced:
             (

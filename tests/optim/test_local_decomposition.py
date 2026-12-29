@@ -472,7 +472,7 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     monkeypatch.setattr(
         local_loop.intensities, "calculate_intensities", fake_intensities
     )
-    monkeypatch.setattr(local_loop.intensities, "apply_MD_PO_correction", fake_po)
+    monkeypatch.setattr(local_loop.intensities, "apply_md_po_correction", fake_po)
     monkeypatch.setattr(local_loop.chisqd_core, "calc_int_chisqd", fake_chisqd)
 
     inputs = _inputs()

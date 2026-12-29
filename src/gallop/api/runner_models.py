@@ -6,10 +6,10 @@ import logging
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-import numpy as np
 import torch
 
 from gallop.api.results import RunResult
+from gallop.optim.local.entrypoints import LearningRateSweep as LearningRateSweep
 
 logger = logging.getLogger(__name__)
 
@@ -27,23 +27,13 @@ class ProgressUpdate:
     elapsed_seconds: float = 0.0
 
 
-@dataclass(frozen=True, slots=True)
-class LearningRateSearch:
-    """Completed learning-rate sweep payload sent to a Reporter."""
-
-    trial_values: np.ndarray
-    losses: np.ndarray
-    multiplication_factor: float
-    learning_rate: float
-
-
 @runtime_checkable
 class Reporter(Protocol):
     """Progress and warning callbacks for Runner.
 
     Reporters may additionally implement the optional
     ``local_progress(iteration, total_iterations, min_chisqd)`` and
-    ``learning_rate(result: LearningRateSearch)`` hooks; Runner calls those
+    ``learning_rate(result: LearningRateSweep)`` hooks; Runner calls those
     hooks only when they exist on the supplied reporter object.
     """
 
@@ -71,7 +61,7 @@ class NullReporter:
         """Ignore a local-optimiser progress update."""
         del iteration, total_iterations, min_chisqd
 
-    def learning_rate(self, result: LearningRateSearch) -> None:
+    def learning_rate(self, result: LearningRateSweep) -> None:
         """Ignore a completed learning-rate search."""
         del result
 

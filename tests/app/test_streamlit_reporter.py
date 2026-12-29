@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from gallop.api.metadata import FALLBACK_NOTE_SEPARATOR
-from gallop.api.runner import LearningRateSearch, ProgressUpdate
+from gallop.api.runner import LearningRateSweep, ProgressUpdate
 from gallop.config import RunSettings, UIState
 from gallop.result import RunResult
 
@@ -133,7 +133,7 @@ def test_learning_rate_plots_and_updates_learning_rate_and_mult(
     reporter = StreamlitReporter(run_settings, UIState())
     reporter.prepare_learning_rate()
     reporter.learning_rate(
-        LearningRateSearch(
+        LearningRateSweep(
             trial_values=np.array([-2.0, -1.0, 0.0]),
             losses=np.array([10.0, 5.0, 2.0]),
             multiplication_factor=0.75,

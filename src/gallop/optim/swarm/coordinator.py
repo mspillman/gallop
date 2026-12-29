@@ -5,7 +5,8 @@ numerical work is delegated to focused collaborators:
 
 * :mod:`gallop.optim.swarm.representation` - DoF layout/conversion, wrapped
   differences, quaternion canonicalisation and velocity clamping;
-* :mod:`gallop.optim.swarm.initialisation` - seeded LHC/Haar/KDE/MDB sampling;
+* :mod:`gallop.optim.swarm.initialisation` - seeded Latin hypercube,
+  Haar, kernel density estimate and Mogul Distribution Bias sampling;
 * :mod:`gallop.optim.swarm.updates` - velocity, position, best and reset rules;
 * :mod:`gallop.optim.swarm.asu` - ASU minimal-image/fragment placement, with
   identical-copy S_k assignment delegated to :mod:`gallop.optim.permutation`.
@@ -107,7 +108,7 @@ class Swarm:
                 degree of freedom. Defaults to True.
             limit_velocity (bool, optional): Restrict velocities. In wrapped
                 mode each component is limited to pso_clamp_frac of its periodic
-                range scaled by vmax; in sin/cos mode the old flat (-vmax, vmax)
+                range scaled by vmax; in sin/cos mode a flat (-vmax, vmax)
                 clamp is used. Defaults to True.
             global_update (bool, optional): If True, allow global updates (see
                 below). Defaults to False.
@@ -193,7 +194,7 @@ class Swarm:
         }
 
     def get_initial_positions(
-        self, method: str = "latin", MDB: Any = None
+        self, method: str = "latin", mdb: Any = None
     ) -> tuple[np.ndarray, np.ndarray]:
         """
         Generate the initial starting points for a GALLOP attempt. The
@@ -204,14 +205,20 @@ class Swarm:
         Args:
             method (str, optional): The sampling method to use. Can be one of
                 "latin" or "uniform". Defaults to "latin".
-            MDB (str, optional): Supply a DASH .dbf containing the Mogul
+            mdb (str, optional): Supply a DASH .dbf containing the Mogul
                 Distribution Bias information for the Z-matrices used. They
                 must have been entered into DASH in the same order used for
                 GALLOP. Defaults to None.
 
         Returns:
             tuple: Tuple of numpy arrays containing the initial external and
-            internal degrees of freedom
+            internal degrees of freedom.
+
+        Raises:
+            ValueError: If ``method`` is unknown or fewer particles than swarms
+                were requested. If ``n_particles`` is not divisible by
+                ``n_swarms`` the instance rounds ``n_particles`` down to the
+                nearest multiple before sampling.
         """
         if self.crystal.total_internal_degrees_of_freedom is None:
             self.crystal.get_total_degrees_of_freedom()
@@ -232,7 +239,7 @@ class Swarm:
             n_swarms=self.n_swarms,
             method=method,
             haar_init=self.config.haar_init,
-            mdb=MDB,
+            mdb=mdb,
             distributions=self.distributions,
         )
         self.distributions = samples.distributions
@@ -281,17 +288,19 @@ class Swarm:
         self, position: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
         """
-        Convert the swarm representation of position back to the external
-        and internal degrees of freedom expected by GALLOP
+        Convert the swarm representation of position back to external and
+        internal degrees of freedom expected by GALLOP.
 
         Args:
-            position (numpy array): The internal swarm representation of the
-                particle positions, where the positions and torsion angles have
-                been projected onto the unit circle.
+            position: Swarm position array in the active representation. The
+                ``angles`` layout stores fractional translations in ``[0, 1)``,
+                quaternion components and torsions in radians; the ``sincos``
+                layout stores translations and torsions as stacked sine/cosine
+                pairs. See :meth:`SwarmRepresentation.dof_from_position`.
 
         Returns:
-            tuple: Tuple of numpy arrays containing the external and internal
-            degrees of freedom
+            Tuple of numpy arrays containing external and internal degrees of
+            freedom.
         """
         return self.representation.dof_from_position(position)
 

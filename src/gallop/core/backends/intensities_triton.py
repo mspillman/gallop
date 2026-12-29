@@ -19,7 +19,7 @@ the cost of generalising:
     which is the SAME asymmetric atom and so carries the same scattering
     prefix, so the pair collapses to one cosine plus a reflection-only factor.
     That halves the atom loop - and those are the space groups where the
-    general kernel was previously losing.
+    general kernel was avoiding loss of.
 
 The space group number is not needed: the symmetry comes from the affine
 matrices, and the fall-back equation is valid for any group.

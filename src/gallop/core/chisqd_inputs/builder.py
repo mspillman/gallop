@@ -95,16 +95,59 @@ def _static_input_key(
     )
 
 
+_STATIC_CRYSTAL_ATTRIBUTES = (
+    "hkl",
+    "intensities",
+    "inverse_covariance_matrix",
+    "affine_matrices",
+    "lattice",
+    "cif_frac_coords",
+    "cif_frac_coords_no_H",
+    "cif_species",
+    "cif_species_no_H",
+    "cif_dw_factors",
+    "cif_occus",
+    "cif_occus_no_H",
+    "space_group",
+)
+_ZMAT_ARRAY_ATTRIBUTES = (
+    "initial_D2",
+    "initial_D2_no_H",
+    "initial_cartesian",
+    "initial_cartesian_no_H",
+    "bond_connection",
+    "angle_connection",
+    "torsion_connection",
+    "bond_connection_no_H",
+    "angle_connection_no_H",
+    "torsion_connection_no_H",
+    "torsion_refinable_indices",
+    "torsion_refinable_indices_no_H",
+)
+
+
+def _static_input_keepalive(crystal: Crystal) -> tuple[Any, ...]:
+    """Return references to every array whose identity participates in cache keys."""
+    objects: list[Any] = [crystal, *crystal.zmatrices]
+    for zmat in crystal.zmatrices:
+        objects.extend(getattr(zmat, name, None) for name in _ZMAT_ARRAY_ATTRIBUTES)
+    objects.extend(getattr(crystal, name, None) for name in _STATIC_CRYSTAL_ATTRIBUTES)
+    return tuple(objects)
+
+
 def _cached_static_value(
-    key: tuple[Any, ...], crystal: Crystal, compute: Callable[[], _T]
+    key: tuple[Any, ...],
+    crystal: Crystal,
+    keepalive: tuple[Any, ...],
+    compute: Callable[[], _T],
 ) -> _T:
-    """Return one cached static tensor value, computing and retaining inputs on miss."""
+    """Return one cached static tensor value, retaining all identity-keyed inputs."""
     cache = backend_cache("chisqd_static")
-    hit: tuple[_T, Crystal] | None = cache.get(key)
+    hit: tuple[_T, Crystal, tuple[Any, ...]] | None = cache.get(key)
     if hit is not None:
         return hit[0]
     value = compute()
-    cache[key] = (value, crystal)
+    cache[key] = (value, crystal, keepalive)
     return value
 
 
@@ -125,6 +168,7 @@ def _cached_zm_tensors(
     return _cached_static_value(
         key,
         crystal,
+        _static_input_keepalive(crystal),
         lambda: get_zm_related_tensors(crystal, n_samples, dtype, device),
     )
 
@@ -146,6 +190,7 @@ def _cached_reflection_tensors(
     return _cached_static_value(
         key,
         crystal,
+        _static_input_keepalive(crystal),
         lambda: get_data_related_tensors(
             crystal,
             n_reflections,
@@ -206,7 +251,9 @@ def _cached_prefix_tensor(
             .contiguous()
         )
 
-    return _cached_static_value(key, crystal, compute_prefix)
+    return _cached_static_value(
+        key, crystal, _static_input_keepalive(crystal), compute_prefix
+    )
 
 
 def build_chisqd_inputs(

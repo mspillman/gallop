@@ -13,17 +13,17 @@ from pymatgen.symmetry.groups import SpaceGroup
 from spglib.spglib import get_spacegroup_type, get_symmetry_from_database
 
 from gallop.core.space_group.operations import (
-    _format_hermann_mauguin,
     _normalise_hall_symbol,
     _normalise_symbol,
-    _operation_keys,
     _validate_operation_matrix,
+    format_hermann_mauguin,
+    operation_keys,
     same_symmetry_operations,
 )
 
 
 @dataclass(frozen=True, slots=True)
-class _HallType:
+class HallType:
     """Cached metadata for one spglib Hall-number entry."""
 
     hall_number: int
@@ -36,13 +36,13 @@ class _HallType:
 
 
 @lru_cache(maxsize=1)
-def _hall_types() -> tuple[_HallType, ...]:
+def _hall_types() -> tuple[HallType, ...]:
     """Return cached metadata for all 530 spglib Hall-number settings."""
-    entries: list[_HallType] = []
+    entries: list[HallType] = []
     for hall_number in range(1, 531):
         raw: Any = get_spacegroup_type(hall_number)
         entries.append(
-            _HallType(
+            HallType(
                 hall_number=hall_number,
                 number=int(raw.number),
                 short_symbol=str(raw.international_short),
@@ -55,27 +55,27 @@ def _hall_types() -> tuple[_HallType, ...]:
     return tuple(entries)
 
 
-def _hall_type(hall_number: int) -> _HallType:
+def hall_type(hall_number: int) -> HallType:
     """Return the validated metadata record for a Hall number."""
     if not 1 <= hall_number <= 530:
         raise ValueError(f"Hall number {hall_number} must lie between 1 and 530")
     return _hall_types()[hall_number - 1]
 
 
-def _halls_for_number(int_number: int) -> list[_HallType]:
+def _halls_for_number(int_number: int) -> list[HallType]:
     """Return all Hall settings for an International Tables space-group number."""
     if not 1 <= int_number <= 230:
         raise ValueError(f"space-group number {int_number} must lie between 1 and 230")
     return [entry for entry in _hall_types() if entry.number == int_number]
 
 
-def _standard_hall_number(int_number: int) -> int:
+def standard_hall_number(int_number: int) -> int:
     """Return the first (default International Tables) Hall number for a group."""
     halls = _halls_for_number(int_number)
     return halls[0].hall_number
 
 
-def _operations_from_database(
+def operations_from_database(
     hall_number: int,
 ) -> tuple[SymmOp, ...]:
     """Return symmetry operations for one spglib Hall number in its setting basis."""
@@ -93,7 +93,7 @@ def _operations_from_database(
     return tuple(operations)
 
 
-def _operations_for_entry(entry: _HallType) -> tuple[SymmOp, ...]:
+def operations_for_entry(entry: HallType) -> tuple[SymmOp, ...]:
     """Return setting operations for a resolved Hall entry.
 
     The spglib Hall database defines each setting basis.  For the default
@@ -103,10 +103,10 @@ def _operations_for_entry(entry: _HallType) -> tuple[SymmOp, ...]:
     the database group, preserving historical numerical output; non-standard
     settings use the Hall-database operations directly.
     """
-    database_ops = _operations_from_database(entry.hall_number)
-    if entry.hall_number != _standard_hall_number(entry.number):
+    database_ops = operations_from_database(entry.hall_number)
+    if entry.hall_number != standard_hall_number(entry.number):
         return database_ops
-    database_keys = _operation_keys(database_ops)
+    database_keys = operation_keys(database_ops)
     for symbol in (entry.full_symbol, entry.short_symbol):
         try:
             pymatgen_ops = tuple(SpaceGroup(symbol).symmetry_ops)
@@ -114,7 +114,7 @@ def _operations_for_entry(entry: _HallType) -> tuple[SymmOp, ...]:
             continue
         if (
             len(pymatgen_ops) == len(database_ops)
-            and _operation_keys(pymatgen_ops) == database_keys
+            and operation_keys(pymatgen_ops) == database_keys
         ):
             return pymatgen_ops
     return database_ops
@@ -168,7 +168,7 @@ def _candidate_halls_for_hall_symbol(hall_symbol: str) -> list[int]:
     return matches
 
 
-def _hall_symbols(entry: _HallType) -> set[str]:
+def _hall_symbols(entry: HallType) -> set[str]:
     """Return all normalised Hermann-Mauguin spellings for one Hall entry."""
     spellings = {entry.short_symbol, entry.full_symbol}
     spellings.update(part.strip() for part in entry.short_symbol.split("="))
@@ -176,7 +176,7 @@ def _hall_symbols(entry: _HallType) -> set[str]:
 
 
 def _validate_claimed_hall_metadata(
-    entry: _HallType,
+    entry: HallType,
     *,
     claimed_symbol: Any,
     claimed_point_group: Any,
@@ -189,7 +189,7 @@ def _validate_claimed_hall_metadata(
     ) not in _hall_symbols(entry):
         raise ValueError(
             f"symbol {claimed_symbol!r} is inconsistent with Hall number "
-            f"{entry.hall_number} ({_format_hermann_mauguin(entry.full_symbol)!r})"
+            f"{entry.hall_number} ({format_hermann_mauguin(entry.full_symbol)!r})"
         )
     if claimed_point_group is not None and _normalise_symbol(
         str(claimed_point_group)
@@ -220,22 +220,22 @@ def _match_hall_entry_for_operations(
     claimed_hall_symbol: Any,
     claimed_symbol: Any,
     claimed_point_group: Any,
-) -> _HallType:
+) -> HallType:
     """Match parsed operations to a spglib Hall entry and validate metadata."""
     if hall_number is not None:
-        entry = _hall_type(hall_number)
+        entry = hall_type(hall_number)
         if not same_symmetry_operations(
-            operations, _operations_from_database(hall_number)
+            operations, operations_from_database(hall_number)
         ):
             raise ValueError(
                 f"symmetry operations do not match Hall number {hall_number}"
             )
     else:
-        keys = _operation_keys(operations)
+        keys = operation_keys(operations)
         matches = [
             entry
             for entry in _hall_types()
-            if _operation_keys(_operations_from_database(entry.hall_number)) == keys
+            if operation_keys(operations_from_database(entry.hall_number)) == keys
         ]
         if not matches:
             raise ValueError(
@@ -287,7 +287,7 @@ def _candidate_halls_for_hermann_mauguin(symbol: str) -> list[int]:
     return matches
 
 
-def _split_hermann_mauguin_setting(symbol: str) -> tuple[str, str | None]:
+def split_hermann_mauguin_setting(symbol: str) -> tuple[str, str | None]:
     """Split a trailing ``:setting`` suffix from a Hermann-Mauguin symbol."""
     if ":" not in symbol:
         return symbol, None
@@ -302,7 +302,7 @@ def _split_hermann_mauguin_setting(symbol: str) -> tuple[str, str | None]:
     return base_symbol, suffix
 
 
-def _resolve_hall_candidates(
+def resolve_hall_candidates(
     *,
     it_number: int | None,
     settings: Sequence[str],
@@ -327,7 +327,7 @@ def _resolve_hall_candidates(
         candidates = values if candidates is None else candidates & values
 
     if hall_number is not None:
-        _hall_type(hall_number)
+        hall_type(hall_number)
         narrow({hall_number})
     if hall_symbol is not None:
         narrow(set(_candidate_halls_for_hall_symbol(hall_symbol)))
@@ -346,7 +346,7 @@ def _resolve_hall_candidates(
                 )
             by_number: dict[int, set[int]] = {}
             for hall in candidates:
-                entry = _hall_type(hall)
+                entry = hall_type(hall)
                 by_number.setdefault(entry.number, set()).add(hall)
             selected_halls: set[int] = set()
             unknown_errors: list[ValueError] = []
@@ -386,7 +386,7 @@ def _resolve_hall_candidates(
             f"hermann_mauguin={hermann_mauguin!r}"
         )
     if settings and it_number is None and hall_number is None:
-        matched_numbers = sorted({_hall_type(hall).number for hall in candidates})
+        matched_numbers = sorted({hall_type(hall).number for hall in candidates})
         if len(matched_numbers) > 1:
             numbers_text = ", ".join(str(number) for number in matched_numbers)
             raise ValueError(

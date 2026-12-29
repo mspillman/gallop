@@ -265,8 +265,8 @@ def _restraint_forward_kernel(
         vx = x3 - x2
         vy = y3 - y2
         vz = z3 - z2
-        un = tl.sqrt(ux * ux + uy * uy + uz * uz)
-        vn = tl.sqrt(vx * vx + vy * vy + vz * vz)
+        un = tl.maximum(tl.sqrt(ux * ux + uy * uy + uz * uz), 1e-12)
+        vn = tl.maximum(tl.sqrt(vx * vx + vy * vy + vz * vz), 1e-12)
         cosv = (ux * vx + uy * vy + uz * vz) / (un * vn)
         err = cosv - tl.load(a_cos_ptr + r)
         w = tl.load(a_w_ptr + r)
@@ -355,9 +355,9 @@ def _restraint_forward_kernel(
         u3z = z3 - z2
         n1x, n1y, n1z = _cross3(u1x, u1y, u1z, u2x, u2y, u2z)
         n2x, n2y, n2z = _cross3(u2x, u2y, u2z, u3x, u3y, u3z)
-        an = tl.sqrt(n1x * n1x + n1y * n1y + n1z * n1z)
-        bn = tl.sqrt(n2x * n2x + n2y * n2y + n2z * n2z)
-        l2 = tl.sqrt(u2x * u2x + u2y * u2y + u2z * u2z)
+        an = tl.maximum(tl.sqrt(n1x * n1x + n1y * n1y + n1z * n1z), 1e-12)
+        bn = tl.maximum(tl.sqrt(n2x * n2x + n2y * n2y + n2z * n2z), 1e-12)
+        l2 = tl.maximum(tl.sqrt(u2x * u2x + u2y * u2y + u2z * u2z), 1e-12)
         denom = an * bn
         sinphi = l2 * _dot3(u1x, u1y, u1z, n2x, n2y, n2z) / denom
         cosphi = _dot3(n1x, n1y, n1z, n2x, n2y, n2z) / denom
@@ -572,8 +572,8 @@ def _restraint_backward_kernel(
         vz = z3 - z2
         un2 = ux * ux + uy * uy + uz * uz
         vn2 = vx * vx + vy * vy + vz * vz
-        un = tl.sqrt(un2)
-        vn = tl.sqrt(vn2)
+        un = tl.maximum(tl.sqrt(un2), 1e-12)
+        vn = tl.maximum(tl.sqrt(vn2), 1e-12)
         inv_ab = 1.0 / (un * vn)
         cosv = (ux * vx + uy * vy + uz * vz) * inv_ab
         scale = go * 2.0 * tl.load(a_w_ptr + r) * (cosv - tl.load(a_cos_ptr + r))
@@ -749,9 +749,9 @@ def _restraint_backward_kernel(
         u3z = z3 - z2
         n1x, n1y, n1z = _cross3(u1x, u1y, u1z, u2x, u2y, u2z)
         n2x, n2y, n2z = _cross3(u2x, u2y, u2z, u3x, u3y, u3z)
-        an = tl.sqrt(n1x * n1x + n1y * n1y + n1z * n1z)
-        bn = tl.sqrt(n2x * n2x + n2y * n2y + n2z * n2z)
-        l2 = tl.sqrt(u2x * u2x + u2y * u2y + u2z * u2z)
+        an = tl.maximum(tl.sqrt(n1x * n1x + n1y * n1y + n1z * n1z), 1e-12)
+        bn = tl.maximum(tl.sqrt(n2x * n2x + n2y * n2y + n2z * n2z), 1e-12)
+        l2 = tl.maximum(tl.sqrt(u2x * u2x + u2y * u2y + u2z * u2z), 1e-12)
         denom = an * bn
         s = _dot3(u1x, u1y, u1z, n2x, n2y, n2z)
         sinphi = l2 * s / denom

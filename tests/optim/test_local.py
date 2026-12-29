@@ -702,6 +702,45 @@ def test_minimise_profile_clamps_oversized_n_reflections(_famotidine: Crystal) -
     assert np.isfinite(result.profile_chisqd)
 
 
+def test_minimise_rejects_non_positive_check_min(_famotidine: Crystal) -> None:
+    """check_min=0 is rejected before building minimiser state."""
+    external, internal = _fixed_dofs(_famotidine)
+    with pytest.raises(ValueError, match="check_min"):
+        local.minimise(
+            _famotidine,
+            external=external[:2],
+            internal=internal[:2],
+            n_samples=2,
+            n_reflections=32,
+            check_min=0,
+            save_cif=False,
+            verbose=False,
+        )
+
+
+def test_minimise_xlogx_is_finite_for_near_zero_chisqd() -> None:
+    """xlogx loss and gradient stay finite for non-positive float32 chi-squared values."""
+    from gallop.optim.local import losses as local_losses
+
+    values = torch.tensor(
+        [-1.0e-8, 0.0, 1.0e-8], dtype=torch.float32, requires_grad=True
+    )
+    loss_value = local_losses.get_loss(values, 0, "xlogx", "constant")
+    loss_value.backward()
+    assert torch.isfinite(loss_value)
+    assert values.grad is not None and torch.isfinite(values.grad).all()
+
+
+def test_minimise_sse_adds_restraint_penalty_outside_square() -> None:
+    """sse squares chi-squared only, then adds the weighted restraint penalty."""
+    from gallop.optim.local import losses as local_losses
+
+    values = torch.tensor([1.0, 2.0], dtype=torch.float32)
+    penalty = torch.tensor([0.5, 1.5], dtype=torch.float32)
+    loss_value = local_losses.get_loss(values, penalty, "sse", "constant")
+    assert float(loss_value) == pytest.approx(5.0 + 2.0)
+
+
 def test_minimise_restraint_objective_and_gradients(_famotidine: Crystal) -> None:
     """Active distance, angle and torsion restraints enter the objective and gradients."""
     _add_core_restraints(_famotidine)

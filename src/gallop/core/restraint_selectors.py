@@ -142,6 +142,7 @@ def resolve_atom_label_indices(
     zmatrices: list[fragments.Fragment],
     specification: Mapping[str, Any],
     n_atoms: int,
+    ignore_H_atoms: bool = True,
 ) -> tuple[list[int], list[int]]:
     """Resolve unique global atom labels to full and no-H atom indices."""
     all_atom_names: list[str] = []
@@ -166,6 +167,9 @@ def resolve_atom_label_indices(
             atom_idx.append(all_atom_names.index(selector))
         except ValueError as exc:
             raise ValueError(f"Atom label {selector!r} was not found") from exc
+        if not ignore_H_atoms:
+            atom_idx_no_H.append(atom_idx[-1])
+            continue
         try:
             atom_idx_no_H.append(all_atom_names_no_H.index(selector))
         except ValueError as exc:
@@ -180,6 +184,7 @@ def resolve_zmatrix_indices(
     specification: Mapping[str, Any],
     n_atoms: int,
     indexing: int,
+    ignore_H_atoms: bool = True,
 ) -> tuple[list[int], list[int]]:
     """Resolve per-atom Z-matrix selectors and local atoms to global indices."""
     zm_indices = [
@@ -202,12 +207,15 @@ def resolve_zmatrix_indices(
         local_index = resolve_zmatrix_atom_index(
             zmat, specification[f"atom{index + 1}"], indexing
         )
-        if zmat.elements[local_index] == "H":
+        if zmat.elements[local_index] == "H" and ignore_H_atoms:
             raise ValueError(
                 f"Atom {specification[f'atom{index + 1}']!r} in Z-matrix "
                 f"{zmat.filename!r} is hydrogen and has no non-hydrogen counterpart"
             )
-        local_no_h = local_index - zmat.elements[:local_index].count("H")
         atom_idx.append(full_offsets[zm_index] + local_index)
+        if not ignore_H_atoms:
+            atom_idx_no_H.append(full_offsets[zm_index] + local_index)
+            continue
+        local_no_h = local_index - zmat.elements[:local_index].count("H")
         atom_idx_no_H.append(no_h_offsets[zm_index] + local_no_h)
     return atom_idx, atom_idx_no_H

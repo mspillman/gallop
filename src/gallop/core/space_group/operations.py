@@ -11,7 +11,7 @@ from pymatgen.core.lattice import Lattice
 from pymatgen.core.operations import SymmOp
 
 
-def _format_hermann_mauguin(symbol: str) -> str:
+def format_hermann_mauguin(symbol: str) -> str:
     """Normalise a Hermann-Mauguin symbol for display in CIF/UI output."""
     return re.sub(r"\s+", " ", symbol.replace("_", "")).strip()
 
@@ -26,7 +26,7 @@ def _normalise_hall_symbol(symbol: str) -> str:
     return re.sub(r"\s+", "", symbol)
 
 
-def _parse_symmetry_operation(xyz: str) -> SymmOp:
+def parse_symmetry_operation(xyz: str) -> SymmOp:
     """Parse one CIF-style symmetry-operation string into a pymatgen SymmOp."""
     text = xyz.strip()
     if not text:
@@ -86,7 +86,7 @@ def _operation_key(operation: SymmOp) -> tuple[tuple[int, ...], tuple[float, ...
     )
 
 
-def _operation_keys(
+def operation_keys(
     operations: Sequence[SymmOp],
 ) -> frozenset[tuple[tuple[int, ...], tuple[float, ...]]]:
     """Return the reduced operation keys for a sequence of operations."""
@@ -109,7 +109,7 @@ def same_symmetry_operations(left: Sequence[SymmOp], right: Sequence[SymmOp]) ->
     """
     if len(left) != len(right):
         return False
-    return _operation_keys(left) == _operation_keys(right)
+    return operation_keys(left) == operation_keys(right)
 
 
 def _cell_metric(lattice: Lattice) -> NDArray[np.float64]:

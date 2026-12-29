@@ -19,7 +19,7 @@
   },
   "triton_kernels": {
     "module": "gallop.core.backends.restraints_triton_kernels",
-    "source_sha256": "3b6df3b7d86ccbd2d7a01af13edc8ffb758bebef8cb9c114e04e57cb53f12277",
+    "source_sha256": "864b43b083a80f1fef08735f539e9015376481597e158b6626e43369a3461116",
     "kernels": {
       "forward": {
         "name": "_restraint_forward_kernel",

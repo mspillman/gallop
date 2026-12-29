@@ -131,7 +131,7 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
         """Record Swarm construction and return an object producing initial positions."""
         calls["swarm"] = kwargs
         return SimpleNamespace(
-            get_initial_positions=lambda method="latin", MDB=None: (external, internal)
+            get_initial_positions=lambda method="latin", mdb=None: (external, internal)
         )
 
     def fake_build_inputs(struct: Any, **kwargs: Any) -> str:

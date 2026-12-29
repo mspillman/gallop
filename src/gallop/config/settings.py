@@ -102,7 +102,7 @@ def _normalise_device(value: Any) -> str:
     )
 
 
-def _normalise_po_axis(value: Any) -> tuple[int, int, int]:
+def normalise_po_axis(value: Any) -> tuple[int, int, int]:
     """Coerce a comma-separated or sequence Miller index into a three-integer tuple."""
     if isinstance(value, str):
         parts = [part.strip() for part in value.split(",") if part.strip()]
@@ -180,7 +180,7 @@ class CalculationSettings(_TypedSection):
     @classmethod
     def _validate_po_axis(cls, value: Any) -> tuple[int, int, int]:
         """Coerce Miller indices supplied as a list, tuple or comma-separated string."""
-        return _normalise_po_axis(value)
+        return normalise_po_axis(value)
 
 
 class LocalOptimiserSettings(_TypedSection):

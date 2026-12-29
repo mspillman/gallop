@@ -129,7 +129,7 @@ def evaluate_chisqd(
         tensors, config, prefer_atom_major
     )
     if po_tensors is not None:
-        calculated_intensities = intensities.apply_MD_PO_correction(
+        calculated_intensities = intensities.apply_md_po_correction(
             calculated_intensities,
             po_tensors.cos_p,
             po_tensors.sin_p,

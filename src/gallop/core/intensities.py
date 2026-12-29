@@ -67,23 +67,23 @@ def intensities_from_full_cell_contents(
     Returns:
         Tensor: Calculated intensities
     """
-    hxkylz = 2.0 * math.pi * torch.einsum("ji,klj->kil", hkl, frac_all)
-    Asqd = (
-        torch.einsum("ij,bij->bij", intensity_calc_prefix_fs, torch.cos(hxkylz)).sum(
-            dim=2
-        )
+    h_component = 2.0 * math.pi * torch.einsum("ji,klj->kil", hkl, frac_all)
+    a_squared = (
+        torch.einsum(
+            "ij,bij->bij", intensity_calc_prefix_fs, torch.cos(h_component)
+        ).sum(dim=2)
         ** 2
     )
     if centrosymmetric:
-        return Asqd
+        return a_squared
     else:
-        Bsqd = (
+        b_squared = (
             torch.einsum(
-                "ij,bij->bij", intensity_calc_prefix_fs, torch.sin(hxkylz)
+                "ij,bij->bij", intensity_calc_prefix_fs, torch.sin(h_component)
             ).sum(dim=2)
             ** 2
         )
-        return Asqd + Bsqd
+        return a_squared + b_squared
 
 
 def _intensities_from_symmetry_expansion(
@@ -112,10 +112,10 @@ def _intensities_from_symmetry_expansion(
     )
 
 
-def apply_MD_PO_correction(
+def apply_md_po_correction(
     calculated_intensities: Tensor,
-    cosP: Tensor,
-    sinP: Tensor,
+    cos_p: Tensor,
+    sin_p: Tensor,
     factor: Tensor,
     eps: float = 1e-12,
 ) -> Tensor:
@@ -131,8 +131,10 @@ def apply_MD_PO_correction(
 
     Args:
         calculated_intensities (Tensor): Calculated intensities
-        cosP (Tensor): cosP, calculated in advance - see :mod:`gallop.core.chisqd_inputs`
-        sinP (Tensor): sinP, calculated in advance - see :mod:`gallop.core.chisqd_inputs`
+        cos_p: Preferred-orientation cosines precomputed by
+            :mod:`gallop.core.chisqd_inputs`.
+        sin_p: Preferred-orientation sines precomputed by
+            :mod:`gallop.core.chisqd_inputs`.
         factor (Tensor): The (sqrt of the) March-Dollase factor. Sqrt used to
             avoid negative numbers.
         eps (float): A small number to prevent numerical errors when using loss
@@ -144,7 +146,7 @@ def apply_MD_PO_correction(
     A_all = (
         1.0
         / torch.sqrt(
-            (((factor + eps) ** 2) * cosP) ** 2 + sinP**2 / ((factor + eps) ** 2)
+            (((factor + eps) ** 2) * cos_p) ** 2 + sin_p**2 / ((factor + eps) ** 2)
         )
     ) ** 3
     return cast(Tensor, calculated_intensities * A_all)

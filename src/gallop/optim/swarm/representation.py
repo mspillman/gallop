@@ -9,7 +9,7 @@ The swarm state is stored in one of two layouts:
     minimal-image differences on the periodic columns and clamps each column
     at ``clamp_frac`` of its native periodic span (or the quaternion span).
 ``sincos``
-    The legacy representation: translations and torsions as stacked
+    Alternative representation: translations and torsions as stacked
     ``(sin, cos)`` pairs, quaternions as normalised components. Velocity
     differences are plain and clamping is a flat ``[-vmax, vmax]`` clip.
 """

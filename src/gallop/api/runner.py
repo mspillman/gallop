@@ -22,7 +22,7 @@ from gallop.api.metadata import (
 from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
 from gallop.api.runner_devices import cuda_arch, triton_version
-from gallop.api.runner_models import LearningRateSearch as LearningRateSearch
+from gallop.api.runner_models import LearningRateSweep as LearningRateSweep
 from gallop.api.runner_models import NullReporter as NullReporter
 from gallop.api.runner_models import ProgressUpdate as ProgressUpdate
 from gallop.api.runner_models import Reporter as Reporter
@@ -37,13 +37,17 @@ from gallop.core.crystal import Crystal
 from gallop.core.device import resolve_device
 from gallop.io.zmatrix import add_zmatrix, read_fragment
 from gallop.optim import local as local_optimiser
+from gallop.optim.local.entrypoints import (
+    DEFAULT_LR_SEARCH_MAX,
+    DEFAULT_LR_SEARCH_MIN_LOG10,
+)
 from gallop.optim.seeding import seed_everything
 from gallop.optim.settings import Settings
 from gallop.optim.swarm import Swarm
 
 logger = logging.getLogger(__name__)
 
-# Radians added to torsion columns when randomising the worst particles.
+# Radians added to internal coordinates when torsion shadowing is lifted.
 TORSION_SHADOW_PERTURBATION_RAD = 0.157
 
 
@@ -66,7 +70,7 @@ class Runner:
         self.multi_gpu_backend: MultiGpuBackend | None = None
         self.n_reflections: int = self._reflection_count()
         self.learning_rate: float = self.settings.lr
-        self.learning_rate_search: LearningRateSearch | None = None
+        self.learning_rate_search: LearningRateSweep | None = None
         self.metadata: dict[str, Any] = self._build_metadata()
         self.results: list[list[RunResult]] = []
 
@@ -244,7 +248,7 @@ class Runner:
     def _initial_positions(self) -> tuple[np.ndarray, np.ndarray]:
         """Generate initial particle positions from the current swarm."""
         assert self.swarm is not None
-        external, internal = self.swarm.get_initial_positions(MDB=self.request.mdb_file)
+        external, internal = self.swarm.get_initial_positions(mdb=self.request.mdb_file)
         return np.asarray(external), np.asarray(internal)
 
     def _find_learning_rate(self, external: np.ndarray, internal: np.ndarray) -> float:
@@ -266,8 +270,8 @@ class Runner:
                 multiplication_factor=(
                     None if self.settings.find_lr_auto_mult else self.settings.mult
                 ),
-                min_lr=-4,
-                max_lr=float(np.log10(0.15)),
+                min_lr=DEFAULT_LR_SEARCH_MIN_LOG10,
+                max_lr=float(np.log10(DEFAULT_LR_SEARCH_MAX)),
                 plot=False,
                 logplot=False,
                 settings=self.settings,
@@ -282,7 +286,7 @@ class Runner:
             )
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        search = LearningRateSearch(
+        search = LearningRateSweep(
             trial_values=np.asarray(result.trial_values),
             losses=np.asarray(result.losses),
             multiplication_factor=float(result.multiplication_factor),
@@ -292,7 +296,7 @@ class Runner:
         self._report_learning_rate(search)
         return search.learning_rate
 
-    def _report_learning_rate(self, search: LearningRateSearch) -> None:
+    def _report_learning_rate(self, search: LearningRateSweep) -> None:
         """Forward a completed learning-rate search when the reporter provides the hook."""
         hook = getattr(self.reporter, "learning_rate", None)
         if callable(hook):

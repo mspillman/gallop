@@ -281,7 +281,19 @@ def chain_unavailable_reason(inputs: ChisqdInputs) -> str | None:
     comparisons and host synchronisations on unchanged inputs.
     """
     cache = backend_cache("capability")
-    key = ("chain", id(inputs))
+    external = inputs.external
+    internal = inputs.internal
+    key = (
+        "chain",
+        id(_is_cuda),
+        id(external),
+        tuple(external.shape) if isinstance(external, torch.Tensor) else None,
+        tuple(internal.shape) if isinstance(internal, torch.Tensor) else None,
+        tuple(id(tensor) for tensor in inputs.initial_D2),
+        tuple(id(tensor) for tensor in inputs.init_cart_coords),
+        tuple(id(tensor) for tensor in inputs.torsion_refinable_indices),
+        inputs.zmatrices_degrees_of_freedom,
+    )
     hit: tuple[str | None, ChisqdInputs] | None = cache.get(key)
     if hit is not None:
         return hit[0]

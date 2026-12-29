@@ -65,7 +65,7 @@ def best_particle_reference(
             compile_mode=backend.compile_mode,
         )
         if po_tensors is not None:
-            best_intensities = intensities.apply_MD_PO_correction(
+            best_intensities = intensities.apply_md_po_correction(
                 best_intensities,
                 po_tensors.cos_p.cpu(),
                 po_tensors.sin_p.cpu(),

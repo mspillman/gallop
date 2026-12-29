@@ -567,12 +567,12 @@ def test_apply_md_po_correction_factor_one_is_noop_and_zero_factor_is_finite() -
     intensities = torch.tensor([[1.0, 2.0, 4.0]], dtype=torch.float64)
     theta = torch.tensor([0.2, 0.7, 1.3], dtype=torch.float64)
     cos_p, sin_p = torch.cos(theta), torch.sin(theta)
-    unchanged = I.apply_MD_PO_correction(
+    unchanged = I.apply_md_po_correction(
         intensities, cos_p, sin_p, torch.ones_like(cos_p)
     )
     assert unchanged.shape == intensities.shape
     assert torch.allclose(unchanged, intensities, atol=1e-10)
-    zero_factor = I.apply_MD_PO_correction(
+    zero_factor = I.apply_md_po_correction(
         intensities, cos_p, sin_p, torch.zeros_like(cos_p)
     )
     assert torch.isfinite(zero_factor).all()

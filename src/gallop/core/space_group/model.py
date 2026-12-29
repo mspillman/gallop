@@ -12,11 +12,11 @@ from pymatgen.core.operations import SymmOp
 
 from gallop.core.space_group.hall import (
     _match_hall_entry_for_operations,
-    _standard_hall_number,
+    standard_hall_number,
 )
 from gallop.core.space_group.operations import (
-    _format_hermann_mauguin,
-    _parse_symmetry_operation,
+    format_hermann_mauguin,
+    parse_symmetry_operation,
     same_symmetry_operations,
     validate_space_group_operations,
 )
@@ -135,9 +135,7 @@ class ResolvedSpaceGroup:
         raw_operations = data.get("symmetry_operations")
         if not isinstance(raw_operations, (list, tuple)) or len(raw_operations) == 0:
             raise ValueError("resolved space group requires symmetry operations")
-        operations = tuple(
-            _parse_symmetry_operation(str(raw)) for raw in raw_operations
-        )
+        operations = tuple(parse_symmetry_operation(str(raw)) for raw in raw_operations)
         validate_space_group_operations(operations)
         hall_number_raw = data.get("hall_number")
         hall_number = None if hall_number_raw is None else int(hall_number_raw)
@@ -157,7 +155,7 @@ class ResolvedSpaceGroup:
                 f"int_number {claimed_int_number} is inconsistent with Hall number "
                 f"{entry.hall_number} (space-group number {entry.number})"
             )
-        is_standard = entry.hall_number == _standard_hall_number(entry.number)
+        is_standard = entry.hall_number == standard_hall_number(entry.number)
         if "is_standard" in data and bool(data["is_standard"]) != is_standard:
             raise ValueError(
                 f"is_standard={bool(data['is_standard'])!r} is inconsistent with "
@@ -166,7 +164,7 @@ class ResolvedSpaceGroup:
             )
         return cls(
             int_number=entry.number,
-            symbol=_format_hermann_mauguin(entry.full_symbol),
+            symbol=format_hermann_mauguin(entry.full_symbol),
             point_group=entry.point_group,
             symmetry_ops=operations,
             hall_number=entry.hall_number,

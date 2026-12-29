@@ -214,7 +214,7 @@ def test_get_loss_string_and_callable_variants() -> None:
     )
     assert torch.allclose(
         local.get_loss(chisqd, penalty, "sse", "constant"),
-        ((chisqd + penalty) ** 2).sum(),
+        (chisqd**2).sum() + penalty.sum(),
     )
     assert torch.allclose(
         local.get_loss(chisqd, penalty, "xlogx", "constant"),
