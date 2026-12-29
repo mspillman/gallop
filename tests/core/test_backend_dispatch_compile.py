@@ -796,3 +796,54 @@ def test_backend_selection_has_no_ambient_environment_access() -> None:
     from gallop.core.backends import zmchain_triton
 
     assert zmchain_triton.DEFAULT_BLOCK_S == 128
+
+
+def test_fused_tier_import_failure_falls_back_or_raises_for_explicit(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed fused module import disables auto fallback and errors for explicit requests."""
+    from gallop.core.backends import state as state_module
+
+    _structure, zm, intt = _cpu_problem(data_dir)
+    coords = geometry.asymmetric_coords(
+        _geometry_inputs(zm), backend="reference"
+    ).detach()
+    monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
+    monkeypatch.setattr(backends, "triton_available", lambda: True)
+    backend_state.reset_fused_state(BackendDomain.GEOMETRY)
+    backend_state.reset_fused_state(BackendDomain.INTENSITIES)
+
+    def missing_import(name: str) -> Any:
+        """Simulate a missing fused backend module."""
+        raise ImportError(f"missing {name}")
+
+    monkeypatch.setattr(backend_state, "load_backend_module", missing_import)
+    monkeypatch.setattr(
+        geometry, "_get_asymmetric_coords_reference", lambda inputs: coords
+    )
+    reference_sentinel = torch.full((1,), 3.0)
+    monkeypatch.setattr(
+        intensities,
+        "_intensities_from_symmetry_expansion",
+        lambda *args: reference_sentinel,
+    )
+    caplog.set_level("WARNING", logger="gallop.core.geometry")
+    out = geometry.asymmetric_coords(_geometry_inputs(zm))
+    assert out is coords
+    assert geometry.fused_disabled() is True
+    assert any("unavailable" in record.getMessage() for record in caplog.records)
+    with pytest.raises(backends.BackendUnavailableError, match="missing"):
+        geometry.asymmetric_coords(_geometry_inputs(zm), backend="fused")
+    caplog.set_level("WARNING", logger="gallop.core.intensities")
+    result = intensities.calculate_intensities(
+        _intensity_inputs(intt), coords, backend="auto", allow_compile=False
+    )
+    assert result is reference_sentinel
+    assert intensities.fused_disabled() is True
+    with pytest.raises(backends.BackendUnavailableError, match="missing"):
+        intensities.calculate_intensities(
+            _intensity_inputs(intt), coords, backend="fused"
+        )
+    assert state_module is backend_state

@@ -14,12 +14,14 @@ caches, or :func:`reset_backend_state` for an unconditional reset.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
+from typing import Any, TypeVar
 
 from torch import Tensor
 
@@ -28,6 +30,9 @@ from .cache import (
     restore_process_caches,
     snapshot_process_caches,
 )
+from .selector import BackendUnavailableError
+
+_FusedResult = TypeVar("_FusedResult")
 
 
 class BackendDomain(StrEnum):
@@ -306,3 +311,65 @@ def isolated_backend_state() -> Iterator[None]:
     finally:
         restore_backend_state(state_snapshot)
         restore_process_caches(cache_snapshot)
+
+
+def load_backend_module(name: str) -> Any:
+    """Load a backend submodule by name, honouring package-level test overrides."""
+    from importlib import import_module
+
+    package = import_module("gallop.core.backends")
+    try:
+        return getattr(package, name)
+    except AttributeError:
+        return import_module(f"gallop.core.backends.{name}")
+
+
+def execute_fused_tier(
+    domain: BackendDomain,
+    *,
+    explicit_fused: bool,
+    unavailable_label: str,
+    load: Callable[[], Any],
+    execute: Callable[[Any], _FusedResult],
+    logger: logging.Logger,
+    import_failure_log: str,
+    run_failure_log: str,
+    reraise_types: tuple[type[BaseException], ...] = (),
+) -> tuple[bool, _FusedResult | None]:
+    """Run one fused backend tier, handling lazy import and runtime fallbacks.
+
+    Explicit fused requests surface import failures and backend ``Unsupported``
+    errors as :class:`BackendUnavailableError`, and let unexpected runtime
+    exceptions propagate. Automatic requests only disable the domain's fused
+    tier (emitting the one-time warning) for import or unexpected runtime
+    failures; ``Unsupported`` and ``reraise_types`` fall through without
+    disabling the tier. Returns ``(True, result)`` on success and
+    ``(False, None)`` when the caller should fall back to the next tier.
+    """
+    try:
+        module = load()
+    except Exception as exc:
+        if explicit_fused:
+            raise BackendUnavailableError(
+                f"{unavailable_label} unavailable: {exc}"
+            ) from exc
+        if _STORE.mark_fused_disabled(domain):
+            logger.warning(import_failure_log, exc)
+        return False, None
+    try:
+        return True, execute(module)
+    except Exception as exc:
+        unsupported_type = getattr(module, "Unsupported", None)
+        if isinstance(unsupported_type, type) and isinstance(exc, unsupported_type):
+            if explicit_fused:
+                raise BackendUnavailableError(
+                    f"{unavailable_label} unavailable: {exc}"
+                ) from exc
+            return False, None
+        if reraise_types and isinstance(exc, reraise_types):
+            raise
+        if explicit_fused:
+            raise
+        if _STORE.mark_fused_disabled(domain):
+            logger.warning(run_failure_log, type(exc).__name__, exc)
+        return False, None

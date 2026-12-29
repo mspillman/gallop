@@ -5,7 +5,7 @@ Fast conversion from internal to Cartesian coordinates.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import torch
@@ -357,58 +357,40 @@ def asymmetric_coords(
     )
     use_triton = resolved is backends.Backend.FUSED
     if use_triton:
-        _triton_impl: Any = None
-        try:
-            from gallop.core.backends import zmchain_triton as _triton_impl
-        except Exception as _exc:  # triton unavailable, or module broken
-            if explicit_backend is backends.Backend.FUSED:
-                raise backends.BackendUnavailableError(
-                    f"fused ZM->Cart backend unavailable: {_exc}"
-                ) from _exc
-            if backend_state.mark_fused_disabled(BackendDomain.GEOMETRY):
-                logger.warning(
-                    "fused Triton kernels unavailable (%s); using the reference implementation",
-                    _exc,
-                )
-            _triton_impl = None
-        if _triton_impl is not None:
-            try:
-                return cast(
-                    Tensor,
-                    _triton_impl.get_asymmetric_coords(
-                        external,
-                        internal,
-                        list(inputs.position),
-                        list(inputs.rotation),
-                        list(inputs.torsion),
-                        list(inputs.initial_D2),
-                        list(inputs.zmatrices_degrees_of_freedom),
-                        list(inputs.bond_connection),
-                        list(inputs.angle_connection),
-                        list(inputs.torsion_connection),
-                        list(inputs.torsion_refinable_indices),
-                        inputs.lattice_inv,
-                        list(inputs.init_cart_coords),
-                        atom_major=atom_major,
-                        block_s=triton_block_s,
-                    ),
-                )
-            except _triton_impl.Unsupported as _exc:
-                if explicit_backend is backends.Backend.FUSED:
-                    raise backends.BackendUnavailableError(
-                        f"fused ZM->Cart backend unavailable: {_exc}"
-                    ) from _exc
-                # Automatic selection falls through to the reference path.
-            except Exception as _exc:
-                if explicit_backend is backends.Backend.FUSED:
-                    raise
-                if backend_state.mark_fused_disabled(BackendDomain.GEOMETRY):
-                    logger.warning(
-                        "fused Triton ZM->Cart kernels failed (%s: %s); "
-                        "using the reference implementation for the rest of this process",
-                        type(_exc).__name__,
-                        _exc,
-                    )
+        executed, fused_out = backend_state.execute_fused_tier(
+            BackendDomain.GEOMETRY,
+            explicit_fused=explicit_backend is backends.Backend.FUSED,
+            unavailable_label="fused ZM->Cart backend",
+            load=lambda: backend_state.load_backend_module("zmchain_triton"),
+            execute=lambda module: module.get_asymmetric_coords(
+                external,
+                internal,
+                list(inputs.position),
+                list(inputs.rotation),
+                list(inputs.torsion),
+                list(inputs.initial_D2),
+                list(inputs.zmatrices_degrees_of_freedom),
+                list(inputs.bond_connection),
+                list(inputs.angle_connection),
+                list(inputs.torsion_connection),
+                list(inputs.torsion_refinable_indices),
+                inputs.lattice_inv,
+                list(inputs.init_cart_coords),
+                atom_major=atom_major,
+                block_s=triton_block_s,
+            ),
+            logger=logger,
+            import_failure_log=(
+                "fused Triton kernels unavailable (%s); "
+                "using the reference implementation"
+            ),
+            run_failure_log=(
+                "fused Triton ZM->Cart kernels failed (%s: %s); "
+                "using the reference implementation for the rest of this process"
+            ),
+        )
+        if executed:
+            return cast(Tensor, fused_out)
 
     result = _get_asymmetric_coords_reference(inputs)
     if atom_major:

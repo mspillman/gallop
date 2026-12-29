@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, cast
+from typing import cast
 
 import torch
 from torch import Tensor
@@ -415,51 +415,30 @@ def get_restraint_penalties(
         reason = reason or "fused kernels disabled after an earlier failure"
     resolved = backends.resolve_restraint_backend(backend, reason)
     if resolved is backends.Backend.FUSED:
-        _triton_impl: Any = None
-        try:
-            from gallop.core.backends import restraints_triton as _triton_impl
-        except Exception as exc:  # triton unavailable, or module broken
-            if explicit_backend is backends.Backend.FUSED:
-                raise backends.BackendUnavailableError(
-                    f"fused restraint backend unavailable: {exc}"
-                ) from exc
-            if backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS):
-                logger.warning(
-                    "fused restraint kernels unavailable (%s); using the eager "
-                    "reference implementation",
-                    exc,
-                )
-            _triton_impl = None
-        if _triton_impl is not None:
-            try:
-                return cast(
-                    Tensor,
-                    _triton_impl.calculate_restraint_penalties(
-                        asymmetric_frac_coords,
-                        inputs,
-                        coords_sample_major=coords_sample_major,
-                        block_s=triton_block_s,
-                    ),
-                )
-            except _triton_impl.Unsupported as exc:
-                if explicit_backend is backends.Backend.FUSED:
-                    raise backends.BackendUnavailableError(
-                        f"fused restraint backend unavailable: {exc}"
-                    ) from exc
-            except ValueError:
-                # Input container validation failures describe this input, not a broken
-                # kernel, so surface them without disabling fused for later calls.
-                raise
-            except Exception as exc:
-                if explicit_backend is backends.Backend.FUSED:
-                    raise
-                if backend_state.mark_fused_disabled(BackendDomain.RESTRAINTS):
-                    logger.warning(
-                        "fused restraint kernels failed (%s: %s); using the eager "
-                        "reference implementation for the rest of this process",
-                        type(exc).__name__,
-                        exc,
-                    )
+        executed, fused_out = backend_state.execute_fused_tier(
+            BackendDomain.RESTRAINTS,
+            explicit_fused=explicit_backend is backends.Backend.FUSED,
+            unavailable_label="fused restraint backend",
+            load=lambda: backend_state.load_backend_module("restraints_triton"),
+            execute=lambda module: module.calculate_restraint_penalties(
+                asymmetric_frac_coords,
+                inputs,
+                coords_sample_major=coords_sample_major,
+                block_s=triton_block_s,
+            ),
+            logger=logger,
+            import_failure_log=(
+                "fused restraint kernels unavailable (%s); "
+                "using the eager reference implementation"
+            ),
+            run_failure_log=(
+                "fused restraint kernels failed (%s: %s); "
+                "using the eager reference implementation for the rest of this process"
+            ),
+            reraise_types=(ValueError,),
+        )
+        if executed:
+            return cast(Tensor, fused_out)
     n_atoms = (
         int(asymmetric_frac_coords.shape[1])
         if coords_sample_major
