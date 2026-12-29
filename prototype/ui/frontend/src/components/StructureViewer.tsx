@@ -674,12 +674,16 @@ export function StructureViewer({
         />
       </div>
       {pickMode && preview && previewModel && (
-        <div className="viewer-pick-fallback" role="group" aria-label="Accessible atom list for picking">
-          <div className="viewer-pick-fallback-head">
-            <strong>Atom list</strong>
-            <span>Use Tab and Enter or Space to pick atoms without the 3D canvas.</span>
-          </div>
-          {preview.fragments.map((fragment) => (
+        <details className="viewer-pick-details">
+          <summary>
+            Atom list ({preview.fragments.reduce((sum, fragment) => sum + fragment.atoms.length, 0)} atoms)
+          </summary>
+          <div className="viewer-pick-fallback" role="group" aria-label="Accessible atom list for picking">
+            <div className="viewer-pick-fallback-head">
+              <strong>Atom list</strong>
+              <span>Use Tab and Enter or Space to pick atoms without the 3D canvas.</span>
+            </div>
+            {preview.fragments.map((fragment) => (
             <div
               key={`${fragment.fragment_index}-${fragment.filename}`}
               className="viewer-pick-group"
@@ -716,10 +720,11 @@ export function StructureViewer({
                     </button>
                   );
                 })}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </details>
       )}
     </div>
   );

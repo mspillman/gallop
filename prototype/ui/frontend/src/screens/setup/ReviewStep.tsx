@@ -136,8 +136,7 @@ export function ReviewStep({
           <Banner severity="warning" title="A run is already using this device">
             <strong>{conflictingRun.name}</strong> is {conflictingRun.status.replace(/_/g, ' ')} on{' '}
             <span className="mono">{conflictingDevices.join(', ') || activeRunDevice(conflictingRun) || conflictingRun.device}</span>. Launching now
-            will share that GPU/device with the active run. Consider <strong>Add to queue</strong> so this run starts
-            after it finishes, or choose a different device in Run settings.
+            will queue this run behind the active run; choose a different device in Run settings to run concurrently.
           </Banner>
         )}
         {(ackIssues.length > 0 ||
@@ -446,17 +445,6 @@ export function ReviewStep({
           </Button>
         </div>
         <div className="row-gap-sm">
-          {allActiveRuns.length > 0 && (
-            <Button
-              variant="secondary"
-              icon="queue"
-              disabled={blocked || launching !== null}
-              loading={launching === 'queue'}
-              onClick={() => onLaunch(true)}
-            >
-              Add to queue
-            </Button>
-          )}
           <Button
             variant="primary"
             size="lg"

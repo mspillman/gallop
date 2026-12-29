@@ -285,3 +285,30 @@
 .restraint-row[aria-disabled='true'] {
   opacity: 0.6;
 }
+
+.viewer-pick-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 6px 10px;
+}
+
+.viewer-pick-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 2px 0;
+}
+
+.viewer-pick-details[open] > summary {
+  margin-bottom: 6px;
+}
+
+.viewer-pick-details .viewer-pick-fallback {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  max-height: 210px;
+}

@@ -393,6 +393,22 @@ export function RestraintEditor({
         ))}
       </datalist>
 
+      <RestraintPicker
+        preview={preview}
+        theme={theme}
+        rowNumber={currentActive != null ? currentActive + 1 : null}
+        rowType={activeRow?.type ?? 'distance'}
+        atomCount={activeAtomCount}
+        atoms={activeAtoms}
+        zmValues={activeZm}
+        ignoreH={ignoreHydrogens}
+        onPick={handlePick}
+        onClear={() => {
+          if (currentActive != null) clearPicks(currentActive);
+        }}
+      />
+
+
       <div className="restraint-toolbar">
         <div className="row-gap-md">
           <Field
@@ -420,34 +436,7 @@ export function RestraintEditor({
             Add restraint
           </Button>
         </div>
-        {labels.length > 0 && (
-          <details className="atom-labels-details">
-            <summary>Atom labels from loaded fragments ({labels.length})</summary>
-            <div className="label-chips">
-              {labels.map((label) => (
-                <span key={label} className="label-chip mono">
-                  {label}
-                </span>
-              ))}
-            </div>
-          </details>
-        )}
       </div>
-
-      <RestraintPicker
-        preview={preview}
-        theme={theme}
-        rowNumber={currentActive != null ? currentActive + 1 : null}
-        rowType={activeRow?.type ?? 'distance'}
-        atomCount={activeAtomCount}
-        atoms={activeAtoms}
-        zmValues={activeZm}
-        ignoreH={ignoreHydrogens}
-        onPick={handlePick}
-        onClear={() => {
-          if (currentActive != null) clearPicks(currentActive);
-        }}
-      />
 
       {rows.length === 0 ? (
         <EmptyState icon="sliders" compact title="No restraints">
