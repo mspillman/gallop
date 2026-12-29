@@ -306,3 +306,19 @@ def test_po_tensors_shapes_and_cos_sin_relation(data_dir: Path) -> None:
     assert torch.allclose(
         cos_p * cos_p + sin_p * sin_p, torch.ones(14, dtype=torch.float64), atol=1e-10
     )
+
+
+def test_normalise_rejects_non_finite_float_inputs(data_dir: Path) -> None:
+    """Non-finite tensors are rejected before they can poison downstream calculations."""
+    structure = _famotidine(data_dir)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        n_samples=2,
+        n_reflections=4,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    bad_hkl = inputs.hkl.clone()
+    bad_hkl[0, 0] = float("nan")
+    with pytest.raises(ValueError, match="hkl: values must be finite"):
+        chisqd_inputs.normalise_chisqd_inputs(replace(inputs, hkl=bad_hkl))

@@ -2,8 +2,10 @@
 Fast conversion from internal to Cartesian coordinates.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
@@ -13,6 +15,9 @@ import gallop.core.backends.selector as backends
 import gallop.core.chisqd_inputs as chisqd_inputs
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendDomain
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 logger = logging.getLogger(__name__)
 
@@ -86,10 +91,24 @@ def zm_to_cart(
         B = cart_list[:, angle_connect[i]]
         A = cart_list[:, torsion_connect[i]]
         c_minus_b = C - B
-        bc = c_minus_b.div(c_minus_b.norm(p=2, dim=-1, keepdim=True))
-        AB = B - A
-        n_1 = torch.cross(AB, bc)
-        n = n_1.div(n_1.norm(p=2, dim=-1, keepdim=True))
+        bc_norm = c_minus_b.norm(p=2, dim=-1, keepdim=True)
+        ab = B - A
+        if bool((bc_norm < 1e-12).any()):
+            logger.warning(
+                "Degenerate NeRF geometry at atom %s: zero-length bond vector; "
+                "clamping normalisation",
+                i + 1,
+            )
+        bc = c_minus_b.div(bc_norm.clamp_min(1e-12))
+        n_1 = torch.cross(ab, bc)
+        n_1_norm = n_1.norm(p=2, dim=-1, keepdim=True)
+        if bool((n_1_norm < 1e-12).any()):
+            logger.warning(
+                "Degenerate NeRF geometry at atom %s: collinear bond/angle "
+                "vectors; clamping normalisation",
+                i + 1,
+            )
+        n = n_1.div(n_1_norm.clamp_min(1e-12))
         n_bc = torch.cross(n, bc)
         M = torch.stack((bc, n_bc, n), dim=-1)
         cart_list[:, i] = torch.einsum("bij,bj->bi", M, D2[:, i]) + C
@@ -236,7 +255,7 @@ def _get_asymmetric_coords_reference(
 
 
 def get_asymmetric_coords_from_numpy(
-    Crystal: Any,
+    crystal: Crystal,
     external: np.ndarray | torch.Tensor,
     internal: np.ndarray | torch.Tensor,
     n_samples: int | None = None,
@@ -250,7 +269,7 @@ def get_asymmetric_coords_from_numpy(
     Convenience function used mostly for saving a CIF at the end of a run.
 
     Args:
-        Crystal: Crystal object carrying Z-matrices and refinement topology.
+        crystal: crystal object carrying Z-matrices and refinement topology.
         external: External degrees of freedom.
         internal: Internal degrees of freedom.
         n_samples: Number of samples; ``None`` uses a single set of coordinates.
@@ -267,7 +286,7 @@ def get_asymmetric_coords_from_numpy(
         n_samples = 1
 
     inputs = chisqd_inputs.build_chisqd_inputs(
-        Crystal,
+        crystal,
         external=external,
         internal=internal,
         n_samples=n_samples,

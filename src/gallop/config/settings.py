@@ -152,8 +152,14 @@ class StructureSettings(_TypedSection):
 class CalculationSettings(_TypedSection):
     """Reflection selection, preferred orientation and Debye-Waller options."""
 
-    include_PO: bool = False
-    PO_axis: Annotated[tuple[int, int, int], NoDecode] = (0, 0, 1)
+    include_PO: bool = Field(
+        default=False,
+        description="Apply March-Dollase preferred-orientation correction.",
+    )
+    PO_axis: Annotated[tuple[int, int, int], NoDecode] = Field(
+        default=(0, 0, 1),
+        description="Miller indices of the preferred-orientation axis.",
+    )
     reflection_percentage: float = Field(default=100.0, gt=0.0, le=100.0)
     include_dw_factors: bool = True
     percentage_cutoff: float = Field(default=20.0, ge=0.0, le=100.0)
@@ -169,16 +175,27 @@ class LocalOptimiserSettings(_TypedSection):
     """Local optimiser, learning-rate, loss, shadowing and restraint options."""
 
     optim: Optimizer = Optimizer.ADAM
-    n_LO_iters: int = Field(default=500, gt=0)
+    n_LO_iters: int = Field(
+        default=500,
+        gt=0,
+        description="Local-optimisation steps per GALLOP iteration.",
+    )
     find_lr: bool = True
-    find_lr_auto_mult: bool = True
+    find_lr_auto_mult: bool = Field(
+        default=True,
+        description="Automatically choose the learning-rate multiplier after a search.",
+    )
     mult: float = Field(default=0.75, gt=0.0)
     lr: float = Field(default=0.05, gt=0.0)
     learning_rate_schedule: LearningRateSchedule = LearningRateSchedule.ONE_CYCLE
     n_cooldown: int = Field(default=100, ge=0)
     loss: Loss = Loss.SUM
     torsion_shadowing: bool = False
-    Z_prime: int = Field(default=1, ge=1)
+    Z_prime: int = Field(
+        default=1,
+        ge=1,
+        description="Number of symmetry-independent formula units (for torsion shadowing).",
+    )
     shadow_iters: int = Field(default=10, ge=0)
     restraint_weight_type: RestraintWeightType = RestraintWeightType.CHISQD
     restraints: list[Restraint] = Field(default_factory=list)
@@ -211,12 +228,35 @@ class ParticleSwarmSettings(_TypedSection):
     inertia_bounds: tuple[float, float] = (0.4, 0.9)
     limit_velocity: bool = True
     vmax: float = Field(default=1.0, gt=0.0)
-    pso_representation: Literal["angles", "sincos"] = "angles"
-    pso_quat_correct: bool = True
-    pso_haar_init: bool = True
-    pso_asu: bool = True
-    pso_perm: bool = False
-    pso_clamp_frac: float = Field(default=0.10, gt=0.0, le=1.0)
+    pso_representation: Literal["angles", "sincos"] = Field(
+        default="angles",
+        description="Swarm coordinate representation: native angles or legacy sine/cosine pairs.",
+    )
+    pso_quat_correct: bool = Field(
+        default=True,
+        description="Canonicalise quaternion signs and project velocity onto the tangent space.",
+    )
+    pso_haar_init: bool = Field(
+        default=True,
+        description="Use Haar-uniform quaternion initialisation with Latin hypercube sampling.",
+    )
+    pso_asu: bool = Field(
+        default=True,
+        description="Canonicalise fragment placements by the closest space-group image (ASU).",
+    )
+    pso_perm: bool = Field(
+        default=False,
+        description="Enable identical-fragment S_k permutation matching.",
+    )
+    pso_clamp_frac: float = Field(
+        default=0.10,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Velocity clamp as a fraction of each periodic range; quaternion "
+            "components use twice this fraction."
+        ),
+    )
 
     @field_validator("inertia_bounds")
     @classmethod

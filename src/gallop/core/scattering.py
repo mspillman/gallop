@@ -164,6 +164,7 @@ def get_coords_occus_elements(
     )
 
 
+@lru_cache(maxsize=1)
 def _load_atomic_numbers() -> Mapping[int, str]:
     """Load and cache the validated atomic-number to element-symbol table.
 
@@ -306,6 +307,9 @@ def get_coeffs_dwfactors_occus(
         and crystal.absorb_H_Z_increase
         and not is_neutron
     )
+    atomic_number_symbols = (
+        _load_atomic_numbers() if absorb_H_Z else MappingProxyType({})
+    )
 
     for i, site in enumerate(dummy_structure):
         for sp in site.species:
@@ -319,7 +323,7 @@ def get_coeffs_dwfactors_occus(
             scattering_symbol = sp.symbol
             try:
                 if new_Z is not None:
-                    scattering_symbol = _load_atomic_numbers().get(
+                    scattering_symbol = atomic_number_symbols.get(
                         new_Z, f"atomic number {new_Z} (from {sp.symbol})"
                     )
                     c = scattering_params[scattering_symbol]

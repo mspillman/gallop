@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -10,6 +10,9 @@ from torch import Tensor
 
 from gallop.core.chisqd_inputs.models import ZmTensors
 from gallop.core.device import resolve_device
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 
 def _block_max(blocks: list[np.ndarray]) -> int:
@@ -21,7 +24,7 @@ def _block_max(blocks: list[np.ndarray]) -> int:
 
 
 def get_zm_related_tensors(
-    Crystal: Any, n_samples: int, dtype: torch.dtype, device: torch.device | str
+    crystal: Crystal, n_samples: int, dtype: torch.dtype, device: torch.device | str
 ) -> ZmTensors:
     """Build fragment index blocks and NeRF reference tensors for a crystal.
 
@@ -33,7 +36,7 @@ def get_zm_related_tensors(
         torsion_indices = [[0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11]]
 
     Args:
-        Crystal: GALLOP structure object carrying ``zmatrices``.
+        crystal: GALLOP structure object carrying ``zmatrices``.
         n_samples: Number of simultaneous samples to load.
         dtype: Floating-point dtype for returned tensors.
         device: Target device specification resolved through
@@ -55,7 +58,7 @@ def get_zm_related_tensors(
     torsion_connection: list[Tensor] = []
     init_cart_coords: list[Tensor | None] = []
 
-    for i, zm in enumerate(Crystal.zmatrices):
+    for i, zm in enumerate(crystal.zmatrices):
         if i == 0:
             position_indices.append(np.arange(zm.position_degrees_of_freedom))
             rotation_indices.append(np.arange(zm.rotation_degrees_of_freedom))
@@ -75,7 +78,7 @@ def get_zm_related_tensors(
             )
         zm_degrees_of_freedom.append(int(zm.degrees_of_freedom))
 
-        if Crystal.ignore_H_atoms:
+        if crystal.ignore_H_atoms:
             init_D2_stacked = zm.initial_D2_no_H.reshape(
                 1, zm.initial_D2_no_H.shape[0], zm.initial_D2_no_H.shape[1]
             ).repeat(n_samples, axis=0)
@@ -124,7 +127,7 @@ def get_zm_related_tensors(
 
         init_D2.append(torch.from_numpy(init_D2_stacked).type(dtype).to(device))
 
-        if Crystal.ignore_H_atoms:
+        if crystal.ignore_H_atoms:
             bond_connection.append(
                 torch.from_numpy(zm.bond_connection_no_H).type(torch.long).to(device)
             )
@@ -174,18 +177,18 @@ def get_zm_related_tensors(
     )
 
 
-def get_dw_factors(Crystal: Any) -> dict[str, float]:
+def get_dw_factors(crystal: Crystal) -> dict[str, float]:
     """Return merged Debye-Waller factors for all atoms in the Z-matrices.
 
     Later fragments overwrite earlier entries on element-key collisions.
 
     Args:
-        Crystal: GALLOP structure object carrying ``zmatrices``.
+        crystal: GALLOP structure object carrying ``zmatrices``.
 
     Returns:
         Mapping of atom label to Debye-Waller factor.
     """
     dw_factors: dict[str, float] = {}
-    for zm in Crystal.zmatrices:
+    for zm in crystal.zmatrices:
         dw_factors.update(zm.dw_factors)
     return dw_factors

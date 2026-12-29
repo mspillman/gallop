@@ -285,7 +285,11 @@ def test_scattering_tables_are_loaded_once_and_cached(
 def test_packaged_scattering_data_tables_load_and_validate() -> None:
     """Packaged atomic-number and scattering tables cover expected entries and reject malformed data."""
     scattering._load_scattering_table.cache_clear()
+    scattering._load_atomic_numbers.cache_clear()
     atomic = scattering._load_atomic_numbers()
+    assert scattering._load_atomic_numbers.cache_info().hits == 0
+    assert scattering._load_atomic_numbers() is atomic
+    assert scattering._load_atomic_numbers.cache_info().hits == 1
     assert atomic[1] == "H"
     assert atomic[118] == "Og"
     assert len(atomic) == 118

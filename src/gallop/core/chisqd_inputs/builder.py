@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -14,6 +14,9 @@ from gallop.core.chisqd_inputs.normalise import normalise_chisqd_inputs
 from gallop.core.chisqd_inputs.reflections import get_data_related_tensors
 from gallop.core.chisqd_inputs.zm import get_dw_factors, get_zm_related_tensors
 from gallop.core.device import resolve_device
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 
 def _convert_coordinate_input(
@@ -42,7 +45,7 @@ def _convert_coordinate_input(
 
 
 def build_chisqd_inputs(
-    Crystal: Any,
+    crystal: Crystal,
     external: Any = None,
     internal: Any = None,
     n_samples: int = 10000,
@@ -57,7 +60,7 @@ def build_chisqd_inputs(
     """Build a normalised :class:`ChisqdInputs` container for a crystal.
 
     Args:
-        Crystal: Class containing the PXRD data and Z-matrices.
+        crystal: Class containing the PXRD data and Z-matrices.
         external: External DoF array/tensor, or ``None`` to sample randomly.
         internal: Internal DoF array/tensor, or ``None`` to sample randomly.
         n_samples: Sample count used when random coordinates are generated.
@@ -81,11 +84,8 @@ def build_chisqd_inputs(
         ValueError: If no Z-matrices are present on the Z-matrix path, or if
             coordinate inputs have invalid types or mismatched sample counts.
     """
-    if len(Crystal.zmatrices) == 0 and not from_CIF:
+    if len(crystal.zmatrices) == 0 and not from_CIF:
         raise ValueError("No Z-matrices have been added!")
-    if Crystal.total_external_degrees_of_freedom is None:
-        Crystal.get_total_degrees_of_freedom()
-
     resolved_device = resolve_device(device)
     resolved_dtype = torch.float32 if dtype is None else dtype
 
@@ -94,9 +94,16 @@ def build_chisqd_inputs(
     zm_tensors: ZmTensors | None = None
 
     if not from_CIF:
+        if crystal.total_external_degrees_of_freedom is None:
+            crystal.get_total_degrees_of_freedom()
+        n_position = crystal.total_position_degrees_of_freedom
+        n_rotation = crystal.total_rotation_degrees_of_freedom
+        n_internal = crystal.total_internal_degrees_of_freedom
+        if n_position is None or n_rotation is None or n_internal is None:
+            raise ValueError("could not determine crystal degrees of freedom")
         if external is None:
-            pos = torch.rand((n_samples, Crystal.total_position_degrees_of_freedom))
-            rot = torch.rand((n_samples, Crystal.total_rotation_degrees_of_freedom))
+            pos = torch.rand((n_samples, n_position))
+            rot = torch.rand((n_samples, n_rotation))
             rot -= 0.5
             rot *= 2
             external_tensor = (
@@ -118,7 +125,7 @@ def build_chisqd_inputs(
             n_samples = int(external_tensor.shape[0])
 
         if internal is None:
-            tor = torch.rand((n_samples, Crystal.total_internal_degrees_of_freedom))
+            tor = torch.rand((n_samples, n_internal))
             tor -= 0.5
             tor *= 2 * np.pi
             internal_tensor = tor.type(resolved_dtype).to(resolved_device).contiguous()
@@ -139,19 +146,19 @@ def build_chisqd_inputs(
                 )
 
         zm_tensors = get_zm_related_tensors(
-            Crystal, n_samples, resolved_dtype, resolved_device
+            crystal, n_samples, resolved_dtype, resolved_device
         )
 
     if include_dw_factors:
         if from_CIF:
-            dw_factors = Crystal.CIF_dw_factors or {}
+            dw_factors = crystal.CIF_dw_factors or {}
         else:
-            dw_factors = get_dw_factors(Crystal)
+            dw_factors = get_dw_factors(crystal)
     else:
         dw_factors = {}
 
     reflection_tensors = get_data_related_tensors(
-        Crystal,
+        crystal,
         n_reflections,
         resolved_dtype,
         resolved_device,
@@ -161,14 +168,14 @@ def build_chisqd_inputs(
 
     asymmetric_frac_coords: Tensor | None = None
     if from_CIF:
-        if Crystal.ignore_H_atoms:
-            n_atoms_asymmetric = int(Crystal.cif_frac_coords_no_H.shape[0])
-            asymmetric_np = Crystal.cif_frac_coords_no_H.reshape(
-                1, n_atoms_asymmetric, 3
-            )
+        if crystal.ignore_H_atoms:
+            frac_cif = crystal.cif_frac_coords_no_H
         else:
-            n_atoms_asymmetric = int(Crystal.cif_frac_coords.shape[0])
-            asymmetric_np = Crystal.cif_frac_coords.reshape(1, n_atoms_asymmetric, 3)
+            frac_cif = crystal.cif_frac_coords
+        if not isinstance(frac_cif, np.ndarray):
+            raise ValueError("CIF path requires fractional atomic coordinates")
+        n_atoms_asymmetric = int(frac_cif.shape[0])
+        asymmetric_np = frac_cif.reshape(1, n_atoms_asymmetric, 3)
         asymmetric_frac_coords = (
             torch.from_numpy(np.ascontiguousarray(asymmetric_np))
             .type(resolved_dtype)
@@ -181,18 +188,18 @@ def build_chisqd_inputs(
         # them over the setting's affine operations in the same op-major order
         # used by the symmetry expansion for the full-cell prefix.
         asymm_prefix = scattering.generate_intensity_calculation_prefix(
-            Crystal,
+            crystal,
             debye_waller_factors=dw_factors,
             just_asymmetric=True,
             from_cif=True,
         )
         if asymm_prefix is None:
             raise ValueError("intensity calculation prefix could not be generated")
-        n_ops = int(np.asarray(Crystal.affine_matrices).shape[0])
+        n_ops = int(np.asarray(crystal.affine_matrices).shape[0])
         full_prefix = np.tile(asymm_prefix, (1, n_ops))
     else:
         generated_prefix = scattering.generate_intensity_calculation_prefix(
-            Crystal,
+            crystal,
             debye_waller_factors=dw_factors,
             just_asymmetric=False,
             from_cif=False,
@@ -228,7 +235,7 @@ def build_chisqd_inputs(
         torsion_refinable_indices = zm_tensors.torsion_refinable_indices
         init_cart_coords = zm_tensors.init_cart_coords
 
-    space_group = getattr(Crystal, "space_group", None)
+    space_group = getattr(crystal, "space_group", None)
     intensity_centrosymmetric = False
     if space_group is not None:
         intensity_centrosymmetric = bool(
@@ -261,7 +268,7 @@ def build_chisqd_inputs(
 
 
 def get_PO_tensors(
-    Crystal: Any,
+    crystal: Crystal,
     PO_axis: tuple[int, int, int],
     n_reflections: int | None,
     n_samples: int,
@@ -273,7 +280,7 @@ def get_PO_tensors(
     Adapted from GSAS-II ``GSASIIstrMath.py > GetPrefOri``.
 
     Args:
-        Crystal: GALLOP Crystal object.
+        crystal: GALLOP crystal object.
         PO_axis: Miller indices for the orientation axis.
         n_reflections: Reflection count; ``None`` uses all and oversized values
             are clamped.
@@ -287,7 +294,9 @@ def get_PO_tensors(
         ``requires_grad=True``.
     """
     device = resolve_device(device)
-    total_reflections = len(Crystal.hkl)
+    if crystal.hkl is None or crystal.lattice is None:
+        raise ValueError("crystal must contain hkl and lattice data")
+    total_reflections = len(crystal.hkl)
     if n_reflections is not None:
         if n_reflections <= 0:
             raise ValueError("Cannot optimise with <= 0 reflections")
@@ -296,8 +305,8 @@ def get_PO_tensors(
     else:
         n_reflections = total_reflections
     PO_axis_array = np.array(PO_axis)
-    hkl = Crystal.hkl[:n_reflections]
-    metric = Crystal.lattice.reciprocal_lattice.metric_tensor
+    hkl = crystal.hkl[:n_reflections]
+    metric = crystal.lattice.reciprocal_lattice.metric_tensor
     u = hkl / np.sqrt(
         np.einsum("kj,kj->k", hkl, np.einsum("ij,kj->ki", metric, hkl))
     ).reshape(-1, 1)

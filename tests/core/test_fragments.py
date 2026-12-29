@@ -278,6 +278,20 @@ def test_initial_d2_for_torch_reconstructs_original_d2_rows(data_dir: Path) -> N
     assert np.allclose(modified.squeeze(0).numpy(), base_d2, atol=1e-9)
 
 
+def test_initial_d2_for_torch_rejects_degenerate_refinable_torsion() -> None:
+    """Refinable torsions at degenerate sine/cosine angles raise a clear error."""
+    z = Fragment()
+    internal = np.array(
+        [[1.0, 90.0, 60.0], [1.0, 90.0, 0.0], [1.0, 90.0, 90.0]],
+        dtype=float,
+    )
+    internal[:, 1:] = np.deg2rad(internal[:, 1:])
+    with pytest.raises(ValueError, match="atom 2.*0 degrees"):
+        z.get_initial_D2_for_torch(internal, np.array([1]))
+    with pytest.raises(ValueError, match="atom 3.*90 degrees"):
+        z.get_initial_D2_for_torch(internal, np.array([2]))
+
+
 def test_fragment_with_hydrogen_torsion_definition_logs_and_constructs(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

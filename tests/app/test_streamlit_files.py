@@ -297,11 +297,11 @@ def test_get_files_profile_option_returns_step_size(
     assert result[14] == 4
 
 
-def test_app_unpacks_get_files_result_in_expected_order(repo_root: Path) -> None:
-    """The app's inline unpacking matches the fifteen fields returned by get_files."""
+def test_app_reads_get_files_result_by_attribute(repo_root: Path) -> None:
+    """The app reads every FileSelection field explicitly rather than positionally."""
     main_path = repo_root / "src" / "gallop" / "app" / "streamlit" / "main.py"
     tree = ast.parse(main_path.read_text(encoding="utf-8"))
-    unpacked: list[str] | None = None
+    selection_name: str | None = None
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
             continue
@@ -309,11 +309,19 @@ def test_app_unpacks_get_files_result_in_expected_order(repo_root: Path) -> None
         if not isinstance(function, ast.Attribute) or function.attr != "get_files":
             continue
         target = node.targets[0]
-        assert isinstance(target, ast.Tuple)
-        unpacked = [
-            element.id for element in target.elts if isinstance(element, ast.Name)
-        ]
-    assert unpacked == EXPECTED_FILES_ORDER
+        assert isinstance(target, ast.Name)
+        selection_name = target.id
+    assert selection_name is not None
+    attributes: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or not isinstance(
+            node.value, ast.Attribute
+        ):
+            continue
+        value = node.value
+        if isinstance(value.value, ast.Name) and value.value.id == selection_name:
+            attributes.append(value.attr)
+    assert attributes == EXPECTED_FILES_ORDER
     assert len(EXPECTED_FILES_ORDER) == 15
 
 

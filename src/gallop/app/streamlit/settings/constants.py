@@ -6,7 +6,7 @@ from gallop.optim.schedules import (
 )
 
 DEFAULT_SETTINGS_FILENAME = "Default.json"
-MEMORY_OPT_LABEL = "Reduce local optimisation speed to improve GPU memory use"
+MEMORY_OPT_LABEL = "Warm up kernels before the run"
 MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS = MIN_ONE_CYCLE_WARMUP_ITERATIONS
 MIN_ONE_CYCLE_LO_ITERS = MIN_ONE_CYCLE_COOLDOWN + MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS
 MIN_POSITIVE_WIDGET_VALUE = 0.0001

@@ -96,7 +96,7 @@ class Runner:
             source=self.request.source,
             percentage_cutoff=cutoff,
         )
-        for zmatrix_file in sorted(self.request.zmatrices):
+        for zmatrix_file in self.request.zmatrices:
             check = read_fragment(zmatrix_file)
             if self.settings.ignore_H_atoms and check.H_atom_torsion_defs:
                 self.reporter.warn(
@@ -290,7 +290,7 @@ class Runner:
             else settings.inertia_type
         )
         return Swarm(
-            Crystal=self.structure,
+            crystal=self.structure,
             settings=settings,
             n_particles=int(settings.swarm_size * settings.n_swarms),
             n_swarms=int(settings.n_swarms),

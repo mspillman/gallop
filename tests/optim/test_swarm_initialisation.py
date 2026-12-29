@@ -188,6 +188,22 @@ def test_sampling_resamples_torsions_with_mdb_and_warns_on_mismatch(
     assert "Not enough MDBs for the number of torsions." in caplog.text
 
 
+def test_default_haar_sampling_supports_rotation_free_structures() -> None:
+    """Default Haar sampling handles structures with no rotational degrees of freedom."""
+    counts = DofCounts(n_pos=1, n_rot=0, n_tors=1)
+    samples = sample_initial_positions(
+        counts, n_particles=4, n_swarms=2, method="latin", haar_init=True
+    )
+    assert samples.external.shape == (4, 1)
+    assert samples.internal.shape == (4, 1)
+    empty = DofCounts(n_pos=0, n_rot=0, n_tors=0)
+    zero_samples = sample_initial_positions(
+        empty, n_particles=4, n_swarms=2, method="latin", haar_init=True
+    )
+    assert zero_samples.external.shape == (4, 0)
+    assert zero_samples.internal.shape == (4, 0)
+
+
 def test_sampling_skips_all_zero_mdb_row_with_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

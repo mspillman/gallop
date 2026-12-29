@@ -291,7 +291,7 @@ def test_write_swarm_best_cifs_writes_one_cif_per_subswarm(
     assert "0002_1.000_chisqd" in paths[0].name
     assert "0002_2.000_chisqd" in paths[1].name
     for path in paths:
-        assert read_cif_data(str(path)).space_group_number == swarm.Crystal.sg_number
+        assert read_cif_data(str(path)).space_group_number == swarm.crystal.sg_number
 
 
 def test_write_swarm_best_cifs_single_global_best_uses_run_and_reflections(

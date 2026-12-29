@@ -197,6 +197,30 @@ def test_run_settings_env_prefix_binds_flat_section_fields(
     assert RunSettings().backend.backend == "auto"
 
 
+def test_restraint_rejects_non_finite_value_and_weight() -> None:
+    """Restraint target values and weights must be finite numbers."""
+    with pytest.raises(ValidationError):
+        TypeAdapter(Restraint).validate_python(
+            {
+                "type": "distance",
+                "atom1": "C1",
+                "atom2": "O1",
+                "value": float("nan"),
+                "weight": 0.5,
+            }
+        )
+    with pytest.raises(ValidationError):
+        TypeAdapter(Restraint).validate_python(
+            {
+                "type": "distance",
+                "atom1": "C1",
+                "atom2": "O1",
+                "value": 1.5,
+                "weight": float("inf"),
+            }
+        )
+
+
 def test_restraint_union_discriminates_distance_angle_and_torsion() -> None:
     """The restraint union validates each shape and rejects malformed records."""
     distance = TypeAdapter(Restraint).validate_python(

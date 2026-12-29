@@ -3,6 +3,7 @@ Calculates PXRD intensities given fractional atomic coordinates.
 """
 
 import logging
+import math
 from typing import Any, cast
 
 import torch
@@ -14,9 +15,6 @@ from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendDomain
 
 logger = logging.getLogger(__name__)
-
-# Not PEP8 compliant in most of the file but it's been formatted to try to be
-# readable
 
 
 def get_symmetry_equivalent_points(
@@ -67,8 +65,7 @@ def intensities_from_full_cell_contents(
     Returns:
         Tensor: Calculated intensities
     """
-    pi = 3.141592653589793
-    hxkylz = 2.0 * pi * torch.einsum("ji,klj->kil", hkl, frac_all)
+    hxkylz = 2.0 * math.pi * torch.einsum("ji,klj->kil", hkl, frac_all)
     Asqd = (
         torch.einsum("ij,bij->bij", intensity_calc_prefix_fs, torch.cos(hxkylz)).sum(
             dim=2
@@ -132,8 +129,8 @@ def apply_MD_PO_correction(
 
     Args:
         calculated_intensities (Tensor): Calculated intensities
-        cosP (Tensor): cosP, calculated in advance - see chisqd_inputs.py
-        sinP (Tensor): sinP, calculated in advance - see chisqd_inputs.py
+        cosP (Tensor): cosP, calculated in advance - see :mod:`gallop.core.chisqd_inputs`
+        sinP (Tensor): sinP, calculated in advance - see :mod:`gallop.core.chisqd_inputs`
         factor (Tensor): The (sqrt of the) March-Dollase factor. Sqrt used to
             avoid negative numbers.
         eps (float): A small number to prevent numerical errors when using loss

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING, cast
 
 import gemmi
 import numpy as np
@@ -20,6 +20,9 @@ from gallop.io.cif_writer import (
     attach_cif_comments,
 )
 from gallop.io.models import CifAtomSite, CifData
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 __all__ = [
     "CifAtomSite",
@@ -413,27 +416,27 @@ def resolve_cif_space_group(cif: CifData) -> ResolvedSpaceGroup:
 
 
 def get_CIF_atomic_coords_and_species(
-    Crystal: Any, filename: str, add_CIF_dw_factors: bool = True
+    crystal: Crystal, filename: str, add_CIF_dw_factors: bool = True
 ) -> None:
-    """Read a CIF and add fractional atomic coordinates and species to a Crystal."""
+    """Read a CIF and add fractional atomic coordinates and species to a crystal."""
     logger.warning("Ensure that CIF and structure fit files are in the same setting")
     cif = read_cif_data(filename)
     if not cif.atom_sites:
         raise ValueError(f"{filename}: CIF contains no atom sites")
     sites = cif.atom_sites
-    Crystal.cif_species = [site.type_symbol for site in sites]
-    Crystal.cif_frac_coords = np.asarray(
+    crystal.cif_species = [site.type_symbol for site in sites]
+    crystal.cif_frac_coords = np.asarray(
         [[site.fract_x, site.fract_y, site.fract_z] for site in sites],
         dtype=np.float64,
     )
     if add_CIF_dw_factors:
-        Crystal.CIF_dw_factors = {}
+        crystal.CIF_dw_factors = {}
         for site in sites:
-            if site.type_symbol not in Crystal.CIF_dw_factors:
-                Crystal.CIF_dw_factors[site.type_symbol] = (
+            if site.type_symbol not in crystal.CIF_dw_factors:
+                crystal.CIF_dw_factors[site.type_symbol] = (
                     6.0 if site.type_symbol == "H" else 3.0
                 )
-    if Crystal.ignore_H_atoms:
+    if crystal.ignore_H_atoms:
         no_h_coords: list[list[float]] = []
         no_h_species: list[str] = []
         for site in sites:
@@ -442,8 +445,8 @@ def get_CIF_atomic_coords_and_species(
                 no_h_coords.append([site.fract_x, site.fract_y, site.fract_z])
         if not no_h_coords:
             raise ValueError(f"{filename}: CIF contains no non-hydrogen atoms")
-        Crystal.cif_species_no_H = no_h_species
-        Crystal.cif_frac_coords_no_H = np.asarray(no_h_coords, dtype=np.float64)
+        crystal.cif_species_no_H = no_h_species
+        crystal.cif_frac_coords_no_H = np.asarray(no_h_coords, dtype=np.float64)
 
 
 def _format_esd_number(value: float, esd: float | None) -> str:

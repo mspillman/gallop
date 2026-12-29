@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
 
 from gallop.core.device import resolve_device
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 _PROFILE_TENSOR_CACHE_MAX = 4
 
 
 def get_profile_tensors(
-    Crystal: Any, step: int, dtype: torch.dtype, device: torch.device | str
+    crystal: Crystal, step: int, dtype: torch.dtype, device: torch.device | str
 ) -> dict[str, Any]:
     """Build or retrieve cached tensors and constants for profile chi-squared.
 
@@ -21,7 +25,7 @@ def get_profile_tensors(
     the key so a replaced profile array cannot produce a stale hit.
 
     Args:
-        Crystal: GALLOP structure carrying profile, baseline and contributing
+        crystal: GALLOP structure carrying profile, baseline and contributing
             peak arrays.
         step: Stride applied to profile points.
         dtype: Floating-point dtype for returned tensors.
@@ -31,9 +35,18 @@ def get_profile_tensors(
         Dictionary of profile tensors, weights and algebraic identity constants.
     """
     device = resolve_device(device)
-    profile_np = Crystal.profile
-    baseline_np = Crystal.baseline_peaks
-    contributing_np = Crystal.n_contributing_peaks
+    profile_np = crystal.profile
+    baseline_np = crystal.baseline_peaks
+    contributing_np = crystal.n_contributing_peaks
+    if (
+        not isinstance(profile_np, np.ndarray)
+        or not isinstance(baseline_np, np.ndarray)
+        or not isinstance(contributing_np, np.ndarray)
+    ):
+        raise ValueError(
+            "profile inputs require numpy profile, baseline_peaks and "
+            "n_contributing_peaks arrays"
+        )
     key = (
         id(profile_np),
         id(baseline_np),
@@ -42,22 +55,20 @@ def get_profile_tensors(
         str(dtype),
         str(device),
     )
-    cache = getattr(Crystal, "_profile_tensor_cache", None)
+    cache = getattr(crystal, "_profile_tensor_cache", None)
     if cache is None:
         cache = {}
-        Crystal._profile_tensor_cache = cache
+        setattr(crystal, "_profile_tensor_cache", cache)
     if key in cache:
         cached = cache.pop(key)
         cached_out: dict[str, Any] = cached[0]
         cache[key] = (cached_out, profile_np, baseline_np, contributing_np)
         return cached_out
-    subset = Crystal.n_contributing_peaks > 0
+    subset = contributing_np > 0
     baseline_peaks = (
-        torch.from_numpy(Crystal.baseline_peaks[:, subset][:, ::step])
-        .type(dtype)
-        .to(device)
+        torch.from_numpy(baseline_np[:, subset][:, ::step]).type(dtype).to(device)
     )
-    profile = torch.from_numpy(Crystal.profile[subset][::step]).type(dtype).to(device)
+    profile = torch.from_numpy(profile_np[subset][::step]).type(dtype).to(device)
     scale_numerator = profile[:, 1].sum()
     weights = profile[:, 2] ** (-2)
 

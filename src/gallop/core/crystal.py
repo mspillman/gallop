@@ -342,7 +342,7 @@ class Crystal(object):
         also be called directly to print out the information.
 
         Args:
-            verbose (bool, optional): Print out the degrees of freedom.
+            verbose (bool, optional): Log the degrees of freedom.
                 Defaults to True.
         """
         total_dof = 0

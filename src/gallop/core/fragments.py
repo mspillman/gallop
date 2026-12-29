@@ -7,6 +7,20 @@ from typing import Any, cast
 
 import numpy as np
 
+
+def _d2_matrix(zm: np.ndarray) -> np.ndarray:
+    """Return the NeRF D2 matrix for internal coordinates ``(r, theta, phi)``."""
+    r = zm[:, 0]
+    c_t = np.cos(zm[:, 1])
+    s_t = np.sin(zm[:, 1])
+    c_p = np.cos(zm[:, 2])
+    s_p = np.sin(zm[:, 2])
+    return cast(
+        np.ndarray,
+        r[:, None] * np.stack([-c_t, c_p * s_t, s_p * s_t], axis=1),
+    )
+
+
 #
 # Things to add - extract occupancies from the ZM
 #
@@ -303,27 +317,13 @@ class Fragment(object):
                 ]
             )
 
-        def get_D2(zm: np.ndarray) -> np.ndarray:
-            """
-            Produces the D2 matrix described in the NERF paper linked above.
-            """
-            R = zm[:, 0]
-            c_t = np.cos(zm[:, 1])
-            s_t = np.sin(zm[:, 1])
-            c_p = np.cos(zm[:, 2])
-            s_p = np.sin(zm[:, 2])
-            D2 = np.empty((zm.shape[0], 3))
-            for i in range(D2.shape[0]):
-                D2[i] = R[i] * np.array([-c_t[i], c_p[i] * s_t[i], s_p[i] * s_t[i]])
-            return D2
-
         def normalize(vector: np.ndarray) -> np.ndarray:
             """
             Normalize a vector
             """
             return cast(np.ndarray, vector / np.sqrt(np.dot(vector, vector)))
 
-        D2 = get_D2(zm)
+        D2 = _d2_matrix(zm)
         cart = np.zeros_like(D2)
         cart[0:3] = D2[0:3]
         for i in range(3, zm.shape[0]):
@@ -362,16 +362,31 @@ class Fragment(object):
             numpy array: D2 matrix, with the elements that rely on the
                         refinable torsion angles divided by the initial torsion
                         angles, to speed up internal -> Cartesian conversion.
+
+        Raises:
+            ValueError: If a refinable torsion is at a degenerate angle where
+                ``sin`` or ``cos`` is zero.
         """
 
-        R = zm[:, 0]  # lengths
-        c_t = np.cos(zm[:, 1])  # angles
-        s_t = np.sin(zm[:, 1])
-        c_p = np.cos(zm[:, 2])  # torsions
-        s_p = np.sin(zm[:, 2])
-        D2 = np.empty((zm.shape[0], 3))
-        for i in range(D2.shape[0]):
-            D2[i] = R[i] * np.array([-c_t[i], c_p[i] * s_t[i], s_p[i] * s_t[i]])
-        D2[:, 1][ref] = D2[:, 1][ref] / c_p[ref]
-        D2[:, 2][ref] = D2[:, 2][ref] / s_p[ref]
+        D2 = _d2_matrix(zm)
+        ref_indices = np.asarray(ref, dtype=int)
+        if ref_indices.size == 0:
+            return D2
+        torsion_angles = zm[ref_indices, 2]
+        c_p = np.cos(torsion_angles)
+        s_p = np.sin(torsion_angles)
+        epsilon = 1e-12
+        degenerate = (np.abs(c_p) <= epsilon) | (np.abs(s_p) <= epsilon)
+        if np.any(degenerate):
+            row = int(ref_indices[np.flatnonzero(degenerate)[0]])
+            angle_degrees = float(
+                np.rad2deg(torsion_angles[np.flatnonzero(degenerate)[0]])
+            )
+            raise ValueError(
+                f"Refinable torsion at atom {row + 1} is {angle_degrees:.6g} degrees; "
+                "refinable torsions must not be at 0/90/180/270 degrees because the "
+                "NeRF reference matrix cannot be divided by sin or cos of that angle"
+            )
+        D2[ref_indices, 1] = D2[ref_indices, 1] / c_p
+        D2[ref_indices, 2] = D2[ref_indices, 2] / s_p
         return D2

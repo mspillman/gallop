@@ -8,6 +8,7 @@ import logging
 import os
 from collections.abc import Sequence
 from io import StringIO
+from pathlib import Path
 from typing import Any, ClassVar, NamedTuple, Protocol, cast
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -42,7 +43,7 @@ class UploadedFileLike(Protocol):
 
 
 class FileSelection(NamedTuple):
-    """Typed file-panel result unpacked by the main app in fixed order."""
+    """Typed file-panel result read by attribute in the main app."""
 
     uploaded_files: Sequence[UploadedFileLike]
     sdi: str | None
@@ -139,9 +140,17 @@ def _multi_file_uploader(
     )
 
 
-def get_files() -> FileSelection:
-    """Render file-source controls and return uploaded files, settings and parser selection."""
-    # Upload files using uploader or select from examples
+def _render_source_controls() -> tuple[
+    str,
+    str,
+    str | None,
+    Sequence[UploadedFileLike],
+    bool,
+    bool,
+    bool,
+    int,
+]:
+    """Render source/program/profile controls and return their selected values."""
     col1, col2 = st.columns(2)
     with col1:
         file_source = st.radio(
@@ -166,47 +175,47 @@ def get_files() -> FileSelection:
             st.write("")
             st.write("")
             st.write("")
+        clear_files = False
+        load_settings_from_file = False
     if pawley_program.lower() == "dash":
         with col1:
             use_profile = st.checkbox("Optimise using profile χ²", False)
-            if use_profile:
-                step = st.number_input("Profile step size", min_value=1, value=1)
-            else:
-                step = 1
+            step = (
+                int(st.number_input("Profile step size", min_value=1, value=1))
+                if use_profile
+                else 1
+            )
     else:
         use_profile = False
         step = 1
     if file_source == "Upload files":
-        if pawley_program == "DASH":
-            uploaded_files = _multi_file_uploader(
-                "Upload DASH Pawley files and \
-                                    Z-matrices",
+        uploader_specs = {
+            "DASH": (
+                "Upload DASH Pawley files and Z-matrices",
                 ["zmatrix", "sdi", "hcv", "tic", "dsl", "pik", "dbf", "json"],
-            )
-        elif pawley_program == "GSAS-II":
+            ),
+            "GSAS-II": (
+                "Upload GSAS-II project file and Z-matrices",
+                ["zmatrix", "gpx", "json", "dbf"],
+            ),
+            "TOPAS (experimental)": (
+                "Upload TOPAS .out file and Z-matrices",
+                ["zmatrix", "out", "json", "dbf"],
+            ),
+            "SHELX (experimental)": (
+                "Upload SHELX .hkl file in HKLF 4 format and Z-matrices, plus "
+                "either .ins or .cif containing cell and space group info",
+                ["zmatrix", "ins", "hkl", "cif", "json", "dbf"],
+            ),
+        }
+        label, file_types = uploader_specs[pawley_program]
+        if pawley_program == "GSAS-II":
             st.warning(
                 "GSAS-II .gpx files are Python pickle files, not plain data: "
                 "opening one can execute arbitrary code. Only upload .gpx files "
                 "from a trusted source."
             )
-            uploaded_files = _multi_file_uploader(
-                "Upload GSAS-II project file and\
-                                    Z-matrices",
-                ["zmatrix", "gpx", "json", "dbf"],
-            )
-        elif pawley_program == "TOPAS (experimental)":
-            uploaded_files = _multi_file_uploader(
-                "Upload TOPAS .out file and\
-                                    Z-matrices",
-                ["zmatrix", "out", "json", "dbf"],
-            )
-        else:
-            uploaded_files = _multi_file_uploader(
-                "Upload SHELX .hkl file in HKLF 4\
-                                    format and Z-matrices, plus either .ins or \
-                                    .cif containing cell and space group info",
-                ["zmatrix", "ins", "hkl", "cif", "json", "dbf"],
-            )
+        uploaded_files = _multi_file_uploader(label, file_types)
         col1, col2 = st.columns([2, 2])
         with col1:
             clear_files = st.checkbox(
@@ -217,85 +226,133 @@ def get_files() -> FileSelection:
                 "Load GALLOP settings from json", value=False, key=None
             )
         example = None
+    return (
+        file_source,
+        pawley_program,
+        example,
+        uploaded_files,
+        clear_files,
+        load_settings_from_file,
+        use_profile,
+        step,
+    )
 
+
+def _store_uploads(
+    uploaded_files: Sequence[UploadedFileLike],
+) -> dict[str, Any]:
+    """Write uploaded files into the CWD and classify them by suffix."""
+    roles: dict[str, Any] = {
+        "sdi": None,
+        "gpx": None,
+        "out": None,
+        "hkl": None,
+        "ins": None,
+        "cif": None,
+        "json": None,
+        "dbf": None,
+        "zms": [],
+    }
+    role_by_suffix = {
+        ".sdi": "sdi",
+        ".gpx": "gpx",
+        ".out": "out",
+        ".hkl": "hkl",
+        ".ins": "ins",
+        ".cif": "cif",
+        ".json": "json",
+        ".dbf": "dbf",
+    }
+    for upload in uploaded_files:
+        raw_bytes = upload.read()
+        name = upload.name
+        if name.lower().endswith(".gpx"):
+            with open(name, "wb") as binary_output:
+                binary_output.write(raw_bytes)
+        else:
+            lines = StringIO(raw_bytes.decode("utf-8")).read().split("\r")
+            with open(name, "w") as text_output:
+                text_output.writelines(lines)
+        suffix = Path(name).suffix.lower()
+        if suffix == ".zmatrix":
+            roles["zms"].append(name)
+        elif suffix in role_by_suffix:
+            roles[role_by_suffix[suffix]] = name
+    return roles
+
+
+def _example_paths(example: str | None) -> tuple[str | None, list[str]]:
+    """Return packaged SDI and Z-matrix paths for one example structure."""
+    filedir = os.path.dirname(gallop.__file__)
+    if example == "Verapamil hydrochloride":
+        return (
+            os.path.join(filedir, "example_data", "Verap.sdi"),
+            [
+                os.path.join(filedir, "example_data", "CURHOM_1.zmatrix"),
+                os.path.join(filedir, "example_data", "CURHOM_2_13_tors.zmatrix"),
+            ],
+        )
+    if example == "Famotidine form B":
+        return (
+            os.path.join(filedir, "example_data", "Famotidine.sdi"),
+            [os.path.join(filedir, "example_data", "FOGVIG03_1.zmatrix")],
+        )
+    return None, []
+
+
+def _load_selected_settings(
+    load_settings_from_file: bool,
+    json_settings_path: str | None,
+    selection: list[str],
+) -> tuple[RunSettings, UIState, list[str]] | None:
+    """Load and filter an uploaded JSON settings document when requested."""
+    if not load_settings_from_file or json_settings_path is None:
+        return None
+    try:
+        uploaded_run, uploaded_ui = load_settings_document(json_settings_path)
+    except (OSError, ValueError) as exc:
+        st.error(f"Could not load settings document {json_settings_path}: {exc}")
+        return None
+    return uploaded_run, uploaded_ui, list(selection)
+
+
+def get_files() -> FileSelection:
+    """Render file-source controls and return uploaded files, settings and parser selection."""
+    (
+        file_source,
+        pawley_program,
+        example,
+        uploaded_files,
+        clear_files,
+        load_settings_from_file,
+        use_profile,
+        step,
+    ) = _render_source_controls()
     selection: list[str] = []
     if load_settings_from_file:
         with st.expander(label="Choose settings to load", expanded=False):
             selection = st.multiselect(
                 "", settings_labels, default=settings_labels, key="upload"
             )
-
-    sdi: str | None = None
-    gpx: str | None = None
-    out: str | None = None
-    dbf: str | None = None
-    hkl: str | None = None
-    ins: str | None = None
-    cif: str | None = None
-    json_settings_path: str | None = None
-    zms: list[str] = []
     if file_source == "Upload files":
-        if len(uploaded_files) > 0:
-            for u in uploaded_files:
-                raw_bytes = u.read()
-                name = u.name
-                if ".gpx" in name:
-                    with open(name, "wb") as binary_output:
-                        binary_output.write(raw_bytes)
-                else:
-                    lines = StringIO(raw_bytes.decode("utf-8")).read().split("\r")
-                    with open(name, "w") as text_output:
-                        text_output.writelines(lines)
-                if ".sdi" in name:
-                    sdi = name
-                if ".zmatrix" in name:
-                    zms.append(name)
-                if ".gpx" in name:
-                    gpx = name
-                if ".out" in name:
-                    out = name
-                if ".json" in name:
-                    json_settings_path = name
-                if ".dbf" in name:
-                    dbf = name
-                if ".hkl" in name:
-                    hkl = name
-                if ".ins" in name:
-                    ins = name
-                if ".cif" in name:
-                    cif = name
-
+        roles = _store_uploads(uploaded_files)
     else:
-        filedir = os.path.dirname(gallop.__file__)
-        if example == "Verapamil hydrochloride":
-            sdi = os.path.join(filedir, "example_data", "Verap.sdi")
-            zms = [
-                os.path.join(filedir, "example_data", "CURHOM_1.zmatrix"),
-                os.path.join(filedir, "example_data", "CURHOM_2_13_tors.zmatrix"),
-            ]
-        elif example == "Famotidine form B":
-            sdi = os.path.join(filedir, "example_data", "Famotidine.sdi")
-            zms = [os.path.join(filedir, "example_data", "FOGVIG03_1.zmatrix")]
-
-    typed_json_settings: tuple[RunSettings, UIState, list[str]] | None = None
-    if load_settings_from_file and json_settings_path is not None:
-        try:
-            uploaded_run, uploaded_ui = load_settings_document(json_settings_path)
-            typed_json_settings = (uploaded_run, uploaded_ui, list(selection))
-        except (OSError, ValueError) as exc:
-            st.error(f"Could not load settings document {json_settings_path}: {exc}")
-
+        sdi_path, zm_paths = _example_paths(example)
+        roles = {"sdi": sdi_path, "zms": zm_paths}
+    json_settings = _load_selected_settings(
+        load_settings_from_file, roles.get("json"), selection
+    )
     return FileSelection(
         uploaded_files=uploaded_files,
-        sdi=sdi,
-        gpx=gpx,
-        out=out,
-        hkl=hkl,
-        ins=ins,
-        cif=cif,
-        json_settings=typed_json_settings,
-        zms=zms,
-        dbf=dbf,
+        sdi=roles.get("sdi"),
+        gpx=roles.get("gpx"),
+        out=roles.get("out"),
+        hkl=roles.get("hkl"),
+        ins=roles.get("ins"),
+        cif=roles.get("cif"),
+        json_settings=json_settings,
+        zms=roles.get("zms", []),
+        dbf=roles.get("dbf"),
         load_settings_from_file=load_settings_from_file,
         pawley_program=pawley_program,
         clear_files=clear_files,
@@ -327,10 +384,12 @@ def get_zipname(
     """Create the dated results directory and return the archive path and display name."""
     now = datetime.datetime.now()
     current_time = str(now.strftime("%H-%M"))
-    zipname = f"{struct.name}_run_{run + 1}_{current_time}_\
-            {run_settings.pso.n_swarms}_swarms_\
-            {run_settings.pso.swarm_size}_particles_\
-            {run_settings.optimiser.optim.value}.zip"
+    zipname = (
+        f"{struct.name}_run_{run + 1}_{current_time}_"
+        f"{run_settings.pso.n_swarms}_swarms_"
+        f"{run_settings.pso.swarm_size}_particles_"
+        f"{run_settings.optimiser.optim.value}.zip"
+    )
     zipname = zipname.replace(" ", "")
     if not os.path.exists("GALLOP_results"):
         os.mkdir("GALLOP_results")
@@ -341,6 +400,14 @@ def get_zipname(
     zipname = os.path.join("GALLOP_results", date, zipname)
     filename = os.path.basename(zipname)
     return zipname, filename
+
+
+def _append_archive_paths(archive: ZipFile, archive_paths: Sequence[str]) -> None:
+    """Append existing result files to an archive and remove the originals."""
+    for path in archive_paths:
+        if os.path.exists(path):
+            archive.write(path, arcname=os.path.basename(path))
+            os.remove(path)
 
 
 def get_download_link(
@@ -354,26 +421,23 @@ def get_download_link(
     cif_paths: Sequence[str],
 ) -> None:
     """Append explicit result files to the run archive and render a download link."""
-    if i == 0 and run == 0:
-        zipObj = ZipFile(zipname, "w")
-        settings_file = struct.name + "_GALLOP_Settings.json"
-        zipObj.write(settings_file, arcname=os.path.basename(settings_file))
-        os.remove(settings_file)
-    else:
-        zipObj = ZipFile(zipname, "a", ZIP_DEFLATED)
     archive_paths = list(cif_paths)
     if ui_state.animate_structure:
         archive_paths.insert(0, f"plot_iter_{result.iteration + 1}_both_anim.html")
-    for path in archive_paths:
-        if os.path.exists(path):
-            zipObj.write(path, arcname=os.path.basename(path))
-            os.remove(path)
-    zipObj.close()
-
+    if i == 0 and run == 0:
+        with ZipFile(zipname, "w") as archive:
+            settings_file = struct.name + "_GALLOP_Settings.json"
+            archive.write(settings_file, arcname=os.path.basename(settings_file))
+            os.remove(settings_file)
+            _append_archive_paths(archive, archive_paths)
+    else:
+        with ZipFile(zipname, "a", ZIP_DEFLATED) as archive:
+            _append_archive_paths(archive, archive_paths)
     with open(os.path.join(os.getcwd(), zipname), "rb") as handle:
         file_bytes = handle.read()
-        b64 = base64.b64encode(file_bytes).decode()
-        href = f"<a href=\"data:file/zip;base64,{b64}\
-                \" download='{filename}'>\
-                CIFs for run {run + 1}</a>"
-        st.markdown(href, unsafe_allow_html=True)
+    b64 = base64.b64encode(file_bytes).decode()
+    href = (
+        f'<a href="data:file/zip;base64,{b64}" '
+        f"download='{filename}'>CIFs for run {run + 1}</a>"
+    )
+    st.markdown(href, unsafe_allow_html=True)

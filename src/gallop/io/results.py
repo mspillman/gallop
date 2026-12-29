@@ -6,7 +6,7 @@ import copy
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 import torch
@@ -15,6 +15,9 @@ from pymatgen.core.structure import Structure
 from gallop.core import geometry
 from gallop.io.cif_writer import DASHCifWriter
 from gallop.result import RunResult
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +57,7 @@ def _select_best_result_state(result: RunResult) -> _BestResultState:
 
 
 def _best_asymmetric_coordinates(
-    crystal: Any,
+    crystal: Crystal,
     best_state: _BestResultState,
     frac_coords_override: np.ndarray | None,
 ) -> np.ndarray:
@@ -72,8 +75,10 @@ def _best_asymmetric_coordinates(
     )
 
 
-def _clamp_reflection_count(crystal: Any, n_reflections: int | None) -> int:
+def _clamp_reflection_count(crystal: Crystal, n_reflections: int | None) -> int:
     """Clamp an optional reflection count to the reflections available on the crystal."""
+    if crystal.hkl is None:
+        raise ValueError("crystal has no reflection data")
     available_reflections = len(crystal.hkl)
     if n_reflections is None or n_reflections > available_reflections:
         return available_reflections
@@ -81,7 +86,7 @@ def _clamp_reflection_count(crystal: Any, n_reflections: int | None) -> int:
 
 
 def _collect_result_atoms(
-    crystal: Any, *, filter_hydrogens: bool
+    crystal: Crystal, *, filter_hydrogens: bool
 ) -> tuple[list[str], list[float], list[str]]:
     """Collect species, occupancies and atom names from the crystal Z-matrices."""
     species: list[str] = []
@@ -100,7 +105,7 @@ def _collect_result_atoms(
 
 
 def _build_output_structure(
-    crystal: Any,
+    crystal: Crystal,
     *,
     species: list[str],
     occupancies: list[float],
@@ -110,6 +115,8 @@ def _build_output_structure(
     species_and_occupancies = [
         {symbol: occupancy} for symbol, occupancy in zip(species, occupancies)
     ]
+    if crystal.lattice is None:
+        raise ValueError("crystal has no lattice")
     return Structure(
         lattice=crystal.lattice,
         species=species_and_occupancies,
@@ -132,7 +139,7 @@ def _unique_site_labels(atom_names: list[str]) -> list[str] | None:
 
 
 def _build_result_comment(
-    crystal: Any, result: RunResult, best_state: _BestResultState
+    crystal: Crystal, result: RunResult, best_state: _BestResultState
 ) -> str:
     """Build the GALLOP coordinate and optional profile comment block for a result CIF."""
     external_comment = "# GALLOP External Coords = " + ",".join(
@@ -152,7 +159,7 @@ def _build_result_comment(
 
 
 def _resolve_result_cif_names(
-    crystal: Any,
+    crystal: Crystal,
     result: RunResult,
     best_state: _BestResultState,
     *,
@@ -177,7 +184,7 @@ def _resolve_result_cif_names(
 
 
 def _prepare_result_cif_writer(
-    crystal: Any,
+    crystal: Crystal,
     structure: Structure,
     *,
     comment: str,
@@ -201,7 +208,7 @@ def _prepare_result_cif_writer(
 
 
 def _best_result_cif_document(
-    crystal: Any,
+    crystal: Crystal,
     result: RunResult,
     *,
     n_reflections: int | None,
@@ -214,7 +221,7 @@ def _best_result_cif_document(
     """Build the result CIF writer, output filename and best chi-squared value.
 
     Args:
-        crystal: Crystal supplying lattice, symmetry, metadata and Z-matrix atoms.
+        crystal: crystal supplying lattice, symmetry, metadata and Z-matrix atoms.
         result: Run result containing candidate states and preferred orientation.
         n_reflections: Requested reflection count; clamped to available reflections.
         filename_root: Optional filename prefix; defaults to the crystal name.
@@ -263,7 +270,7 @@ def _best_result_cif_document(
 
 
 def write_best_result_cif(
-    crystal: Any,
+    crystal: Crystal,
     result: RunResult,
     start_time: float | None = None,
     n_reflections: int | None = None,
@@ -284,7 +291,7 @@ def write_best_result_cif(
 class SwarmBestSource(Protocol):
     """Structural view of a swarm providing its best particle state."""
 
-    Crystal: Any
+    crystal: Crystal
     n_swarms: int
     n_particles: int
     particle_best_position: np.ndarray
@@ -354,7 +361,7 @@ def write_swarm_best_cifs(
         swarm, one_for_each_subswarm=one_for_each_subswarm
     )
     if filename_root is None:
-        filename_root = swarm.Crystal.name
+        filename_root = swarm.crystal.name
     paths: list[Path] = []
     for i in range(external.shape[0]):
         result = RunResult(
@@ -367,7 +374,7 @@ def write_swarm_best_cifs(
             start_time = time.time()
         paths.append(
             write_best_result_cif(
-                swarm.Crystal,
+                swarm.crystal,
                 result,
                 start_time,
                 n_reflections,
@@ -392,7 +399,7 @@ def _best_trajectory_series(
 
 
 def trajectory_cif_frames(
-    crystal: Any,
+    crystal: Crystal,
     result: RunResult,
     decimals: int = 3,
     filename_root: str | None = "plot",

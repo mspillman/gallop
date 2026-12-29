@@ -14,7 +14,7 @@ numerical work is delegated to focused collaborators:
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -33,6 +33,9 @@ from gallop.optim.swarm.updates import (
 )
 from gallop.optim.swarm.updates import update_best as apply_best_update
 
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,7 +44,7 @@ class Swarm(object):
 
     def __init__(
         self,
-        Crystal: Any,
+        crystal: Crystal,
         n_particles: int = 10000,
         n_swarms: int = 10,
         particle_best_position: np.ndarray | None = None,
@@ -64,7 +67,7 @@ class Swarm(object):
         Class for the particle swarm optimiser used in GALLOP.
 
         Args:
-            Crystal (class): GALLOP structure object
+            crystal (class): GALLOP structure object
             n_particles (int, optional): The number of particles to optimise.
                 Defaults to 10000.
             n_swarms (int, optional): The number of independent swarms which
@@ -90,10 +93,12 @@ class Swarm(object):
                 through this argument. A numeric scalar (int, float or NumPy
                 integer/floating) or per-particle numpy array is applied
                 directly. Defaults to "ranked".
-            c1 (int, optional): c1 (social) parameter in PSO equation.
-                Defaults to 1.5
-            c2 (int, optional): c2 (cognitive) parameter in PSO equation.
-                Defaults to 1.5
+            c1 (int, optional): c1 parameter multiplying the global-best
+                (social) pull in this implementation's PSO convention.
+                Defaults to 1.5.
+            c2 (int, optional): c2 parameter multiplying the personal-best
+                (cognitive) pull in this implementation's PSO convention.
+                Defaults to 1.5.
             inertia_bounds (list, optional): The upper and lower bound of the
                 values that inertia will take if inertia is set to "random" or
                 "ranked".
@@ -110,16 +115,18 @@ class Swarm(object):
                 desirable to occasionally update all subswarms swarm as a single
                 swarm to allow communication of information from different
                 regions of the hypersurface. Setting this to an integer will
-                activate the global update when:
-                    run number % global_update_freq == 0 and run number > 0
-                Defaults to 10.
+                activate the global update when
+                ``(run + 1) % global_update_freq == 0`` and ``run != 0``.
+                Defaults to 10. If the frequency exceeds the run length it
+                never triggers; validate configured values against
+                ``n_GALLOP_iters`` when the setting must take effect.
             vmax (float, optional): Scale factor for the velocity limits when
                 limit_velocity is True. Defaults to 1.0.
             settings (Settings, optional): Frozen PSO configuration; defaults
                 to Settings() with angles representation, quaternion correction,
                 Haar initialisation and ASU canonicalisation enabled.
         """
-        self.Crystal = Crystal
+        self.crystal = crystal
         self.particle_best_position: np.ndarray | None = particle_best_position
         self.best_chisqd: np.ndarray | None = best_chisqd
         self.velocity: np.ndarray | None = velocity
@@ -144,8 +151,8 @@ class Swarm(object):
         self.vmax = vmax
         self.settings = settings if settings is not None else Settings()
         self.config = SwarmConfig.from_settings(self.settings)
-        self.representation = SwarmRepresentation(self.Crystal, self.config)
-        self.asu = AsuPlacement(self.Crystal, self.representation, self.config)
+        self.representation = SwarmRepresentation(self.crystal, self.config)
+        self.asu = AsuPlacement(self.crystal, self.representation, self.config)
         self.distributions: np.ndarray | None = None
         self.permutation_groups: list[list[int]] | None = None
         self.permutation_stats: dict[str, Any] = {
@@ -176,10 +183,15 @@ class Swarm(object):
             tuple: Tuple of numpy arrays containing the initial external and
             internal degrees of freedom
         """
-        if self.Crystal.total_internal_degrees_of_freedom is None:
-            self.Crystal.get_total_degrees_of_freedom()
+        if self.crystal.total_internal_degrees_of_freedom is None:
+            self.crystal.get_total_degrees_of_freedom()
         if method not in ["uniform", "latin"]:
             raise ValueError("method must be latin or uniform")
+        if self.n_particles < self.n_swarms:
+            raise ValueError(
+                f"n_particles ({self.n_particles}) must be at least "
+                f"n_swarms ({self.n_swarms})"
+            )
         if self.n_particles % self.n_swarms != 0:
             logger.warning("n_particles should be divisible by n_swarms.")
             self.n_particles = self.n_swarms * (self.n_particles // self.n_swarms)
@@ -217,28 +229,21 @@ class Swarm(object):
         self, external: np.ndarray, internal: np.ndarray
     ) -> np.ndarray:
         """
-        Particle position values are unbounded, which can cause some issues
-        with the swarm updates. This can be remedied in part by normalising
-        all of the coordinates into the range -1 to +1.
-        It also means that all of the coordinates will have the same range in
-        the swarm, allowing easy comparison of exploration directions.
+        Normalise external/internal degrees of freedom into the swarm position
+        representation.
 
-        For torsions, this is simple - merely take sin and cosine of the angles.
-        For quaternions, ensuring that they are unit quaternions should do the
-        trick.
-        For the translations, this function uses the following:
-            2 * ((translation % 1) - 0.5)
+        Delegates to :meth:`SwarmRepresentation.position_from_dof`: angles are
+        stored as native radians for the default wrapped layout and as sine/cosine
+        pairs only for the legacy ``sincos`` layout; quaternions are
+        canonicalised and translations are wrapped into the periodic range.
 
         Args:
-            Crystal (class): GALLOP structure which holds information about
-                which indices of external and internal correspond to
-                translations and rotations
-            external (numpy array): External degrees of freedom
-            internal (numpy array): Internal degrees of freedom
+            external (numpy array): External degrees of freedom.
+            internal (numpy array): Internal degrees of freedom.
 
         Returns:
-            numpy array : The normalised and stacked positions of the particles.
-                Order is translation, rotation, torsion
+            numpy array: Stacked position vector in translation, rotation,
+                torsion block order.
         """
         return self.representation.position_from_dof(external, internal)
 
@@ -341,7 +346,7 @@ class Swarm(object):
         )
 
     def get_new_velocities(
-        self, global_update: bool = True, verbose: bool = True
+        self, global_update: bool | None = None, verbose: bool = True
     ) -> None:
         """
         Update the particle velocities using the PSO equations.
@@ -351,11 +356,16 @@ class Swarm(object):
         Args:
             global_update (bool, optional): If True, update all of the particles
                 as a single swarm. If False, then update n_swarms separately.
-                Defaults to True.
-            verbose (bool, optional): Print out if a global update is being
-                performed. Defaults to True.
+                Defaults to the swarm's configured ``global_update`` flag.
+            verbose (bool, optional): Log velocity statistics and whether a
+                global update is being performed. Defaults to True.
         """
-        update_velocity_step(self, global_update=global_update, verbose=verbose)
+        resolved_global_update = (
+            self.global_update if global_update is None else global_update
+        )
+        update_velocity_step(
+            self, global_update=resolved_global_update, verbose=verbose
+        )
 
     def update_position(
         self,
@@ -387,7 +397,7 @@ class Swarm(object):
                 run number. Defaults to None.
             global_update (bool, optional): If True, update all of the particles
                 as a single swarm. Defaults to False.
-            verbose (bool, optional): Print out information. Defaults to False.
+            verbose (bool, optional): Log progress information. Defaults to False.
             n_swarms (int, optional): If global_update is False, it use the
                 Swarm.n_swarms parameter. This value can be overwritten if
                 desired by supplying it as an argument. This could be useful for

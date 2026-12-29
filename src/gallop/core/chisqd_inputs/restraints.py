@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -10,6 +10,9 @@ from torch import Tensor
 
 from gallop.core import restraints
 from gallop.core.device import resolve_device
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 
 def _restraint_rows(
@@ -42,29 +45,29 @@ def _restraint_value_tensor(
     )
 
 
-def _restraint_atom_count(Crystal: Any) -> int:
+def _restraint_atom_count(crystal: Crystal) -> int:
     """Return the atom count addressed by the crystal's restraint index tables."""
-    if Crystal.zmatrices:
-        names_attr = "atom_names_no_H" if Crystal.ignore_H_atoms else "atom_names"
-        return sum(len(getattr(zmat, names_attr)) for zmat in Crystal.zmatrices)
-    if Crystal.ignore_H_atoms and Crystal.cif_frac_coords_no_H is not None:
-        return int(Crystal.cif_frac_coords_no_H.shape[0])
-    if Crystal.cif_frac_coords is not None:
-        return int(Crystal.cif_frac_coords.shape[0])
+    if crystal.zmatrices:
+        names_attr = "atom_names_no_H" if crystal.ignore_H_atoms else "atom_names"
+        return sum(len(getattr(zmat, names_attr)) for zmat in crystal.zmatrices)
+    if crystal.ignore_H_atoms and crystal.cif_frac_coords_no_H is not None:
+        return int(crystal.cif_frac_coords_no_H.shape[0])
+    if crystal.cif_frac_coords is not None:
+        return int(crystal.cif_frac_coords.shape[0])
     return 0
 
 
 def get_restraint_tensors(
-    Crystal: Any, dtype: torch.dtype, device: torch.device | str
+    crystal: Crystal, dtype: torch.dtype, device: torch.device | str
 ) -> restraints.RestraintInputs:
     """Build the frozen restraint input container for one run.
 
     Topology and target values are read from the crystal once, filtered for
-    hydrogen atoms when ``Crystal.ignore_H_atoms`` is set, converted to the
+    hydrogen atoms when ``crystal.ignore_H_atoms`` is set, converted to the
     requested dtype/device, and stored with canonical active-type flags.
 
     Args:
-        Crystal: GALLOP structure carrying restraint lists and the lattice.
+        crystal: GALLOP structure carrying restraint lists and the lattice.
         dtype: Floating-point dtype for restraint values and weights.
         device: Target device specification.
 
@@ -73,20 +76,22 @@ def get_restraint_tensors(
         well-shaped empty blocks when a restraint family has no rows.
     """
     resolved_device = resolve_device(device)
-    if Crystal.ignore_H_atoms:
-        distance_list = Crystal.distance_restraints_no_H
-        angle_list = Crystal.angle_restraints_no_H
-        torsion_list = Crystal.torsion_restraints_no_H
+    if crystal.ignore_H_atoms:
+        distance_list = crystal.distance_restraints_no_H
+        angle_list = crystal.angle_restraints_no_H
+        torsion_list = crystal.torsion_restraints_no_H
     else:
-        distance_list = Crystal.distance_restraints
-        angle_list = Crystal.angle_restraints
-        torsion_list = Crystal.torsion_restraints
+        distance_list = crystal.distance_restraints
+        angle_list = crystal.angle_restraints
+        torsion_list = crystal.torsion_restraints
     distance_rows = _restraint_rows(distance_list, 4, "distance_restraints")
     angle_rows = _restraint_rows(angle_list, 6, "angle_restraints")
     torsion_rows = _restraint_rows(torsion_list, 6, "torsion_restraints")
 
+    if crystal.lattice is None:
+        raise ValueError("crystal must contain a lattice for restraint construction")
     lattice_matrix = torch.from_numpy(
-        np.array(Crystal.lattice.matrix, dtype=np.float64, copy=True)
+        np.array(crystal.lattice.matrix, dtype=np.float64, copy=True)
     ).to(device=resolved_device, dtype=dtype)
     distance_atoms = _restraint_index_tensor(
         distance_rows[:, :2] if len(distance_rows) else np.empty((0, 2)),
@@ -158,5 +163,5 @@ def get_restraint_tensors(
         cos_torsions=cos_torsions,
         torsion_weights=torsion_weights,
     )
-    restraints.validate_atom_indices(inputs, _restraint_atom_count(Crystal))
+    restraints.validate_atom_indices(inputs, _restraint_atom_count(crystal))
     return inputs

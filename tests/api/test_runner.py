@@ -151,7 +151,7 @@ class _FakeSwarm:
         """Store construction arguments and initialise mutable swarm state."""
         self.kwargs = kwargs
         self.n_particles = int(kwargs["n_particles"])
-        self.crystal = kwargs["Crystal"]
+        self.crystal = kwargs["crystal"]
         if self.crystal.total_external_degrees_of_freedom is None:
             self.crystal.get_total_degrees_of_freedom(verbose=False)
         external_dof = self.crystal.total_external_degrees_of_freedom
@@ -403,7 +403,7 @@ def test_runner_warns_on_hydrogen_torsion_and_applies_restraints(
         ),
         reporter=reporter,
     )
-    assert added == ["a.zmatrix", "b.zmatrix", "c.zmatrix"]
+    assert added == ["c.zmatrix", "b.zmatrix", "a.zmatrix"]
     assert reporter.warnings
     assert "hydrogen atoms" in reporter.warnings[0]
     assert runner.structure.ignore_H_atoms is False

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -27,13 +27,16 @@ from gallop.optim.local.preparation import prepare_run
 from gallop.optim.settings import Settings
 from gallop.result import RunResult
 
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["find_learning_rate", "get_loss", "minimise"]
 
 
 def find_learning_rate(
-    Crystal: Any,
+    crystal: Crystal,
     external: Any = None,
     internal: Any = None,
     min_lr: float = -4,
@@ -61,7 +64,7 @@ def find_learning_rate(
     reduction for constant schedules).
 
     Args:
-        Crystal: GALLOP structure to optimise.
+        crystal: GALLOP structure to optimise.
         external: Fixed external degrees of freedom.
         internal: Fixed internal degrees of freedom.
         min_lr: Base-10 logarithm of the lowest learning rate to try.
@@ -92,7 +95,7 @@ def find_learning_rate(
         return None
     trial_values = np.logspace(min_lr, max_lr, n_trials)
     result = minimise(
-        Crystal,
+        crystal,
         external=external,
         internal=internal,
         n_iterations=len(trial_values),
@@ -143,7 +146,7 @@ def find_learning_rate(
 
 
 def minimise(
-    Crystal: Any,
+    crystal: Crystal,
     external: Any = None,
     internal: Any = None,
     n_samples: int = 10000,
@@ -195,7 +198,7 @@ def minimise(
     that are passed to this minimisation function.
 
     Args:
-        Crystal (Crystal object):   Contains all of the information about
+        crystal (crystal object):   Contains all of the information about
             the crystal structure including PXRD data, Z-matrices, unit cell etc
         external (Numpy array, optional):   The external degrees of freedom for
             n_samples. Defaults to None. If None, then these will be randomly
@@ -246,7 +249,7 @@ def minimise(
             torch-compatible optimizer. The only strings currently used are
             "Adam", "DiffGrad" and "Yogi". Defaults to the configured settings
             value.
-        verbose (bool, optional): Print out information during the run.
+        verbose (bool, optional): Log information during the run.
             Defaults to False.
         print_every (int, optional):    If verbose is True, then how frequently
             to print out the information on the run progress. Also controls
@@ -318,7 +321,7 @@ def minimise(
             (iteration, total_iterations, min_chisqd) for UI progress.
         use_restraints (bool, optional): Use restraints as an additional penalty
             term in the loss function. When None, auto-detects whether restraints
-            were added to the Crystal via Crystal.add_restraint(). Defaults to
+            were added to the crystal via crystal.add_restraint(). Defaults to
             None (auto-detect).
         restraint_weight_type (str, optional): One of chisqd, min_chisqd, constant.
             If constant, then instead of weighting the restraints relative to the
@@ -385,13 +388,13 @@ def minimise(
         step=step,
     )
     run_settings = settings if settings is not None else Settings()
-    config = resolve_config(Crystal, run_settings, overrides)
+    config = resolve_config(crystal, run_settings, overrides)
     prepared = prepare_run(
-        Crystal,
+        crystal,
         config,
         external=external,
         internal=internal,
         n_samples=n_samples,
     )
     forward = run_forward_optimisation(config, prepared)
-    return postprocess_result(Crystal, config, forward, prepared.po_tensors)
+    return postprocess_result(crystal, config, forward, prepared.po_tensors)

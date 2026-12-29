@@ -169,7 +169,14 @@ def _resolve_intensity_tier(
         fused_reason = fused_reason or FUSED_DISABLED_REASON
     if not strict:
         if explicit is Backend.FUSED and fused_reason is not None:
-            return Backend.REFERENCE
+            return resolve_intensity_backend(
+                None,
+                fused_reason,
+                compile_reason,
+                fused_available=triton_available,
+                compile_available=not compile_disabled,
+                is_cuda=is_cuda,
+            )
         if explicit is Backend.COMPILE and (
             compile_disabled or compile_reason is not None
         ):

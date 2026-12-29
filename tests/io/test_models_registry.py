@@ -48,6 +48,26 @@ def test_pxrd_data_is_a_pydantic_model_with_strict_extra_fields() -> None:
     assert '"hkl":[[1,0,0],[0,1,0]]' in payload.replace(" ", "")
 
 
+def test_pxrd_data_rejects_non_positive_profile_esd() -> None:
+    """Profile standard deviations must be positive to define finite weights."""
+    data = _valid_data()
+    profile = np.array(
+        [[10.0, 5.0, 1.0], [20.0, 4.0, 0.0], [30.0, 3.0, 1.0]], dtype=np.float64
+    )
+    with pytest.raises(ValueError, match="profile esd column must be positive"):
+        PxrdData(
+            hkl=data.hkl,
+            intensities=data.intensities,
+            inverse_covariance_matrix=data.inverse_covariance_matrix,
+            lattice=data.lattice,
+            space_group=data.space_group,
+            sg_number=1,
+            source=DataSource.DASH,
+            twotheta=data.twotheta,
+            profile=profile,
+        )
+
+
 def test_pxrd_data_validates_shapes_dtypes_and_profile_basis() -> None:
     """PxrdData rejects inconsistent shapes, non-floating arrays and ambiguous profile bases."""
     data = _valid_data()
@@ -171,7 +191,10 @@ def test_pxrd_data_validates_shapes_dtypes_and_profile_basis() -> None:
             sg_number=1,
             source=DataSource.DASH,
             twotheta=data.twotheta,
-            profile=np.zeros((3, 3), dtype=np.float64),
+            profile=np.array(
+                [[10.0, 1.0, 1.0], [20.0, 1.0, 1.0], [30.0, 1.0, 1.0]],
+                dtype=np.float64,
+            ),
             baseline_peaks=np.zeros((2, 4), dtype=np.float64),
         )
     with pytest.raises(ValueError, match="unit_cell"):

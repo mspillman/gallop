@@ -323,7 +323,7 @@ class _FusedChain(torch.autograd.Function):
 
 
 # ---------------------------------------------------------------------------
-# rigid-body transform: cart coords are shared across samples (tensor_prep
+# rigid-body transform: cart coords are shared across samples (gallop.core.chisqd_inputs
 # builds them by repeating the Z-matrix's initial_cartesian), so only the
 # quaternion -> R -> A -> transform runs per sample. Reuses the same
 # _quat_to_A / _store_out / _rigid_grad_epilogue helpers as the chain kernels.

@@ -36,23 +36,22 @@ elif function == "GALLOP":
     run_settings, ui_state, _filename = su.sidebar()
 
     # Now we upload the files needed for GALLOP - DASH fit files and Z-matrices
-    (
-        uploaded_files,
-        sdi,
-        gpx,
-        out,
-        hkl,
-        ins,
-        cif,
-        json_settings,
-        zms,
-        dbf,
-        load_settings_from_file,
-        pawley_program,
-        clear_files,
-        use_profile,
-        step,
-    ) = su.files.get_files()
+    file_selection = su.files.get_files()
+    uploaded_files = file_selection.uploaded_files
+    sdi = file_selection.sdi
+    gpx = file_selection.gpx
+    out = file_selection.out
+    hkl = file_selection.hkl
+    ins = file_selection.ins
+    cif = file_selection.cif
+    json_settings = file_selection.json_settings
+    zms = file_selection.zms
+    dbf = file_selection.dbf
+    load_settings_from_file = file_selection.load_settings_from_file
+    pawley_program = file_selection.pawley_program
+    clear_files = file_selection.clear_files
+    use_profile = file_selection.use_profile
+    step = file_selection.step
 
     st.text("")
     st.text("")
@@ -102,10 +101,7 @@ elif function == "GALLOP":
         su.files.remove_uploaded_files(clear_files, uploaded_files)
         if ui_state.memory_opt:
             su.improve_GPU_memory_use(runner)
-            st.write(
-                "Attempting to reduce GPU memory use at the expense of reduced "
-                "local optimisation speed"
-            )
+            st.write("Running a one-sample kernel warm-up before the run")
         su.display_info(
             runner.structure, run_settings, runner.n_reflections, pawley_program
         )

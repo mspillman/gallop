@@ -25,6 +25,7 @@ def _normalise_float_tensor(
     _require(isinstance(tensor, Tensor), field, "expected a torch.Tensor")
     assert isinstance(tensor, Tensor)
     _require(tensor.is_floating_point(), field, "expected a floating-point tensor")
+    _require(bool(torch.isfinite(tensor).all()), field, "values must be finite")
     needs_grad = bool(tensor.requires_grad)
     out = tensor.detach().to(device=device, dtype=dtype).contiguous()
     if needs_grad:

@@ -41,9 +41,10 @@ class LearningRateSearch:
 class Reporter(Protocol):
     """Progress and warning callbacks for Runner.
 
-    Reporters may additionally implement the optional ``local_progress`` and
-    ``learning_rate`` hooks; Runner calls those hooks only when they exist on
-    the supplied reporter object.
+    Reporters may additionally implement the optional
+    ``local_progress(iteration, total_iterations, min_chisqd)`` and
+    ``learning_rate(result: LearningRateSearch)`` hooks; Runner calls those
+    hooks only when they exist on the supplied reporter object.
     """
 
     def progress(self, update: ProgressUpdate) -> None:

@@ -182,7 +182,7 @@ def groups_for(state: "Swarm", verbose: bool = False) -> list[list[int]]:
     """Cached ``detect_groups`` for a Swarm instance's structure."""
     cached = state.permutation_groups
     if cached is None:
-        cached = detect_groups(state.Crystal.zmatrices, verbose=verbose)
+        cached = detect_groups(state.crystal.zmatrices, verbose=verbose)
         state.permutation_groups = cached
     return cached
 
@@ -320,7 +320,7 @@ def permutation_minimal_image(
 
     wrap = state.representation.is_angles
     idx = np.arange(n)
-    tsl_abs = torsion_columns(state.Crystal.zmatrices, st, wrap)
+    tsl_abs = torsion_columns(state.crystal.zmatrices, st, wrap)
     swapped = np.zeros(n, dtype=bool)
 
     for g in gs:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
@@ -17,6 +17,9 @@ import torch_optimizer as t_optim
 import gallop.core.backends.selector as backends
 from gallop.core import chisqd_inputs, geometry, restraints
 from gallop.optim.local.config import MinimiseConfig
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,16 +53,26 @@ class PreparedRun:
 
 
 def build_torsion_permutations(
-    Crystal: Any,
+    crystal: Crystal,
     internal: Any,
     z_prime: int,
     mapping: bool,
     dtype: torch.dtype,
     device: torch.device | str,
 ) -> torch.Tensor:
-    """Build the torsion sign permutations used to shadow Z'>1 fragments."""
+    """Build the torsion sign permutations used to shadow Z'>1 fragments.
+
+    Raises:
+        ValueError: If the torsion count is not divisible by ``z_prime``.
+    """
+    torsion_count = int(internal.shape[1])
+    if z_prime < 1 or torsion_count % z_prime != 0:
+        raise ValueError(
+            f"torsion shadowing requires the internal torsion count ({torsion_count}) "
+            f"to be divisible by Z_prime ({z_prime})"
+        )
     permutations = np.ones((internal.shape[0], z_prime))
-    if not Crystal.centrosymmetric or mapping:
+    if not crystal.centrosymmetric or mapping:
         for block in range(z_prime - 1):
             for offset in range(2**block):
                 permutations[offset + (2**block) :: 2 ** (block + 1), -block - 1] *= -1
@@ -160,11 +173,13 @@ def build_optimizer(
     return optimizer
 
 
-def make_po_tensors(Crystal: Any, config: MinimiseConfig, n_samples: int) -> POTensors:
+def make_po_tensors(
+    crystal: Crystal, config: MinimiseConfig, n_samples: int
+) -> POTensors:
     """Build the preferred-orientation tensors for this run."""
     model = config.model
     cos_p, sin_p, factor = chisqd_inputs.get_PO_tensors(
-        Crystal,
+        crystal,
         model.PO_axis,
         model.n_reflections,
         n_samples,
@@ -175,7 +190,7 @@ def make_po_tensors(Crystal: Any, config: MinimiseConfig, n_samples: int) -> POT
 
 
 def prepare_run(
-    Crystal: Any,
+    crystal: Crystal,
     config: MinimiseConfig,
     external: Any,
     internal: Any,
@@ -206,7 +221,7 @@ def prepare_run(
                 "You must supply the internal coordinates if using torsion shadowing"
             )
         torsion_permutations = build_torsion_permutations(
-            Crystal,
+            crystal,
             internal,
             model.Z_prime,
             model.mapping,
@@ -216,19 +231,19 @@ def prepare_run(
         effective_internal = internal[:, : int(internal.shape[1] / model.Z_prime)]
 
     restraint_inputs = (
-        chisqd_inputs.get_restraint_tensors(Crystal, model.dtype, model.device)
+        chisqd_inputs.get_restraint_tensors(crystal, model.dtype, model.device)
         if model.use_restraints
         else None
     )
     profile_tensors = (
         chisqd_inputs.get_profile_tensors(
-            Crystal, model.step, model.dtype, model.device
+            crystal, model.step, model.dtype, model.device
         )
         if model.profile
         else None
     )
     tensors = chisqd_inputs.build_chisqd_inputs(
-        Crystal,
+        crystal,
         external=external,
         internal=effective_internal,
         n_samples=n_samples,
@@ -239,7 +254,7 @@ def prepare_run(
         include_dw_factors=model.include_dw_factors,
     )
     po_tensors = (
-        make_po_tensors(Crystal, config, tensors.n_samples)
+        make_po_tensors(crystal, config, tensors.n_samples)
         if model.include_PO
         else None
     )

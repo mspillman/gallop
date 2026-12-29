@@ -7,7 +7,7 @@ preferred-orientation data and the optional best-structure CIF.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -21,9 +21,12 @@ from gallop.optim.local.loop import ForwardOutput
 from gallop.optim.local.preparation import POTensors
 from gallop.result import RunResult
 
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
+
 
 def best_particle_reference(
-    Crystal: Any,
+    crystal: Crystal,
     result: RunResult,
     config: MinimiseConfig,
     po_tensors: POTensors | None,
@@ -33,8 +36,8 @@ def best_particle_reference(
     backend = config.backend
     best_mask = result.chisqd == result.chisqd.min()
     best_index = int(np.flatnonzero(best_mask)[0])
-    ignore_H_setting = Crystal.ignore_H_atoms
-    best_crystal = copy.copy(Crystal)
+    ignore_H_setting = crystal.ignore_H_atoms
+    best_crystal = copy.copy(crystal)
     best_crystal.ignore_H_atoms = False
     best_inputs = chisqd_inputs.build_chisqd_inputs(
         best_crystal,
@@ -83,33 +86,42 @@ def best_particle_reference(
 
 
 def dash_profile_fields(
-    Crystal: Any,
+    crystal: Crystal,
     result: RunResult,
     best_intensities: torch.Tensor,
 ) -> None:
     """Populate the DASH rescaled profile chi-squared fields for the best particle."""
-    if Crystal.source is None or Crystal.source.lower() != "dash":
+    if crystal.source is None or crystal.source.lower() != "dash":
         return
+    if (
+        not isinstance(crystal.profile, np.ndarray)
+        or not isinstance(crystal.baseline_peaks, np.ndarray)
+        or not isinstance(crystal.n_contributing_peaks, np.ndarray)
+    ):
+        raise ValueError(
+            "DASH profile post-processing requires numpy profile, baseline_peaks "
+            "and n_contributing_peaks arrays"
+        )
     intensity_values = best_intensities.detach().cpu().numpy().reshape(-1)
     n_reflections = int(intensity_values.shape[0])
     calc_profile = (
         intensity_values.reshape(n_reflections, 1)
-        * Crystal.baseline_peaks[:n_reflections]
+        * crystal.baseline_peaks[:n_reflections]
     ).sum(axis=0)
-    subset = Crystal.n_contributing_peaks != 0
+    subset = crystal.n_contributing_peaks != 0
     sum1 = calc_profile[subset].sum()
-    sum2 = Crystal.profile[:, 1][subset].sum()
+    sum2 = crystal.profile[:, 1][subset].sum()
     rescale = sum2 / sum1
     profile_chisqd = (
-        (Crystal.profile[:, 2] ** (-2))
-        * (rescale * calc_profile - Crystal.profile[:, 1]) ** 2
+        (crystal.profile[:, 2] ** (-2))
+        * (rescale * calc_profile - crystal.profile[:, 1]) ** 2
     )[subset].sum() / (subset.sum() - 2)
     result.profile_chisqd = float(profile_chisqd)
     result.calculated_profile = rescale * calc_profile
 
 
 def postprocess_result(
-    Crystal: Any,
+    crystal: Crystal,
     config: MinimiseConfig,
     forward: ForwardOutput,
     po_tensors: POTensors | None,
@@ -119,10 +131,10 @@ def postprocess_result(
     output = config.output
     result = forward.result
     best_chisqd_with_h, best_intensities = best_particle_reference(
-        Crystal, result, config, po_tensors
+        crystal, result, config, po_tensors
     )
     result.best_chisqd_with_h = best_chisqd_with_h
-    dash_profile_fields(Crystal, result, best_intensities)
+    dash_profile_fields(crystal, result, best_intensities)
     if output.save_trajectories:
         result.trajectories = forward.trajectories
     if output.save_loss:
@@ -133,5 +145,5 @@ def postprocess_result(
         result.md_factor = po_tensors.factor.detach().cpu().numpy() ** 2
         result.po_axis = model.PO_axis
     if output.save_CIF:
-        write_best_result_cif(Crystal, result, forward.start_time, model.n_reflections)
+        write_best_result_cif(crystal, result, forward.start_time, model.n_reflections)
     return result

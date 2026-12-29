@@ -119,16 +119,27 @@ def _sample_latin_subswarm(
     total_tors = counts.n_tors
     if child_seeds is not None:
         rng = np.random.default_rng(child_seeds[j])
-        lhc = qmc.LatinHypercube(int(total_pos + total_tors), rng=rng)
-        all_dof = lhc.random(subswarm)
+        n_lhc = int(total_pos + total_tors)
+        all_dof = (
+            qmc.LatinHypercube(n_lhc, rng=rng).random(subswarm)
+            if n_lhc
+            else np.empty((subswarm, 0), dtype=float)
+        )
         pos = all_dof[:, :total_pos]
         tor = (all_dof[:, total_pos:] - 0.5) * 2.0 * np.pi
-        rot = np.hstack(
-            [haar_quaternions(rng, subswarm) for _ in range(total_rot // 4)]
-        )
+        if total_rot:
+            rot = np.hstack(
+                [haar_quaternions(rng, subswarm) for _ in range(total_rot // 4)]
+            )
+        else:
+            rot = np.empty((subswarm, 0), dtype=float)
         return np.hstack([pos, rot]), tor
-    lhc = qmc.LatinHypercube(int(total_pos + total_rot + total_tors))
-    all_dof = lhc.random(subswarm)
+    n_lhc = int(total_pos + total_rot + total_tors)
+    all_dof = (
+        qmc.LatinHypercube(n_lhc).random(subswarm)
+        if n_lhc
+        else np.empty((subswarm, 0), dtype=float)
+    )
     external = all_dof[:, : total_pos + total_rot]
     pos = external[:, :total_pos]
     rot = external[:, total_pos:]

@@ -166,6 +166,8 @@ class PxrdData(BaseModel):
             n_points = int(self.profile.shape[0])
             if not np.all(np.isfinite(self.profile)):
                 raise ValueError("profile must contain finite values")
+            if np.any(self.profile[:, 2] <= 0.0):
+                raise ValueError("profile esd column must be positive")
         if self.baseline_peaks is not None:
             if self.profile is None:
                 raise ValueError("baseline_peaks requires profile data")

@@ -32,10 +32,10 @@ def improve_GPU_memory_use(runner: Runner) -> None:
     size) is forwarded so the warm-up matches the run and never triggers
     compilation when it is disabled.
     """
-    settings = runner.settings
+    runner_settings = runner.settings
     swarm = optim.swarm.Swarm(
-        Crystal=runner.structure,
-        settings=settings,
+        crystal=runner.structure,
+        settings=runner_settings,
         n_particles=1,
         n_swarms=1,
     )
@@ -49,17 +49,17 @@ def improve_GPU_memory_use(runner: Runner) -> None:
         dtype=torch.float32,
         n_reflections=runner.n_reflections,
         verbose=False,
-        include_dw_factors=settings.include_dw_factors,
+        include_dw_factors=runner_settings.include_dw_factors,
         requires_grad=False,
     )
     chisqd_result = chisqd.get_chisqd(
         inputs,
-        backend=settings.backend,
-        geometry_backend=settings.geometry_backend,
-        intensities_backend=settings.intensities_backend,
-        allow_compile=settings.allow_compile,
-        compile_mode=settings.compile_mode,
-        triton_block_s=settings.triton_block_s,
+        backend=runner_settings.backend,
+        geometry_backend=runner_settings.geometry_backend,
+        intensities_backend=runner_settings.intensities_backend,
+        allow_compile=runner_settings.allow_compile,
+        compile_mode=runner_settings.compile_mode,
+        triton_block_s=runner_settings.triton_block_s,
     )
     del inputs, chisqd_result
 

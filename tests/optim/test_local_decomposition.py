@@ -275,6 +275,16 @@ def test_build_torsion_permutations_centrosymmetric_and_mapped_signs() -> None:
     assert torch.equal(mirrored, expected)
 
 
+def test_build_torsion_permutations_rejects_non_divisible_torsion_count() -> None:
+    """Torsion shadowing rejects a torsion count that Z_prime cannot divide exactly."""
+    internal = np.zeros((4, 5), dtype=np.float32)
+    crystal = SimpleNamespace(centrosymmetric=True)
+    with pytest.raises(ValueError, match="divisible by Z_prime"):
+        local_preparation.build_torsion_permutations(
+            crystal, internal, 2, False, torch.float32, torch.device("cpu")
+        )
+
+
 def test_initial_learning_rate_selects_array_or_scalar_entry() -> None:
     """Array schedules start at the first entry and scalar schedules use the scalar."""
     assert local_preparation.initial_learning_rate(

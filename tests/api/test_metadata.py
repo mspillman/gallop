@@ -93,6 +93,24 @@ def test_resolved_backend_metadata_auto_intensity_falls_back_to_compile() -> Non
     }
 
 
+def test_resolved_backend_metadata_explicit_fused_falls_back_to_compile() -> None:
+    """A disabled explicit fused request reports the compile fallback on capable CUDA."""
+    settings = Settings(
+        backend=Backend.FUSED,
+        geometry_backend=Backend.REFERENCE,
+        allow_compile=True,
+    )
+    metadata = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=True,
+        disable_state={"intensities_fused_disabled": True},
+    )
+    assert metadata["intensities_backend"] == "compile"
+    assert metadata["resolved_backend"] == "reference+compile"
+    assert metadata["fallback_note"] == intensity_fused_fallback_note(Backend.COMPILE)
+
+
 def test_resolved_backend_metadata_omits_restraint_note_without_restraints() -> None:
     """The restraint disable flag without restraints does not emit a restraint note."""
     settings = Settings(backend="auto", allow_compile=True)

@@ -13,8 +13,8 @@ class _RestraintBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
     _zm_field_count: ClassVar[int] = 0
 
-    value: float
-    weight: float = Field(gt=0.0)
+    value: float = Field(allow_inf_nan=False)
+    weight: float = Field(gt=0.0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _validate_zm_selectors(self) -> Self:

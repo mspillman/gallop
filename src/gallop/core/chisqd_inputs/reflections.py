@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -11,11 +11,14 @@ import torch
 from gallop.core.chisqd_inputs.models import ReflectionTensors
 from gallop.core.device import resolve_device
 
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
+
 logger = logging.getLogger(__name__)
 
 
 def get_data_related_tensors(
-    Crystal: Any,
+    crystal: Crystal,
     n_reflections: int | None,
     dtype: torch.dtype,
     device: torch.device | str,
@@ -24,7 +27,7 @@ def get_data_related_tensors(
     """Build reflection, symmetry and chi-squared tensors from PXRD data.
 
     Args:
-        Crystal: GALLOP structure object with hkl, lattice and intensity data.
+        crystal: GALLOP structure object with hkl, lattice and intensity data.
         n_reflections: Number of reflections to include; ``None`` uses all
             available reflections and values larger than the data are clamped.
         dtype: Floating-point dtype for returned tensors.
@@ -39,7 +42,9 @@ def get_data_related_tensors(
         ValueError: If ``n_reflections`` is non-positive.
     """
     device = resolve_device(device)
-    total_reflections = len(Crystal.hkl)
+    if crystal.hkl is None or crystal.lattice is None:
+        raise ValueError("crystal must contain hkl and lattice data")
+    total_reflections = len(crystal.hkl)
     if n_reflections is not None:
         if n_reflections <= 0:
             raise ValueError("Cannot optimise with <= 0 reflections")
@@ -50,10 +55,14 @@ def get_data_related_tensors(
     if verbose:
         res: Any = None
         try:
-            res = Crystal.get_resolution(Crystal.twotheta[n_reflections - 1])
+            if crystal.twotheta is None:
+                raise IndexError
+            res = crystal.get_resolution(crystal.twotheta[n_reflections - 1])
         except IndexError:
             try:
-                res = Crystal.dspacing[n_reflections - 1]
+                if crystal.dspacing is None:
+                    raise IndexError
+                res = crystal.dspacing[n_reflections - 1]
             except IndexError:
                 logger.warning("List index out of range!")
         logger.info(
@@ -61,18 +70,18 @@ def get_data_related_tensors(
         )
         logger.info("Resolution with %s reflections: %s", n_reflections, res)
 
-    affine = torch.from_numpy(Crystal.affine_matrices).type(dtype).to(device)
-    hkl_np = np.ascontiguousarray(Crystal.hkl[:n_reflections].T)
+    affine = torch.from_numpy(crystal.affine_matrices).type(dtype).to(device)
+    hkl_np = np.ascontiguousarray(crystal.hkl[:n_reflections].T)
     hkl = torch.from_numpy(hkl_np).type(dtype).to(device)
     lattice_inv = (
-        torch.from_numpy(np.copy(Crystal.lattice.inv_matrix)).type(dtype).to(device)
+        torch.from_numpy(np.copy(crystal.lattice.inv_matrix)).type(dtype).to(device)
     )
-    inverse_covariance_matrix = Crystal.inverse_covariance_matrix[
+    inverse_covariance_matrix = crystal.inverse_covariance_matrix[
         :n_reflections, :n_reflections
     ]
     inv_cov = torch.from_numpy(inverse_covariance_matrix).type(dtype).to(device)
     observed = (
-        torch.from_numpy(Crystal.intensities[:n_reflections]).type(dtype).to(device)
+        torch.from_numpy(crystal.intensities[:n_reflections]).type(dtype).to(device)
     )
     # mv requires a contiguous covariance; the slice above may be non-contiguous.
     inv_cov = inv_cov.contiguous()

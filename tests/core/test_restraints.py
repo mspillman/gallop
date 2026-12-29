@@ -1230,3 +1230,24 @@ def test_restraint_dispatch_handles_fused_unsupported_without_disabling(
         match="fused restraint backend unavailable: bad fused layout",
     ):
         restraints.get_restraint_penalties(coords, inputs, backend="fused")
+
+
+def test_restraint_atom_counts_match_config_models() -> None:
+    """Core restraint atom counts agree with the configuration model field counts."""
+    from gallop.config.restraints import (
+        AngleRestraint,
+        DistanceRestraint,
+        TorsionRestraint,
+    )
+    from gallop.core.restraints import RESTRAINT_ATOM_COUNTS
+
+    counts = {
+        "distance": sum(
+            name.startswith("atom") for name in DistanceRestraint.model_fields
+        ),
+        "angle": sum(name.startswith("atom") for name in AngleRestraint.model_fields),
+        "torsion": sum(
+            name.startswith("atom") for name in TorsionRestraint.model_fields
+        ),
+    }
+    assert dict(RESTRAINT_ATOM_COUNTS) == counts

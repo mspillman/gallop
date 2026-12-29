@@ -93,7 +93,7 @@ def test_asu_layout_decodes_and_roundtrips_placements(
     sw, ext, internal = _build_swarm(
         data_dir, name, sdi, zms, settings=_pso_settings(wrap=wrap)
     )
-    s = sw.Crystal
+    s = sw.crystal
     n_pos = s.total_position_degrees_of_freedom
     pos = sw.get_position_from_dof(ext, internal)
     st = sw.asu.setup()
@@ -124,7 +124,7 @@ def test_asu_minimal_image_matches_symmetry_image_and_preserves_torsions(
     sw, ext, internal = _build_swarm(
         data_dir, name, sdi, zms, settings=_pso_settings(wrap=wrap)
     )
-    s = sw.Crystal
+    s = sw.crystal
     n_pos = s.total_position_degrees_of_freedom
     n_rot = s.total_rotation_degrees_of_freedom
     off_q = n_pos if wrap else 2 * n_pos
@@ -421,6 +421,42 @@ def _uniform_ones(
 ) -> np.ndarray:
     """Return deterministic all-ones random weights for velocity-update tests."""
     return np.ones(size, dtype=float)
+
+
+def test_get_initial_positions_rejects_fewer_particles_than_swarms() -> None:
+    """A particle count below the subswarm count raises instead of producing zero particles."""
+    swarm = Swarm(_synthetic_structure(), n_particles=5, n_swarms=10)
+    with pytest.raises(ValueError, match="must be at least"):
+        swarm.get_initial_positions()
+
+
+def test_get_new_velocities_defaults_to_configured_global_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Omitting global_update follows the swarm configuration rather than forcing a global step."""
+    monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
+    settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
+    swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=4,
+        n_swarms=2,
+        inertia=0.0,
+        c1=1.0,
+        c2=0.0,
+        limit_velocity=False,
+        global_update=False,
+        settings=settings,
+    )
+    swarm.position = np.zeros((4, 2))
+    swarm.particle_best_position = np.array(
+        [[10.0, 10.0], [1.0, 1.0], [5.0, 5.0], [2.0, 2.0]]
+    )
+    swarm.best_chisqd = np.array([4.0, 1.0, 9.0, 2.0])
+    swarm.velocity = np.zeros((4, 2))
+    swarm.get_new_velocities(verbose=False)
+    assert np.allclose(
+        swarm.velocity, np.array([[0.0, 1.0], [0.0, 1.0], [0.0, 2.0], [0.0, 2.0]])
+    )
 
 
 def test_get_new_velocities_global_and_subswarm_paths(

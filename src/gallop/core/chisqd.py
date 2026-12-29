@@ -3,9 +3,11 @@ Provides functions for calculating chi-squared given a set of external and
 internal degrees of freedom.
 """
 
+from __future__ import annotations
+
 import logging
 from collections.abc import Callable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
@@ -17,6 +19,9 @@ import gallop.core.geometry as geometry
 import gallop.core.intensities as intensities
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendAnnouncement
+
+if TYPE_CHECKING:
+    from gallop.core.crystal import Crystal
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +301,7 @@ def get_chisqd(
 
 
 def get_chisqd_from_cif(
-    Crystal: Any,
+    crystal: Crystal,
     n_reflections: int | None = None,
     include_dw_factors: bool = True,
     dtype: torch.dtype = torch.float32,
@@ -306,11 +311,11 @@ def get_chisqd_from_cif(
     compile_mode: str = "default",
 ) -> np.ndarray:
     """
-    Read in a CIF and calculate the chisqd value given the data in the Crystal
+    Read in a CIF and calculate the chisqd value given the data in the crystal
     object.
 
     Args:
-        Crystal (class): GALLOP Crystal object with the hkls, observed
+        crystal (class): GALLOP crystal object with the hkls, observed
             intensities and inverse covariance matrix present.
         n_reflections (int, optional): If None, uses all available reflections
             for the chisqd calculation. Defaults to None.
@@ -326,7 +331,7 @@ def get_chisqd_from_cif(
         numpy array: The chisqd value obtained from the CIF
     """
     inputs = chisqd_inputs.build_chisqd_inputs(
-        Crystal,
+        crystal,
         device=device,
         dtype=dtype,
         n_reflections=n_reflections,

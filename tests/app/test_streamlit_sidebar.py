@@ -173,7 +173,7 @@ def test_improve_gpu_memory_use_runs_single_particle_pass_without_mutation(
     )
     result = sidebar_ui.improve_GPU_memory_use(runner)
     assert result is None
-    assert calls["swarm"]["Crystal"] is struct
+    assert calls["swarm"]["crystal"] is struct
     assert calls["swarm"]["n_particles"] == 1
     assert calls["swarm"]["n_swarms"] == 1
     assert calls["swarm"]["settings"] == settings
