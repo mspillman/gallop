@@ -13,6 +13,8 @@ redesign / front-end swap is explicitly out of scope.
 Streamlit replacement. No TPU work. No behaviour fixes smuggled inside
 refactors — defects are pinned first, fixed deliberately.
 
+**Implementation status.** All phases 0–10, pre-push hardening A1–A4/B1–B12, final gates and post-delivery adversarial audit remediation are complete. The integrated state is delivered on `origin/development` at `caa8042` (local and remote match). Remaining open items are only the deferred/maintainer-gated PSO work, external dataset coverage and the unmerged browser UI prototype (`prototype/ui-redesign` at `70e7a62`); see `plans/TODO.md` for the current status and backlog.
+
 **Status of this plan.** Supersedes the *ordering and several assumptions* of
 `structure_analysis.md` (rev 3) and `testing_plan.md`, which remain the evidence
 base. Companion documents: `target_architecture.md` (§0–§10 are the component
@@ -874,12 +876,7 @@ implementations into named modules; initialisers re-export interfaces only),
 `pkill` reset → session state (F17),
 `SFL-1` tuple-order pin + SET-4/SST-4 schema pins (+ the rest of Phase 6 of the
 testing plan only if cheap). Quarantine APP-3 (full example run) as `slow+ui`,
-never a core gate. **Deferred naming note (do not forget):** `cli.py` is not a
-CLI — it is only the Streamlit launcher behind the `gallop-ui` entry point.
-Leave it as-is for now; after the refactors decide whether to rename/move it to
-an app launcher (for example under `app/streamlit/`) or implement a real
-command-line interface, and update the script entry point, tests, packaging and
-docs accordingly.
+never a core gate. **Naming note (resolved):** the former `cli.py` was only the Streamlit launcher; it was moved to `gallop/app/streamlit/launcher.py` in workstream 10.3 with the `gallop-ui` entry point updated and no real CLI added.
 *Exit:* CPU-only install runs the API; full install runs the app; dropping this
 phase invalidates nothing above.
 
@@ -905,13 +902,9 @@ mid-rename.
   complex multiplies. Tables are a few hundred MB at N=10⁴ and multiple GB at
   N=10⁵ (does not fit 6 GB). Prototype at N≤10k only, and only if 1.6 leaves
   the kernel demonstrably SFU-bound.
-- **B5 `cli.py` is a UI launcher, not a CLI (naming/interface decision deferred).**
-  `src/gallop/cli.py` only launches the Streamlit app through the `gallop-ui`
-  console entry point. Leave unchanged for now; later either rename/move it to
-  an app launcher (for example `app/streamlit/launcher.py`) or build a real
-  GALLOP command-line interface (subcommands for runs/data/settings), then
-  update `[project.scripts]`, `tests/test_cli.py`, packaging and docs. Do not
-  forget this naming debt if Phase 10 is dropped.
+- **B5 `cli.py` is a UI launcher, not a CLI (resolved).** The Streamlit launcher
+  was moved to `src/gallop/app/streamlit/launcher.py` with the `gallop-ui`
+  console entry point updated in workstream 10.3; no real CLI was added.
 - **B4 bf16/TF32 — rejected.** No tensor-core work in the hot path (elementwise
   SFU, not matmul); the only matmul is small and cancellation-limited; bf16
   needs sm_80+ and cannot be tested on the validated card. Do not retry
@@ -936,17 +929,17 @@ mid-rename.
 5. Baseline-as-bug (goldens enshrine D1/D2/D11 etc.) — mitigated by
    `regression_baseline` marking + D-number comments on every characterisation.
 
-## Pre-push hardening (mandatory)
+## Pre-push hardening (complete)
 
-Before final delivery, complete the mandatory hardening workstreams recorded in `plans/TODO.md` §"Pre-push hardening": fix/unpin the four known defects (A1–A4) and complete the promoted quality-audit architecture/docs/tooling items (B1–B12), then rerun full final gates/audits. B10 is the dedicated terminology tidy-up removing “Bundle” from the API/code/docs (no action yet; queued as its own clean-break pass); B11 similarly packages the `local*` and `swarm*` module families under `optim/local/` and `optim/swarm/` (no action yet); B12 audits large Python files and pure data embedded in Python files, proposing splits/extractions for maintainer approval before collecting shared data in a separate data folder/module. Do not push `development` until these are done.
+All mandatory hardening workstreams recorded in `plans/TODO.md` §"Pre-push hardening" are complete: A1–A4 defects fixed and unpinned, B1–B12 architecture/docs/tooling items done (including B10 terminology, B11 optim packages, B12 data/asset splits), full final gates rerun, and `development` pushed to `origin`.
 
 ## Final delivery
 
-Keep all intermediate work local on `refactor`/lane branches; do not push or open PRs during development. After all remaining work, the final adversarial audit and any remediation are complete, integrate the final state and push to `origin` on the `development` branch with no PRs yet. Verify local and remote branch state before and after the push.
+Completed: intermediate work stayed on `refactor` with no PRs; final state was integrated and pushed to `origin/development` (local and remote verified at `caa8042`; `origin/main` remains `afaf30f`).
 
 ## Final audit
 
-Completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NOTES (no P0/product P1); remediation landed in `e6c66fe`/`9ea8f5c`. Pre-push hardening A1–A4/B1–B12, follow-up audits and final B9 gates are complete; final code state is ready for the `origin/development` push once authentication is available.
+Initial final audit completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NOTES (no P0/product P1); remediation landed in `e6c66fe`/`9ea8f5c`. Pre-push hardening A1–A4/B1–B12 and final B9 gates completed. After delivery, eight further adversarial audit/remediation rounds were run and resolved through `caa8042`, including correctness/cache/profile/swarm/backend-dispatch fixes and full gate reruns (latest: CPU 886 passed / 46 deselected, UI 121, slow UI 1, Triton 41, slow 5, baselines 12/12, smoke passed, Ruff/format clean, mypy 104 files, import-linter 10/10).
 
 ## 7. Definition of done
 

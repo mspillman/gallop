@@ -1,6 +1,6 @@
 # GALLOP Browser UI Redesign — Product, Design and Operating-Model Plan
 
-**Status:** Design proposal for maintainer review (no implementation in this change)
+**Status:** Design proposal; an unmerged prototype exists on `prototype/ui-redesign` (`70e7a62`) awaiting maintainer testing/feedback (Streamlit remains the shipped UI).
 **Audience:** Maintainers, product/design, scientific users, and engineering contributors
 **Scope:** Replace the Streamlit browser interface with a lightweight, attractive, maintainable browser application around the existing `Runner` API
 **Basis:** Audited on branch `refactor` (v0.2.0 code head) and the near-final Streamlit-through-`Runner` lane (`lane/app-runner`, commit `a29b305`). The lane describes the intended current-app behaviour and is treated as the parity baseline where it differs from `refactor`.
