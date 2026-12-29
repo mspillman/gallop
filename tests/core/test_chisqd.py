@@ -12,7 +12,7 @@ import torch
 
 from gallop.core import chisqd, chisqd_inputs
 from gallop.core.backends import state as backend_state
-from gallop.core.backends.state import BackendDomain
+from gallop.core.backends.state import BackendAnnouncement, BackendDomain
 from gallop.io.zmatrix import add_zmatrix
 
 
@@ -364,6 +364,35 @@ def _eval_profile_chisqd(
     w = _nonuniform_grad_output(out.shape, seed=99)
     grad = torch.autograd.grad(out, iv, grad_outputs=w)[0]
     return out.detach(), grad.detach()
+
+
+def test_profile_identity_announcement_is_centralised_and_resettable(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The profile-identity notice is claimed once through central backend state."""
+    caplog.set_level("INFO", logger="gallop.core.chisqd")
+    s = _profile_structure(seed=13)
+    intensities = torch.ones((2, s.baseline_peaks.shape[0]), dtype=torch.float32)
+    _eval_profile_chisqd(s, intensities, identity=True)
+    _eval_profile_chisqd(s, intensities, identity=True)
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "profile chisqd algebraic identity" in record.getMessage()
+    ]
+    assert len(messages) == 1
+    assert (
+        backend_state.announce_once(BackendAnnouncement.PROFILE_CHISQD_IDENTITY)
+        is False
+    )
+    backend_state.reset_backend_state()
+    _eval_profile_chisqd(s, intensities, identity=True)
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "profile chisqd algebraic identity" in record.getMessage()
+    ]
+    assert len(messages) == 2
 
 
 def test_profile_chisqd_identity_matches_original() -> None:

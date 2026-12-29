@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Calculates PXRD intensities given fractional atomic coordinates.
 """
@@ -327,7 +326,7 @@ def calculate_intensities(
         # the compiled/eager implementations expect (n_samples, n_atoms, 3)
         coords = asymmetric_frac_coords.permute(2, 0, 1).contiguous()
 
-    if want_compile and not backend_state.compilation_disabled():
+    if want_compile:
         body_args = (
             coords,
             hkl,
@@ -335,10 +334,14 @@ def calculate_intensities(
             affine_matrices,
             centrosymmetric,
         )
-        # Construction, tracing and warm calls are guarded: any failure
-        # disables compilation for the rest of the process and falls back to the
-        # eager reference rather than failing a live run. The central state guard
-        # serialises concurrent threads so only one trace and warm-up runs.
+        # Construction, tracing, warm calls and forwards are guarded: any
+        # failure disables compilation for the rest of the process and falls
+        # back to the eager reference rather than failing a live run. The
+        # central state guard serialises concurrent threads so only one trace
+        # and warm-up runs; the disabled flag is re-checked inside the guard
+        # because another thread may disable compilation between resolution and
+        # entry. An explicit compile request then reports the unavailable tier,
+        # while automatic selection falls through to the eager reference.
         with backend_state.compiled_intensities_guard():
             compile_state = backend_state.compiled_intensities_state()
             if compile_state.disabled:
@@ -370,6 +373,7 @@ def calculate_intensities(
                         backend_state.clear_compiled_intensities()
                     elif recompiled or not compile_state.warmed:
                         stage = "trace"
+                        backend_state.clear_compiled_intensities()
                     else:
                         stage = "run"
                     logger.warning(

@@ -824,6 +824,9 @@ def test_compile_tier_trace_failure_disables_compile_and_falls_back(
     )
     assert torch.equal(first, torch.full((1,), 9.0))
     assert intensities.compilation_disabled() is True
+    trace_state = backend_state.compiled_intensities_state()
+    assert trace_state.callable is None
+    assert trace_state.mode is None
     assert compile_calls == ["compile", "call"]
     assert eager_calls == ["eager"]
     second = intensities.calculate_intensities(_intensity_bundle(intt), coords)
@@ -1213,6 +1216,21 @@ def test_static_intensity_cache_reuses_coset_analysis_and_keys_dtype(
     assert key32 != key64
     assert str(affine.device) in key32
     assert str(affine.double().device) in key64
+    hkl_strided = torch.as_strided(hkl, hkl.shape, (1, 3))
+    assert ti._static_cache_key(affine, hkl_strided, prefix, True) != key32
+
+
+def test_cart_cache_key_includes_strides() -> None:
+    """The shared-cartesian cache key distinguishes equal-shape views with different strides."""
+    pytest.importorskip("triton")
+    from gallop.core.backends import zmchain_triton as zt
+
+    storage = torch.zeros((32,), dtype=torch.float32)
+    contiguous = torch.as_strided(storage, (2, 3, 3), (9, 3, 1))
+    strided = torch.as_strided(storage, (2, 3, 3), (1, 3, 9))
+    assert contiguous.data_ptr() == strided.data_ptr()
+    assert zt._cart_cache_key(contiguous) != zt._cart_cache_key(strided)
+    assert zt._cart_cache_key(contiguous)[2] == contiguous.stride()
 
 
 def test_fragment_cache_key_includes_shape_dtype_and_device() -> None:

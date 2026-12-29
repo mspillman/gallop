@@ -1057,11 +1057,22 @@ def rigid_backward_kernel(
     )
 
 
+def _cart_cache_key(cart: torch.Tensor) -> tuple[Any, ...]:
+    """Return the shared-cartesian cache key including shape, strides, dtype and device."""
+    return (
+        cart.data_ptr(),
+        tuple(cart.shape),
+        tuple(cart.stride()),
+        str(cart.device),
+        str(cart.dtype),
+    )
+
+
 def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
     """Collapse a sample-repeated (n_samples, n_atoms, 3) rigid-coordinate
     tensor to the shared (n_atoms, 3), verifying sample-invariance once per
     tensor (cached, so the torch.equal sync runs once, not per iteration)."""
-    key = (cart.data_ptr(), tuple(cart.shape), str(cart.device))
+    key = _cart_cache_key(cart)
     cache = backend_cache("cart")
     hit: tuple[torch.Tensor, tuple[torch.Tensor, ...]] | None = cache.get(key)
     if hit is not None:

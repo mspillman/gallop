@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Provides functions for calculating chi-squared given a set of external and
 internal degrees of freedom.
@@ -14,6 +13,8 @@ from torch import Tensor
 
 import gallop.core.intensities as intensities
 import gallop.core.backends.selector as backends
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.state import BackendAnnouncement
 import gallop.core.geometry as geometry
 import gallop.core.chisqd_inputs as chisqd_inputs
 
@@ -72,9 +73,6 @@ def _calc_int_chisqd_reference(
     # chisqd = torch.einsum("ij,ij->i",diff,chi_1) # d.(A.d)
     chisqd = torch.einsum("ij,jk,ik->i", diff, inverse_covariance_matrix, diff)
     return chisqd / (calculated_intensities.shape[1] - 2)
-
-
-_PROFILE_IDENTITY_ANNOUNCED = False
 
 
 class _ProfChisqdIdentity(torch.autograd.Function):
@@ -155,10 +153,8 @@ def calc_prof_chisqd(
         PyTorch Tensor: A tensor with shape (n_particles,) containing the profile
                         chi-square values
     """
-    global _PROFILE_IDENTITY_ANNOUNCED
     if M is not None and b is not None and c is not None and D is not None:
-        if not _PROFILE_IDENTITY_ANNOUNCED:
-            _PROFILE_IDENTITY_ANNOUNCED = True
+        if backend_state.announce_once(BackendAnnouncement.PROFILE_CHISQD_IDENTITY):
             logger.info("using the profile chisqd algebraic identity")
         return cast(Callable[..., Tensor], _ProfChisqdIdentity.apply)(
             calculated_intensities,

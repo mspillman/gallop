@@ -246,7 +246,7 @@ def _static_cache_key(
     full_prefix: torch.Tensor,
     centrosymmetric: bool,
 ) -> tuple[Any, ...]:
-    """Return the cache key for static intensity tensors, including dtypes and devices."""
+    """Return the cache key for static intensity tensors, including shapes, strides, dtypes and devices."""
     return (
         affine.data_ptr(),
         hkl.data_ptr(),
@@ -254,6 +254,9 @@ def _static_cache_key(
         tuple(affine.shape),
         tuple(hkl.shape),
         tuple(full_prefix.shape),
+        tuple(affine.stride()),
+        tuple(hkl.stride()),
+        tuple(full_prefix.stride()),
         str(affine.device),
         str(hkl.device),
         str(full_prefix.device),

@@ -5,11 +5,11 @@ store for runtime fused/compile disables, one-time notices and the compiled
 intensity callable. All reads and mutations are guarded by a re-entrant lock so
 concurrent callers observe consistent state and emit each one-time notice once.
 The compiled intensity tier is additionally serialised across threads to avoid
-duplicate compilation/tracing.
-
-Tests and callers that need isolation can use :func:`isolated_backend_state`,
-which snapshots and restores both this state and the documented process-global
-fallback caches, or :func:`reset_backend_state` for an unconditional reset.
+duplicate compilation/tracing and concurrent access to the shared compiled
+callable. Tests and callers that need isolation can use
+:func:`isolated_backend_state`, which snapshots and restores this state and the
+documented process-global fallback caches without touching active per-run
+caches, or :func:`reset_backend_state` for an unconditional reset.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from types import MappingProxyType
 from torch import Tensor
 
 from .cache import (
-    clear_backend_caches,
+    clear_process_caches,
     restore_process_caches,
     snapshot_process_caches,
 )
@@ -44,6 +44,7 @@ class BackendAnnouncement(StrEnum):
     GEOMETRY_FUSED_ACTIVE = "geometry_fused_active"
     INTENSITY_FALLBACK_KERNEL = "intensity_fallback_kernel"
     INTENSITY_FAST_TRIG = "intensity_fast_trig"
+    PROFILE_CHISQD_IDENTITY = "profile_chisqd_identity"
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,7 +248,18 @@ def compilation_disabled() -> bool:
 
 @contextmanager
 def compiled_intensities_guard() -> Iterator[None]:
-    """Serialise compile-tier construction, tracing and state changes across threads."""
+    """Serialise compile-tier construction, tracing, warm-up and forwards across threads.
+
+    The guard intentionally spans the compiled forward itself, not only
+    construction and warm-up. A compiled callable can be swapped when callers
+    request a different ``compile_mode`` while another thread is using it, and
+    PyTorch/Inductor compiled graph execution is not documented as safe for
+    concurrent calls on the same callable instance. Normal GALLOP runs are
+    single-threaded per process (multi-GPU uses worker processes), so the
+    long-held lock costs no throughput on the supported execution path; it
+    protects concurrent library callers and keeps one-time tracing, fallback
+    disable state and mode changes deterministic.
+    """
     with _STORE.lock():
         yield
 
@@ -279,11 +291,16 @@ def restore_backend_state(snapshot: BackendStateSnapshot) -> None:
 
 @contextmanager
 def isolated_backend_state() -> Iterator[None]:
-    """Reset backend state and process fallback caches for a scope, restoring on exit."""
+    """Reset backend state and process fallback caches for a scope, restoring on exit.
+
+    Active :func:`run_cache_scope` caches belong to the enclosing run and are
+    deliberately preserved: isolation only resets the process-global state
+    store and the documented process-global fallback caches.
+    """
     state_snapshot = snapshot_backend_state()
     cache_snapshot = snapshot_process_caches()
     reset_backend_state()
-    clear_backend_caches()
+    clear_process_caches()
     try:
         yield
     finally:

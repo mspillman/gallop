@@ -17,7 +17,12 @@ from gallop.api import metadata as api_metadata
 from gallop.core import geometry, intensities, restraints
 from gallop.core.backends import BackendUnavailableError
 from gallop.core.backends import state as backend_state
-from gallop.core.backends.cache import backend_cache, clear_process_caches
+from gallop.core.backends.cache import (
+    active_run_cache,
+    backend_cache,
+    clear_process_caches,
+    run_cache_scope,
+)
 from gallop.core.backends.state import (
     BackendAnnouncement,
     BackendDomain,
@@ -198,6 +203,59 @@ def test_explicit_compile_revalidates_disable_inside_guard(
     coords = torch.zeros((2, 1, 3), dtype=torch.float32)
     with pytest.raises(BackendUnavailableError, match="compilation is disabled"):
         intensities.calculate_intensities(inputs, coords, backend="compile")
+
+
+def test_auto_compile_falls_back_when_disabled_before_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic selection falls through to reference if compilation is disabled before the guard."""
+
+    @contextmanager
+    def racing_guard() -> Iterator[None]:
+        """Simulate a concurrent compile failure before yielding the guard."""
+        backend_state.disable_compilation()
+        yield
+
+    sentinel = torch.full((2, 2), 3.0)
+
+    def fake_reference(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Return a sentinel for the eager fallback path."""
+        del args, kwargs
+        return sentinel
+
+    monkeypatch.setattr(backend_state, "compiled_intensities_guard", racing_guard)
+    monkeypatch.setattr(intensities.backends, "is_cuda_tensor", lambda tensor: True)
+    monkeypatch.setattr(
+        intensities.backends,
+        "intensities_unavailable_reason",
+        lambda *args, **kwargs: "fused path unavailable in test",
+    )
+    monkeypatch.setattr(
+        intensities, "_intensities_from_symmetry_expansion", fake_reference
+    )
+    inputs = SimpleNamespace(
+        hkl=torch.zeros((3, 2), dtype=torch.float32),
+        prefix_full=torch.ones((2, 1), dtype=torch.float32),
+        affine=torch.eye(4, dtype=torch.float32).unsqueeze(0),
+        centrosymmetric=True,
+    )
+    coords = torch.zeros((2, 1, 3), dtype=torch.float32)
+    out = intensities.calculate_intensities(inputs, coords, backend="auto")
+    assert torch.equal(out, sentinel)
+
+
+def test_isolated_backend_state_preserves_active_run_caches() -> None:
+    """Isolation resets process fallback caches but leaves the active run scope's caches intact."""
+    with run_cache_scope():
+        run_cache = active_run_cache("static")
+        assert run_cache is not None
+        run_cache["outer"] = "keep"
+        with backend_state.isolated_backend_state():
+            assert active_run_cache("static") is run_cache
+            assert run_cache["outer"] == "keep"
+            run_cache["inner"] = "also-keep"
+        assert run_cache["outer"] == "keep"
+        assert run_cache["inner"] == "also-keep"
 
 
 def test_isolated_backend_state_resets_and_restores_state_and_caches() -> None:
