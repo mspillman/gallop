@@ -8,7 +8,6 @@ import { SetupScreen } from './screens/Setup';
 import { RunsScreen } from './screens/Runs';
 import { ResultsScreen } from './screens/Results';
 import { CompareScreen } from './screens/Compare';
-import { LibraryScreen } from './screens/Library';
 import { HelpScreen } from './screens/Help';
 
 interface NavItem {
@@ -85,6 +84,12 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [shortcutsOpen]);
 
+  useEffect(() => {
+    if (location.pathname === '/library' || location.pathname.startsWith('/library/')) {
+      navigate('/', { replace: true });
+    }
+  }, [location.pathname, navigate]);
+
   const toggleRail = () => {
     setRailCollapsed((current) => {
       const next = !current;
@@ -124,8 +129,8 @@ export function App() {
     return (
       <div className="boot-screen" role="status" aria-live="polite">
         <div className="boot-card">
-          <div className="boot-logo">
-            <Icon name="logo" size={30} />
+          <div className="brand-mark brand-mark-lg" aria-hidden="true">
+            <span className="brand-diamond" />
           </div>
           <h1>GALLOP</h1>
           <p>Starting the local workbench…</p>
@@ -139,7 +144,7 @@ export function App() {
     return (
       <div className="boot-screen">
         <div className="boot-card boot-error">
-          <div className="boot-logo">
+          <div className="boot-icon">
             <Icon name="error" size={28} />
           </div>
           <h1>Could not reach the GALLOP server</h1>
@@ -155,26 +160,17 @@ export function App() {
     );
   }
 
-  let lastRunId: string | null = null;
-  try {
-    lastRunId = localStorage.getItem('gallop-last-run');
-  } catch {
-    lastRunId = null;
-  }
-
-  const resultsTarget = lastRunId ? `/results/${lastRunId}` : activeRun ? `/results/${activeRun.id}` : '/runs?tab=history';
   const navItems: NavItem[] = [
     { id: 'start', label: 'Start', icon: 'home', to: '/', isActive: (path) => path === '/' },
     { id: 'setup', label: 'Setup', icon: 'sliders', to: '/setup/data', isActive: (path) => path.startsWith('/setup') },
-    { id: 'runs', label: 'Runs', icon: 'play', to: '/runs', isActive: (path) => path.startsWith('/runs') },
     {
-      id: 'results',
-      label: 'Results',
-      icon: 'chart',
-      to: resultsTarget,
-      isActive: (path) => path.startsWith('/results') || path.startsWith('/compare'),
+      id: 'runs',
+      label: 'Runs',
+      icon: 'play',
+      to: '/runs',
+      isActive: (path) =>
+        path.startsWith('/runs') || path.startsWith('/results') || path.startsWith('/compare'),
     },
-    { id: 'library', label: 'Library', icon: 'library', to: '/library/presets', isActive: (path) => path.startsWith('/library') },
     { id: 'help', label: 'Help', icon: 'help', to: '/help/quickstart', isActive: (path) => path.startsWith('/help') },
   ];
 
@@ -191,7 +187,8 @@ export function App() {
   } else if (segments[0] === 'compare') {
     screen = <CompareScreen />;
   } else if (segments[0] === 'library') {
-    screen = <LibraryScreen />;
+    // Library navigation was removed; keep old links from breaking while the redirect runs.
+    screen = <StartScreen />;
   } else if (segments[0] === 'help') {
     screen = <HelpScreen />;
   } else {
@@ -227,8 +224,8 @@ export function App() {
       <aside className={`rail ${railCollapsed ? 'is-collapsed' : ''}`} aria-label="Primary navigation">
         <div className="rail-brand">
           <Link to="/" className="brand-link" aria-label="GALLOP Start">
-            <span className="brand-mark">
-              <Icon name="logo" size={22} />
+            <span className="brand-mark" aria-hidden="true">
+              <span className="brand-diamond" />
             </span>
             {!railCollapsed && (
               <span className="brand-text">

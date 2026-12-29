@@ -294,10 +294,7 @@ def _write_profile_series(
     calc = calc_array[:n_points]
     safe_sigma = np.where(np.abs(sigma) < 1e-12, 1.0, sigma)
     residual = (observed - calc) / safe_sigma
-    stride = max(1, int(math.ceil(n_points / 1200)))
-    indices = list(range(0, n_points, stride))
-    if indices and indices[-1] != n_points - 1:
-        indices.append(n_points - 1)
+    indices = list(range(n_points))
     xs = [round(float(x[i]), 5) for i in indices]
     obs = [round(float(observed[i]), 6) for i in indices]
     calc_vals = [round(float(calc[i]), 6) for i in indices]
@@ -320,8 +317,8 @@ def _write_profile_series(
             "observed": obs,
             "calculated": calc_vals,
             "residual": resid,
-            "downsampled": stride > 1,
-            "stride": stride,
+            "downsampled": False,
+            "stride": 1,
             "x_label": "2θ (°)",
             "stats": {
                 "chisqd_int": _safe_float(getattr(result, "best_chisqd_with_h", None)),

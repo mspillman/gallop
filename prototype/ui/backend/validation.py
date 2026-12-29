@@ -30,6 +30,7 @@ from gallop.io.zmatrix import add_zmatrix, read_fragment
 from capabilities import backend_issues, preview_backend, probe_devices
 from models import (
     BackendPreview,
+    DataPreview,
     Draft,
     FileRef,
     FileRole,
@@ -379,6 +380,44 @@ def _build_structure_preview(
     )
 
 
+def _build_data_preview(
+    programme: Programme,
+    profile_data: Any,
+    profile_available: bool,
+    wavelength: float | None,
+    resolution: float | None,
+    reflections_available: int,
+    reflections_selected: int,
+    pawley_chi_sq: float | None,
+) -> DataPreview:
+    """Build the observed-data preview from the parsed crystal."""
+    xs: list[float] = []
+    observed: list[float] = []
+    if programme == "DASH" and profile_data is not None:
+        profile_array = np.asarray(profile_data, dtype=float)
+        if (
+            profile_array.ndim == 2
+            and profile_array.shape[0] > 0
+            and profile_array.shape[1] >= 3
+        ):
+            xs = [round(float(value), 5) for value in profile_array[:, 0]]
+            observed = [round(float(value), 6) for value in profile_array[:, 1]]
+    return DataPreview(
+        programme=programme,
+        x=xs,
+        observed=observed,
+        x_min=min(xs) if xs else None,
+        x_max=max(xs) if xs else None,
+        n_points=len(xs) if xs else None,
+        wavelength=wavelength,
+        resolution=resolution,
+        reflections_available=reflections_available,
+        reflections_selected=reflections_selected,
+        pawley_chi_sq=pawley_chi_sq,
+        profile_available=profile_available,
+    )
+
+
 def _parse_structure(
     draft: Draft,
     effective_settings: RunSettings,
@@ -389,7 +428,7 @@ def _parse_structure(
     cell: ResolvedFile | None,
     programme: Programme,
     issues: list[Issue],
-) -> tuple[StructureSummary | None, list[dict[str, Any]]]:
+) -> tuple[StructureSummary | None, list[dict[str, Any]], DataPreview | None]:
     """Build a preview Crystal from parsed inputs and collect fragment facts."""
     fragments: list[dict[str, Any]] = []
     parsed_fragments: list[tuple[ResolvedFile, Fragment]] = []
@@ -438,10 +477,10 @@ def _parse_structure(
         )
 
     if primary is None and programme != "SHELX":
-        return None, fragments
+        return None, fragments, None
     data_file = cell if programme == "SHELX" and cell is not None else primary
     if data_file is None:
-        return None, fragments
+        return None, fragments, None
     preview_ignore_h = parse_ignore_h
     if h_conflict and parse_ignore_h and draft.h_torsion_choice != "include_h":
         preview_ignore_h = False
@@ -466,7 +505,7 @@ def _parse_structure(
                 action="Check the data programme, required files and file contents.",
             )
         )
-        return None, fragments
+        return None, fragments, None
     for zm in sorted(zmatrices, key=lambda item: item.ref.original_name.lower()):
         if not any(item["file_id"] == zm.ref.file_id for item in fragments):
             continue
@@ -566,7 +605,17 @@ def _parse_structure(
         h_torsion_conflict=h_conflict,
         preview=preview_payload,
     )
-    return summary, fragments
+    data_preview = _build_data_preview(
+        programme=programme,
+        profile_data=profile_data,
+        profile_available=profile_available,
+        wavelength=float(crystal.wavelength) if crystal.wavelength is not None else None,
+        resolution=resolution,
+        reflections_available=n_available,
+        reflections_selected=n_selected,
+        pawley_chi_sq=pawley_value,
+    )
+    return summary, fragments, data_preview
 
 
 def validate_draft(
@@ -823,6 +872,7 @@ def validate_draft(
 
     structure: StructureSummary | None = None
     fragments: list[dict[str, Any]] = []
+    data_preview: DataPreview | None = None
     if not trust_blocked and (primary is not None or draft.programme != "SHELX") and zmatrices:
         with _staged_resolved(store, resolved) as staged:
             staged_primary = staged.get(primary.ref.file_id) if primary is not None else None
@@ -833,7 +883,7 @@ def validate_draft(
                 if draft.programme == "SHELX" and cells
                 else None
             )
-            structure, fragments = _parse_structure(
+            structure, fragments, data_preview = _parse_structure(
                 draft,
                 effective_settings,
                 slug,
@@ -915,6 +965,7 @@ def validate_draft(
         backend_preview=preview,
         planned=planned,
         changed_fields=changed,
+        data_preview=data_preview,
     )
     return RunPlan(
         validation=validation,

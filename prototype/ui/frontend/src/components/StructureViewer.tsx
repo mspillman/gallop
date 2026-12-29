@@ -31,7 +31,16 @@ export type ViewerStyle = 'sphere-stick' | 'stick' | 'line';
 interface PreviewModelAtom {
   atom: PreviewAtom;
   fragment: PreviewFragment;
+  offsetX: number;
 }
+
+function previewAtomPosition(entry: PreviewModelAtom) {
+  return { x: entry.atom.x + entry.offsetX, y: entry.atom.y, z: entry.atom.z };
+}
+
+// All-atom labels are expensive for large structures; fall back to hover/selection labels.
+const MAX_ALL_ATOM_LABELS = 60;
+const FRAGMENT_GAP = 6;
 
 interface PreviewModel {
   data: string;
@@ -52,8 +61,21 @@ function sanitizeCifToken(value: string): string {
 function buildPreviewModel(preview: StructurePreview): PreviewModel | null {
   const atoms: PreviewModelAtom[] = [];
   const bonds: Array<[number, number]> = [];
+  let cursorX: number | null = null;
   for (const fragment of preview.fragments) {
-    for (const atom of fragment.atoms) atoms.push({ atom, fragment });
+    let offsetX = 0;
+    if (fragment.atoms.length > 0) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const atom of fragment.atoms) {
+        if (atom.x < minX) minX = atom.x;
+        if (atom.x > maxX) maxX = atom.x;
+      }
+      if (cursorX != null) offsetX = cursorX + FRAGMENT_GAP - minX;
+      const shiftedMax = maxX + offsetX;
+      cursorX = cursorX == null ? shiftedMax : Math.max(cursorX, shiftedMax);
+    }
+    for (const atom of fragment.atoms) atoms.push({ atom, fragment, offsetX });
     for (const pair of fragment.bonds) {
       if (
         Array.isArray(pair) &&
@@ -80,11 +102,11 @@ function buildPreviewModel(preview: StructurePreview): PreviewModel | null {
     '_atom_site_occupancy',
     '_atom_site_B_iso_or_equiv',
   ];
-  for (const { atom } of atoms) {
+  for (const { atom, offsetX } of atoms) {
     const label = sanitizeCifToken(atom.label || `${atom.element}${atom.serial}`);
     const element = sanitizeCifToken(atom.element || 'X');
     lines.push(
-      `ATOM ${atom.serial} ${element} ${label} ${label} ${atom.x.toFixed(6)} ${atom.y.toFixed(6)} ${atom.z.toFixed(6)} 1.0 20.0`,
+      `ATOM ${atom.serial} ${element} ${label} ${label} ${(atom.x + offsetX).toFixed(6)} ${atom.y.toFixed(6)} ${atom.z.toFixed(6)} 1.0 20.0`,
     );
   }
   return { data: lines.join('\n'), atoms, bonds };
@@ -155,6 +177,7 @@ export function StructureViewer({
   onAtomPick,
   showLabels = false,
   hoveredSerial,
+  ignoreHydrogens,
 }: {
   cif: string | null;
   loading?: boolean;
@@ -172,6 +195,7 @@ export function StructureViewer({
   onAtomPick?: (atom: PreviewAtom, fragment: PreviewFragment) => void;
   showLabels?: boolean;
   hoveredSerial?: number | null;
+  ignoreHydrogens?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<any>(null);
@@ -199,7 +223,8 @@ export function StructureViewer({
     () => (preview ? buildPreviewModel(preview) : null),
     [previewSignature],
   );
-  const previewIgnoreH = Boolean(preview?.ignore_h);
+  const previewIgnoreH =
+    ignoreHydrogens !== undefined ? ignoreHydrogens : Boolean(preview?.ignore_h);
   const modelSignature = previewModel
     ? `preview:${previewSignature}`
     : cif
@@ -423,16 +448,19 @@ export function StructureViewer({
 
       clearManagedLabels(viewer, managedLabelsRef);
       const dark = theme === 'dark';
-      if (previewModel && showLabels) {
+      const showAllAtomLabels =
+        Boolean(previewModel) &&
+        showLabels &&
+        previewModel!.atoms.length <= MAX_ALL_ATOM_LABELS;
+      if (previewModel && showAllAtomLabels) {
         for (const entry of previewModel.atoms) {
           if (previewIgnoreH && entry.atom.is_hydrogen) continue;
           if (pickedList.includes(entry.atom.serial)) continue;
           const label = viewer.addLabel?.(entry.atom.label, {
-            position: { x: entry.atom.x, y: entry.atom.y, z: entry.atom.z },
+            position: previewAtomPosition(entry),
             fontSize: 11,
             fontColor: dark ? '#f8fafc' : '#0f172a',
-            backgroundColor: dark ? '#1e293b' : '#ffffff',
-            backgroundOpacity: 0.72,
+            backgroundOpacity: 0,
             borderThickness: 0,
             inFront: true,
           });
@@ -444,7 +472,7 @@ export function StructureViewer({
           const entry = entryBySerial.get(serial);
           if (!entry) return;
           const label = viewer.addLabel?.(`${index + 1} · ${entry.atom.label}`, {
-            position: { x: entry.atom.x, y: entry.atom.y, z: entry.atom.z },
+            position: previewAtomPosition(entry),
             fontSize: 12,
             fontColor: '#ffffff',
             backgroundColor: PICK_COLORS[index % PICK_COLORS.length],
@@ -460,15 +488,14 @@ export function StructureViewer({
         if (
           entry &&
           !(previewIgnoreH && entry.atom.is_hydrogen) &&
-          !showLabels &&
+          !showAllAtomLabels &&
           !pickedList.includes(effectiveHover)
         ) {
           const label = viewer.addLabel?.(`${entry.atom.label} (${entry.atom.element})`, {
-            position: { x: entry.atom.x, y: entry.atom.y, z: entry.atom.z },
+            position: previewAtomPosition(entry),
             fontSize: 11,
             fontColor: dark ? '#f8fafc' : '#0f172a',
-            backgroundColor: dark ? '#334155' : '#e2e8f0',
-            backgroundOpacity: 0.9,
+            backgroundOpacity: 0,
             borderThickness: 0,
             inFront: true,
           });
@@ -658,7 +685,7 @@ export function StructureViewer({
               <div className="viewer-pick-group-name mono">{fragment.filename}</div>
               <div className="viewer-pick-atoms">
                 {fragment.atoms.map((atom) => {
-                  const disabled = Boolean(preview.ignore_h && atom.is_hydrogen);
+                  const disabled = Boolean(previewIgnoreH && atom.is_hydrogen);
                   const picked = Boolean(pickedSerials?.includes(atom.serial));
                   return (
                     <button

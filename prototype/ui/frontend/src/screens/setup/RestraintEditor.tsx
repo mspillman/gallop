@@ -68,6 +68,24 @@ function cleanupRows(rows: any[]): RestraintRow[] {
   });
 }
 
+function newDistanceRow(): RestraintRow {
+  return {
+    type: 'distance',
+    atom1: '',
+    atom2: '',
+    value: DEFAULT_VALUES.distance,
+    weight: 0.5,
+  };
+}
+
+function rowHasBlankAtom(row: RestraintRow): boolean {
+  const count = ATOM_COUNTS[row.type];
+  for (let index = 0; index < count; index += 1) {
+    if (isBlankSelector(row[ATOM_KEYS[index]])) return true;
+  }
+  return false;
+}
+
 function subtract(a: Vec3, b: Vec3): Vec3 {
   return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
 }
@@ -140,13 +158,15 @@ export function RestraintEditor({
     ignoreHProp ?? structure?.effective_ignore_h_atoms ?? draft.settings.structure?.ignore_H_atoms ?? true;
   const labels = structure?.atom_labels ?? [];
   const weightType = optimiser.restraint_weight_type ?? 'chisqd';
-  const previewAvailable = Boolean(
-    preview && preview.fragments.some((fragment) => fragment.atoms.length > 0),
-  );
+  const firstIncompleteIndex = rows.findIndex((row) => rowHasBlankAtom(row));
   const currentActive =
     activeRowIndex != null && activeRowIndex >= 0 && activeRowIndex < rows.length
       ? activeRowIndex
-      : null;
+      : firstIncompleteIndex >= 0
+        ? firstIncompleteIndex
+        : rows.length > 0
+          ? rows.length - 1
+          : null;
 
   const errorForRow = (index: number): Issue[] =>
     issues.filter((issue) => {
@@ -228,14 +248,8 @@ export function RestraintEditor({
   };
 
   const addRow = () => {
-    const next: RestraintRow = {
-      type: 'distance',
-      atom1: '',
-      atom2: '',
-      value: DEFAULT_VALUES.distance,
-      weight: 0.5,
-    };
-    commit([...rows, next]);
+    setActiveRowIndex(rows.length);
+    commit([...rows, newDistanceRow()]);
   };
 
   const shiftMetaOnRemove = (index: number) => {
@@ -271,9 +285,7 @@ export function RestraintEditor({
 
   const duplicateRow = (index: number) => {
     shiftMetaOnDuplicate(index);
-    setActiveRowIndex((current) =>
-      current != null && current > index ? current + 1 : current,
-    );
+    setActiveRowIndex(index + 1);
     const copy = { ...rows[index] };
     const next = [...rows.slice(0, index + 1), copy, ...rows.slice(index + 1)];
     commit(next);
@@ -292,17 +304,37 @@ export function RestraintEditor({
   };
 
   const handlePick = (atom: PreviewAtom, fragment: PreviewFragment) => {
-    if (currentActive == null) return;
     if (ignoreHydrogens && atom.is_hydrogen) return;
-    const row = rows[currentActive];
-    if (!row) return;
+    let workingRows = rows;
+    let targetIndex = currentActive;
+    if (targetIndex == null || !workingRows[targetIndex]) {
+      const incomplete = workingRows.findIndex((row) => rowHasBlankAtom(row));
+      if (incomplete >= 0) {
+        targetIndex = incomplete;
+      } else {
+        workingRows = [...workingRows, newDistanceRow()];
+        targetIndex = workingRows.length - 1;
+      }
+    } else if (!rowHasBlankAtom(workingRows[targetIndex])) {
+      const incomplete = workingRows.findIndex((row) => rowHasBlankAtom(row));
+      if (incomplete >= 0) {
+        targetIndex = incomplete;
+      } else {
+        workingRows = [...workingRows, newDistanceRow()];
+        targetIndex = workingRows.length - 1;
+      }
+    }
+    if (targetIndex == null) return;
+    setActiveRowIndex(targetIndex);
+
+    const row = workingRows[targetIndex];
     const count = ATOM_COUNTS[row.type];
     const values = Array.from({ length: count }, (_, index) => row[ATOM_KEYS[index]]);
     const slot = values.findIndex((value) => isBlankSelector(value));
     if (slot < 0) return;
-    const meta = [...(pickFragmentsRef.current[currentActive] ?? [])];
+    const meta = [...(pickFragmentsRef.current[targetIndex] ?? [])];
     meta[slot] = fragment.filename;
-    pickFragmentsRef.current[currentActive] = meta;
+    pickFragmentsRef.current[targetIndex] = meta;
 
     const updated: RestraintRow = {
       ...row,
@@ -332,13 +364,8 @@ export function RestraintEditor({
       }
     }
 
-    const next = rows.map((item, index) => (index === currentActive ? updated : item));
+    const next = workingRows.map((item, index) => (index === targetIndex ? updated : item));
     commit(next);
-  };
-
-  const togglePickRow = (index: number) => {
-    if (!previewAvailable) return;
-    setActiveRowIndex((current) => (current === index ? null : index));
   };
 
   const activeRow = currentActive != null ? rows[currentActive] : null;
@@ -403,24 +430,20 @@ export function RestraintEditor({
         )}
       </div>
 
-      {rows.length > 0 && (
-        <RestraintPicker
-          preview={preview}
-          theme={theme}
-          active={currentActive != null && previewAvailable}
-          rowNumber={currentActive != null ? currentActive + 1 : null}
-          rowType={activeRow?.type}
-          atomCount={activeAtomCount}
-          atoms={activeAtoms}
-          zmValues={activeZm}
-          ignoreH={ignoreHydrogens}
-          onPick={handlePick}
-          onClear={() => {
-            if (currentActive != null) clearPicks(currentActive);
-          }}
-          onClose={() => setActiveRowIndex(null)}
-        />
-      )}
+      <RestraintPicker
+        preview={preview}
+        theme={theme}
+        rowNumber={currentActive != null ? currentActive + 1 : null}
+        rowType={activeRow?.type ?? 'distance'}
+        atomCount={activeAtomCount}
+        atoms={activeAtoms}
+        zmValues={activeZm}
+        ignoreH={ignoreHydrogens}
+        onPick={handlePick}
+        onClear={() => {
+          if (currentActive != null) clearPicks(currentActive);
+        }}
+      />
 
       {rows.length === 0 ? (
         <EmptyState
@@ -433,8 +456,9 @@ export function RestraintEditor({
             </Button>
           }
         >
-          Click <strong>Add restraint</strong> to constrain bond lengths, angles or torsions. Empty means no restraints;
-          atom labels autocomplete from loaded fragments, or pick atoms directly in the 3D preview.
+          Click atoms in the viewer in order to start a distance restraint, or use <strong>Add restraint</strong> to
+          configure bond lengths, angles or torsions. Atom labels autocomplete from loaded fragments, and manual label
+          entry remains available when no preview is shown.
         </EmptyState>
       ) : (
         <div className="restraint-list">
@@ -443,33 +467,30 @@ export function RestraintEditor({
             const atomCount = ATOM_COUNTS[row.type];
             const unit = UNITS[row.type];
             const firstAtomId = `restraint-${index}-atom1`;
-            const picking = currentActive === index;
+            const isActive = currentActive === index;
             return (
-              <fieldset key={index} className={`restraint-row ${rowIssues.length ? 'has-error' : ''}`}>
+              <fieldset
+                key={index}
+                className={`restraint-row ${isActive ? 'is-active' : ''} ${rowIssues.length ? 'has-error' : ''}`}
+                onFocusCapture={() => setActiveRowIndex(index)}
+              >
                 <legend className="sr-only">Restraint {index + 1}</legend>
                 <div className="restraint-head">
-                  <span className="restraint-index">#{index + 1}</span>
+                  <button
+                    type="button"
+                    className={`restraint-index restraint-index-button ${isActive ? 'is-active' : ''}`}
+                    aria-label={`Use restraint ${index + 1} for picking`}
+                    aria-pressed={isActive}
+                    title="Make this row the active pick target"
+                    onClick={() => setActiveRowIndex(index)}
+                  >
+                    #{index + 1}
+                  </button>
                   <Badge tone={row.type === 'distance' ? 'primary' : row.type === 'angle' ? 'teal' : 'violet'}>
                     {row.type}
                   </Badge>
+                  {isActive && <Badge tone="teal">active</Badge>}
                   <div className="restraint-head-actions">
-                    <Button
-                      size="sm"
-                      variant={picking ? 'primary' : 'secondary'}
-                      icon="cube"
-                      className="restraint-pick-button"
-                      aria-label={`Pick from viewer for restraint ${index + 1}`}
-                      aria-pressed={picking}
-                      disabled={!previewAvailable}
-                      title={
-                        previewAvailable
-                          ? `Pick atoms for restraint ${index + 1} from the 3D preview`
-                          : 'Structure preview unavailable until inputs parse'
-                      }
-                      onClick={() => togglePickRow(index)}
-                    >
-                      {picking ? 'Picking…' : 'Pick from viewer'}
-                    </Button>
                     <IconButton
                       icon="copy"
                       label={`Duplicate restraint ${index + 1}`}

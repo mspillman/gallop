@@ -48,8 +48,8 @@ SECTION_META: dict[str, dict[str, str]] = {
 # Leaf metadata keyed by dotted path. ``kind`` drives the frontend control.
 FIELD_META: dict[str, dict[str, Any]] = {
     "run.n_GALLOP_runs": {
-        "label": "GALLOP runs per Run",
-        "description": "Number of independent GALLOP runs. Each run starts a fresh swarm and initial positions.",
+        "label": "Independent runs",
+        "description": "Number of independent full optimisation runs, each with a fresh swarm and initial positions; the best result is kept.",
         "level": "standard",
         "kind": "int",
         "min": 1,
@@ -84,9 +84,9 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "kind": "particle_division",
     },
     "structure.temperature": {
-        "label": "Temperature",
-        "description": "Data-collection temperature written to the output CIF when greater than 0 (0 means unknown).",
-        "level": "standard",
+        "label": "Data collection temperature",
+        "description": "Optional data-collection temperature, used only to fill output CIF metadata. Use 0 when the temperature is unknown.",
+        "level": "advanced",
         "kind": "float",
         "unit": "K",
         "min": 0,

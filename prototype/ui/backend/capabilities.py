@@ -13,6 +13,7 @@ import os
 import platform
 import sys
 import warnings
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from gallop.core.backends import (
     resolve_intensity_backend,
 )
 
-from models import BackendPreview, Issue
+from models import BackendPreview, Issue, ResourceStats
 from settings_schema import default_settings_dict
 
 
@@ -263,6 +264,82 @@ def env_overrides() -> dict[str, str]:
         for key, value in sorted(os.environ.items())
         if key.startswith(ENV_PREFIX)
     }
+
+
+def _gpu_resource_stats(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Best-effort per-GPU memory and utilisation sample for available devices."""
+    gpus: list[dict[str, Any]] = []
+    for device in devices:
+        if not device.get("available") or device.get("index") is None:
+            continue
+        index = int(device["index"])
+        name = str(device.get("name") or f"CUDA device {index}")
+        memory_used: int | None = None
+        memory_total: int | None = (
+            int(device["total_memory_bytes"])
+            if device.get("total_memory_bytes") is not None
+            else None
+        )
+        utilization: float | None = None
+        try:
+            free_bytes, total_bytes = torch.cuda.mem_get_info(index)
+            memory_total = int(total_bytes)
+            memory_used = int(total_bytes - free_bytes)
+        except Exception:
+            pass
+        try:
+            util_fn = getattr(torch.cuda, "utilization", None)
+            if util_fn is not None:
+                value = util_fn(index)
+                if isinstance(value, (int, float)):
+                    utilization = float(value)
+        except Exception:
+            pass
+        gpus.append(
+            {
+                "index": index,
+                "name": name,
+                "memory_used_bytes": memory_used,
+                "memory_total_bytes": memory_total,
+                "utilization_percent": utilization,
+            }
+        )
+    return gpus
+
+
+def gather_resource_stats() -> ResourceStats:
+    """Sample host CPU, memory, load average and GPU usage without crashing."""
+    timestamp = datetime.now(timezone.utc).isoformat()
+    cpu_percent: float | None = None
+    memory_used: int | None = None
+    memory_total: int | None = None
+    load_average: list[float] | None = None
+    try:
+        import psutil  # type: ignore[import-not-found]
+
+        cpu_percent = float(psutil.cpu_percent(interval=None))
+        memory = psutil.virtual_memory()
+        memory_used = int(memory.used)
+        memory_total = int(memory.total)
+    except Exception:
+        pass
+    try:
+        load_average = [float(value) for value in os.getloadavg()]
+    except (OSError, AttributeError):
+        load_average = None
+    gpus: list[dict[str, Any]] = []
+    try:
+        gpus = _gpu_resource_stats(probe_devices())
+    except Exception:
+        gpus = []
+    return ResourceStats(
+        timestamp=timestamp,
+        cpu_percent=cpu_percent,
+        memory_used_bytes=memory_used,
+        memory_total_bytes=memory_total,
+        load_average=load_average,
+        gpus=gpus,
+    )
 
 
 def gather_system(

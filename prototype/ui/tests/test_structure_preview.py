@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import math
 
+import pytest
+
 from helpers import load_example
 
 
@@ -46,6 +48,27 @@ def test_structure_preview_matches_packaged_famotidine_example(client) -> None:
     assert all(1 <= serial <= len(atoms) for pair in bonds for serial in pair)
     # One connected Z-matrix has a spanning tree of bond-parent connections.
     assert len(bonds) == len(atoms) - 1
+
+
+def test_data_preview_returns_full_famotidine_profile(client) -> None:
+    """Validation exposes observed data and stats with every profile point."""
+    load_example(client)
+    result = client.post("/api/v1/workspaces/default/validate").json()
+    preview = result["data_preview"]
+    assert preview is not None
+    assert preview["programme"] == "DASH"
+    assert preview["x_label"] == "2θ (°)"
+    assert preview["profile_available"] is True
+    assert preview["wavelength"] == pytest.approx(1.54056)
+    assert preview["reflections_available"] == 228
+    assert preview["reflections_selected"] == 228
+    assert preview["resolution"] is not None
+    assert preview["pawley_chi_sq"] == pytest.approx(5.24)
+    assert len(preview["x"]) == len(preview["observed"])
+    assert preview["n_points"] == len(preview["x"])
+    assert preview["n_points"] > 1200
+    assert preview["x_min"] == pytest.approx(min(preview["x"]))
+    assert preview["x_max"] == pytest.approx(max(preview["x"]))
 
 
 def test_structure_preview_multiple_fragments_use_global_serials(client) -> None:

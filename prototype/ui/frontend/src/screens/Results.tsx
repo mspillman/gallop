@@ -241,11 +241,23 @@ export function ResultsScreen({ runId }: { runId: string }) {
 
   return (
     <div className="screen results-screen">
-      <div className="breadcrumb-row">
+      <nav className="breadcrumb-row breadcrumb-trail" aria-label="Breadcrumb">
         <Link to="/runs?tab=history" className="text-link">
           <Icon name="arrow-left" size={14} /> Runs
         </Link>
-      </div>
+        <span className="breadcrumb-sep" aria-hidden="true">
+          /
+        </span>
+        <Link to={`/runs/${run.id}`} className="text-link">
+          {run.name}
+        </Link>
+        <span className="breadcrumb-sep" aria-hidden="true">
+          /
+        </span>
+        <span className="breadcrumb-current" aria-current="page">
+          Results
+        </span>
+      </nav>
       <header className="screen-head">
         <div>
           <div className="title-row">
@@ -254,9 +266,9 @@ export function ResultsScreen({ runId }: { runId: string }) {
             {run.provenance?.h_torsion_override && <Badge tone="warning">H override recorded</Badge>}
           </div>
           <p className="screen-sub">
-            <span className="mono">{run.id}</span> · {run.programme} · {run.finished_at ? 'finished' : 'created'}{' '}
-            {formatDateTime(run.finished_at ?? run.created_at)} · {run.series.length} iteration
-            {run.series.length === 1 ? '' : 's'}
+            <span className="mono">{run.id}</span> · {run.programme} program ·{' '}
+            {run.finished_at ? 'finished' : 'created'} {formatDateTime(run.finished_at ?? run.created_at)} ·{' '}
+            {run.series.length} iteration{run.series.length === 1 ? '' : 's'}
           </p>
         </div>
         <div className="head-actions wrap">
@@ -1098,7 +1110,7 @@ function SwarmsTab({
   return (
     <Card
       title="Swarm distribution"
-      subtitle="Particle χ² grouped by sub-swarm for the selected iteration. Large runs are deterministically downsampled."
+      subtitle="Particle χ² grouped by sub-swarm for the selected iteration. Global percentiles and best χ² always use the full particle swarm."
       actions={<IterationSelector run={run} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />}
     >
       {!data && loading ? (
@@ -1124,7 +1136,9 @@ function SwarmsTab({
               Download series JSON
             </Button>
             <Badge tone={data.sampled ? 'warning' : 'neutral'}>
-              {data.sampled ? `sampled ${data.points.length} of ${data.total_particles}` : `${data.total_particles} particles`}
+              {data.sampled
+                ? `Showing ${data.points.length.toLocaleString()} of ${data.total_particles.toLocaleString()} particles (sampled view)`
+                : `All ${data.total_particles.toLocaleString()} particles shown`}
             </Badge>
             {updating && (
               <span className="chart-updating" role="status">
@@ -1153,8 +1167,9 @@ function SwarmsTab({
           />
           {data.sampled && (
             <p className="field-hint">
-              Showing a deterministic sample of {data.points.length} particles across {data.n_swarms} swarms (full
-              distribution is retained in the optimiser; the series file notes the sampling).
+              Showing {data.points.length.toLocaleString()} of {data.total_particles.toLocaleString()} particles (sampled
+              view) across {data.n_swarms} swarms. Best χ² and global percentiles are computed from the full particle
+              swarm; the scatter plot and per-swarm table reflect the sampled view.
             </p>
           )}
           <details className="chart-details">
@@ -1189,7 +1204,8 @@ function SwarmsTab({
               )}
               {data.sampled && (
                 <p className="field-hint">
-                  Summary statistics use the {data.points.length}-particle deterministic sample.
+                  Per-swarm rows summarise the {data.points.length.toLocaleString()}-particle sampled view; global
+                  percentiles above use the full swarm.
                 </p>
               )}
             </div>
@@ -1337,19 +1353,13 @@ function ProfileTab({
               sub={`Pawley χ² ${data.stats.pawley_chisqd != null ? formatNumber(data.stats.pawley_chisqd, 2) : '—'}`}
               help="χ² profile divided by the Pawley refinement χ² from the input .sdi."
             />
-            <StatTile label="Points" value={data.x.length} sub={data.downsampled ? `downsampled ×${data.stride}` : 'full profile'} />
+            <StatTile label="Points" value={data.x.length.toLocaleString()} sub="full profile plotted" />
           </div>
           <ProfileChart
             data={data}
             height={400}
             ariaLabel={`Observed and calculated profile with residual for iteration ${(displayedIndex ?? 0) + 1}`}
           />
-          {data.downsampled && (
-            <p className="field-hint">
-              Displayed profile is downsampled ×{data.stride} for responsiveness; statistics are computed server-side
-              from the full profile.
-            </p>
-          )}
         </>
       )}
     </Card>
@@ -1522,7 +1532,7 @@ function FilesTab({ run }: { run: RunSnapshot }) {
         )}
         <p className="field-hint">
           The archive contains <code>cifs/</code> per-iteration CIFs, the best CIF, settings and request snapshots,
-          manifest, log and downsampled series. Provenance records input hashes and resolved backend.
+          manifest, log and series. Provenance records input hashes and resolved backend.
         </p>
       </Card>
     </div>
@@ -1559,7 +1569,7 @@ function ProvenanceContent({ run }: { run: RunSnapshot }) {
               <td>{formatDateTime(run.finished_at)}</td>
             </tr>
             <tr>
-              <th>Programme / source</th>
+              <th>Program / source</th>
               <td>
                 {provenance.programme ?? run.programme} · {provenance.source ?? '—'}
               </td>

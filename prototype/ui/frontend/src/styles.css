@@ -309,6 +309,27 @@ kbd {
   flex-shrink: 0;
 }
 
+.brand-mark-lg {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+}
+
+.brand-diamond {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  transform: rotate(45deg);
+  border-radius: 2px;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.brand-mark-lg .brand-diamond {
+  width: 19px;
+  height: 19px;
+}
+
 .brand-text {
   display: flex;
   flex-direction: column;
@@ -648,7 +669,7 @@ kbd {
   box-shadow: var(--shadow-card);
 }
 
-.boot-logo {
+.boot-icon {
   width: 56px;
   height: 56px;
   border-radius: 14px;
@@ -1515,6 +1536,15 @@ kbd {
   color: var(--text);
 }
 
+.cell-title-link {
+  text-decoration: none;
+}
+
+.cell-title-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
 .cell-sub {
   font-size: 11.5px;
   color: var(--text-muted);
@@ -2038,7 +2068,7 @@ kbd {
 }
 
 .hero-copy {
-  max-width: 680px;
+  max-width: 760px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2047,12 +2077,17 @@ kbd {
 .eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-size: 11.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--primary);
+}
+
+.eyebrow .brand-diamond {
+  width: 10px;
+  height: 10px;
 }
 
 .hero-copy h1 {
@@ -2092,19 +2127,6 @@ kbd {
 
 .hero-workspace-path {
   overflow-wrap: anywhere;
-}
-
-.hero-motif {
-  width: 230px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.motif-svg {
-  width: 100%;
-  height: auto;
 }
 
 .onboarding-card .card-body {
@@ -2158,6 +2180,21 @@ kbd {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   gap: 18px;
   align-items: start;
+}
+
+.draft-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.draft-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .readiness-list {
@@ -4811,10 +4848,6 @@ kbd {
   .lr-summary,
   .provenance-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .hero-motif {
-    display: none;
   }
 
   .checklist {

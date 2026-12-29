@@ -249,3 +249,39 @@
     justify-content: space-between;
   }
 }
+
+/* Always-active restraint picking: row activation and active target styling. */
+
+.restraint-row.is-active {
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 1px var(--primary-subtle);
+}
+
+.restraint-index-button {
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 1px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.restraint-index-button:hover {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+
+.restraint-index-button.is-active {
+  border-color: var(--primary);
+  background: var(--primary-subtle);
+  color: var(--text);
+}
+
+.restraint-index-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.restraint-row[aria-disabled='true'] {
+  opacity: 0.6;
+}

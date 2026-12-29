@@ -96,7 +96,6 @@ export function atomSelectorForPick(fragment: PreviewFragment, atom: PreviewAtom
 export function RestraintPicker({
   preview,
   theme = 'light',
-  active = false,
   rowNumber = null,
   rowType,
   atomCount,
@@ -105,11 +104,9 @@ export function RestraintPicker({
   ignoreH = true,
   onPick,
   onClear,
-  onClose,
 }: {
   preview?: StructurePreview | null;
   theme?: 'light' | 'dark';
-  active?: boolean;
   rowNumber?: number | null;
   rowType?: 'distance' | 'angle' | 'torsion';
   atomCount: number;
@@ -118,10 +115,10 @@ export function RestraintPicker({
   ignoreH?: boolean;
   onPick: (atom: PreviewAtom, fragment: PreviewFragment) => void;
   onClear: () => void;
-  onClose?: () => void;
 }) {
   const [showLabels, setShowLabels] = useState(false);
   const hasPreview = Boolean(preview && preview.fragments.some((fragment) => fragment.atoms.length > 0));
+  const totalAtoms = preview ? preview.fragments.reduce((sum, fragment) => sum + fragment.atoms.length, 0) : 0;
 
   const resolved = useMemo(
     () =>
@@ -157,37 +154,44 @@ export function RestraintPicker({
     );
   }
 
-  const requiredText = rowType === 'distance' ? 'two atoms' : 'four atoms';
-  const hint = rowType
-    ? `Click ${requiredText} in order, or pick from the atom list. ` +
+  const rowName = rowType ?? 'distance';
+  const hint = rowNumber != null
+    ? `Click atoms in the viewer in order to fill restraint #${rowNumber}, or use the atom list below. ` +
       (complete
         ? 'All atoms picked; clear picks to choose again. '
         : `${filledCount} of ${atomCount} picked. `) +
       'The target value is filled from the picked geometry and remains editable.'
-    : 'Select Pick from viewer on a restraint row to start picking atoms in order.';
+    : `Click atoms in the viewer in order to start a new distance restraint, or use the atom list below. ${filledCount} of ${atomCount} picked.`;
+  const labelsLimited = totalAtoms > 60;
 
   return (
     <div className="restraint-picker">
       <div className="restraint-picker-head">
         <div className="restraint-picker-title">
           <strong>
-            {active && rowNumber != null ? `Picking restraint #${rowNumber}` : 'Structure preview'}
+            {rowNumber != null ? `Picking restraint #${rowNumber}` : 'Start a new restraint'}
           </strong>
           <span className="muted">
-            {active && rowType ? `${rowType} · ${filledCount}/${atomCount} atoms picked` : 'Rotate to inspect the parsed fragments'}
+            {rowNumber != null
+              ? `${rowName} · ${filledCount}/${atomCount} atoms picked`
+              : 'Click atoms in the viewer to begin a distance restraint'}
           </span>
         </div>
         <div className="restraint-picker-tools">
-          <Toggle checked={showLabels} onChange={setShowLabels} label="Atom labels" />
-          {active && onClose && (
-            <Button size="sm" variant="secondary" onClick={onClose}>
-              Stop picking
-            </Button>
-          )}
+          <Toggle
+            checked={showLabels}
+            onChange={setShowLabels}
+            label="All atom labels"
+            description={
+              labelsLimited
+                ? 'Hidden for large structures; hover or picked atoms still show labels.'
+                : 'Show a label on every atom. Labels also appear on hover and on picked atoms.'
+            }
+          />
         </div>
       </div>
 
-      {active && atomCount > 0 && (
+      {atomCount > 0 && (
         <div className="picker-slots">
           <ol className="picker-slot-list" aria-label="Picked atom slots">
             {Array.from({ length: atomCount }, (_, index) => {
@@ -224,31 +228,30 @@ export function RestraintPicker({
         </div>
       )}
 
-      {active && (
-        <p className="picker-hint">
-          {hint}
-          {ignoreHydrogens && (
-            <>
-              {' '}
-              Hydrogen atoms are disabled because hydrogens are removed for this run.
-            </>
-          )}
-          {preview && !preview.labels_unique && (
-            <>
-              {' '}
-              Atom labels are not unique; picks also record Z-matrix selectors.
-            </>
-          )}
-        </p>
-      )}
+      <p className="picker-hint">
+        {hint}
+        {ignoreHydrogens && (
+          <>
+            {' '}
+            Hydrogen atoms are disabled because hydrogens are removed for this run.
+          </>
+        )}
+        {preview && !preview.labels_unique && (
+          <>
+            {' '}
+            Atom labels are not unique; picks also record Z-matrix selectors.
+          </>
+        )}
+      </p>
 
       <StructureViewer
         cif={null}
         preview={preview}
-        pickMode={active}
+        pickMode
+        ignoreHydrogens={ignoreH}
         pickedSerials={pickedSerials}
         onAtomPick={onPick}
-        showLabels={showLabels}
+        showLabels={showLabels && !labelsLimited}
         theme={theme}
         height={320}
         ariaLabel="Structure preview for picking restraint atoms"

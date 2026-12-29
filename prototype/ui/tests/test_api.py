@@ -34,6 +34,15 @@ def test_system_metadata_defaults_and_examples(client) -> None:
     assert data["prototype_limits"]["lr_sweep_curve"] is True
     assert isinstance(data["workspace_notices"], list)
 
+    resources = client.get("/api/v1/system/resources")
+    assert resources.status_code == 200
+    stats = resources.json()
+    assert stats["timestamp"]
+    assert isinstance(stats["gpus"], list)
+    if stats["memory_total_bytes"] is not None:
+        assert stats["memory_used_bytes"] is not None
+        assert stats["memory_total_bytes"] > 0
+
     schema = client.get("/api/v1/meta/settings").json()
     assert [section["id"] for section in schema["sections"]] == [
         "run",

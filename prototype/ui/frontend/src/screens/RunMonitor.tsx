@@ -16,9 +16,9 @@ import {
   Toggle,
 } from '../components/ui';
 import { Icon } from '../components/Icon';
-import { LineChart, Sparkline } from '../components/Charts';
+import { LineChart } from '../components/Charts';
 import { LivePlots } from '../components/LivePlots';
-import type { LocalProgress, RunSnapshot } from '../types';
+import type { LocalProgress, ResourceStats, RunSnapshot } from '../types';
 import {
   ACTIVE_STATUSES,
   classNames,
@@ -198,6 +198,184 @@ function LiveLocalProgress({
   );
 }
 
+const RESOURCE_POLL_MS = 2000;
+
+function formatResourceBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes)) return '—';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  return formatBytes(bytes);
+}
+
+function usageFraction(used: number | null | undefined, total: number | null | undefined): number | null {
+  if (used == null || total == null || !Number.isFinite(used) || !Number.isFinite(total) || total <= 0) return null;
+  return Math.max(0, Math.min(1, used / total));
+}
+
+function normaliseResourceStats(payload: any): ResourceStats | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const raw = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+  const cpuPercent = finiteNumber(raw.cpu_percent);
+  const memoryUsed = finiteNumber(raw.memory_used_bytes);
+  const memoryTotal = finiteNumber(raw.memory_total_bytes);
+  const rawGpus = Array.isArray(raw.gpus) ? raw.gpus : [];
+  const gpus = rawGpus
+    .filter((gpu: any) => gpu && typeof gpu === 'object')
+    .map((gpu: any, index: number) => ({
+      index: finiteNumber(gpu.index) ?? index,
+      name: typeof gpu.name === 'string' && gpu.name ? gpu.name : `GPU ${index}`,
+      memory_used_bytes: finiteNumber(gpu.memory_used_bytes),
+      memory_total_bytes: finiteNumber(gpu.memory_total_bytes),
+      utilization_percent: finiteNumber(gpu.utilization_percent),
+    }));
+  if (cpuPercent == null && memoryUsed == null && gpus.length === 0) return null;
+  const loadAverage = Array.isArray(raw.load_average)
+    ? raw.load_average
+        .map((value: unknown) => finiteNumber(value))
+        .filter((value: number | null): value is number => value != null)
+    : null;
+  return {
+    timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : '',
+    cpu_percent: cpuPercent,
+    memory_used_bytes: memoryUsed,
+    memory_total_bytes: memoryTotal,
+    load_average: loadAverage,
+    gpus,
+  };
+}
+
+function ResourcePanel({ active }: { active: boolean }) {
+  const [stats, setStats] = useState<ResourceStats | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    if (!active) {
+      setStats(null);
+      setUnavailable(false);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch('/api/v1/system/resources');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const parsed = normaliseResourceStats(await response.json());
+        if (!parsed) throw new Error('Malformed resource payload');
+        if (cancelled) return;
+        setStats(parsed);
+        setUnavailable(false);
+      } catch {
+        if (!cancelled) setUnavailable(true);
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), RESOURCE_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [active]);
+
+  if (!active) return null;
+  const memoryFraction = stats ? usageFraction(stats.memory_used_bytes, stats.memory_total_bytes) : null;
+
+  return (
+    <div className="resource-panel" aria-label="Host and GPU resource usage">
+      <div className="resource-panel-head">
+        <span className="fact-label">System resources</span>
+        <span className="muted">live · every 2 s</span>
+      </div>
+      {unavailable && !stats ? (
+        <p className="resource-note" role="status">
+          System resource stats are unavailable right now.
+        </p>
+      ) : !stats ? (
+        <p className="resource-note" role="status">
+          Collecting resource stats…
+        </p>
+      ) : (
+        <>
+          <div className="resource-grid">
+            <div className="resource-metric">
+              <div className="resource-metric-head">
+                <span>CPU</span>
+                <strong className="mono tabular">
+                  {stats.cpu_percent != null ? `${Math.round(stats.cpu_percent)}%` : '—'}
+                </strong>
+              </div>
+              <ProgressBar
+                value={stats.cpu_percent != null ? Math.max(0, Math.min(1, stats.cpu_percent / 100)) : null}
+                label="CPU utilisation"
+                height={5}
+              />
+            </div>
+            <div className="resource-metric">
+              <div className="resource-metric-head">
+                <span>Host memory</span>
+                <strong className="mono tabular">
+                  {formatResourceBytes(stats.memory_used_bytes)} / {formatResourceBytes(stats.memory_total_bytes)}
+                </strong>
+              </div>
+              <ProgressBar value={memoryFraction} label="Host memory usage" height={5} />
+            </div>
+            {stats.load_average && stats.load_average.length > 0 && (
+              <div className="resource-metric">
+                <div className="resource-metric-head">
+                  <span>Load average</span>
+                  <strong className="mono tabular">
+                    {stats.load_average.map((value) => value.toFixed(2)).join(' · ')}
+                  </strong>
+                </div>
+              </div>
+            )}
+          </div>
+          {stats.gpus.length > 0 ? (
+            <div className="resource-gpu-list">
+              {stats.gpus.map((gpu) => (
+                <div key={gpu.index} className="resource-gpu">
+                  <div className="resource-metric-head">
+                    <span>
+                      GPU {gpu.index} · {gpu.name}
+                    </span>
+                    <strong className="mono tabular">
+                      {gpu.utilization_percent != null ? `${Math.round(gpu.utilization_percent)}% util` : 'util —'} · VRAM{' '}
+                      {formatResourceBytes(gpu.memory_used_bytes)} / {formatResourceBytes(gpu.memory_total_bytes)}
+                    </strong>
+                  </div>
+                  <div className="resource-gpu-bars">
+                    <ProgressBar
+                      value={
+                        gpu.utilization_percent != null
+                          ? Math.max(0, Math.min(1, gpu.utilization_percent / 100))
+                          : null
+                      }
+                      label={`GPU ${gpu.index} utilisation`}
+                      height={5}
+                    />
+                    <ProgressBar
+                      value={usageFraction(gpu.memory_used_bytes, gpu.memory_total_bytes)}
+                      tone="warning"
+                      label={`GPU ${gpu.index} VRAM usage`}
+                      height={5}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="resource-note">No GPU devices reported.</p>
+          )}
+          {unavailable && (
+            <p className="resource-note" role="status">
+              Resource polling is unavailable; showing the last sample.
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ElapsedValue({
   startedAt,
   elapsedSeconds,
@@ -292,19 +470,14 @@ const ConvergenceCard = memo(function ConvergenceCard({
             : 'Progress updates stream from the compute worker; the chart appears as soon as iteration 1 completes.'}
         </EmptyState>
       ) : (
-        <>
-          <div className="sparkline-row">
-            <Sparkline values={bestValues} height={38} ariaLabel="Best chi-squared trend" />
-          </div>
-          <LineChart
-            series={convergenceSeries}
-            markers={chartMarkers}
-            height={260}
-            xLabel="Global iteration"
-            yLabel="χ²"
-            ariaLabel="Convergence chart of best chi-squared per iteration"
-          />
-        </>
+        <LineChart
+          series={convergenceSeries}
+          markers={chartMarkers}
+          height={260}
+          xLabel="Global iteration"
+          yLabel="χ²"
+          ariaLabel="Convergence chart of best chi-squared per iteration"
+        />
       )}
     </Card>
   );
@@ -679,11 +852,21 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
 
   return (
     <div className="screen monitor-screen">
-      <div className="breadcrumb-row">
+      <nav className="breadcrumb-row breadcrumb-trail" aria-label="Breadcrumb">
         <Link to="/runs" className="text-link">
           <Icon name="arrow-left" size={14} /> Runs
         </Link>
-      </div>
+        <span className="breadcrumb-sep" aria-hidden="true">
+          /
+        </span>
+        <span className="breadcrumb-current">{snapshot.name}</span>
+        <span className="breadcrumb-sep" aria-hidden="true">
+          /
+        </span>
+        <span className="breadcrumb-current" aria-current="page">
+          Monitor
+        </span>
+      </nav>
       <header className="screen-head">
         <div>
           <div className="title-row">
@@ -698,9 +881,14 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         </div>
         <div className="head-actions wrap">
           {isActive && (
-            <Button variant="danger-ghost" icon="stop" onClick={() => setCancelOpen(true)}>
-              Cancel run
-            </Button>
+            <>
+              <Button variant="secondary" icon="chart" onClick={() => navigate(`/results/${snapshot.id}`)}>
+                View results
+              </Button>
+              <Button variant="danger-ghost" icon="stop" onClick={() => setCancelOpen(true)}>
+                Cancel run
+              </Button>
+            </>
           )}
           {!isActive && (
             <>
@@ -915,6 +1103,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             )}
           </>
         )}
+        <ResourcePanel active={isActive} />
       </Card>
 
       <div className="monitor-grid">

@@ -62,6 +62,7 @@ from models import (
     RunLaunchRequest,
     RunLaunchResponse,
     RunListResponse,
+    ResourceStats,
     RunSnapshot,
     SettingsDocument,
     SettingsDocumentCreate,
@@ -72,7 +73,7 @@ from models import (
     WorkspaceCreate,
     WorkspaceOverview,
 )
-from capabilities import gather_system
+from capabilities import gather_resource_stats, gather_system
 from runs import TERMINAL_EVENT_TYPES, RunManager
 from settings_schema import settings_schema
 from validation import validate_draft
@@ -275,6 +276,11 @@ def create_app(
             port,
             workspace_notices=store.legacy_notices,
         )
+
+    @app.get("/api/v1/system/resources")
+    def system_resources() -> ResourceStats:
+        """Return a best-effort host CPU, memory, load and GPU resource sample."""
+        return gather_resource_stats()
 
     @app.get("/api/v1/meta/settings")
     def meta_settings() -> dict[str, Any]:

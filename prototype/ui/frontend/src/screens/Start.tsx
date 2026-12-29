@@ -5,7 +5,15 @@ import { Link, useRoute } from '../router';
 import { Badge, Banner, Button, Card, EmptyState, Modal, Skeleton, StatusPill } from '../components/ui';
 import { Icon } from '../components/Icon';
 import type { ExampleSummary, RunSnapshot } from '../types';
-import { formatBytes, formatChi, formatDuration, formatRelative, isActiveStatus } from '../utils';
+import {
+  changedSettingsPaths,
+  draftSummary,
+  formatBytes,
+  formatChi,
+  formatDuration,
+  formatRelative,
+  isActiveStatus,
+} from '../utils';
 
 type ExampleAction = 'use' | 'solve';
 
@@ -22,6 +30,7 @@ export function StartScreen() {
     pushToast,
     draft,
     schema,
+    validation,
   } = useApp();
   const { navigate } = useRoute();
   const [recentRuns, setRecentRuns] = useState<RunSnapshot[] | null>(null);
@@ -128,22 +137,33 @@ export function StartScreen() {
       : 'CPU only'
     : 'Checking…';
 
+  const hasDraftContent = draftHasContent(draft, schema);
+  const draftChangedCount =
+    draft && schema ? changedSettingsPaths(schema, draft.settings, schema.defaults).length : 0;
+  const draftBlockingCount = validation
+    ? validation.issues.filter((issue) => issue.severity === 'error' || issue.requires_ack).length
+    : 0;
+  const draftReady = Boolean(validation?.ready && draftBlockingCount === 0);
+
   return (
     <div className="screen start-screen">
       <section className="hero-card">
         <div className="hero-copy">
           <span className="eyebrow">
-            <Icon name="logo" size={15} /> GALLOP workbench
+            <span className="brand-diamond" aria-hidden="true" />
+            GALLOP
           </span>
-          <h1>Solve a crystal structure with GALLOP</h1>
-          <p>
-            Prepare inputs with confidence, preview exactly what will run, watch the solve live, and
-            leave with a reproducible CIF and complete provenance.
-          </p>
+          <h1>Structure solution workbench</h1>
+          <p>Prepare inputs, launch runs, monitor progress and review results in one local workspace.</p>
           <div className="hero-actions">
             <Button variant="primary" size="lg" icon="play" onClick={handleNewRun}>
               New run
             </Button>
+            {hasDraftContent && (
+              <Button variant="secondary" size="lg" icon="sliders" onClick={() => navigate('/setup/data')}>
+                Continue draft
+              </Button>
+            )}
           </div>
           {workspace && (
             <div className="hero-workspace">
@@ -154,31 +174,12 @@ export function StartScreen() {
             </div>
           )}
         </div>
-        <div className="hero-motif" aria-hidden="true">
-          <svg viewBox="0 0 220 180" className="motif-svg">
-            <defs>
-              <linearGradient id="motifA" x1="0" x2="1" y1="0" y2="1">
-                <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.24" />
-                <stop offset="100%" stopColor="var(--accent-teal)" stopOpacity="0.12" />
-              </linearGradient>
-            </defs>
-            <polygon points="110,14 190,58 190,124 110,168 30,124 30,58" fill="url(#motifA)" stroke="var(--border-strong)" strokeWidth="1.2" />
-            <polygon points="110,40 162,69 162,115 110,144 58,115 58,69" fill="none" stroke="var(--primary)" strokeWidth="1.4" strokeDasharray="4 4" />
-            <circle cx="110" cy="92" r="5" fill="var(--primary)" />
-            <circle cx="80" cy="74" r="4" fill="var(--accent-teal)" />
-            <circle cx="143" cy="104" r="4" fill="var(--chart-calculated)" />
-            <circle cx="128" cy="63" r="3" fill="var(--text-muted)" />
-            <path d="M110 92 L80 74 M110 92 L143 104 M110 92 L128 63" stroke="var(--border-strong)" strokeWidth="1.6" />
-            <path d="M22 152 C56 128 86 160 118 136 S182 120 202 140" fill="none" stroke="var(--primary)" strokeWidth="1.8" opacity="0.55" />
-            <path d="M22 162 C56 140 88 168 120 148 S184 134 202 152" fill="none" stroke="var(--accent-teal)" strokeWidth="1.4" opacity="0.5" strokeDasharray="3 3" />
-          </svg>
-        </div>
       </section>
 
       {!dismissed && (
         <Card
-          title="First time here?"
-          subtitle="Three quick steps to a first reproducible result."
+          title="Getting started"
+          subtitle="Three steps from inputs to results."
           actions={
             <Button variant="ghost" size="sm" icon="x" onClick={dismissOnboarding}>
               Dismiss
@@ -190,39 +191,97 @@ export function StartScreen() {
             <li>
               <span className="checklist-num">1</span>
               <div>
-                <strong>Prepare or pick inputs</strong>
-                <p>Choose a packaged example or upload DASH, GSAS-II, TOPAS or SHELX files with Z-matrices.</p>
+                <strong>Add inputs</strong>
+                <p>Start a new run or load an example below. Setup checks files, structure and settings.</p>
               </div>
             </li>
             <li>
               <span className="checklist-num">2</span>
               <div>
-                <strong>Run an example</strong>
+                <strong>Launch</strong>
                 <p>
-                  Famotidine form B is a fast check. Use <em>Solve with defaults</em> on any example card to launch
-                  without visiting Setup, or open the example in Setup to inspect its settings first.
+                  Use <em>Solve with defaults</em> on an example, or review the plan in Setup before launching.
                 </p>
               </div>
             </li>
             <li>
               <span className="checklist-num">3</span>
               <div>
-                <strong>Understand results</strong>
-                <p>Inspect the structure, convergence, swarm distribution, profile and provenance — then download the CIF.</p>
+                <strong>Review</strong>
+                <p>Monitor active runs in Runs. Open Results for structure, charts, provenance and downloads.</p>
               </div>
             </li>
           </ol>
         </Card>
       )}
 
+      <Card
+        title="Current draft"
+        subtitle={workspace ? `Draft in ${workspace.name}.` : undefined}
+        className="draft-card"
+        actions={
+          hasDraftContent ? (
+            <Button variant="secondary" icon="sliders" onClick={() => navigate('/setup/data')}>
+              Continue in Setup
+            </Button>
+          ) : undefined
+        }
+      >
+        {!draft ? (
+          <div className="stack-sm">
+            <Skeleton height={22} />
+            <Skeleton height={18} width="60%" />
+          </div>
+        ) : !hasDraftContent ? (
+          <p className="muted">No files in the current draft. Start a new run or load an example below.</p>
+        ) : (
+          <div className="draft-summary">
+            <div className="title-row">
+              <strong>Draft: {draftSummary(draft)}</strong>
+              <Badge tone="primary">{draft.programme}</Badge>
+              {validation ? (
+                <Badge tone={draftReady ? 'success' : 'warning'}>
+                  {draftReady
+                    ? 'Ready to launch'
+                    : `Needs attention${draftBlockingCount > 0 ? ` · ${draftBlockingCount} blocking` : ''}`}
+                </Badge>
+              ) : (
+                <Badge>Checking…</Badge>
+              )}
+            </div>
+            <div className="draft-meta">
+              <span>
+                {draft.files.length} file{draft.files.length === 1 ? '' : 's'}
+              </span>
+              <span className="dot-sep">·</span>
+              <span>
+                {draftChangedCount} setting{draftChangedCount === 1 ? '' : 's'} changed from defaults
+              </span>
+              {draft.example_id && (
+                <>
+                  <span className="dot-sep">·</span>
+                  <span>Example: {draft.example_id}</span>
+                </>
+              )}
+              {draft.preset_id && (
+                <>
+                  <span className="dot-sep">·</span>
+                  <span>Preset: {draft.preset_id}</span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
+
       <div className="start-grid">
         <Card
-          title="System readiness"
-          subtitle="Live capability probe from the local GALLOP server."
+          title="System"
+          subtitle="Detected hardware, backend defaults and workspace root."
           className="readiness-card"
           actions={
             <Link to="/help/diagnostics" className="text-link">
-              Details & diagnostics <Icon name="arrow-right" size={14} />
+              Diagnostics <Icon name="arrow-right" size={14} />
             </Link>
           }
         >
@@ -275,14 +334,14 @@ export function StartScreen() {
               </div>
               {Object.keys(system.env_overrides).length > 0 && (
                 <Banner severity="info" title="Environment overrides present">
-                  {Object.keys(system.env_overrides).join(', ')} — shown in Diagnostics; explicit draft
-                  settings are snapshotted for each run.
+                  {Object.keys(system.env_overrides).join(', ')} — shown in Diagnostics; explicit draft settings are
+                  snapshotted for each run.
                 </Banner>
               )}
               <div className="readiness-foot">
                 <span className="mono">v{system.runtime.gallop}</span>
                 <span className="dot-sep">·</span>
-                <span>Loopback-only prototype server</span>
+                <span>Local server</span>
                 <span className="dot-sep">·</span>
                 <span>Compile {system.compile.available ? 'available' : 'unavailable'}</span>
               </div>
@@ -292,7 +351,7 @@ export function StartScreen() {
 
         <Card
           title="Examples"
-          subtitle="Repo-owned packaged datasets — no external data required."
+          subtitle="Packaged datasets included with GALLOP."
           className="examples-card"
         >
           {examples.length === 0 ? (
@@ -309,7 +368,9 @@ export function StartScreen() {
                   </div>
                   <div className="example-meta">
                     <Badge tone="primary">{example.programme}</Badge>
-                    <Badge>{example.zmatrices.length} Z-matrix{example.zmatrices.length === 1 ? '' : 'es'}</Badge>
+                    <Badge>
+                      {example.zmatrices.length} Z-matrix{example.zmatrices.length === 1 ? '' : 'es'}
+                    </Badge>
                     <Badge>{example.total_dof ?? '—'} DoF</Badge>
                     <Badge>{example.total_atoms ?? '—'} atoms</Badge>
                     <Badge>{example.files.length} files</Badge>
@@ -347,11 +408,15 @@ export function StartScreen() {
         subtitle={workspace ? `Latest activity in ${workspace.name}.` : undefined}
         actions={
           <Link to="/runs" className="text-link">
-            View all runs <Icon name="arrow-right" size={14} />
+            Open Runs <Icon name="arrow-right" size={14} />
           </Link>
         }
       >
-        {runsError && <Banner severity="danger" title="Could not load recent runs">{runsError}</Banner>}
+        {runsError && (
+          <Banner severity="danger" title="Could not load recent runs">
+            {runsError}
+          </Banner>
+        )}
         {recentRuns === null && !runsError ? (
           <div className="stack-sm">
             <Skeleton height={44} />
@@ -384,32 +449,32 @@ export function StartScreen() {
                 </tr>
               </thead>
               <tbody>
-                {(recentRuns ?? []).map((run) => (
-                  <tr key={run.id}>
-                    <td>
-                      <div className="cell-title">{run.name}</div>
-                      <div className="cell-sub mono">{run.id}</div>
-                    </td>
-                    <td>
-                      <StatusPill status={run.status} />
-                    </td>
-                    <td className="numeric mono">{formatChi(run.best_chisqd)}</td>
-                    <td className="numeric mono">{formatDuration(run.elapsed_seconds)}</td>
-                    <td className="mono">{run.resolved_backend ?? '—'}</td>
-                    <td>{formatRelative(run.created_at)}</td>
-                    <td className="actions-col">
-                      {isActiveStatus(run.status) ? (
-                        <Link to={`/runs/${run.id}`} className="text-link">
-                          Monitor
+                {(recentRuns ?? []).map((run) => {
+                  const active = isActiveStatus(run.status);
+                  const target = active ? `/runs/${run.id}` : `/results/${run.id}`;
+                  return (
+                    <tr key={run.id}>
+                      <td>
+                        <Link to={target} className="cell-title cell-title-link">
+                          {run.name}
                         </Link>
-                      ) : (
-                        <Link to={`/results/${run.id}`} className="text-link">
-                          Results
+                        <div className="cell-sub mono">{run.id}</div>
+                      </td>
+                      <td>
+                        <StatusPill status={run.status} />
+                      </td>
+                      <td className="numeric mono">{formatChi(run.best_chisqd)}</td>
+                      <td className="numeric mono">{formatDuration(run.elapsed_seconds)}</td>
+                      <td className="mono">{run.resolved_backend ?? '—'}</td>
+                      <td>{formatRelative(run.created_at)}</td>
+                      <td className="actions-col">
+                        <Link to={target} className="text-link">
+                          {active ? 'Monitor' : 'View results'}
                         </Link>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -464,8 +529,8 @@ export function StartScreen() {
         }
       >
         <p>
-          This resets the workspace draft to library defaults (files, settings, restraints and acknowledgements are
-          cleared). Past runs keep their own snapshots.
+          This resets the workspace draft to defaults (files, settings, restraints and acknowledgements are cleared).
+          Past runs keep their own snapshots.
         </p>
       </Modal>
     </div>

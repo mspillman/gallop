@@ -11,6 +11,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption, EChartsType } from 'echarts/core';
 import type { LearningRateResult, ProfileSeries, SwarmSeries } from '../types';
+import './charts-monitor.css';
 
 echarts.use([
   EChartsLineChart,
@@ -329,7 +330,15 @@ function axisLineStyle(palette: ChartPalette) {
 
 type ChartEventHandlers = Record<string, (params: any) => void>;
 
+interface ZoomBoxRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 const CHART_EVENTS = ['click', 'mouseover', 'globalout', 'datazoom', 'updateAxisPointer'];
+const MIN_BOX_ZOOM_PX = 8;
 
 function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {}) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -338,6 +347,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
   handlersRef.current = handlers;
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [zoomBox, setZoomBox] = useState<ZoomBoxRect | null>(null);
 
   useEffect(() => {
     if (!container) return;
@@ -391,6 +401,116 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     }
   }, [option, ready]);
 
+  // Rectangular drag-to-zoom: wheel zoom stays with ECharts' inside dataZoom,
+  // while drag draws a selection box and dispatches a dataZoom range on release.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!container || !ready || !chart) return;
+    let drag: { startX: number; startY: number; moved: boolean } | null = null;
+    let swallowClick: ((event: MouseEvent) => void) | null = null;
+
+    const localPoint = (event: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
+
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const { x, y } = localPoint(event);
+      if (x < 0 || y < 0) return;
+      if (container.clientWidth > 0 && x > container.clientWidth) return;
+      if (container.clientHeight > 0 && y > container.clientHeight) return;
+      drag = { startX: x, startY: y, moved: false };
+    };
+
+    const onMouseMove = (event: MouseEvent) => {
+      if (!drag) return;
+      const { x, y } = localPoint(event);
+      const width = Math.abs(x - drag.startX);
+      const height = Math.abs(y - drag.startY);
+      if (width >= MIN_BOX_ZOOM_PX || height >= MIN_BOX_ZOOM_PX) drag.moved = true;
+      setZoomBox({
+        left: Math.min(drag.startX, x),
+        top: Math.min(drag.startY, y),
+        width,
+        height,
+      });
+    };
+
+    const onMouseUp = (event: MouseEvent) => {
+      if (!drag) return;
+      const { startX, moved } = drag;
+      drag = null;
+      setZoomBox(null);
+      if (!moved) return;
+      const { x } = localPoint(event);
+      if (Math.abs(x - startX) < MIN_BOX_ZOOM_PX) return;
+      const convert = (pixel: number): number => {
+        try {
+          const converted = chart.convertFromPixel({ xAxisIndex: 0 }, pixel);
+          if (typeof converted === 'number') return converted;
+          if (Array.isArray(converted) && Number.isFinite(Number(converted[0]))) return Number(converted[0]);
+        } catch {
+          /* ignore conversions outside the grid */
+        }
+        return Number.NaN;
+      };
+      const startValue = convert(Math.min(startX, x));
+      const endValue = convert(Math.max(startX, x));
+      if (!Number.isFinite(startValue) || !Number.isFinite(endValue) || startValue === endValue) return;
+      // Convert the selected value range to percentages so the chart's datazoom
+      // event reports start/end and the zoom persists across option rebuilds.
+      let action: { type: string; start?: number; end?: number; startValue?: number; endValue?: number } = {
+        type: 'dataZoom',
+        startValue,
+        endValue,
+      };
+      try {
+        const rawOption = chart.getOption() as any;
+        const xAxisOption = Array.isArray(rawOption?.xAxis) ? rawOption.xAxis[0] : rawOption?.xAxis;
+        const axisMin = Number(xAxisOption?.min);
+        const axisMax = Number(xAxisOption?.max);
+        if (Number.isFinite(axisMin) && Number.isFinite(axisMax) && axisMax > axisMin) {
+          const low = Math.max(0, ((Math.min(startValue, endValue) - axisMin) / (axisMax - axisMin)) * 100);
+          const high = Math.min(100, ((Math.max(startValue, endValue) - axisMin) / (axisMax - axisMin)) * 100);
+          if (high > low) action = { type: 'dataZoom', start: low, end: high };
+        }
+      } catch {
+        /* fall back to startValue/endValue when option metadata is unavailable */
+      }
+      try {
+        chart.dispatchAction(action);
+      } catch {
+        return;
+      }
+      // The drag also emits a click; swallow it so click-to-select does not fire.
+      if (swallowClick) container.removeEventListener('click', swallowClick, true);
+      swallowClick = (clickEvent: MouseEvent) => {
+        clickEvent.stopPropagation();
+        clickEvent.preventDefault();
+      };
+      container.addEventListener('click', swallowClick, true);
+      window.setTimeout(() => {
+        if (swallowClick) {
+          container.removeEventListener('click', swallowClick, true);
+          swallowClick = null;
+        }
+      }, 0);
+    };
+
+    container.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      container.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      if (swallowClick) container.removeEventListener('click', swallowClick, true);
+      drag = null;
+      setZoomBox(null);
+    };
+  }, [container, ready]);
+
   const resetZoom = useCallback(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -401,7 +521,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     }
   }, []);
 
-  return { containerRef: setContainer, chartRef, ready, failed, resetZoom };
+  return { containerRef: setContainer, chartRef, ready, failed, resetZoom, zoomBox };
 }
 
 function useChartZoom() {
@@ -428,6 +548,7 @@ function ChartSurface({
   failed,
   fallback,
   hidden = false,
+  zoomBox = null,
 }: {
   containerRef: (node: HTMLDivElement | null) => void;
   height: number;
@@ -435,6 +556,7 @@ function ChartSurface({
   failed: boolean;
   fallback: ReactNode;
   hidden?: boolean;
+  zoomBox?: ZoomBoxRect | null;
 }) {
   if (hidden) {
     return (
@@ -452,6 +574,13 @@ function ChartSurface({
         role="img"
         aria-label={ariaLabel}
       />
+      {zoomBox && zoomBox.width > 0 && zoomBox.height > 0 && (
+        <div
+          className="chart-zoom-box"
+          aria-hidden="true"
+          style={{ left: zoomBox.left, top: zoomBox.top, width: zoomBox.width, height: zoomBox.height }}
+        />
+      )}
       {failed && (
         <div className="chart-fallback" role="img" aria-label={ariaLabel}>
           {fallback}
@@ -601,7 +730,7 @@ export function buildLineOption({
         end: zoom.end,
         filterMode: 'none',
         zoomOnMouseWheel: true,
-        moveOnMouseMove: true,
+        moveOnMouseMove: false,
         moveOnMouseWheel: false,
       },
     ],
@@ -654,7 +783,7 @@ export function LineChart({
     [series, markers, xLabel, yLabel, logY, selectedX, palette, zoomed],
   );
   const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
-  const { containerRef, chartRef, ready, failed, resetZoom } = useEChart(option, handlers);
+  const { containerRef, chartRef, ready, failed, resetZoom, zoomBox } = useEChart(option, handlers);
 
   useEffect(() => {
     if (!ready || !onSelectX) return;
@@ -746,6 +875,7 @@ export function LineChart({
         failed={failed}
         fallback={<p>{fallbackSummary}</p>}
         hidden={!hasData}
+        zoomBox={zoomBox}
       />
     </div>
   );
@@ -807,7 +937,7 @@ export function SwarmPlot({
     null,
   );
   const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
-  const { containerRef, ready, failed, resetZoom } = useEChart(
+  const { containerRef, ready, failed, resetZoom, zoomBox } = useEChart(
     useMemo(
       () =>
         buildSwarmOption({
@@ -864,10 +994,11 @@ export function SwarmPlot({
   };
   const readout = hover
     ? `Swarm S${hover.swarm} · particle ${hover.particle + 1} · χ² ${fmtMetric(hover.chisqd, 2)}${hover.best ? ' · global best' : ''}`
-    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ².`;
-  const fallbackText = `Swarm distribution: ${data.total_particles.toLocaleString()} particles across ${nSwarms} swarms${
-    data.sampled ? ' (sampled view)' : ''
-  }. Best χ² ${fmtMetric(data.best_chisqd, 2)}, median ${fmtMetric(data.percentiles?.p50, 2)}.`;
+    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom.`;
+  const sampledCountLabel = data.sampled
+    ? `Showing ${finite.length.toLocaleString()} of ${data.total_particles.toLocaleString()} particles (sampled view)`
+    : `${data.total_particles.toLocaleString()} particles`;
+  const fallbackText = `Swarm distribution: ${sampledCountLabel} across ${nSwarms} swarms. Best χ² ${fmtMetric(data.best_chisqd, 2)}, median ${fmtMetric(data.percentiles?.p50, 2)}.`;
 
   return (
     <div className="chart-wrap">
@@ -880,8 +1011,7 @@ export function SwarmPlot({
             <span className="legend-swatch legend-swatch-best" /> Best particle
           </span>
           <span className="legend-meta">
-            {data.total_particles.toLocaleString()} particles · {nSwarms} swarms
-            {data.sampled ? ' · sampled view' : ''}
+            {sampledCountLabel} · {nSwarms} swarms
             {logState ? ' · log scale' : ''}
           </span>
         </div>
@@ -914,6 +1044,7 @@ export function SwarmPlot({
         failed={failed}
         fallback={<p>{fallbackText}</p>}
         hidden={!hasData}
+        zoomBox={zoomBox}
       />
       <div className="chart-readout" aria-live="polite">
         {readout}
@@ -1059,7 +1190,7 @@ export function buildSwarmOption({
         end: zoom.end,
         filterMode: 'none',
         zoomOnMouseWheel: true,
-        moveOnMouseMove: true,
+        moveOnMouseMove: false,
         moveOnMouseWheel: false,
       },
     ],
@@ -1245,7 +1376,7 @@ export function buildProfileOption({
         end: zoom.end,
         filterMode: 'none',
         zoomOnMouseWheel: true,
-        moveOnMouseMove: true,
+        moveOnMouseMove: false,
         moveOnMouseWheel: false,
       },
     ],
@@ -1306,7 +1437,7 @@ export function ProfileChart({
     [onDataZoom, points],
   );
 
-  const { containerRef, failed, resetZoom } = useEChart(option, handlers);
+  const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
   useEffect(() => {
     resetZoomState();
     resetZoom();
@@ -1317,10 +1448,11 @@ export function ProfileChart({
     setVisibility((current) => ({ ...current, [key]: !current[key] }));
   const readout = cursor
     ? `Cursor · ${axisName} ${fmtMetric(cursor.x, 3)} · Observed ${fmtMetric(cursor.observed, 2)} · Calculated ${fmtMetric(cursor.calculated, 2)} · Residual ${fmtMetric(cursor.residual, 2)}`
-    : `Hover or drag across the profile to read ${axisName}, observed, calculated and residual values.`;
-  const fallbackText = `Profile series: ${points.length} points (${axisName}${
-    data.downsampled ? `, downsampled ×${data.stride}` : ''
-  }). ΔI/σ max ${fmtMetric(Math.max(...points.map((point) => Math.abs(point.residual)), 0), 2)}.`;
+    : `Hover across the profile to read ${axisName}, observed, calculated and residual values; drag to box-zoom, scroll to zoom.`;
+  const fallbackText = `Profile series: ${points.length.toLocaleString()} points (${axisName}). ΔI/σ max ${fmtMetric(
+    Math.max(...points.map((point) => Math.abs(point.residual)), 0),
+    2,
+  )}.`;
 
   return (
     <div className="chart-wrap">
@@ -1350,7 +1482,6 @@ export function ProfileChart({
           >
             <span className="legend-swatch" style={{ background: palette.residual }} /> Residual ΔI/σ
           </button>
-          {data.downsampled && <span className="legend-meta">downsampled ×{data.stride}</span>}
         </div>
         <div className="chart-controls">
           <button
@@ -1373,6 +1504,7 @@ export function ProfileChart({
         failed={failed}
         fallback={<p>{fallbackText}</p>}
         hidden={!hasData}
+        zoomBox={zoomBox}
       />
       {showReadout && (
         <div className="chart-readout" aria-live="polite">
@@ -1563,7 +1695,7 @@ export function LearningRateChart({
   const palette = useChartPalette();
   const sweep = useMemo(() => normaliseLrSweep(data, selectedLr), [data, selectedLr]);
   const option = useMemo(() => buildLrSweepOption({ sweep, palette }), [sweep, palette]);
-  const { containerRef, failed } = useEChart(option);
+  const { containerRef, failed, zoomBox } = useEChart(option);
   const hasData = sweep.points.length > 0;
   const selectedLabel = sweep.selected
     ? `Selected lr ${fmtLr(sweep.selected.learningRate)} · raw loss ${fmtMetric(sweep.selected.loss, 2)} · loss / min ${fmtMetric(sweep.selected.normalised, 3)}`
@@ -1592,6 +1724,7 @@ export function LearningRateChart({
         failed={failed}
         fallback={<p>{selectedLabel}</p>}
         hidden={!hasData}
+        zoomBox={zoomBox}
       />
       <div className="chart-readout" aria-live="polite">
         {hasData ? selectedLabel : 'No per-trial sweep samples recorded.'}

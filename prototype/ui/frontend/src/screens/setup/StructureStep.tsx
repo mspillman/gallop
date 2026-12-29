@@ -1,8 +1,9 @@
 import { useApp } from '../../state';
-import { Badge, Banner, Button, Card, EmptyState, Field, NumberInput, Skeleton, StatTile, TextInput, Toggle } from '../../components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Field, NumberInput, Skeleton, TextInput, Toggle } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import { RestraintEditor } from './RestraintEditor';
-import { formatCompact, formatNumber, getPath, valuesEqual } from '../../utils';
+import { formatNumber, getPath, valuesEqual } from '../../utils';
+import './structure-step.css';
 
 export function StructureStep({ onNext }: { onNext: () => void }) {
   const { draft, updateDraft, validation, schema, validating } = useApp();
@@ -10,7 +11,6 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
   const structure = validation?.structure ?? null;
   const issues = validation?.issues ?? [];
   const defaults = schema?.defaults ?? {};
-  const planned = validation?.planned ?? {};
   const rawName = draft.launch.structure_name ?? '';
   const primary = draft.files.find((file) => file.role === 'primary' || (draft.programme === 'SHELX' && file.role === 'cell'));
   const fallbackName = primary ? primary.original_name.replace(/\.[^.]+$/, '').replace(/_/g, ' ') : 'Untitled structure';
@@ -55,27 +55,6 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
               <Badge tone="neutral">derived</Badge>
             </div>
           </Field>
-          <Field
-            label="Temperature"
-            htmlFor="structure-temperature"
-            unit="K"
-            changed={tempChanged}
-            help="Data-collection temperature written to the output CIF when greater than 0. Use 0 when unknown."
-          >
-            <NumberInput
-              id="structure-temperature"
-              value={temperature}
-              min={0}
-              step={0.1}
-              meta={{ min: 0 }}
-              onChange={(value) =>
-                updateDraft((next) => {
-                  next.settings.structure.temperature = Math.max(0, value);
-                })
-              }
-              style={{ maxWidth: 180 }}
-            />
-          </Field>
         </div>
         <div className="identity-toggle">
           <Toggle
@@ -101,6 +80,33 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
             <strong>{effectiveIgnoreH ? 'hydrogens removed' : 'hydrogens included'}</strong>
           </span>
         </div>
+        <details className="advanced-details">
+          <summary>Advanced</summary>
+          <div className="form-grid two-col advanced-details-body">
+            <Field
+              label="Data collection temperature"
+              htmlFor="structure-temperature"
+              unit="K"
+              changed={tempChanged}
+              help="Optional. Written to the output CIF metadata only; use 0 when unknown."
+              hint="Optional. Used only as CIF metadata in output files; use 0 when unknown."
+            >
+              <NumberInput
+                id="structure-temperature"
+                value={temperature}
+                min={0}
+                step={0.1}
+                meta={{ min: 0 }}
+                onChange={(value) =>
+                  updateDraft((next) => {
+                    next.settings.structure.temperature = Math.max(0, value);
+                  })
+                }
+                style={{ maxWidth: 180 }}
+              />
+            </Field>
+          </div>
+        </details>
       </Card>
 
       {hConflict && ignoreH && (
@@ -168,12 +174,11 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
           )}
         </Card>
       )}
-      <div className="structure-grid">
-        <Card
-          title="Unit cell & symmetry"
-          subtitle="Resolved from the primary data file or SHELX CIF/INS."
-          actions={validating && !structure ? <Skeleton width={70} height={20} /> : null}
-        >
+      <Card
+        title="Unit cell & symmetry"
+        subtitle="Resolved from the primary data file or SHELX CIF/INS."
+        actions={validating && !structure ? <Skeleton width={70} height={20} /> : null}
+      >
           {!structure ? (
             <EmptyState icon="cube" compact title="Structure summary pending">
               {validating
@@ -213,52 +218,9 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                   </div>
                 </div>
               )}
-            </>
-          )}
-        </Card>
-
-        <Card title="Data & reflections" subtitle="Selection reflects the current reflection percentage and cutoff.">
-          {!structure ? (
-            <div className="stack-sm">
-              <Skeleton height={34} />
-              <Skeleton height={34} width="75%" />
-            </div>
-          ) : (
-            <>
-              <div className="mini-stats">
-                <StatTile
-                  label="Reflections"
-                  value={`${formatCompact(structure.reflections_selected)} / ${formatCompact(structure.reflections_available)}`}
-                  sub={`${planned.reflection_percentage ?? 100}% included`}
-                />
-                <StatTile
-                  label="Resolution"
-                  value={structure.resolution != null ? formatNumber(structure.resolution, 3) : '—'}
-                  unit="Å"
-                  sub="lowest-resolution d-spacing"
-                />
-                <StatTile
-                  label="Wavelength"
-                  value={structure.wavelength != null ? formatNumber(structure.wavelength, 5) : '—'}
-                  unit="Å"
-                />
-                <StatTile
-                  label="Pawley χ²"
-                  value={structure.pawley_chi_sq != null ? formatNumber(structure.pawley_chi_sq, 2) : '—'}
-                  sub={structure.profile_available ? 'profile plots available' : 'profile unavailable'}
-                />
-              </div>
-              <div className="data-chip-row">
-                <Badge tone={structure.profile_available ? 'teal' : 'neutral'} icon={structure.profile_available ? 'check' : 'info'}>
-                  DASH profile data {structure.profile_available ? 'available' : 'unavailable'}
-                </Badge>
-                <Badge tone="neutral">Source {structure.source}</Badge>
-                <Badge tone="neutral">{structure.atom_labels.length} atom labels</Badge>
-              </div>
-            </>
-          )}
-        </Card>
-      </div>
+          </>
+        )}
+      </Card>
 
       <Card
         title="Fragments & degrees of freedom"

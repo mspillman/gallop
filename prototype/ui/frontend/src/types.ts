@@ -113,6 +113,22 @@ export interface LearningRateResult {
   learning_rate?: number | null;
 }
 
+export interface DataPreview {
+  programme: string;
+  x_label: string;
+  x: number[];
+  observed: number[];
+  x_min?: number | null;
+  x_max?: number | null;
+  n_points?: number | null;
+  wavelength?: number | null;
+  resolution?: number | null;
+  reflections_available?: number | null;
+  reflections_selected?: number | null;
+  pawley_chi_sq?: number | null;
+  profile_available: boolean;
+}
+
 export interface StructureSummary {
   name: string;
   slug: string;
@@ -159,6 +175,7 @@ export interface ValidationResult {
   backend_preview?: BackendPreview | null;
   planned: Record<string, any>;
   changed_fields: string[];
+  data_preview?: DataPreview | null;
 }
 
 export interface ExampleSummary {
@@ -180,6 +197,23 @@ export interface DeviceInfo {
   capability: string | null;
   available: boolean;
   reason?: string | null;
+}
+
+export interface ResourceGpu {
+  index: number;
+  name: string;
+  memory_used_bytes?: number | null;
+  memory_total_bytes?: number | null;
+  utilization_percent?: number | null;
+}
+
+export interface ResourceStats {
+  timestamp: string;
+  cpu_percent?: number | null;
+  memory_used_bytes?: number | null;
+  memory_total_bytes?: number | null;
+  load_average?: number[] | null;
+  gpus: ResourceGpu[];
 }
 
 export interface SystemInfo {

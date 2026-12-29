@@ -58,6 +58,17 @@ function RunsIndex() {
   const [deleteTarget, setDeleteTarget] = useState<RunSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const selectTab = (next: 'active' | 'history') => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', next);
+      window.history.replaceState(null, '', url);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const loadRuns = useCallback(async () => {
     if (!workspaceId) return;
     try {
@@ -198,7 +209,7 @@ function RunsIndex() {
         <div>
           <h1>Runs</h1>
           <p className="screen-sub">
-            Live monitor, queue and persistent history for <strong>{workspace?.name ?? workspaceId}</strong>. Runs continue
+            Active runs, queue and run history for <strong>{workspace?.name ?? workspaceId}</strong>. Runs continue
             server-side when you navigate away or refresh.
           </p>
         </div>
@@ -219,7 +230,7 @@ function RunsIndex() {
         <Tabs
           ariaLabel="Runs view"
           value={tab ?? 'history'}
-          onChange={(id) => setTab(id as 'active' | 'history')}
+          onChange={(id) => selectTab(id as 'active' | 'history')}
           tabs={[
             { id: 'active', label: 'Active & queue', icon: 'play', count: activeRuns.length },
             { id: 'history', label: 'History', icon: 'list', count: historyRuns.length },
@@ -279,8 +290,11 @@ function RunsIndex() {
                       <p className="screen-sub mono">{run.id}</p>
                     </div>
                     <div className="row-gap-sm">
-                      <Button variant="secondary" icon="chart" onClick={() => navigate(`/runs/${run.id}`)}>
+                      <Button variant="secondary" icon="play" onClick={() => navigate(`/runs/${run.id}`)}>
                         Open monitor
+                      </Button>
+                      <Button variant="ghost" icon="chart" onClick={() => navigate(`/results/${run.id}`)}>
+                        View results
                       </Button>
                       <Button variant="danger-ghost" icon="stop" onClick={() => setCancelTarget(run)}>
                         Cancel
@@ -327,7 +341,7 @@ function RunsIndex() {
       ) : (
         <Card
           title="Run history"
-          subtitle="Every run is a persistent record with snapshotted inputs, settings, logs and downloads."
+          subtitle="Open a run's results, monitor, or reuse its inputs and settings."
           actions={
             runs && runs.length > 0 ? (
               <div className="history-filters">
@@ -336,7 +350,7 @@ function RunsIndex() {
                   <TextInput
                     value={search}
                     onChange={setSearch}
-                    placeholder="Search name, id, programme, backend…"
+                    placeholder="Search name, id, program, backend…"
                     aria-label="Search run history"
                   />
                 </div>
@@ -403,7 +417,7 @@ function RunsIndex() {
                       <th>Status</th>
                       <th className="numeric">Best χ²</th>
                       <th className="numeric">Elapsed</th>
-                      <th>Programme</th>
+                      <th>Program</th>
                       <th>Backend</th>
                       <th>Created</th>
                       <th className="actions-col">Actions</th>
@@ -421,7 +435,9 @@ function RunsIndex() {
                           />
                         </td>
                         <td>
-                          <div className="cell-title">{run.name}</div>
+                          <Link to={`/results/${run.id}`} className="cell-title cell-title-link">
+                            {run.name}
+                          </Link>
                           <div className="cell-sub mono">{run.id}</div>
                         </td>
                         <td>
@@ -440,8 +456,14 @@ function RunsIndex() {
                               icon="chart"
                               onClick={() => navigate(`/results/${run.id}`)}
                             >
-                              Results
+                              View results
                             </Button>
+                            <IconButton
+                              icon="terminal"
+                              label={`Open monitor for ${run.name}`}
+                              size="sm"
+                              onClick={() => navigate(`/runs/${run.id}`)}
+                            />
                             <IconButton
                               icon="copy"
                               label={`Duplicate ${run.name} into a draft`}

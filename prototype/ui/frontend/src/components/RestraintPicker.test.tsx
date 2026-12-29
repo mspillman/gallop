@@ -181,10 +181,14 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    fireEvent.click(screen.getByRole('button', { name: /Pick from viewer for restraint 1/i }));
     const hydrogen = screen.getByRole('button', { name: /H1/ });
     expect((hydrogen as HTMLButtonElement).disabled).toBe(true);
 
+    await waitFor(() =>
+      expect(
+        [...mockViewer.setClickable.mock.calls].some((call: any[]) => call[1] === true),
+      ).toBe(true),
+    );
     const activeClickable = [...mockViewer.setClickable.mock.calls]
       .reverse()
       .find((call: any[]) => call[1] === true);
@@ -236,11 +240,8 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    fireEvent.click(screen.getByRole('button', { name: /Pick from viewer for restraint 1/i }));
     fireEvent.click(screen.getByRole('button', { name: /^C1\b/ }));
     fireEvent.click(screen.getByRole('button', { name: /^C2\b/ }));
-
-    fireEvent.click(screen.getByRole('button', { name: /Pick from viewer for restraint 2/i }));
     for (const label of ['C1', 'C2', 'C3', 'C4']) {
       fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^${label}\\b`) })[0]);
     }
@@ -266,7 +267,6 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    fireEvent.click(screen.getByRole('button', { name: /Pick from viewer for restraint 1/i }));
     for (const label of ['C1', 'C2', 'C3', 'C4']) {
       fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}\\b`) }));
     }
@@ -287,7 +287,6 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness preview={DUPLICATE_PREVIEW} />);
     await waitForViewer();
 
-    fireEvent.click(screen.getByRole('button', { name: /Pick from viewer for restraint 1/i }));
     // Pick C1/C2 from the second fragment to disambiguate duplicate labels.
     const secondFragment = screen.getByText('frag_b.zmatrix').parentElement!;
     const buttons = secondFragment.querySelectorAll('button');
@@ -313,13 +312,31 @@ describe('RestraintPicker in restraint editor', () => {
     });
   });
 
-  it('handles a missing preview gracefully', () => {
+  it('handles a missing preview gracefully and keeps manual label entry', () => {
     render(<EditorHarness preview={null} />);
     expect(screen.getByText('Structure preview unavailable')).toBeTruthy();
-    expect(
-      (screen.getByRole('button', { name: /Pick from viewer for restraint 1/i }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect(screen.queryByRole('button', { name: /Pick from viewer/i })).toBeNull();
+    expect((screen.getByLabelText('Atom 1') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('creates a distance restraint on the first viewer click when no rows exist', async () => {
+    storeDraft.settings.optimiser.restraints = [];
+    render(<EditorHarness />);
+    await waitForViewer();
+
+    fireEvent.click(screen.getByRole('button', { name: /^C1\b/ }));
+    expect(storeDraft.settings.optimiser.restraints).toHaveLength(1);
+    expect(storeDraft.settings.optimiser.restraints[0]).toMatchObject({
+      type: 'distance',
+      atom1: 'C1',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^C2\b/ }));
+    expect(storeDraft.settings.optimiser.restraints[0]).toMatchObject({
+      type: 'distance',
+      atom1: 'C1',
+      atom2: 'C2',
+      value: 1.75,
+    });
   });
 });
 

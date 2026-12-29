@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../../api';
 import { useApp } from '../../state';
 import { Badge, Banner, Button, Card, Drawer, IssueList } from '../../components/ui';
 import { Icon } from '../../components/Icon';
-import type { Issue } from '../../types';
+import type { Issue, RunSnapshot } from '../../types';
 import {
   changedSettingsPaths,
   formatBytes,
@@ -10,9 +11,16 @@ import {
   formatNumber,
   formatValue,
   getPath,
+  isActiveStatus,
   issueStepForField,
   roleLabel,
 } from '../../utils';
+import './review-step.css';
+
+function activeRunDevice(run: RunSnapshot): string {
+  const direct = run.device ?? (run.metadata?.device as string | undefined) ?? '';
+  return String(direct).trim().toLowerCase();
+}
 
 export function ReviewStep({
   onEdit,
@@ -31,8 +39,21 @@ export function ReviewStep({
   launchError: string | null;
   launchIssues: Issue[];
 }) {
-  const { draft, updateDraft, validation, schema, system } = useApp();
+  const { draft, updateDraft, validation, schema, system, activeRun } = useApp();
   const [diffOpen, setDiffOpen] = useState(false);
+  const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listRuns({ status: 'active' })
+      .then((runs) => {
+        if (!cancelled) setActiveRuns(runs);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRun?.id, activeRun?.status]);
   if (!draft) return null;
   const structure = validation?.structure ?? null;
   const planned = validation?.planned ?? {};
@@ -44,6 +65,21 @@ export function ReviewStep({
   const runtime = system;
   const ackIssues = issues.filter((issue) => issue.requires_ack);
   const blocked = !validation?.ready || blockers.length > 0;
+  const activeRunMap = new Map<string, RunSnapshot>();
+  if (activeRun) activeRunMap.set(activeRun.id, activeRun);
+  for (const run of activeRuns) activeRunMap.set(run.id, run);
+  const allActiveRuns = Array.from(activeRunMap.values()).filter((run) => isActiveStatus(run.status));
+  const requestedDevice = String(
+    planned.device ?? validation?.backend_preview?.device ?? draft.settings.run?.device ?? '',
+  )
+    .trim()
+    .toLowerCase();
+  const conflictingRun = requestedDevice
+    ? allActiveRuns.find((run) => {
+        const device = activeRunDevice(run);
+        return device.length > 0 && device === requestedDevice;
+      })
+    : undefined;
 
   const labelFor = (path: string): string => {
     for (const section of schema?.sections ?? []) {
@@ -56,6 +92,7 @@ export function ReviewStep({
   return (
     <div className="step-content review-step">
       <Card
+        className="review-card review-status-card"
         title="Review & launch"
         subtitle="Everything below is derived from the validated draft and will be snapshotted immutably at launch."
         actions={
@@ -73,6 +110,14 @@ export function ReviewStep({
           <Banner severity="success" title="Ready to launch">
             No blocking issues. Inputs, structure, effective settings and backend resolution are consistent for this
             host.
+          </Banner>
+        )}
+        {conflictingRun && (
+          <Banner severity="warning" title="A run is already using this device">
+            <strong>{conflictingRun.name}</strong> is {conflictingRun.status.replace(/_/g, ' ')} on{' '}
+            <span className="mono">{activeRunDevice(conflictingRun) || conflictingRun.device}</span>. Launching now
+            will share that GPU/device with the active run. Consider <strong>Add to queue</strong> so this run starts
+            after it finishes, or choose a different device in Run settings.
           </Banner>
         )}
         {ackIssues.length > 0 && (
@@ -112,6 +157,7 @@ export function ReviewStep({
 
       <div className="review-grid">
         <Card
+          className="review-card"
           title="Inputs & provenance"
           subtitle={draft.example_id ? `Loaded from packaged example ${draft.example_id}.` : 'Workspace uploads; copied into the run snapshot at launch.'}
           actions={
@@ -142,12 +188,13 @@ export function ReviewStep({
             </ul>
           )}
           <p className="field-hint">
-            Programme <strong>{draft.programme}</strong>. Launch copies these exact files into <code>runs/&lt;id&gt;/inputs</code>{' '}
+            Program <strong>{draft.programme}</strong>. Launch copies these exact files into <code>runs/&lt;id&gt;/inputs</code>{' '}
             with hashes in the manifest; later edits never change what ran.
           </p>
         </Card>
 
         <Card
+          className="review-card"
           title="Structure snapshot"
           subtitle="Parse-only preview from the same IO/core parsers used by Runner."
           actions={
@@ -212,6 +259,7 @@ export function ReviewStep({
         </Card>
 
         <Card
+          className="review-card"
           title="Effective run plan"
           subtitle={
             draft.preset_id
@@ -226,9 +274,9 @@ export function ReviewStep({
         >
           <dl className="review-dl">
             <div>
-              <dt>Plan</dt>
+              <dt>Independent runs</dt>
               <dd>
-                {planned.n_GALLOP_runs ?? '—'} GALLOP run{Number(planned.n_GALLOP_runs) === 1 ? '' : 's'} ×{' '}
+                {planned.n_GALLOP_runs ?? '—'} independent run{Number(planned.n_GALLOP_runs) === 1 ? '' : 's'} ×{' '}
                 {planned.n_GALLOP_iters ?? '—'} iterations × {planned.n_LO_iters ?? '—'} LO steps ({planned.optimiser ?? '—'})
               </dd>
             </div>
@@ -266,6 +314,7 @@ export function ReviewStep({
         </Card>
 
         <Card
+          className="review-card review-hardware-card"
           title="Hardware & resolved backend"
           subtitle="Requested execution mapped onto this host's capabilities."
           actions={
@@ -313,7 +362,11 @@ export function ReviewStep({
           )}
         </Card>
 
-        <Card title="Planned outputs" subtitle="Artifacts written under the run folder and downloadable over HTTP." className="review-outputs">
+        <Card
+          title="Planned outputs"
+          subtitle="Artifacts written under the run folder and downloadable over HTTP."
+          className="review-card review-outputs"
+        >
           <ul className="output-list">
             {(planned.outputs ?? []).map((item: string) => (
               <li key={item}>
@@ -327,7 +380,11 @@ export function ReviewStep({
           </p>
         </Card>
 
-        <Card title="Warnings & notes" subtitle="Non-blocking items recorded in provenance and the run log.">
+        <Card
+          className="review-card"
+          title="Warnings & notes"
+          subtitle="Non-blocking items recorded in provenance and the run log."
+        >
           {warnings.length === 0 && infos.length === 0 ? (
             <p className="muted">No warnings for this plan.</p>
           ) : (

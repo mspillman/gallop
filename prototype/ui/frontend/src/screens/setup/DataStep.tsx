@@ -2,10 +2,18 @@ import { useRef, useState } from 'react';
 import { api } from '../../api';
 import { useApp } from '../../state';
 import { Link } from '../../router';
-import { Badge, Banner, Button, Card, EmptyState, Field, IconButton, NumberInput, Toggle } from '../../components/ui';
+import { Badge, Banner, Button, Card, EmptyState, IconButton, StatTile } from '../../components/ui';
 import { Icon } from '../../components/Icon';
-import type { FileRef, Issue, Programme } from '../../types';
-import { formatBytes, formatCompact, programmeExtensions, programmeRequiredFiles, roleLabel } from '../../utils';
+import { DataPreviewChart } from '../../components/DataPreviewChart';
+import type { DataPreview, FileRef, Issue, Programme } from '../../types';
+import {
+  formatBytes,
+  formatCompact,
+  formatNumber,
+  programmeExtensions,
+  programmeRequiredFiles,
+  roleLabel,
+} from '../../utils';
 
 const PROGRAMMES: { id: Programme; tag?: string; description: string }[] = [
   { id: 'DASH', description: 'Pawley refinement from DASH (.sdi with .hcv, .pik, .tic and .dsl).' },
@@ -32,6 +40,31 @@ export function DataStep({ onNext }: { onNext: () => void }) {
   const required = programmeRequiredFiles(draft.programme);
   const extensions = programmeExtensions(draft.programme);
   const issues: Issue[] = validation?.issues ?? [];
+  const dataPreview: DataPreview | null = validation?.data_preview ?? null;
+  const previewX = dataPreview?.x ?? [];
+  const previewObserved = dataPreview?.observed ?? [];
+  const hasProfileData = Boolean(
+    dataPreview &&
+      dataPreview.profile_available !== false &&
+      previewX.length > 0 &&
+      previewObserved.length > 0,
+  );
+  const twoThetaStart = dataPreview?.x_min ?? previewX[0] ?? null;
+  const twoThetaEnd = dataPreview?.x_max ?? previewX[previewX.length - 1] ?? null;
+  const pointCount = dataPreview?.n_points ?? (previewX.length || null);
+  const wavelength = dataPreview?.wavelength ?? validation?.structure?.wavelength ?? null;
+  const resolution = dataPreview?.resolution ?? validation?.structure?.resolution ?? null;
+  const reflectionsSelected =
+    dataPreview?.reflections_selected ??
+    validation?.structure?.reflections_selected ??
+    validation?.planned?.reflections_selected ??
+    null;
+  const reflectionsAvailable =
+    dataPreview?.reflections_available ??
+    validation?.structure?.reflections_available ??
+    validation?.planned?.reflections_available ??
+    null;
+  const pawleyChiSq = dataPreview?.pawley_chi_sq ?? validation?.structure?.pawley_chi_sq ?? null;
   const gsasAcknowledged = draft.acknowledgements.includes('gsas_pickle');
   const hasGpx = draft.files.some((file) => file.kind === 'gsas_gpx_pickle');
   const showTrust = draft.programme === 'GSAS-II' || hasGpx;
@@ -77,7 +110,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     });
     if (removed > 0) {
       pushToast(
-        `Switched to ${programme}; removed ${removed} file${removed === 1 ? '' : 's'} that do not apply to this programme.`,
+        `Switched to ${programme}; removed ${removed} file${removed === 1 ? '' : 's'} that do not apply to this program.`,
         'info',
       );
     }
@@ -109,10 +142,10 @@ export function DataStep({ onNext }: { onNext: () => void }) {
   return (
     <div className="step-content">
       <Card
-        title="Data programme"
+        title="Data program"
         subtitle="Choose the source of the Pawley refinement or single-crystal data. Required files and accepted formats adapt to the selection."
       >
-        <div className="programme-grid" role="radiogroup" aria-label="Data programme">
+        <div className="programme-grid" role="radiogroup" aria-label="Data program">
           {PROGRAMMES.map((programme) => {
             const active = draft.programme === programme.id;
             const info = programmeRequiredFiles(programme.id);
@@ -326,54 +359,55 @@ export function DataStep({ onNext }: { onNext: () => void }) {
       </Card>
 
       <Card
-        title="Profile χ² and data options"
-        subtitle="Profile optimisation uses DASH profile data to refine against the observed profile as well as reflection intensities."
+        title="Data preview"
+        subtitle="Observed PXRD pattern and dataset statistics parsed from the primary input. Inspect data quality here before refinement."
+        actions={dataPreview?.programme ? <Badge tone="neutral">{dataPreview.programme}</Badge> : undefined}
       >
-        <div className="profile-options">
-          <Toggle
-            checked={draft.launch.profile && draft.programme === 'DASH'}
-            onChange={(checked) => {
-              if (draft.programme !== 'DASH') return;
-              updateDraft((next) => {
-                next.launch.profile = checked;
-              });
-            }}
-            disabled={draft.programme !== 'DASH'}
-            label="Optimise using profile χ²"
-            description={
-              draft.programme === 'DASH'
-                ? 'Adds profile χ² (observed vs calculated profile and ΔI/σ residual) to the run and Results.'
-                : `Profile χ² and profile plots are available for DASH data only. This run uses ${draft.programme}.`
-            }
-          />
-          {draft.programme === 'DASH' && draft.launch.profile && (
-            <Field label="Profile step size" htmlFor="profile-step" hint="Stride applied to profile points (≥ 1).">
-              <NumberInput
-                id="profile-step"
-                value={draft.launch.step}
-                min={1}
-                max={20}
-                step={1}
-                onChange={(value) =>
-                  updateDraft((next) => {
-                    next.launch.step = Math.max(1, Math.round(value));
-                  })
-                }
-                style={{ maxWidth: 140 }}
+        {!dataPreview ? (
+          <EmptyState icon="chart" compact title="Data preview pending">
+            Upload and parse the primary data file to inspect the observed pattern, 2θ range, wavelength, reflection
+            counts and Pawley χ².
+          </EmptyState>
+        ) : (
+          <>
+            <div className="mini-stats">
+              <StatTile label="2θ start" value={formatNumber(twoThetaStart, 3)} unit="°" />
+              <StatTile label="2θ end" value={formatNumber(twoThetaEnd, 3)} unit="°" />
+              <StatTile label="Data points" value={formatCompact(pointCount)} />
+              <StatTile
+                label="Wavelength"
+                value={wavelength != null ? formatNumber(wavelength, 5) : '—'}
+                unit="Å"
               />
-            </Field>
-          )}
-        </div>
-        {validation?.planned?.reflections_selected != null && (
-          <div className="data-impact">
-            <Icon name="info" size={15} />
-            <span>
-              This dataset contributes{' '}
-              <strong>{formatCompact(validation.planned.reflections_selected)}</strong> of{' '}
-              <strong>{formatCompact(validation.planned.reflections_available)}</strong> reflections with the current
-              reflection percentage; adjust that in Run settings › Calculation.
-            </span>
-          </div>
+              <StatTile
+                label="Resolution"
+                value={resolution != null ? formatNumber(resolution, 3) : '—'}
+                unit="Å"
+                sub="lowest-resolution d-spacing"
+              />
+              <StatTile
+                label="Reflections"
+                value={`${formatCompact(reflectionsSelected)} / ${formatCompact(reflectionsAvailable)}`}
+                sub="selected / available"
+              />
+              {pawleyChiSq != null && (
+                <StatTile label="Pawley χ²" value={formatNumber(pawleyChiSq, 2)} />
+              )}
+            </div>
+            {hasProfileData ? (
+              <DataPreviewChart
+                x={previewX}
+                observed={previewObserved}
+                xLabel={dataPreview.x_label || '2θ (°)'}
+              />
+            ) : (
+              <EmptyState icon="chart" compact title="Profile data unavailable for this program">
+                {draft.programme === 'DASH'
+                  ? 'The primary data file did not expose an observed profile. Check the .sdi and its companion files above.'
+                  : `Observed profile plotting is available for DASH data only; this run uses ${draft.programme}.`}
+              </EmptyState>
+            )}
+          </>
         )}
       </Card>
 

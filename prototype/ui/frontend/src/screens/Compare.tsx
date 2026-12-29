@@ -214,7 +214,7 @@ export function CompareScreen() {
       ) : compare ? (
         <div className="stack-md">
           {!compare.compatible_inputs && (
-            <Banner severity="warning" title="These runs used different inputs or data programmes">
+            <Banner severity="warning" title="These runs used different inputs or data programs">
               {compare.notice}
             </Banner>
           )}
@@ -247,7 +247,7 @@ export function CompareScreen() {
                     { key: 'elapsed_seconds', label: 'Elapsed', numeric: true, format: (v: any) => formatDuration(v) },
                     { key: 'iterations_completed', label: 'Iterations completed', numeric: true, format: (v: any) => String(v ?? '—') },
                     { key: 'total_particles', label: 'Total particles', numeric: true, format: (v: any) => formatCompact(v) },
-                    { key: 'programme', label: 'Programme', format: (v: any) => v ?? '—' },
+                    { key: 'programme', label: 'Program', format: (v: any) => v ?? '—' },
                     { key: 'resolved_backend', label: 'Resolved backend', format: (v: any) => <span className="mono">{v ?? '—'}</span> },
                     { key: 'device', label: 'Device', format: (v: any) => <span className="mono">{v ?? '—'}</span> },
                     { key: 'seed', label: 'Seed', format: (v: any) => <span className="mono">{v ?? '—'}</span> },
@@ -402,7 +402,7 @@ export function CompareScreen() {
           <Card title="Profile comparison">
             {!compare.compatible_inputs ? (
               <Banner severity="info" title="Profile overlay hidden">
-                Runs used different datasets or programmes. Open each run's Results › Profile for its own observed vs
+                Runs used different datasets or programs. Open each run's Results › Profile for its own observed vs
                 calculated profile.
               </Banner>
             ) : compare.runs.every((run) => run.programme === 'DASH') ? (
@@ -412,7 +412,7 @@ export function CompareScreen() {
               </Banner>
             ) : (
               <Banner severity="info" title="Profile plots unavailable">
-                Profile χ² and plots are available for DASH data only; at least one selected run used another programme.
+                Profile χ² and plots are available for DASH data only; at least one selected run used another program.
               </Banner>
             )}
           </Card>

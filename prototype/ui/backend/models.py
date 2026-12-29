@@ -133,6 +133,35 @@ class StructurePreview(ApiModel):
     fragments: list[PreviewFragment] = Field(default_factory=list)
 
 
+class DataPreview(ApiModel):
+    """Observed diffraction data preview available from the validated input."""
+
+    programme: str
+    x_label: str = "2θ (°)"
+    x: list[float] = Field(default_factory=list)
+    observed: list[float] = Field(default_factory=list)
+    x_min: float | None = None
+    x_max: float | None = None
+    n_points: int | None = None
+    wavelength: float | None = None
+    resolution: float | None = None
+    reflections_available: int | None = None
+    reflections_selected: int | None = None
+    pawley_chi_sq: float | None = None
+    profile_available: bool = False
+
+
+class ResourceStats(ApiModel):
+    """Best-effort host resource usage sample for the monitor header."""
+
+    timestamp: str
+    cpu_percent: float | None = None
+    memory_used_bytes: int | None = None
+    memory_total_bytes: int | None = None
+    load_average: list[float] | None = None
+    gpus: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class LocalProgress(ApiModel):
     """Live inner local-optimisation progress for one outer iteration."""
 
@@ -206,6 +235,7 @@ class ValidationResult(ApiModel):
     backend_preview: BackendPreview | None = None
     planned: dict[str, Any] = Field(default_factory=dict)
     changed_fields: list[str] = Field(default_factory=list)
+    data_preview: DataPreview | None = None
 
 
 class ExampleSummary(ApiModel):

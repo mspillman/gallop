@@ -79,9 +79,13 @@ function PanelMeta({
 function SwarmPanel({
   state,
   targetIndex,
+  logScale,
+  onLogScaleChange,
 }: {
   state: LoadState<SwarmSeries>;
   targetIndex: number | null;
+  logScale: boolean;
+  onLogScaleChange: (log: boolean) => void;
 }) {
   if (targetIndex == null) {
     return (
@@ -126,13 +130,24 @@ function SwarmPanel({
         <div>
           <dt>Particles</dt>
           <dd className="mono">
-            {data.total_particles.toLocaleString()}
-            {data.sampled ? ' · sampled' : ''} · {data.n_swarms} swarm{data.n_swarms === 1 ? '' : 's'}
+            {data.sampled
+              ? `Showing ${data.points.length.toLocaleString()} of ${data.total_particles.toLocaleString()} particles (sampled view)`
+              : `${data.total_particles.toLocaleString()} particles`}
+            {' · '}
+            {data.n_swarms} swarm{data.n_swarms === 1 ? '' : 's'}
           </dd>
         </div>
       </div>
+      {data.sampled && (
+        <p className="field-hint">
+          {data.points.length.toLocaleString()} of {data.total_particles.toLocaleString()} particles are plotted
+          (sampled view). Best χ² and percentiles are computed from the full swarm.
+        </p>
+      )}
       <MemoSwarmPlot
         data={data}
+        logScale={logScale}
+        onLogScaleChange={onLogScaleChange}
         height={270}
         ariaLabel={`Live swarm distribution for iteration ${(state.index ?? targetIndex) + 1}`}
       />
@@ -195,10 +210,7 @@ function ProfilePanel({
         </div>
         <div>
           <dt>Profile points</dt>
-          <dd className="mono">
-            {data.x.length}
-            {data.downsampled ? ` ×${data.stride}` : ''}
-          </dd>
+          <dd className="mono">{data.x.length.toLocaleString()}</dd>
         </div>
       </div>
       <MemoProfileChart
@@ -291,6 +303,7 @@ export const LivePlots = memo(function LivePlots({
   isActive,
 }: LivePlotsProps) {
   const [tab, setTab] = useState<LivePlotTab>('live-swarm');
+  const [swarmLogScale, setSwarmLogScale] = useState(false);
   const [swarmState, setSwarmState] = useState<LoadState<SwarmSeries>>(() => emptyLoad());
   const [profileState, setProfileState] = useState<LoadState<ProfileSeries>>(() => emptyLoad());
   const [structureState, setStructureState] = useState<LoadState<StructureResponse>>(() => emptyLoad());
@@ -453,7 +466,14 @@ export const LivePlots = memo(function LivePlots({
             aria-labelledby={`tab-${activeTab}`}
             className="live-plots-panel"
           >
-            {activeTab === 'live-swarm' && <SwarmPanel state={swarmState} targetIndex={latestIndex} />}
+            {activeTab === 'live-swarm' && (
+              <SwarmPanel
+                state={swarmState}
+                targetIndex={latestIndex}
+                logScale={swarmLogScale}
+                onLogScaleChange={setSwarmLogScale}
+              />
+            )}
             {activeTab === 'live-profile' && <ProfilePanel state={profileState} targetIndex={latestIndex} />}
             {activeTab === 'live-structure' && (
               <StructurePanel

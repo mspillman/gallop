@@ -491,7 +491,10 @@ export function SettingsStep({
           }
         >
           <div className="form-grid two-col">
-            {renderField('run.n_GALLOP_runs', { label: 'GALLOP runs per Run' })}
+            {renderField('run.n_GALLOP_runs', {
+              label: 'Independent runs',
+              hint: 'How many independent GALLOP optimisation runs to execute for this structure.',
+            })}
             {renderField('run.n_GALLOP_iters')}
           </div>
           {renderField('run.seed', {
@@ -518,7 +521,7 @@ export function SettingsStep({
           <div className="plan-callout">
             <Icon name="info" size={15} />
             <span>
-              Total plan: <strong>{settings.run?.n_GALLOP_runs ?? '—'}</strong> GALLOP run(s) ×{' '}
+              Total plan: <strong>{settings.run?.n_GALLOP_runs ?? '—'}</strong> independent run(s) ×{' '}
               <strong>{settings.run?.n_GALLOP_iters ?? '—'}</strong> iterations ×{' '}
               <strong>{formatCompact(totalParticles)}</strong> particles ({formatCompact(totalIterations)} planned
               iterations).
@@ -728,7 +731,7 @@ export function SettingsStep({
             )}
           </div>
 
-          {level !== 'standard' && (
+          {level === 'expert' && (
             <Toggle
               checked={Boolean(draft.launch.memory_opt)}
               onChange={(checked) =>
@@ -736,8 +739,8 @@ export function SettingsStep({
                   next.launch.memory_opt = checked;
                 })
               }
-              label="Memory-friendly warm-up"
-              description="Runs one gradient-free particle evaluation before the run. Best-effort warm-up at a small start-up cost; does not change backend or compile selection."
+              label="Memory-friendly warm-up (expert)"
+              description="Best-effort pre-run warm-up: runs one gradient-free particle evaluation before optimisation to reduce start-up memory pressure. Has no effect on backend or compile selection."
             />
           )}
         </Card>
@@ -792,6 +795,45 @@ export function SettingsStep({
               {renderField('optimiser.loss')}
             </div>
           )}
+          <div className="profile-options">
+            <Toggle
+              checked={draft.launch.profile && draft.programme === 'DASH'}
+              onChange={(checked) => {
+                if (draft.programme !== 'DASH') return;
+                updateDraft((next) => {
+                  next.launch.profile = checked;
+                });
+              }}
+              disabled={draft.programme !== 'DASH'}
+              label="Optimise using profile χ²"
+              description={
+                draft.programme === 'DASH'
+                  ? 'Adds profile χ² (observed vs calculated profile and ΔI/σ residual) to the run and Results.'
+                  : `Profile χ² optimisation is available for DASH data only. This run uses ${draft.programme}.`
+              }
+            />
+            {draft.programme === 'DASH' && draft.launch.profile && (
+              <Field
+                label="Profile step size"
+                htmlFor="profile-step"
+                hint="Stride applied to profile points (≥ 1). Higher values use fewer points and run faster."
+              >
+                <NumberInput
+                  id="profile-step"
+                  value={draft.launch.step}
+                  min={1}
+                  max={20}
+                  step={1}
+                  onChange={(value) =>
+                    updateDraft((next) => {
+                      next.launch.step = Math.max(1, Math.round(value));
+                    })
+                  }
+                  style={{ maxWidth: 140 }}
+                />
+              </Field>
+            )}
+          </div>
         </Card>
 
         <Card
