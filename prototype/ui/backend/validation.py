@@ -510,7 +510,7 @@ def _parse_structure(
         resolution = float(crystal.dspacing[n_selected - 1])
     elif crystal.data_resolution is not None:
         resolution = float(crystal.data_resolution)
-    pawley = crystal.PawleyChiSq
+    pawley = crystal.pawley_chisq
     pawley_value = float(pawley) if isinstance(pawley, (int, float)) else None
     profile_data = getattr(crystal, "profile", None)
     profile_available = (

@@ -37,7 +37,7 @@ if _SRC_DIR.is_dir():
 
 import numpy as np  # noqa: E402
 
-from gallop.api.runner import LearningRateSearch, ProgressUpdate, Runner  # noqa: E402
+from gallop.api.runner import LearningRateSweep, ProgressUpdate, Runner  # noqa: E402
 from gallop.config import RunRequest  # noqa: E402
 
 LOCAL_PROGRESS_MIN_INTERVAL_SECONDS = 0.2
@@ -302,7 +302,7 @@ def _write_profile_series(
     obs = [round(float(observed[i]), 6) for i in indices]
     calc_vals = [round(float(calc[i]), 6) for i in indices]
     resid = [round(float(residual[i]), 5) for i in indices]
-    pawley_raw = getattr(structure, "PawleyChiSq", None)
+    pawley_raw = getattr(structure, "pawley_chisq", None)
     pawley = _safe_float(pawley_raw)
     profile_chisqd = _safe_float(getattr(result, "profile_chisqd", None))
     ratio = (
@@ -440,7 +440,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 elapsed_seconds=round(now - start_time, 3),
             )
 
-        def learning_rate(self, search: LearningRateSearch) -> None:
+        def learning_rate(self, search: LearningRateSweep) -> None:
             """Emit the completed learning-rate sweep with full trial and loss arrays."""
             payload = {
                 "trial_values": [
@@ -538,7 +538,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 runner.structure, result, series_dir, global_index, programme
             )
             if pawley is None:
-                pawley = _safe_float(getattr(runner.structure, "PawleyChiSq", None))
+                pawley = _safe_float(getattr(runner.structure, "pawley_chisq", None))
             profile_ratio: float | None = None
             if result.profile_chisqd is not None and pawley not in (None, 0.0):
                 profile_ratio = float(result.profile_chisqd) / float(pawley)
