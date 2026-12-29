@@ -425,6 +425,26 @@ export interface RunSnapshot {
   seed?: number | null;
 }
 
+export interface SwarmPerSwarmStat {
+  swarm: number;
+  count: number;
+  min: number;
+  p25?: number;
+  median: number;
+  p75?: number;
+  p90?: number;
+  max: number;
+  best_chisqd?: number;
+  best_particle?: number;
+}
+
+export interface SwarmHistogram {
+  log_edges: number[];
+  centers: number[];
+  per_swarm: number[][];
+  totals: number[];
+}
+
 export interface SwarmSeries {
   iteration_index: number;
   n_swarms: number;
@@ -437,6 +457,15 @@ export interface SwarmSeries {
   markers: string[];
   elapsed_seconds: number;
   points: { particle: number; swarm: number; chisqd: number }[];
+  per_swarm?: SwarmPerSwarmStat[] | null;
+  histogram?: SwarmHistogram | null;
+  full_available?: boolean;
+}
+
+export interface SwarmFullSeries {
+  iteration_index: number;
+  total_particles: number;
+  particles: [number, number, number][];
 }
 
 export interface ProfileSeries {

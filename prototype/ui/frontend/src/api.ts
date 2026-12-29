@@ -183,6 +183,11 @@ export const api = {
       'GET',
       `/api/v1/runs/${encodeURIComponent(runId)}/series/swarm?index=${index}`,
     ),
+  getSwarmSeriesFull: (runId: string, index: number) =>
+    request<{ iteration_index: number; total_particles: number; particles: [number, number, number][] }>(
+      'GET',
+      `/api/v1/runs/${encodeURIComponent(runId)}/series/swarm?index=${index}&full=true`,
+    ),
   getProfileSeries: (runId: string, index: number) =>
     request<ProfileSeries>(
       'GET',

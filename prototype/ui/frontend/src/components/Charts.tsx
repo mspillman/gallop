@@ -48,8 +48,12 @@ export interface SwarmSummaryRow {
   swarm: number;
   count: number;
   min: number;
+  p25: number;
   median: number;
+  p75: number;
+  p90: number;
   max: number;
+  best: number;
 }
 
 export interface ProfileDatum {
@@ -210,8 +214,32 @@ export function buildLogAxis(min: number, max: number, count = 5): LogAxis {
 }
 
 /** Deterministic per-swarm statistics from the displayed (possibly sampled) swarm points. */
+function quantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return NaN;
+  const pos = (sorted.length - 1) * q;
+  const base = Math.floor(pos);
+  const rest = pos - base;
+  if (sorted[base + 1] !== undefined) {
+    return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
+  }
+  return sorted[base];
+}
+
 export function summariseSwarms(data: SwarmSeries): SwarmSummaryRow[] {
   const nSwarms = Math.max(1, data.n_swarms);
+  if (Array.isArray(data.per_swarm) && data.per_swarm.length > 0) {
+    return data.per_swarm.map((row) => ({
+      swarm: row.swarm,
+      count: row.count,
+      min: row.min,
+      p25: row.p25 ?? row.min,
+      median: row.median,
+      p75: row.p75 ?? row.median,
+      p90: row.p90 ?? row.max,
+      max: row.max,
+      best: row.best_chisqd ?? row.min,
+    }));
+  }
   const grouped: number[][] = Array.from({ length: nSwarms }, () => []);
   for (const point of data.points) {
     if (!Number.isFinite(point.chisqd)) continue;
@@ -220,17 +248,29 @@ export function summariseSwarms(data: SwarmSeries): SwarmSummaryRow[] {
   }
   return grouped.map((values, index) => {
     if (values.length === 0) {
-      return { swarm: index + 1, count: 0, min: NaN, median: NaN, max: NaN };
+      return {
+        swarm: index + 1,
+        count: 0,
+        min: NaN,
+        p25: NaN,
+        median: NaN,
+        p75: NaN,
+        p90: NaN,
+        max: NaN,
+        best: NaN,
+      };
     }
     const sorted = [...values].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
     return {
       swarm: index + 1,
       count: sorted.length,
       min: sorted[0],
-      median,
+      p25: quantile(sorted, 0.25),
+      median: quantile(sorted, 0.5),
+      p75: quantile(sorted, 0.75),
+      p90: quantile(sorted, 0.9),
       max: sorted[sorted.length - 1],
+      best: sorted[0],
     };
   });
 }
@@ -498,11 +538,22 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       }, 0);
     };
 
+    const onDoubleClick = (event: MouseEvent) => {
+      event.preventDefault();
+      try {
+        chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+      } catch {
+        /* ignore */
+      }
+    };
+
     container.addEventListener('mousedown', onMouseDown, true);
+    container.addEventListener('dblclick', onDoubleClick);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     return () => {
       container.removeEventListener('mousedown', onMouseDown, true);
+      container.removeEventListener('dblclick', onDoubleClick);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
       if (swallowClick) container.removeEventListener('click', swallowClick, true);
@@ -918,16 +969,118 @@ export function Sparkline({
   );
 }
 
+export function buildSwarmDensityOption({
+  data,
+  palette,
+  zoom,
+}: {
+  data: SwarmSeries;
+  palette: ChartPalette;
+  zoom: { start: number; end: number };
+}): EChartsCoreOption {
+  const histogram = data.histogram;
+  if (!histogram || !histogram.centers?.length || !histogram.per_swarm?.length) return {};
+  const centers = histogram.centers;
+  const logX = centers.map((value) => Math.log10(Math.max(value, 1e-12)));
+  const paletteColors = [
+    palette.observed,
+    palette.calculated,
+    palette.residual,
+    palette.marker,
+    palette.primary,
+  ];
+  const colorFor = (swarmIndex: number) => {
+    if (swarmIndex < paletteColors.length) return paletteColors[swarmIndex];
+    const hue = Math.round((swarmIndex * 137.508) % 360);
+    return `hsl(${hue} 62% 48%)`;
+  };
+  const series = histogram.per_swarm.map((counts, swarmIndex) => ({
+    name: `S${swarmIndex + 1}`,
+    type: 'line',
+    data: logX.map((x, binIndex) => [x, counts[binIndex] ?? 0]),
+    showSymbol: false,
+    smooth: true,
+    lineStyle: { width: 1.6, color: colorFor(swarmIndex) },
+    itemStyle: { color: colorFor(swarmIndex) },
+    areaStyle: swarmIndex === 0 ? { color: colorFor(swarmIndex), opacity: 0.08 } : undefined,
+    animation: false,
+  }));
+  return {
+    animation: false,
+    grid: { left: 54, right: 22, top: 18, bottom: 46 },
+    tooltip: {
+      ...tooltipBase(palette),
+      trigger: 'axis',
+      formatter: (params: any) => {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return '';
+        const xValue = Array.isArray(items[0].value) ? Number(items[0].value[0]) : 0;
+        const rows = items
+          .map((item: any) => {
+            const count = Array.isArray(item.value) ? Number(item.value[1]) : 0;
+            if (!count) return '';
+            return tooltipRow(item.color ?? palette.observed, `${item.seriesName} count`, String(count));
+          })
+          .filter(Boolean);
+        if (!rows.length) return '';
+        return tooltipHtml(`χ² ${fmtTick(Math.pow(10, xValue))}`, rows);
+      },
+    },
+    xAxis: {
+      type: 'value',
+      min: Math.min(...logX),
+      max: Math.max(...logX),
+      name: 'Particle χ² (log-spaced bins)',
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisLabel: {
+        ...axisLabelStyle(palette),
+        formatter: (value: number) => fmtTick(Math.pow(10, value)),
+        hideOverlap: true,
+      },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    yAxis: {
+      type: 'value',
+      name: 'Particles',
+      nameLocation: 'middle',
+      nameRotate: 90,
+      nameGap: 42,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        start: zoom.start,
+        end: zoom.end,
+        filterMode: 'none',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: false,
+        moveOnMouseWheel: false,
+      },
+    ],
+    series,
+  };
+}
+
 export function SwarmPlot({
   data,
   logScale = false,
   onLogScaleChange,
+  view = 'strip',
   height = 300,
   ariaLabel,
 }: {
   data: SwarmSeries;
   logScale?: boolean;
   onLogScaleChange?: (log: boolean) => void;
+  view?: 'strip' | 'density';
   height?: number;
   ariaLabel?: string;
 }) {
@@ -940,14 +1093,20 @@ export function SwarmPlot({
   const { containerRef, ready, failed, resetZoom, zoomBox } = useEChart(
     useMemo(
       () =>
-        buildSwarmOption({
-          data,
-          logScale: logState,
-          palette,
-          zoom: { start: zoom.start, end: zoom.end },
-        }),
+        view === 'density'
+          ? buildSwarmDensityOption({
+              data,
+              palette,
+              zoom: { start: zoom.start, end: zoom.end },
+            })
+          : buildSwarmOption({
+              data,
+              logScale: logState,
+              palette,
+              zoom: { start: zoom.start, end: zoom.end },
+            }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [data, logState, palette, zoomed],
+      [data, logState, palette, zoomed, view],
     ),
     useMemo<ChartEventHandlers>(
       () => ({
@@ -982,7 +1141,8 @@ export function SwarmPlot({
   const nSwarms = Math.max(1, data.n_swarms);
   const label = ariaLabel ?? `Swarm χ² distribution across ${nSwarms} swarms`;
   const finite = data.points.filter((point) => Number.isFinite(point.chisqd));
-  const hasData = finite.length > 0;
+  const hasDensity = Boolean(view === 'density' && data.histogram && data.histogram.centers?.length);
+  const hasData = view === 'density' ? hasDensity : finite.length > 0;
   const best = data.points.find((point) => point.particle === data.best_particle);
   const toggleLog = () => {
     const next = !logState;
@@ -994,7 +1154,7 @@ export function SwarmPlot({
   };
   const readout = hover
     ? `Swarm S${hover.swarm} · particle ${hover.particle + 1} · χ² ${fmtMetric(hover.chisqd, 2)}${hover.best ? ' · global best' : ''}`
-    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom.`;
+    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom, double-click to reset.`;
   const sampledCountLabel = data.sampled
     ? `Showing ${finite.length.toLocaleString()} of ${data.total_particles.toLocaleString()} particles (sampled view)`
     : `${data.total_particles.toLocaleString()} particles`;
@@ -1448,7 +1608,7 @@ export function ProfileChart({
     setVisibility((current) => ({ ...current, [key]: !current[key] }));
   const readout = cursor
     ? `Cursor · ${axisName} ${fmtMetric(cursor.x, 3)} · Observed ${fmtMetric(cursor.observed, 2)} · Calculated ${fmtMetric(cursor.calculated, 2)} · Residual ${fmtMetric(cursor.residual, 2)}`
-    : `Hover across the profile to read ${axisName}, observed, calculated and residual values; drag to box-zoom, scroll to zoom.`;
+    : `Hover across the profile to read ${axisName}, observed, calculated and residual values; drag to box-zoom, scroll to zoom, double-click to reset.`;
   const fallbackText = `Profile series: ${points.length.toLocaleString()} points (${axisName}). ΔI/σ max ${fmtMetric(
     Math.max(...points.map((point) => Math.abs(point.residual)), 0),
     2,

@@ -247,6 +247,67 @@ def _write_swarm_series(
         "p90": round(float(np.percentile(sorted_values, 90)), 6),
         "max": round(float(sorted_values[-1]), 6),
     }
+    per_swarm_stats: list[dict[str, Any]] = []
+    for swarm in range(n_swarms):
+        start = swarm * swarm_size
+        end = min((swarm + 1) * swarm_size, n_total)
+        if end <= start:
+            continue
+        block = values[start:end]
+        block_sorted = np.sort(block)
+        local_best = int(np.argmin(block))
+        per_swarm_stats.append(
+            {
+                "swarm": swarm + 1,
+                "count": int(block.shape[0]),
+                "min": round(float(block_sorted[0]), 6),
+                "p25": round(float(np.percentile(block_sorted, 25)), 6),
+                "median": round(float(np.percentile(block_sorted, 50)), 6),
+                "p75": round(float(np.percentile(block_sorted, 75)), 6),
+                "p90": round(float(np.percentile(block_sorted, 90)), 6),
+                "max": round(float(block_sorted[-1]), 6),
+                "best_chisqd": round(float(block[local_best]), 6),
+                "best_particle": int(start + local_best),
+            }
+        )
+    # Log-spaced density histogram per swarm from the full swarm.
+    positive = values[values > 0]
+    histogram: dict[str, Any] = {"log_edges": [], "centers": [], "per_swarm": [], "totals": []}
+    if positive.size > 0:
+        n_bins = 60
+        lo = float(np.log10(positive.min()))
+        hi = float(np.log10(positive.max()))
+        if hi <= lo:
+            hi = lo + 1e-6
+        edges = np.linspace(lo, hi, n_bins + 1)
+        centers = np.power(10.0, (edges[:-1] + edges[1:]) / 2.0)
+        counts = np.zeros((n_swarms, n_bins), dtype=int)
+        for swarm in range(n_swarms):
+            start = swarm * swarm_size
+            end = min((swarm + 1) * swarm_size, n_total)
+            if end <= start:
+                continue
+            block = values[start:end]
+            block = block[block > 0]
+            if block.size == 0:
+                continue
+            indices = np.clip(np.digitize(np.log10(block), edges) - 1, 0, n_bins - 1)
+            np.add.at(counts[swarm], indices, 1)
+        histogram = {
+            "log_edges": [round(float(value), 6) for value in edges],
+            "centers": [round(float(value), 6) for value in centers],
+            "per_swarm": counts.tolist(),
+            "totals": counts.sum(axis=0).tolist(),
+        }
+    # Full particle list for on-demand whole-swarm inspection.
+    full_particles = [
+        [int(particle), int(particle // swarm_size) + 1, round(float(values[particle]), 6)]
+        for particle in range(n_total)
+    ]
+    _write_json(
+        series_dir / f"swarm_full_{index}.json",
+        {"iteration_index": index, "total_particles": n_total, "particles": full_particles},
+    )
     filename = f"swarm_{index}.json"
     _write_json(
         series_dir / filename,
@@ -259,6 +320,9 @@ def _write_swarm_series(
             "best_particle": best_index,
             "best_chisqd": round(float(values[best_index]), 6),
             "percentiles": percentiles,
+            "per_swarm": per_swarm_stats,
+            "histogram": histogram,
+            "full_available": True,
             "markers": markers.get("kinds", []),
             "elapsed_seconds": round(float(elapsed_seconds), 3),
             "points": points,

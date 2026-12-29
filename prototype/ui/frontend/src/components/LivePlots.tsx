@@ -81,11 +81,15 @@ function SwarmPanel({
   targetIndex,
   logScale,
   onLogScaleChange,
+  view,
+  onViewChange,
 }: {
   state: LoadState<SwarmSeries>;
   targetIndex: number | null;
   logScale: boolean;
   onLogScaleChange: (log: boolean) => void;
+  view: 'strip' | 'density';
+  onViewChange: (view: 'strip' | 'density') => void;
 }) {
   if (targetIndex == null) {
     return (
@@ -138,14 +142,39 @@ function SwarmPanel({
           </dd>
         </div>
       </div>
-      {data.sampled && (
+      <div className="chart-controls live-swarm-view">
+        <button
+          type="button"
+          className={`chart-toggle${view === 'strip' ? ' is-on' : ''}`}
+          aria-pressed={view === 'strip'}
+          onClick={() => onViewChange('strip')}
+        >
+          Strip (sampled)
+        </button>
+        <button
+          type="button"
+          className={`chart-toggle${view === 'density' ? ' is-on' : ''}`}
+          aria-pressed={view === 'density'}
+          onClick={() => onViewChange('density')}
+        >
+          Density (full)
+        </button>
+      </div>
+      {view === 'strip' && data.sampled && (
         <p className="field-hint">
           {data.points.length.toLocaleString()} of {data.total_particles.toLocaleString()} particles are plotted
-          (sampled view). Best χ² and percentiles are computed from the full swarm.
+          (sampled view). Best χ² and percentiles are computed from the full swarm; switch to Density for the full
+          distribution.
+        </p>
+      )}
+      {view === 'density' && (
+        <p className="field-hint">
+          Density histograms use the full particle swarm in 60 log-spaced χ² bins, one line per sub-swarm.
         </p>
       )}
       <MemoSwarmPlot
         data={data}
+        view={view}
         logScale={logScale}
         onLogScaleChange={onLogScaleChange}
         height={270}
@@ -304,6 +333,7 @@ export const LivePlots = memo(function LivePlots({
 }: LivePlotsProps) {
   const [tab, setTab] = useState<LivePlotTab>('live-swarm');
   const [swarmLogScale, setSwarmLogScale] = useState(false);
+  const [swarmView, setSwarmView] = useState<'strip' | 'density'>('strip');
   const [swarmState, setSwarmState] = useState<LoadState<SwarmSeries>>(() => emptyLoad());
   const [profileState, setProfileState] = useState<LoadState<ProfileSeries>>(() => emptyLoad());
   const [structureState, setStructureState] = useState<LoadState<StructureResponse>>(() => emptyLoad());
@@ -472,6 +502,8 @@ export const LivePlots = memo(function LivePlots({
                 targetIndex={latestIndex}
                 logScale={swarmLogScale}
                 onLogScaleChange={setSwarmLogScale}
+                view={swarmView}
+                onViewChange={setSwarmView}
               />
             )}
             {activeTab === 'live-profile' && <ProfilePanel state={profileState} targetIndex={latestIndex} />}

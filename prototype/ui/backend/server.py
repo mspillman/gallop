@@ -686,10 +686,10 @@ def create_app(
         return manager.read_series(run_id, "convergence")
 
     @app.get("/api/v1/runs/{run_id}/series/swarm")
-    def swarm_series(run_id: str, index: int = Query(ge=0)) -> dict[str, Any]:
-        """Return the downsampled swarm distribution for one iteration."""
+    def swarm_series(run_id: str, index: int = Query(ge=0), full: bool = False) -> dict[str, Any]:
+        """Return the swarm distribution (sampled summary or full particle list)."""
         store.find_run_dir(run_id)
-        return manager.read_series(run_id, "swarm", index)
+        return manager.read_series(run_id, "swarm_full" if full else "swarm", index)
 
     @app.get("/api/v1/runs/{run_id}/series/profile")
     def profile_series(run_id: str, index: int = Query(ge=0)) -> dict[str, Any]:

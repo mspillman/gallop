@@ -1070,6 +1070,10 @@ function SwarmsTab({
   const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
   const [logScale, setLogScale] = useState(false);
+  const [view, setView] = useState<'strip' | 'density' | 'full'>('strip');
+  const [fullData, setFullData] = useState<SwarmSeries | null>(null);
+  const [fullLoading, setFullLoading] = useState(false);
+  const [fullError, setFullError] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedIndex == null) return;
@@ -1103,9 +1107,39 @@ function SwarmsTab({
     };
   }, [run.id, selectedIndex, cache]);
 
+  useEffect(() => {
+    setFullData(null);
+    setFullError(null);
+    if (view !== 'full') return;
+    if (selectedIndex == null || !data) return;
+    let cancelled = false;
+    setFullLoading(true);
+    api
+      .getSwarmSeriesFull(run.id, selectedIndex)
+      .then((full) => {
+        if (cancelled) return;
+        setFullData({
+          ...data,
+          sampled: false,
+          total_particles: full.total_particles,
+          points: full.particles.map(([particle, swarm, chisqd]) => ({ particle, swarm, chisqd })),
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) setFullError(err instanceof Error ? err.message : 'Full swarm data unavailable.');
+      })
+      .finally(() => {
+        if (!cancelled) setFullLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, selectedIndex, data, run.id]);
+
   const summary = useMemo(() => (data ? summariseSwarms(data) : []), [data]);
   const displayedIndex = dataIndex ?? selectedIndex;
   const updating = loading && data != null && dataIndex !== selectedIndex;
+  const chartData = view === 'full' && fullData ? fullData : data;
 
   return (
     <Card
@@ -1135,9 +1169,36 @@ function SwarmsTab({
             >
               Download series JSON
             </Button>
-            <Badge tone={data.sampled ? 'warning' : 'neutral'}>
-              {data.sampled
-                ? `Showing ${data.points.length.toLocaleString()} of ${data.total_particles.toLocaleString()} particles (sampled view)`
+            <div className="chart-controls">
+              <button
+                type="button"
+                className={`chart-toggle${view === 'strip' ? ' is-on' : ''}`}
+                aria-pressed={view === 'strip'}
+                onClick={() => setView('strip')}
+              >
+                Strip (sampled)
+              </button>
+              <button
+                type="button"
+                className={`chart-toggle${view === 'density' ? ' is-on' : ''}`}
+                aria-pressed={view === 'density'}
+                onClick={() => setView('density')}
+              >
+                Density
+              </button>
+              <button
+                type="button"
+                className={`chart-toggle${view === 'full' ? ' is-on' : ''}`}
+                aria-pressed={view === 'full'}
+                onClick={() => setView('full')}
+                disabled={data.full_available === false}
+              >
+                All particles
+              </button>
+            </div>
+            <Badge tone={chartData?.sampled ? 'warning' : 'neutral'}>
+              {chartData?.sampled
+                ? `Showing ${chartData.points.length.toLocaleString()} of ${chartData.total_particles.toLocaleString()} particles (sampled view)`
                 : `All ${data.total_particles.toLocaleString()} particles shown`}
             </Badge>
             {updating && (
@@ -1147,9 +1208,9 @@ function SwarmsTab({
               </span>
             )}
           </div>
-          {error && (
+          {(error || fullError) && (
             <Banner severity="warning" title="Could not refresh swarm data">
-              {error}
+              {error ?? fullError}
             </Banner>
           )}
           <div className="mini-stats">
@@ -1158,18 +1219,35 @@ function SwarmsTab({
             <StatTile label="p90" value={formatChi(data.percentiles.p90)} sub={`max ${formatChi(data.percentiles.max)}`} />
             <StatTile label="Swarm layout" value={`${data.n_swarms} × ${data.swarm_size}`} sub="swarms × particles" />
           </div>
-          <SwarmPlot
-            data={data}
-            logScale={logScale}
-            onLogScaleChange={setLogScale}
-            height={320}
-            ariaLabel={`Swarm χ² distribution for iteration ${(displayedIndex ?? 0) + 1}`}
-          />
-          {data.sampled && (
+          {view === 'full' && fullLoading ? (
+            <Skeleton height={320} />
+          ) : (
+            <SwarmPlot
+              data={chartData ?? data}
+              view={view === 'density' ? 'density' : 'strip'}
+              logScale={logScale}
+              onLogScaleChange={setLogScale}
+              height={320}
+              ariaLabel={`Swarm χ² distribution for iteration ${(displayedIndex ?? 0) + 1}`}
+            />
+          )}
+          {view === 'density' && (
+            <p className="field-hint">
+              Density histograms are computed from the full particle swarm in 60 log-spaced χ² bins; one line per
+              sub-swarm. Use box zoom or wheel zoom to inspect the tails.
+            </p>
+          )}
+          {view === 'full' && fullData && (
+            <p className="field-hint">
+              Showing all {fullData.total_particles.toLocaleString()} particles for this iteration. This view is fetched
+              on demand and is heavier than the sampled strip.
+            </p>
+          )}
+          {view === 'strip' && data.sampled && (
             <p className="field-hint">
               Showing {data.points.length.toLocaleString()} of {data.total_particles.toLocaleString()} particles (sampled
-              view) across {data.n_swarms} swarms. Best χ² and global percentiles are computed from the full particle
-              swarm; the scatter plot and per-swarm table reflect the sampled view.
+              view) across {data.n_swarms} swarms. Switch to Density or All particles for the full swarm; best χ² and
+              global percentiles always use the full swarm.
             </p>
           )}
           <details className="chart-details">
@@ -1181,9 +1259,12 @@ function SwarmsTab({
                 <thead>
                   <tr>
                     <th>Swarm</th>
-                    <th className="numeric">Particles shown</th>
+                    <th className="numeric">Particles</th>
                     <th className="numeric">Best χ²</th>
+                    <th className="numeric">p25</th>
                     <th className="numeric">Median χ²</th>
+                    <th className="numeric">p75</th>
+                    <th className="numeric">p90</th>
                     <th className="numeric">Max χ²</th>
                   </tr>
                 </thead>
@@ -1191,9 +1272,12 @@ function SwarmsTab({
                   {summary.slice(0, 50).map((row) => (
                     <tr key={row.swarm}>
                       <td className="mono">S{row.swarm}</td>
-                      <td className="numeric mono">{row.count}</td>
-                      <td className="numeric mono">{row.count ? formatNumber(row.min, 2) : '—'}</td>
+                      <td className="numeric mono">{row.count.toLocaleString()}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.best, 2) : '—'}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.p25, 2) : '—'}</td>
                       <td className="numeric mono">{row.count ? formatNumber(row.median, 2) : '—'}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.p75, 2) : '—'}</td>
+                      <td className="numeric mono">{row.count ? formatNumber(row.p90, 2) : '—'}</td>
                       <td className="numeric mono">{row.count ? formatNumber(row.max, 2) : '—'}</td>
                     </tr>
                   ))}
@@ -1202,12 +1286,9 @@ function SwarmsTab({
               {summary.length > 50 && (
                 <p className="field-hint">Showing the first 50 of {summary.length} swarms.</p>
               )}
-              {data.sampled && (
-                <p className="field-hint">
-                  Per-swarm rows summarise the {data.points.length.toLocaleString()}-particle sampled view; global
-                  percentiles above use the full swarm.
-                </p>
-              )}
+              <p className="field-hint">
+                Per-swarm statistics are computed from the full particle swarm; the strip view may show a sampled subset.
+              </p>
             </div>
           </details>
         </>

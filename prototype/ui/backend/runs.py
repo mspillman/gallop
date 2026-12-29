@@ -1531,7 +1531,10 @@ class RunManager:
             return {"run_id": run_id, "series": snapshot.get("series", [])}
         if index is None or index < 0:
             raise ValueError("An iteration index is required for this series")
-        filename = f"{'swarm' if kind == 'swarm' else 'profile'}_{index}.json"
+        if kind == "swarm_full":
+            filename = f"swarm_full_{index}.json"
+        else:
+            filename = f"{'swarm' if kind == 'swarm' else 'profile'}_{index}.json"
         path = run_dir / "outputs" / "series" / filename
         if not path.is_file():
             raise FileNotFoundError(
