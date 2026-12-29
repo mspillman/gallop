@@ -1108,19 +1108,26 @@ export function SwarmPlot({
   data,
   logScale = false,
   onLogScaleChange,
+  sortByBest = false,
+  onSortByBestChange,
   view = 'strip',
   height = 300,
+  maxHeight = 460,
   ariaLabel,
 }: {
   data: SwarmSeries;
   logScale?: boolean;
   onLogScaleChange?: (log: boolean) => void;
+  sortByBest?: boolean;
+  onSortByBestChange?: (sort: boolean) => void;
   view?: 'strip' | 'density';
   height?: number;
+  maxHeight?: number;
   ariaLabel?: string;
 }) {
   const palette = useChartPalette();
   const [logState, setLogState] = useState(logScale);
+  const [sortState, setSortState] = useState(sortByBest);
   const [hover, setHover] = useState<{ particle: number; swarm: number; chisqd: number; best: boolean } | null>(
     null,
   );
@@ -1137,11 +1144,12 @@ export function SwarmPlot({
           : buildSwarmOption({
               data,
               logScale: logState,
+              sortByBest: sortState,
               palette,
               zoom: { start: zoom.start, end: zoom.end },
             }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [data, logState, palette, zoomed, view],
+      [data, logState, palette, zoomed, view, sortState],
     ),
     useMemo<ChartEventHandlers>(
       () => ({
@@ -1168,12 +1176,18 @@ export function SwarmPlot({
   }, [logScale]);
 
   useEffect(() => {
+    setSortState(sortByBest);
+  }, [sortByBest]);
+
+  useEffect(() => {
     resetZoomState();
     resetZoom();
     setHover(null);
   }, [data, resetZoomState, resetZoom]);
 
   const nSwarms = Math.max(1, data.n_swarms);
+  const chartHeight = view === 'strip' ? Math.max(height, nSwarms * 24 + 80) : height;
+  const scrollLimit = Math.max(height, maxHeight);
   const label = ariaLabel ?? `Swarm χ² distribution across ${nSwarms} swarms`;
   const finite = data.points.filter((point) => Number.isFinite(point.chisqd));
   const hasDensity = Boolean(view === 'density' && data.histogram && data.histogram.centers?.length);
@@ -1211,6 +1225,21 @@ export function SwarmPlot({
           </span>
         </div>
         <div className="chart-controls">
+          {view === 'strip' && (
+            <button
+              type="button"
+              className={`chart-toggle${sortState ? ' is-on' : ''}`}
+              aria-pressed={sortState}
+              onClick={() => {
+                const next = !sortState;
+                setSortState(next);
+                onSortByBestChange?.(next);
+              }}
+              title="Sort swarms by their best χ²"
+            >
+              Best first
+            </button>
+          )}
           <button
             type="button"
             className={`chart-toggle${logState ? ' is-on' : ''}`}
@@ -1232,15 +1261,23 @@ export function SwarmPlot({
           </button>
         </div>
       </div>
-      <ChartSurface
-        containerRef={containerRef}
-        height={height}
-        ariaLabel={label}
-        failed={failed}
-        fallback={<p>{fallbackText}</p>}
-        hidden={!hasData}
-        zoomBox={zoomBox}
-      />
+      <div
+        className="swarm-chart-scroll"
+        style={{
+          maxHeight: chartHeight > scrollLimit ? scrollLimit : undefined,
+          overflowY: chartHeight > scrollLimit ? 'auto' : 'visible',
+        }}
+      >
+        <ChartSurface
+          containerRef={containerRef}
+          height={chartHeight}
+          ariaLabel={label}
+          failed={failed}
+          fallback={<p>{fallbackText}</p>}
+          hidden={!hasData}
+          zoomBox={zoomBox}
+        />
+      </div>
       <div className="chart-readout" aria-live="polite">
         {readout}
       </div>
@@ -1251,11 +1288,13 @@ export function SwarmPlot({
 export function buildSwarmOption({
   data,
   logScale,
+  sortByBest = false,
   palette,
   zoom,
 }: {
   data: SwarmSeries;
   logScale: boolean;
+  sortByBest?: boolean;
   palette: ChartPalette;
   zoom: { start: number; end: number };
 }): EChartsCoreOption {
@@ -1292,14 +1331,33 @@ export function buildSwarmOption({
   }
   const bestValue = data.best_chisqd;
   const singleSwarm = nSwarms === 1;
-  const compactSwarms = nSwarms > 10;
-  const collapsed = singleSwarm || compactSwarms;
+  const collapsed = singleSwarm;
+  const perSwarmBest = new Map<number, number>();
+  if (Array.isArray(data.per_swarm)) {
+    for (const row of data.per_swarm) {
+      const value = row.best_chisqd ?? row.min;
+      if (Number.isFinite(value)) perSwarmBest.set(row.swarm - 1, value);
+    }
+  }
+  if (perSwarmBest.size === 0) {
+    for (const point of finite) {
+      const swarmIndex = Math.max(0, Math.min(nSwarms - 1, Math.round(point.swarm) - 1));
+      const current = perSwarmBest.get(swarmIndex);
+      if (current == null || point.chisqd < current) perSwarmBest.set(swarmIndex, point.chisqd);
+    }
+  }
+  const swarmOrder = Array.from({ length: nSwarms }, (_, index) => index);
+  if (sortByBest) {
+    swarmOrder.sort((a, b) => (perSwarmBest.get(a) ?? Infinity) - (perSwarmBest.get(b) ?? Infinity));
+  }
+  const rowForSwarm = new Map<number, number>(swarmOrder.map((swarmIndex, row) => [swarmIndex, row]));
   const scatterData = finite
     .filter((point) => !effectiveLog || point.chisqd > 0)
     .map((point) => {
       const swarmIndex = Math.max(0, Math.min(nSwarms - 1, Math.round(point.swarm) - 1));
+      const row = rowForSwarm.get(swarmIndex) ?? swarmIndex;
       const rawJitter = Math.sin((point.particle + 1) * 12.9898 + point.swarm * 3.17) * 0.26;
-      const baseY = collapsed ? 0.5 : swarmIndex;
+      const baseY = collapsed ? 0.5 : row;
       const yMinBound = collapsed ? 0.15 : 0;
       const yMaxBound = collapsed ? 0.85 : nSwarms - 1;
       const yPosition = Math.max(yMinBound, Math.min(yMaxBound, baseY + rawJitter));
@@ -1326,7 +1384,7 @@ export function buildSwarmOption({
           : undefined,
       };
     });
-  const swarmTicks = Array.from({ length: nSwarms }, (_, index) => index);
+  const swarmTicks = swarmOrder;
   return {
     animation: false,
     grid: { left: 54, right: 22, top: 18, bottom: 46 },
@@ -1375,9 +1433,11 @@ export function buildSwarmOption({
         formatter: (value: number) => {
           if (collapsed) {
             if (Math.abs(value - 0.5) > 1e-6) return '';
-            return compactSwarms ? 'All swarms' : 'S1';
+            return 'S1';
           }
-          return Number.isInteger(value) && value >= 0 && value < nSwarms ? `S${value + 1}` : '';
+          if (!Number.isInteger(value) || value < 0 || value >= nSwarms) return '';
+          const swarmIndex = swarmOrder[value] ?? value;
+          return `S${swarmIndex + 1}`;
         },
       },
       splitLine: { show: true, lineStyle: { color: palette.grid, type: 'dashed' } },

@@ -1071,6 +1071,7 @@ function SwarmsTab({
   const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
   const [logScale, setLogScale] = useState(false);
+  const [sortByBest, setSortByBest] = useState(false);
   const [view, setView] = useState<'strip' | 'density' | 'full'>('strip');
   const [fullData, setFullData] = useState<SwarmSeries | null>(null);
   const [fullLoading, setFullLoading] = useState(false);
@@ -1228,7 +1229,10 @@ function SwarmsTab({
               view={view === 'density' ? 'density' : 'strip'}
               logScale={logScale}
               onLogScaleChange={setLogScale}
+              sortByBest={sortByBest}
+              onSortByBestChange={setSortByBest}
               height={320}
+              maxHeight={520}
               ariaLabel={`Swarm χ² distribution for iteration ${(displayedIndex ?? 0) + 1}`}
             />
           )}

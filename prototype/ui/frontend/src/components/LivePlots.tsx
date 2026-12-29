@@ -84,6 +84,8 @@ function SwarmPanel({
   onLogScaleChange,
   view,
   onViewChange,
+  sortByBest,
+  onSortByBestChange,
 }: {
   state: LoadState<SwarmSeries>;
   targetIndex: number | null;
@@ -91,6 +93,8 @@ function SwarmPanel({
   onLogScaleChange: (log: boolean) => void;
   view: 'strip' | 'density';
   onViewChange: (view: 'strip' | 'density') => void;
+  sortByBest: boolean;
+  onSortByBestChange: (sort: boolean) => void;
 }) {
   if (targetIndex == null) {
     return (
@@ -177,7 +181,10 @@ function SwarmPanel({
         view={view}
         logScale={logScale}
         onLogScaleChange={onLogScaleChange}
+        sortByBest={sortByBest}
+        onSortByBestChange={onSortByBestChange}
         height={270}
+        maxHeight={360}
         ariaLabel={`Live swarm distribution for iteration ${(state.index ?? targetIndex) + 1}`}
       />
     </>
@@ -335,6 +342,7 @@ export const LivePlots = memo(function LivePlots({
   const [tab, setTab] = useState<LivePlotTab>('live-swarm');
   const [swarmLogScale, setSwarmLogScale] = useState(false);
   const [swarmView, setSwarmView] = useState<'strip' | 'density'>('strip');
+  const [swarmSort, setSwarmSort] = useState(false);
   const [swarmState, setSwarmState] = useState<LoadState<SwarmSeries>>(() => emptyLoad());
   const [profileState, setProfileState] = useState<LoadState<ProfileSeries>>(() => emptyLoad());
   const [structureState, setStructureState] = useState<LoadState<StructureResponse>>(() => emptyLoad());
@@ -505,6 +513,8 @@ export const LivePlots = memo(function LivePlots({
                 onLogScaleChange={setSwarmLogScale}
                 view={swarmView}
                 onViewChange={setSwarmView}
+                sortByBest={swarmSort}
+                onSortByBestChange={setSwarmSort}
               />
             )}
             {activeTab === 'live-profile' && <ProfilePanel state={profileState} targetIndex={latestIndex} />}
