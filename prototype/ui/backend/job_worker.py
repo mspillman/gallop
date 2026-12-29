@@ -209,8 +209,8 @@ def _write_swarm_series(
     n_total = int(values.shape[0])
     n_swarms = max(1, int(settings.n_swarms))
     swarm_size = max(1, int(settings.swarm_size))
-    max_points = 600
-    per_swarm = max(1, min(60, max_points // max(1, n_swarms)))
+    max_points = 2000
+    per_swarm = max(1, max_points // max(1, n_swarms))
     points: list[dict[str, Any]] = []
     for swarm in range(n_swarms):
         start = swarm * swarm_size
