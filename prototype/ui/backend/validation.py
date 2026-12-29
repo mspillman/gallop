@@ -298,51 +298,6 @@ def _aggregate_checks(
     _event_warnings(settings, issues)
 
 
-COVALENT_RADII: dict[str, float] = {
-    "H": 0.31,
-    "B": 0.84,
-    "C": 0.76,
-    "N": 0.71,
-    "O": 0.66,
-    "F": 0.57,
-    "P": 1.07,
-    "S": 1.05,
-    "Cl": 1.02,
-    "Br": 1.20,
-    "I": 1.39,
-}
-
-
-def _infer_bond_pairs(
-    elements: list[str],
-    coords: np.ndarray,
-    base_serial: int,
-    existing: set[tuple[int, int]],
-) -> list[list[int]]:
-    """Fill missing bonds (especially ring closures) from atom distances."""
-    inferred: list[list[int]] = []
-    n_atoms = len(elements)
-    if n_atoms < 2:
-        return inferred
-    coordinates = np.asarray(coords, dtype=float)
-    radii = np.asarray(
-        [COVALENT_RADII.get(element.strip().capitalize(), 0.8) for element in elements],
-        dtype=float,
-    )
-    deltas = coordinates[:, None, :] - coordinates[None, :, :]
-    distances = np.sqrt((deltas * deltas).sum(axis=2))
-    limits = (radii[:, None] + radii[None, :]) * 1.18
-    candidates = (distances >= 0.4) & (distances <= limits)
-    upper = np.triu(np.ones((n_atoms, n_atoms), dtype=bool), k=1)
-    for i, j in np.argwhere(candidates & upper):
-        ordered = (base_serial + int(i), base_serial + int(j))
-        if ordered in existing:
-            continue
-        existing.add(ordered)
-        inferred.append([ordered[0], ordered[1]])
-    return inferred
-
-
 def _build_structure_preview(
     parsed_fragments: list[tuple[ResolvedFile, Fragment]],
     ignore_h: bool,
@@ -352,8 +307,10 @@ def _build_structure_preview(
     Coordinates come from the full model so every atom has a position; H atoms
     are flagged via ``is_hydrogen``/``in_no_h_model`` and the frontend disables
     them when ``ignore_h`` is effective. Bonds are the Z-matrix bond-parent
-    connections expressed as global serial pairs. Any unexpected shape or
-    missing coordinate array omits the preview rather than failing validation.
+    connections expressed as global serial pairs; bonds not present in the
+    Z-matrix are intentionally not inferred (so cut ring bonds remain visible
+    as gaps). Any unexpected shape or missing coordinate array omits the
+    preview rather than failing validation.
     """
     preview_fragments: list[PreviewFragment] = []
     all_labels: list[str] = []
@@ -406,9 +363,6 @@ def _build_structure_preview(
                 if pair not in seen_bonds:
                     seen_bonds.add(pair)
                     bonds.append([pair[0], pair[1]])
-            bonds.extend(
-                _infer_bond_pairs(elements, np.asarray(coords, dtype=float), base_serial, seen_bonds)
-            )
             preview_fragments.append(
                 PreviewFragment(
                     fragment_index=fragment_index,

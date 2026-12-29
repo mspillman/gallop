@@ -46,9 +46,9 @@ def test_structure_preview_matches_packaged_famotidine_example(client) -> None:
     assert [1, 2] in bonds
     assert all(len(pair) == 2 and pair[0] < pair[1] for pair in bonds)
     assert all(1 <= serial <= len(atoms) for pair in bonds for serial in pair)
-    # Ring-closing bonds inferred from geometry are included alongside the
-    # Z-matrix spanning-tree connections.
-    assert len(bonds) > len(atoms) - 1
+    # Bonds come only from the Z-matrix's explicit bond connections (the
+    # spanning tree); ring-closing bonds are not inferred.
+    assert len(bonds) == len(atoms) - 1
 
 
 def test_data_preview_returns_full_famotidine_profile(client) -> None:

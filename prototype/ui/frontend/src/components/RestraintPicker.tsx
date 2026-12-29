@@ -242,6 +242,9 @@ export function RestraintPicker({
             Atom labels are not unique; picks also record Z-matrix selectors.
           </>
         )}
+        {' '}
+        Bonds show only explicit Z-matrix bond connections; ring-closing bonds are not inferred, so cut bonds
+        appear as gaps.
       </p>
 
       <StructureViewer
