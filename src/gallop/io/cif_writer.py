@@ -225,7 +225,7 @@ class DASHCifWriter:
         decimal_places: int = 8,
         comment: str | None = None,
         site_labels: list[str] | None = None,
-        PO: dict[str, Any] | None = None,
+        preferred_orientation: dict[str, Any] | None = None,
         wavelength: float | None = None,
         Z_prime: int | None = None,
         temperature: float | None = None,
@@ -241,7 +241,7 @@ class DASHCifWriter:
             comment: Optional additional comment text appended to the generated
                 header.
             site_labels: Optional atom labels overriding the generated labels.
-            PO: Optional March-Dollase preferred-orientation mapping with
+            preferred_orientation: Optional March-Dollase mapping with
                 ``axis`` and ``magnitude`` entries.
             wavelength: Optional radiation wavelength written to the CIF.
             Z_prime: Optional formula units in the asymmetric unit; derived from
@@ -261,8 +261,8 @@ class DASHCifWriter:
             block, struct, resolved_space_group, decimal_places, Z_prime
         )
         _set_experimental_pairs(block, wavelength, temperature)
-        if PO is not None:
-            _set_preferred_orientation_pair(block, PO)
+        if preferred_orientation is not None:
+            _set_preferred_orientation_pair(block, preferred_orientation)
         _append_symmetry_loop(block, resolved_space_group)
         oxidation_rows = _oxidation_state_rows(struct.composition)
         if oxidation_rows is not None:

@@ -1299,3 +1299,29 @@ def test_add_restraint_rejects_repeated_atoms_and_allows_h_when_kept() -> None:
                 "weight": 1.0,
             }
         )
+
+
+@pytest.mark.triton
+def test_fused_angle_backward_is_finite_for_coincident_atoms() -> None:
+    """Fused angle backward clamps zero-norm denominators like the reference path."""
+    device = torch.device("cuda")
+    coords = torch.zeros((1, 4, 3), dtype=torch.float32, device=device)
+    inputs = _make_inputs(
+        angle_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long, device=device),
+        cos_angles=torch.tensor([1.0], dtype=torch.float32, device=device),
+        angle_weights=torch.tensor([1.0], dtype=torch.float32, device=device),
+        device=device,
+    )
+    reference_leaf = coords.clone().requires_grad_(True)
+    fused_leaf = coords.clone().requires_grad_(True)
+    reference_penalty = restraints.get_restraint_penalties(
+        reference_leaf, inputs, backend="reference"
+    )
+    fused_penalty = restraints.get_restraint_penalties(
+        fused_leaf, inputs, backend="fused"
+    )
+    reference_grad = torch.autograd.grad(reference_penalty.sum(), reference_leaf)[0]
+    fused_grad = torch.autograd.grad(fused_penalty.sum(), fused_leaf)[0]
+    assert torch.isfinite(fused_penalty).all()
+    assert torch.isfinite(fused_grad).all()
+    assert torch.isfinite(reference_grad).all()

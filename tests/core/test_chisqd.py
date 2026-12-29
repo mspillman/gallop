@@ -599,3 +599,26 @@ def test_chisqd_rejects_fewer_than_three_reflections_or_profile_points() -> None
             torch.ones(2),
             torch.ones((2, 3)),
         )
+
+
+def test_profile_identity_accepts_n_points_without_profile_rows() -> None:
+    """Identity path validates n_points rather than requiring profile rows."""
+    import torch
+
+    from gallop.core import chisqd as chisqd_core
+
+    intensities = torch.ones((2, 1))
+    profile_tensors = {
+        "baseline_peaks": torch.ones((1, 3)),
+        "scale_numerator": torch.tensor(1.0),
+        "weights": torch.ones(3),
+        "profile": torch.empty((0, 3)),
+        "M": torch.eye(1),
+        "b": torch.ones(1),
+        "c": torch.ones(1),
+        "D": torch.tensor(1.0),
+        "n_points": 3,
+    }
+    result = chisqd_core.calc_prof_chisqd(intensities, **profile_tensors)
+    assert result.shape == (2,)
+    assert torch.isfinite(result).all()

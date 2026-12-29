@@ -509,6 +509,8 @@ def test_add_data_single_crystal_source_characterisation(
     s = Crystal(ignore_H_atoms=True)
     s.add_data("synthetic.sdi", source="DASH")
     assert s.source == "dash single crystal"
+    assert s.single_crystal is True
+    assert s.pawley_chisq is None
     assert s.centrosymmetric is False
     assert s.affine_matrices.shape == (1, 4, 4)
 

@@ -577,8 +577,8 @@ def _restraint_backward_kernel(
         inv_ab = 1.0 / (un * vn)
         cosv = (ux * vx + uy * vy + uz * vz) * inv_ab
         scale = go * 2.0 * tl.load(a_w_ptr + r) * (cosv - tl.load(a_cos_ptr + r))
-        c_u = cosv / un2
-        c_v = cosv / vn2
+        c_u = cosv / (un * un)
+        c_v = cosv / (vn * vn)
         dux = (vx * inv_ab - c_u * ux) * scale
         duy = (vy * inv_ab - c_u * uy) * scale
         duz = (vz * inv_ab - c_u * uz) * scale

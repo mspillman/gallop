@@ -14,8 +14,11 @@ class Settings:
 
     Instances are built from ``gallop.config.RunSettings`` at the API boundary,
     keeping pydantic and environment access out of the optimisation and numerical
-    layers. Restraint specifications are carried as plain dictionaries for the
-    orchestration layer to apply to a Crystal before optimisation.
+    layers. The frozen fields intentionally mirror the pydantic section models;
+    ``gallop.api.results.run_settings_to_settings`` converts all section fields
+    dynamically and fails fast if the mirror drifts. Restraint specifications
+    are carried as plain dictionaries for the orchestration layer to apply to a
+    Crystal before optimisation.
     """
 
     n_GALLOP_runs: int = 1

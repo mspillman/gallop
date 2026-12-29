@@ -993,3 +993,35 @@ def test_default_wrapped_velocity_clamp_is_ten_percent_of_each_range(
     swarm.velocity = np.zeros((1, 6))
     swarm.get_new_velocities(global_update=True, verbose=False)
     assert np.allclose(swarm.velocity, [[-0.1, -0.2, 0.2, 0.0, 0.0, -0.2 * np.pi]])
+
+
+def test_sincos_roundtrip_handles_zero_rotation_structure() -> None:
+    """The sincos representation encodes/decodes structures with no rotation DoF."""
+    from types import SimpleNamespace
+
+    from gallop.optim.swarm.representation import SwarmConfig, SwarmRepresentation
+
+    crystal = SimpleNamespace(
+        total_position_degrees_of_freedom=3,
+        total_rotation_degrees_of_freedom=0,
+        total_internal_degrees_of_freedom=1,
+    )
+    config = SwarmConfig(
+        representation="sincos",
+        quat_correct=True,
+        haar_init=True,
+        asu=False,
+        perm=False,
+        clamp_frac=0.1,
+    )
+    representation = SwarmRepresentation(crystal, config)
+    external = np.array([[0.25, 0.5, 0.75]])
+    internal = np.array([[0.3]])
+    position = representation.position_from_dof(external, internal)
+    decoded_external, decoded_internal = representation.dof_from_position(position)
+    assert decoded_external.shape == (1, 3)
+    assert decoded_internal.shape == (1, 1)
+    assert np.allclose(decoded_external % 1.0, external % 1.0, atol=1e-10)
+    assert np.allclose(
+        decoded_internal % (2 * np.pi), internal % (2 * np.pi), atol=1e-10
+    )

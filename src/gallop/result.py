@@ -13,7 +13,26 @@ if TYPE_CHECKING:
 
 @dataclass
 class RunResult:
-    """Heavy numerical result of one local optimisation or run iteration."""
+    """Heavy numerical result of one local optimisation or run iteration.
+
+    Attributes:
+        external: External degrees of freedom for every particle/sample.
+        internal: Internal degrees of freedom for every particle/sample.
+        chisqd: Chi-squared value for every particle/sample.
+        iteration: Caller-supplied run/frame label used for reporting and CIF
+            filenames. The local minimiser stores its caller's ``run`` label;
+            Runner stores the GALLOP iteration index, and trajectory CIF frames
+            store their frame index. It is not a universal iteration counter.
+        best_chisqd_with_h: Optional H-inclusive best intensity chi-squared.
+        profile_chisqd: Optional DASH profile chi-squared of the best particle.
+        calculated_profile: Optional full calculated DASH profile array.
+        trajectories: Optional saved per-iteration coordinate/loss frames.
+        losses: Optional per-iteration scalar loss history.
+        gradients: Optional saved coordinate gradients.
+        md_factor: Optional March-Dollase preferred-orientation factors.
+        po_axis: Optional preferred-orientation axis.
+        metadata: Additional backend/provenance metadata.
+    """
 
     external: np.ndarray
     internal: np.ndarray

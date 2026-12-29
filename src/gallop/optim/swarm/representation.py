@@ -236,7 +236,9 @@ class SwarmRepresentation:
 
 
 def _normalise_quaternions(rotation: np.ndarray, n_quaternions: int) -> np.ndarray:
-    """Normalise ``n_quaternions`` stacked 4-vectors."""
+    """Normalise ``n_quaternions`` stacked 4-vectors, handling zero-rotation structures."""
+    if n_quaternions == 0 or rotation.shape[1] == 0:
+        return rotation
     rotation_list = []
     for i in range(n_quaternions):
         quaternion = rotation[:, (i * 4) : (i + 1) * 4]

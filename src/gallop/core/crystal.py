@@ -119,7 +119,8 @@ class Crystal:
         self.profile: list[float] | np.ndarray = []
         self.baseline_peaks: list[float] | np.ndarray = []
         self.n_contributing_peaks: list[float] | np.ndarray = []
-        self.pawley_chisq: str | float | None = None
+        self.pawley_chisq: float | None = None
+        self.single_crystal: bool = False
         self.centrosymmetric: bool | None = None
         self.affine_matrices: np.ndarray | None = None
         self.cif_dw_factors: dict[str, float] | None = None
@@ -293,8 +294,9 @@ class Crystal:
         self.dspacing = data.dspacing
         self.sg_setting = data.sg_setting
         self.unit_cell = data.unit_cell
-        if data.single_crystal:
-            self.pawley_chisq = "Single Crystal"
+        self.single_crystal = bool(data.single_crystal)
+        if self.single_crystal:
+            self.pawley_chisq = None
             self.source = "dash single crystal"
         else:
             self.pawley_chisq = data.pawley_chi_sq

@@ -72,7 +72,8 @@ class ChisqdInputs:
         position: Per-fragment position index tensors into ``external``.
         rotation: Per-fragment quaternion index tensors into ``external``.
         torsion: Per-fragment torsion index tensors into ``internal``.
-        initial_D2: Per-fragment NeRF reference matrices.
+        initial_D2: Per-fragment Natural Extension Reference Frame (NeRF)
+            reference matrices (the per-atom local-frame displacement vectors).
         zmatrices_degrees_of_freedom: Degree-of-freedom count per fragment.
         bond_connection: Per-fragment NeRF bond index tensors.
         angle_connection: Per-fragment NeRF angle index tensors.

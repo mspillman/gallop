@@ -199,7 +199,7 @@ def _prepare_result_cif_writer(
         space_group=crystal.space_group,
         comment=comment,
         site_labels=site_labels,
-        PO=preferred_orientation,
+        preferred_orientation=preferred_orientation,
         wavelength=crystal.wavelength,
         Z_prime=z_prime,
         temperature=crystal.temperature,
@@ -348,7 +348,7 @@ def write_swarm_best_cifs(
     n_reflections: int | None = None,
     one_for_each_subswarm: bool = True,
     filename_root: str | None = None,
-    run: int | None = None,
+    iteration: int | None = None,
     start_time: float | None = None,
 ) -> list[Path]:
     """Write CIFs of the best swarm results and return the written paths.
@@ -356,6 +356,9 @@ def write_swarm_best_cifs(
     When ``one_for_each_subswarm`` is true, one CIF is written for the best
     particle of every subswarm, with the suffix ``_swarm_<i>``; otherwise a
     single CIF is written for the globally best particle under ``_swarm_0``.
+    ``iteration`` is the run/frame label stored on each result (defaulting to
+    the swarm progress count), while ``n_reflections`` limits the reported
+    reflection list.
     """
     external, internal, chisqd_list = _select_swarm_best_states(
         swarm, one_for_each_subswarm=one_for_each_subswarm
@@ -368,7 +371,7 @@ def write_swarm_best_cifs(
             external=np.asarray(external[i]).reshape(1, -1),
             internal=np.asarray(internal[i]).reshape(1, -1),
             chisqd=np.atleast_1d(np.asarray(chisqd_list[i])),
-            iteration=len(swarm.swarm_progress) if run is None else run,
+            iteration=len(swarm.swarm_progress) if iteration is None else iteration,
         )
         if start_time is None:
             start_time = time.time()

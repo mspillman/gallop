@@ -304,6 +304,7 @@ def test_plot_profile_handles_missing_source_and_incomplete_dash_data(
         ignore_H_atoms=False,
         profile=[],
         pawley_chisq=None,
+        single_crystal=True,
     )
     result = SimpleNamespace(
         best_chisqd_with_h=None,

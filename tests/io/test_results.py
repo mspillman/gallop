@@ -305,7 +305,7 @@ def test_write_swarm_best_cifs_single_global_best_uses_run_and_reflections(
         n_reflections=16,
         one_for_each_subswarm=False,
         filename_root=str(tmp_path / "best"),
-        run=5,
+        iteration=5,
     )
     assert len(paths) == 1
     assert paths[0].exists()

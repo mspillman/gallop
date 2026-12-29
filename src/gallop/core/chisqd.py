@@ -158,20 +158,25 @@ def calc_prof_chisqd(
         D (Tensor, optional):                    Precomputed scalar ``sum(w * observed**2)``.
         n_points (int, optional):                Number of contributing profile points
                                                     represented by the identity constants;
-                                                    defaults to ``profile.shape[0]``.
+                                                    defaults to ``profile.shape[0]`` when
+                                                    omitted. When the identity path is
+                                                    selected this supplied value controls
+                                                    the denominator and the profile-length
+                                                    guard; otherwise the direct branch uses
+                                                    ``profile.shape[0]``.
 
     When all of ``M``, ``b``, ``c`` and ``D`` are supplied, the profile
     chi-squared is evaluated through the exact algebraic identity without
-    materialising the profile; otherwise only ``baseline_peaks``, ``profile``,
-    ``scale_numerator`` and ``weights`` are used and the profile is computed
-    directly.
+    materialising the profile; the ``profile`` tensor is still accepted and
+    validated when the identity constants are incomplete or when its length is
+    used to derive ``n_points``. Otherwise only ``baseline_peaks``,
+    ``profile``, ``scale_numerator`` and ``weights`` are used and the profile
+    is computed directly.
 
     Returns:
         PyTorch Tensor: A tensor with shape (n_particles,) containing the profile
                         chi-square values
     """
-    if profile.shape[0] < 3:
-        raise ValueError("profile chi-squared requires at least 3 profile points")
     if M is not None and b is not None and c is not None and D is not None:
         n_points_value = int(n_points if n_points is not None else profile.shape[0])
         if n_points_value < 3:
@@ -188,6 +193,8 @@ def calc_prof_chisqd(
             n_points_value,
         )
 
+    if profile.shape[0] < 3:
+        raise ValueError("profile chi-squared requires at least 3 profile points")
     # Calculate the profiles by matrix multiplication
     calc_profiles = calculated_intensities @ baseline_peaks
 

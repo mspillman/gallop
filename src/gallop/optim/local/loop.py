@@ -291,20 +291,20 @@ def run_forward_optimisation(
         torch.autograd.backward(loss_value)
         if output.save_loss:
             losses.append(loss_value.detach().cpu().numpy())
-        min_chisqd_tensor = torch.min(chisqd)
+        should_report_now = should_report(iteration, output.print_every)
+        check_due = step_index == 0 or step_index % optimiser.check_min == 0
+        needs_host_min = (
+            check_due
+            or ((output.verbose or output.use_progress_bar) and should_report_now)
+            or output.progress_callback is not None
+        )
         min_chisqd: float | None = None
-        if step_index == 0 or step_index % optimiser.check_min == 0:
-            min_chisqd = float(min_chisqd_tensor.item())
+        if needs_host_min:
+            min_chisqd = float(torch.min(chisqd.detach()).item())
+        if check_due and min_chisqd is not None:
             if step_index == 0 or min_chisqd < best_value:
                 best_value = min_chisqd
                 best_iteration = iteration
-        needs_host_min = (
-            output.verbose
-            or output.use_progress_bar
-            or output.progress_callback is not None
-        )
-        if min_chisqd is None and needs_host_min:
-            min_chisqd = float(min_chisqd_tensor.item())
         if output.verbose:
             log_iteration(
                 config,
@@ -316,7 +316,7 @@ def run_forward_optimisation(
                 start_time,
             )
         elif output.use_progress_bar:
-            if should_report(iteration, output.print_every):
+            if should_report_now:
                 assert min_chisqd is not None
                 progress.iterable.set_description(
                     "GALLOP iter {:04d} LO iter {:04d} min chisqd {:.1f}".format(

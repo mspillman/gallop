@@ -24,8 +24,10 @@ logger = logging.getLogger(__name__)
 
 def modify_D2(tors: Tensor, D2: Tensor, refinable_torsion_indices: Tensor) -> Tensor:
     """
-    Modify a base "D2" matrix for use in the NERF approach for
-    internal -> Cartesian. See function zm_to_cart for more details.
+    Modify a base D2 matrix for the Natural Extension Reference Frame
+    (NeRF) internal-to-Cartesian approach. ``D2`` stores the per-atom
+    displacement vectors in the local frame; see :func:`zm_to_cart` for
+    details.
 
     Args:
         tors (Tensor): The values of the refinable torsion angles
@@ -183,7 +185,7 @@ def _get_asymmetric_coords_reference(
 ) -> Tensor:
     """
     Generate fractional coordinates of all atoms in the asymmetric unit from
-    a frozen chisqd input container using the eager reference path. Uses the NERF
+    a frozen chisqd input container using the eager reference path. Uses the NeRF
     method for converting from internal -> Cartesian coordinates.
 
     Args:
