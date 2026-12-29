@@ -19,7 +19,6 @@ pytest.importorskip("streamlit")
 
 from gallop.app.streamlit import files as ui_files  # noqa: E402
 
-
 pytestmark = pytest.mark.ui
 
 EXPECTED_FILES_ORDER = [

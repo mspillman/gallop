@@ -4,15 +4,15 @@ Streamlit Reporter implementation that renders Runner progress and results.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
 import os
 import time
+from collections.abc import Callable
+from typing import Any
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
-import matplotlib.pyplot as plt
 
 from gallop.api.metadata import fallback_note_list
 from gallop.api.runner import LearningRateSearch, ProgressUpdate, Runner

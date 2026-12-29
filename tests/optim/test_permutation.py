@@ -8,18 +8,19 @@ layout without any external data.
 """
 
 from __future__ import annotations
-from pathlib import Path
 
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from gallop.optim import Swarm, permutation as P, seed_everything
-from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
+from gallop.optim import Swarm, seed_everything
+from gallop.optim import permutation as P
+from gallop.optim.settings import Settings
 
 CASES = [
     ("fam", "Famotidine", "Famotidine.sdi", ["FOGVIG03_1.zmatrix"]),

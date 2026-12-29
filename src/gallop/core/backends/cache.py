@@ -9,11 +9,11 @@ identity or data-pointer keys cannot be recycled while an entry is live.
 
 from __future__ import annotations
 
+import threading
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-import threading
 from typing import Any
 
 _RUN_CACHE_BOUNDS: dict[str, int] = {

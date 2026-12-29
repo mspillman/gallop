@@ -14,12 +14,12 @@ import numpy as np
 import pytest
 
 from gallop.api.results import RunResult
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 from gallop.optim import Swarm, seed_everything
 from gallop.optim import swarm as swarm_module
 from gallop.optim.settings import Settings
 from gallop.optim.swarm_representation import wrapped_norm
-from gallop.core.crystal import Crystal
-from gallop.io.zmatrix import add_zmatrix
 
 TOL = 1e-9
 CASES = [

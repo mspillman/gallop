@@ -11,12 +11,12 @@ import numpy as np
 import torch
 from torch import Tensor
 
-import gallop.core.intensities as intensities
 import gallop.core.backends.selector as backends
+import gallop.core.chisqd_inputs as chisqd_inputs
+import gallop.core.geometry as geometry
+import gallop.core.intensities as intensities
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendAnnouncement
-import gallop.core.geometry as geometry
-import gallop.core.chisqd_inputs as chisqd_inputs
 
 logger = logging.getLogger(__name__)
 

@@ -33,13 +33,14 @@ non-CUDA devices, non-float32, torsion shadowing, or refinable torsions defined
 on the first three atoms.
 """
 
+import logging
 from collections.abc import Callable
 from typing import Any, cast
-import logging
 
 import torch
 import triton
 import triton.language as tl
+
 from gallop.core import geometry
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.cache import backend_cache

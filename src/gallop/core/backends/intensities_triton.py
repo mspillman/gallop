@@ -39,9 +39,9 @@ Additional bandwidth/launch savings (follow-up session):
 Kernel dispatch is selected through the backend configuration.
 """
 
+import logging
 from collections.abc import Callable
 from typing import Any, cast
-import logging
 
 import numpy as np
 import torch

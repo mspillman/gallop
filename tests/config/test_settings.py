@@ -225,9 +225,25 @@ def test_restraint_union_discriminates_distance_angle_and_torsion() -> None:
             "value": 180.0,
             "weight": 0.1,
             "zm1": 1,
+            "zm2": 1,
+            "zm3": 1,
+            "zm4": 1,
         }
     )
     assert isinstance(torsion, TorsionRestraint)
+    with pytest.raises(ValidationError, match="Z-matrix selectors"):
+        TypeAdapter(Restraint).validate_python(
+            {
+                "type": "torsion",
+                "atom1": "C1",
+                "atom2": "C2",
+                "atom3": "C3",
+                "atom4": "O1",
+                "value": 180.0,
+                "weight": 0.1,
+                "zm1": 1,
+            }
+        )
     with pytest.raises(ValidationError):
         TypeAdapter(Restraint).validate_python(
             {"type": "distance", "atom1": "C1", "value": 1.5, "weight": 0.5}

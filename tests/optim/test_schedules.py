@@ -82,10 +82,11 @@ def test_one_cycle_supports_single_cooldown_iteration() -> None:
 
 
 def test_one_cycle_rejects_degenerate_final_window() -> None:
-    """Direct schedule calls retain the documented ZeroDivisionError for an unvalidated window."""
+    """Direct schedule calls reject degenerate windows with a clear ValueError."""
     optimizer = _FakeOptimizer()
-    with pytest.raises(ZeroDivisionError):
-        schedules.adjust_lr_1_cycle(optimizer, 0, 0.01, 1.0, 1, 10)
+    for final, num_iterations in ((1, 10), (0, 10), (4, 4), (4, 3)):
+        with pytest.raises(ValueError, match="final >= 2"):
+            schedules.adjust_lr_1_cycle(optimizer, 0, 0.01, 1.0, final, num_iterations)
 
 
 @pytest.mark.parametrize(

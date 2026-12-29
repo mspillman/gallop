@@ -29,10 +29,10 @@ from gallop.optim.swarm_updates import (
     compute_velocity_update,
     reset_state,
     select_global_best,
-    update_best as apply_best_update,
     update_position_step,
     update_velocity_step,
 )
+from gallop.optim.swarm_updates import update_best as apply_best_update
 
 logger = logging.getLogger(__name__)
 

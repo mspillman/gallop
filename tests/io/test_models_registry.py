@@ -9,15 +9,14 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pymatgen.core import Lattice
 
+from gallop.core.crystal import Crystal
+from gallop.core.space_group import resolve_space_group
 from gallop.errors import UnknownSourceError
-from gallop.io import DataSource, PxrdData, get_parser, parse_pxrd_data
-from gallop.io import gsas, shelx
+from gallop.io import DataSource, PxrdData, get_parser, gsas, parse_pxrd_data, shelx
 from gallop.io.dash import DashParser
 from gallop.io.gsas import GsasParser
 from gallop.io.shelx import ShelxParser
 from gallop.io.topas import TopasParser
-from gallop.core.crystal import Crystal
-from gallop.core.space_group import resolve_space_group
 
 
 def _valid_data() -> PxrdData:

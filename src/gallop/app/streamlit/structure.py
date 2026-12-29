@@ -1,4 +1,3 @@
-# coding: utf-8
 """
 Provides functions for the web app for working with gallop structures
 """

@@ -15,10 +15,10 @@ Also reports the stage split (chain / intensities / chisqd / glue) so the share
 being changed is explicit.
 """
 
-from collections.abc import Callable
-from typing import Any
 import os
 import sys
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import torch
@@ -27,16 +27,17 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs
 from tool_bundle import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,
-    intensity_chisqd,
     intensities_from_inputs,
+    intensity_chisqd,
 )
 from tool_data import case_available
+
+from gallop.core import chisqd_inputs
+from gallop.core.crystal import Crystal
 
 DEV = torch.device("cuda")
 target = sys.argv[1] if len(sys.argv) > 1 else "all"

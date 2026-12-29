@@ -1,24 +1,23 @@
-# coding: utf-8
 """
 Provides functions for the web app focussed on plotting
 """
 
 from pathlib import Path
-from typing import cast
-import gemmi
-import numpy as np
-import streamlit as st
-import mpld3
-import matplotlib.pyplot as plt
-import py3Dmol
-import pandas as pd
-import altair as alt
 
-from gallop.result import RunResult
+import altair as alt
+import gemmi
+import matplotlib.pyplot as plt
+import mpld3
+import numpy as np
+import pandas as pd
+import py3Dmol
+import streamlit as st
+
 from gallop.config import RunSettings, UIState
 from gallop.core.crystal import Crystal
 from gallop.io.results import trajectory_cif_frames, write_best_result_cif
 from gallop.report import save_animation_from_trajectory
+from gallop.result import RunResult
 
 
 def plot_swarms(chisqd: np.ndarray, run_settings: RunSettings) -> None:
@@ -125,16 +124,27 @@ def plot_structure(
 
 def plot_profile(struct: Crystal, result: RunResult, i: int) -> None:
     """Plot observed and calculated profiles and residuals when DASH profile data is available."""
-    if cast(str, struct.source).lower() == "dash":
+    source = struct.source
+    if source is not None and source.lower() == "dash":
         if struct.ignore_H_atoms:
             st.write("Stats with H-atoms included:")
-        best_chisqd_with_h = cast(float, result.best_chisqd_with_h)
-        profile_chisqd = cast(float, result.profile_chisqd)
-        profile = cast(np.ndarray, struct.profile)
-        calculated_profile = cast(np.ndarray, result.calculated_profile)
+        best_chisqd_with_h = result.best_chisqd_with_h
+        profile_chisqd = result.profile_chisqd
+        profile = struct.profile
+        calculated_profile = result.calculated_profile
+        pawley_chisqd = struct.PawleyChiSq
+        if (
+            best_chisqd_with_h is None
+            or profile_chisqd is None
+            or calculated_profile is None
+            or not isinstance(profile, np.ndarray)
+            or not isinstance(pawley_chisqd, (int, float))
+        ):
+            st.write("Profile data is incomplete for DASH profile plotting")
+            return
         st.write("$\\chi^{2}_{int}$ = " + str(np.around(best_chisqd_with_h, 3)))
         st.write("$\\chi^{2}_{prof}$ = " + str(np.around(profile_chisqd, 3)))
-        ratio = np.around(profile_chisqd / cast(float, struct.PawleyChiSq), 3)
+        ratio = np.around(profile_chisqd / float(pawley_chisqd), 3)
         st.write(
             "$\\frac{\\chi^{2}_{prof}}" + "{\\chi^{2}_{Pawley}}$ =" + " " + str(ratio)
         )

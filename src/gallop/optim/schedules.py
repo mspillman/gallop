@@ -90,12 +90,21 @@ def adjust_lr_1_cycle(
     Returns:
         Current learning rate.
 
+    Raises:
+        ValueError: If ``final < 2`` or ``num_iterations <= final``, which
+            would create a zero-length warm-up/cooldown slope.
+
     Note:
-        This helper assumes validated preconditions ``final >= 2`` and
-        ``num_iterations > final`` (at least one cooldown iteration). Callers
-        must validate them (see :func:`update_learning_rate` and local-config
-        resolution); direct calls violating them raise ``ZeroDivisionError``.
+        :func:`update_learning_rate` and local-config resolution validate the
+        same window before calling this helper; direct calls are validated
+        here as well.
     """
+    if final < 2 or num_iterations <= final:
+        raise ValueError(
+            "1cycle schedule requires final >= 2 and num_iterations > final "
+            f"(at least one cooldown iteration), got final={final}, "
+            f"num_iterations={num_iterations}"
+        )
     increment = (high - low) / (final // 2)
     b1_increment = (upperb1 - lowb1) / (final // 2)
     b2_increment = (upperb2 - lowb2) / (final // 2)

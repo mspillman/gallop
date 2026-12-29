@@ -1,4 +1,10 @@
-"""Backend metadata resolution, fallback notes and merging for API execution."""
+"""Backend metadata resolution, fallback notes and merging for API execution.
+
+Process-global disable flags record failures that disable a backend tier for the
+process. Per-input ``Unsupported`` fallbacks in core dispatch are call-local and
+intentionally do not set process-wide disable flags or metadata notes; they
+only select the next capable tier for that call.
+"""
 
 from __future__ import annotations
 

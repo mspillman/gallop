@@ -13,11 +13,12 @@ wall time per iteration, both with the real sync behaviour (check_min=1) and
 without any per-iteration sync.
 """
 
-from collections.abc import Callable
-from typing import Any
 import os
 import sys
 import time
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import torch
 
@@ -25,21 +26,22 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs
-from gallop.core.backends.zmchain_triton import (
-    _FusedChain,
-    _fragment_cache_key,
-    _get_fragment,
-)
-from gallop.io.zmatrix import add_zmatrix
 from tool_bundle import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,
-    intensity_chisqd,
     intensities_from_inputs,
+    intensity_chisqd,
 )
+
+from gallop.core import chisqd_inputs
+from gallop.core.backends.zmchain_triton import (
+    _fragment_cache_key,
+    _FusedChain,
+    _get_fragment,
+)
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 DATA = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),

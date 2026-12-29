@@ -12,11 +12,11 @@ from .cache import (
     run_cache_scope,
 )
 from .selector import (
+    FUSED_DISABLED_REASON,
+    TRITON_UNAVAILABLE_REASON,
     Backend,
     BackendChoice,
     BackendUnavailableError,
-    FUSED_DISABLED_REASON,
-    TRITON_UNAVAILABLE_REASON,
     chain_capable,
     chain_unavailable_reason,
     compile_capable,

@@ -11,8 +11,7 @@ from scipy.spatial.transform import Rotation
 from gallop.core import chisqd_inputs, geometry
 from gallop.core.crystal import Crystal
 from gallop.core.fragments import Fragment
-from gallop.io.zmatrix import read_fragment
-from gallop.io.zmatrix import add_zmatrix
+from gallop.io.zmatrix import add_zmatrix, read_fragment
 
 
 def test_modify_d2_scales_refinable_torsion_columns() -> None:

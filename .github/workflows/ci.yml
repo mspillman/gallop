@@ -40,6 +40,8 @@ jobs:
           enable-cache: true
       - name: Install CPU and UI dependencies
         run: uv sync --frozen --extra ui
+      - name: Type check with UI dependencies
+        run: uv run --frozen --extra ui mypy
       - name: Combined CPU and UI coverage suite
         run: uv run --frozen --extra ui pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
 

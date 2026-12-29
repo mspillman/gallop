@@ -6,18 +6,15 @@ iteration and collects trajectories, losses and gradients.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import torch
 
 from gallop.core import chisqd as chisqd_core
-from gallop.core import chisqd_inputs
-from gallop.core import geometry
-from gallop.core import intensities
-from gallop.core import restraints
+from gallop.core import chisqd_inputs, geometry, intensities, restraints
 from gallop.optim.local_config import MinimiseConfig
 from gallop.optim.local_losses import get_loss
 from gallop.optim.local_preparation import (

@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
+
 from gallop.api.results import RunResult
 from gallop.core import geometry
 from gallop.core.crystal import Crystal

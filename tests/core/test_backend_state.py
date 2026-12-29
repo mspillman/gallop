@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 

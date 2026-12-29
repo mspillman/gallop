@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import (
     add_zmatrix,
     fragment_from_zmatrix,
@@ -16,7 +17,6 @@ from gallop.io.zmatrix import (
     read_fragment,
     read_gaussian_zmatrix,
 )
-from gallop.core.crystal import Crystal
 
 
 def test_dash_zmatrix_data_record_validates_and_converts(data_dir: Path) -> None:

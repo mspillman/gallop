@@ -25,8 +25,8 @@ from gallop.config import (
 
 pytest.importorskip("streamlit")
 
-from gallop.app.streamlit import files, settings as ui_settings  # noqa: E402
-
+from gallop.app.streamlit import files  # noqa: E402
+from gallop.app.streamlit import settings as ui_settings
 
 pytestmark = pytest.mark.ui
 

@@ -13,16 +13,14 @@ from gallop.config import RunSettings, UIState, save_settings_document
 pytest.importorskip("streamlit")
 pytest.importorskip("streamlit.testing.v1")
 
-from streamlit.testing.v1 import AppTest  # noqa: E402
-
 import streamlit as st  # noqa: E402
+from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from gallop import optim  # noqa: E402
 from gallop.api import runner as runner_module  # noqa: E402
 from gallop.app.streamlit import settings as ui_settings  # noqa: E402
 from gallop.app.streamlit import structure as streamlit_structure  # noqa: E402
 from gallop.core.backends import active_run_cache  # noqa: E402
-
 
 pytestmark = pytest.mark.ui
 

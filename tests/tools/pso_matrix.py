@@ -14,13 +14,13 @@ Both datasets (D-sorbitol and Selexipag) are local-only external datasets:
 requested stages whose files are absent are skipped with an explicit message.
 """
 
-from collections.abc import Iterator
-from typing import Any
 import json
 import os
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from typing import Any
 
 from tool_data import case_available
 

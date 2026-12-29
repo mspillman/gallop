@@ -6,10 +6,10 @@ Runs the repo-owned Verapamil and Famotidine cases; optional local copies of
 external datasets are included when present and skipped otherwise.
 """
 
-from collections.abc import Callable
-from typing import Any
 import os
 import sys
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import torch
@@ -18,12 +18,13 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, intensities
-from gallop.core.backends import intensities_triton
-from gallop.io.zmatrix import add_zmatrix
 from tool_bundle import geometry_from_inputs
 from tool_data import case_available
+
+from gallop.core import chisqd_inputs, intensities
+from gallop.core.backends import intensities_triton
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000

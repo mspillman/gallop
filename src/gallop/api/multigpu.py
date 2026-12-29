@@ -2,25 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 import math
 import multiprocessing as mp
 import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any, cast
 
 import numpy as np
 import torch
 
 from gallop import optim
-from gallop.result import RunResult
 from gallop.api.metadata import merge_backend_metadata, resolved_backend_metadata
 from gallop.core import crystal
 from gallop.core.backends import triton_available
-from gallop.core.device import resolve_device
 from gallop.core.crystal import Crystal
+from gallop.core.device import resolve_device
 from gallop.io.results import write_best_result_cif
 from gallop.optim.settings import Settings
+from gallop.result import RunResult
 
 __all__ = [
     "GpuResult",

@@ -7,10 +7,11 @@ from typing import Any, cast
 
 import torch
 from torch import Tensor
+
 import gallop.core.backends.selector as backends
+import gallop.core.chisqd_inputs as chisqd_inputs
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendDomain
-import gallop.core.chisqd_inputs as chisqd_inputs
 
 logger = logging.getLogger(__name__)
 

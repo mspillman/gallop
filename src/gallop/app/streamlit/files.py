@@ -1,16 +1,16 @@
-# coding: utf-8
 """
 Provides functions for the web app focussed on files
 """
 
-from collections.abc import Sequence
-from io import StringIO
-from typing import NamedTuple, Protocol, cast
 import base64
 import datetime
 import logging
 import os
-from zipfile import ZipFile, ZIP_DEFLATED
+from collections.abc import Sequence
+from io import StringIO
+from typing import NamedTuple, Protocol, cast
+from zipfile import ZIP_DEFLATED, ZipFile
+
 import streamlit as st
 
 import gallop

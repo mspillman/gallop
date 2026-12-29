@@ -14,7 +14,6 @@ pytest.importorskip("streamlit")
 
 from gallop.app.streamlit import results  # noqa: E402
 
-
 pytestmark = pytest.mark.ui
 
 
@@ -73,8 +72,8 @@ def test_browse_solved_zips_groups_dates_and_lists_newest_zips_first(
     only_zip = new_dir / "only.zip"
     for archive, content in ((old_zip, b"old"), (new_zip, b"new"), (only_zip, b"only")):
         archive.write_bytes(content)
-    os.utime(old_zip, (1000, 1000))
-    os.utime(new_zip, (2000, 2000))
+    os.utime(old_zip, (900, 900))
+    os.utime(new_zip, (1000, 1000))
     os.utime(only_zip, (3000, 3000))
 
     sidebar_expanders: list[str] = []

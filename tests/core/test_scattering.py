@@ -10,7 +10,8 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
-from pymatgen.core import Lattice, Structure as PmgStructure
+from pymatgen.core import Lattice
+from pymatgen.core import Structure as PmgStructure
 
 from gallop.core import chisqd, chisqd_inputs, scattering
 from gallop.core.crystal import Crystal
@@ -296,6 +297,29 @@ def test_hydrogen_absorption_reports_failing_atomic_number() -> None:
         scattering.get_coeffs_dwfactors_occus(
             absorbing, dummy, {}, np.array([200]), from_cif=False
         )
+
+
+def test_famotidine_absorbed_hydrogen_atomic_numbers_use_fixed_counts(
+    data_dir: Path,
+) -> None:
+    """Known Famotidine heavy atoms absorb their attached hydrogens into the expected Z values."""
+    structure = _example_crystal(data_dir, "fam")
+    structure.absorb_H_Z_increase = True
+    coords, elements, n_h, occus, fractional, just_asymmetric = (
+        scattering.get_coords_occus_elements(structure, False, True)
+    )
+    fractional_expanded, n_h_expanded, species = scattering.get_expanded(
+        structure, just_asymmetric, fractional, elements, occus, n_h, False
+    )
+    dummy = PmgStructure(
+        lattice=structure.lattice,
+        species=species,
+        coords=fractional_expanded,
+    )
+    zs, _coeffs, _occus, _dw = scattering.get_coeffs_dwfactors_occus(
+        structure, dummy, {}, n_h_expanded, False
+    )
+    assert zs[:4].tolist() == [16, 8, 8, 8]
 
 
 def test_vectorised_prefix_matches_scalar_loop_oracle(

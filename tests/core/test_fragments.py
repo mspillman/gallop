@@ -110,6 +110,23 @@ def test_remove_hydrogen_counts_match_specific_famotidine_atoms(
     assert int(z.n_H_connected.sum()) == int(z.elements.count("H"))
 
 
+def test_remove_hydrogen_rejects_all_hydrogen_zmatrix() -> None:
+    """A Z-matrix containing only hydrogen atoms raises a clear ValueError."""
+    z = Fragment()
+    z.elements = ["H", "H"]
+    z.coords = np.zeros((2, 3))
+    z.bond_connection = np.array([0, 1], dtype=int)
+    z.angle_connection = np.array([0, 0], dtype=int)
+    z.torsion_connection = np.array([0, 0], dtype=int)
+    z.bond_refinable = np.array([1, 1], dtype=int)
+    z.angle_refinable = np.array([0, 0], dtype=int)
+    z.torsion_refinable = np.array([0, 0], dtype=int)
+    z.atom_names = ["H1", "H2"]
+    z.occus = np.ones(2)
+    with pytest.raises(ValueError, match="no heavy atoms"):
+        z.remove_H_from_zm()
+
+
 def test_zm_angles_to_radians_does_not_mutate_input() -> None:
     """Only the angle and torsion columns are converted, leaving the original array unchanged."""
     z = Fragment()

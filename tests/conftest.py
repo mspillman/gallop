@@ -6,11 +6,11 @@ checkout under test rather than an editable install from another checkout.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 import importlib.util
 import os
 import random
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np

@@ -39,7 +39,6 @@ HAAR-on arms for seed-matched comparisons).
 """
 
 from __future__ import annotations
-from typing import Any
 
 import argparse
 import hashlib
@@ -50,6 +49,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
+
 from gallop.io.zmatrix import add_zmatrix
 
 HERE = Path(__file__).resolve().parent
@@ -322,6 +323,7 @@ def run_cell(args: argparse.Namespace) -> int:
 
     import numpy as np
     import torch
+
     from gallop.core.crystal import Crystal
     from gallop.optim import Swarm, local, seed_everything
     from gallop.optim.settings import Settings

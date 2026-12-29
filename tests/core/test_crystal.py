@@ -6,17 +6,19 @@ import json
 import pickle
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
 import torch
-from pymatgen.core import Lattice, Structure as PmgStructure
+from pymatgen.core import Lattice
+from pymatgen.core import Structure as PmgStructure
 
 import gallop
-from gallop.io.models import DataSource, PxrdData
 from gallop.core import chisqd_inputs, scattering
 from gallop.core.crystal import Crystal
 from gallop.core.space_group import resolve_space_group
+from gallop.io.models import DataSource, PxrdData
 from gallop.io.zmatrix import add_zmatrix
 
 
@@ -265,7 +267,7 @@ def test_add_restraint_uses_atom_names_and_no_h_indices(data_dir: Path) -> None:
 
 
 def test_add_restraint_rejects_missing_type_or_value(data_dir: Path) -> None:
-    """Restraints without a recognised type or value fail with a clear assertion."""
+    """Restraints without a recognised type or value raise clear errors."""
     s = _famotidine(data_dir)
     with pytest.raises(ValueError, match="restraint type"):
         s.add_restraint({"atom1": "S2", "atom2": "C3", "value": 2.0, "weight": 0.5})
@@ -623,6 +625,109 @@ def test_add_restraint_zm_selectors_map_no_h_indices_across_zmatrices() -> None:
     )
     assert structure.distance_restraints == [[2, 3, 2.0, 0.5]]
     assert structure.distance_restraints_no_H == [[1, 2, 2.0, 0.5]]
+
+
+def test_add_restraint_zm_selector_edge_cases() -> None:
+    """Unique substrings resolve, ambiguous matches and hydrogen/unknown atoms raise clear errors."""
+    structure = Crystal(ignore_H_atoms=True)
+    structure.zmatrices = [
+        SimpleNamespace(
+            filename="/data/alpha_one.zmatrix",
+            elements=["C", "H", "N"],
+            elements_no_H=["C", "N"],
+            atom_names=["C1", "H1", "N1"],
+            atom_names_no_H=["C1", "N1"],
+        ),
+        SimpleNamespace(
+            filename="/data/alpha_two.zmatrix",
+            elements=["O", "H"],
+            elements_no_H=["O"],
+            atom_names=["O1", "H2"],
+            atom_names_no_H=["O1"],
+        ),
+    ]
+    structure.add_restraint(
+        {
+            "type": "distance",
+            "zm1": "alpha_one.zmatrix",
+            "atom1": "N1",
+            "zm2": "alpha_two.zmatrix",
+            "atom2": "O1",
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
+    assert structure.distance_restraints == [[2, 3, 2.0, 0.5]]
+    assert structure.distance_restraints_no_H == [[1, 2, 2.0, 0.5]]
+
+    def distance_restraint(**overrides: Any) -> dict[str, Any]:
+        """Build a base distance restraint with selector overrides for edge assertions."""
+        constraint: dict[str, Any] = {
+            "type": "distance",
+            "zm1": 1,
+            "atom1": 1,
+            "zm2": 1,
+            "atom2": 2,
+            "value": 2.0,
+            "weight": 0.5,
+        }
+        constraint.update(overrides)
+        return constraint
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        structure.add_restraint(distance_restraint(zm1="alpha_"))
+    with pytest.raises(ValueError, match="hydrogen"):
+        structure.add_restraint(distance_restraint(atom1=2))
+    with pytest.raises(ValueError, match="not found in Z-matrix"):
+        structure.add_restraint(distance_restraint(atom1="missing"))
+    with pytest.raises(ValueError, match="indexing must be 0 or 1"):
+        structure.add_restraint(distance_restraint(), indexing=2)
+    with pytest.raises(ValueError, match="Atom label"):
+        structure.add_restraint(
+            {
+                "type": "distance",
+                "atom1": 1,
+                "atom2": "O1",
+                "value": 2.0,
+                "weight": 0.5,
+            }
+        )
+    duplicate = Crystal(ignore_H_atoms=True)
+    duplicate.zmatrices = [
+        SimpleNamespace(
+            filename="one.zmatrix",
+            elements=["C", "C"],
+            elements_no_H=["C", "C"],
+            atom_names=["C1", "C1"],
+            atom_names_no_H=["C1", "C1"],
+        )
+    ]
+    with pytest.raises(ValueError, match="unique names"):
+        duplicate.add_restraint(
+            {
+                "type": "distance",
+                "atom1": "C1",
+                "atom2": "C1",
+                "value": 2.0,
+                "weight": 0.5,
+            }
+        )
+
+
+def test_add_restraint_error_grammar_for_missing_angle_atom(data_dir: Path) -> None:
+    """Angle restraint validation uses the grammatically correct article."""
+    structure = _famotidine(data_dir)
+    with pytest.raises(ValueError, match="An angle restraint requires atom4"):
+        structure.add_restraint(
+            {
+                "type": "angle",
+                "atom1": "S2",
+                "atom2": "C3",
+                "atom3": "C4",
+                "value": 109.5,
+                "weight": 0.5,
+            }
+        )
 
 
 def test_add_restraint_zm_selectors_reject_invalid_or_partial_selections(

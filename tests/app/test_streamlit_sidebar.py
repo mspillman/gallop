@@ -24,7 +24,6 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 from gallop.app.streamlit import settings as ui_settings  # noqa: E402
 from gallop.app.streamlit import sidebar_ui  # noqa: E402
 
-
 pytestmark = pytest.mark.ui
 
 
@@ -261,6 +260,35 @@ def test_display_info_renders_tables_and_maps_dof_and_resolution(
     assert "5" in dof_values
     assert "11" in dof_values
     assert "zm1.zmatrix" in dof_values
+
+
+def test_display_info_handles_missing_resolution_cell_and_space_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing optional structure metadata renders unavailable placeholders safely."""
+    tables: list[Any] = []
+
+    def fake_columns(*args: Any) -> tuple[_NoopColumn, _NoopColumn]:
+        """Return two reusable columns."""
+        del args
+        return _NoopColumn(), _NoopColumn()
+
+    monkeypatch.setattr(sidebar_ui.st, "markdown", lambda *args: None)
+    monkeypatch.setattr(sidebar_ui.st, "columns", fake_columns)
+    monkeypatch.setattr(sidebar_ui.st, "expander", _noop_context)
+    monkeypatch.setattr(sidebar_ui.st, "table", lambda frame: tables.append(frame))
+    structure = SimpleNamespace(
+        wavelength=1.5418,
+        dspacing=None,
+        space_group=None,
+        lattice=None,
+        zmatrices=[],
+    )
+    sidebar_ui.display_info(structure, RunSettings(run={"device": "cpu"}), 2, "DASH")
+    data_values = tables[1].values.ravel().tolist()
+    cell_values = tables[2].values.ravel().tolist()
+    assert data_values.count("unavailable") >= 1
+    assert cell_values.count("unavailable") >= 7
 
 
 def test_display_info_auto_device_uses_cuda_name_when_available(

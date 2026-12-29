@@ -4,8 +4,8 @@ GALLOP web app, built with Streamlit.
 
 import streamlit as st
 
-from gallop.app import streamlit as su
 from gallop.api.runner import Runner, is_out_of_memory_error
+from gallop.app import streamlit as su
 from gallop.app.streamlit.settings import MEMORY_OPT_LABEL
 
 st.set_page_config(

@@ -5,14 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
-
-from types import SimpleNamespace
-from zipfile import ZipFile
 
 from gallop.api.metadata import FALLBACK_NOTE_SEPARATOR
 from gallop.api.runner import LearningRateSearch, ProgressUpdate
@@ -23,7 +22,6 @@ pytest.importorskip("streamlit")
 
 from gallop.app.streamlit import reporter as reporter_module  # noqa: E402
 from gallop.app.streamlit.reporter import StreamlitReporter  # noqa: E402
-
 
 pytestmark = pytest.mark.ui
 

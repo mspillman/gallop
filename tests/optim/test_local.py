@@ -10,10 +10,10 @@ import pytest
 import torch
 
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities, restraints
-from gallop.optim import local, local_loop, seed_everything
-from gallop.optim.settings import Settings
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
+from gallop.optim import local, local_loop, seed_everything
+from gallop.optim.settings import Settings
 
 N_SAMPLES = 256
 

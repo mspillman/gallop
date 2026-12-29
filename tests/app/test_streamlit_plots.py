@@ -17,7 +17,6 @@ pytest.importorskip("streamlit")
 
 from gallop.app.streamlit import plots  # noqa: E402
 
-
 pytestmark = pytest.mark.ui
 
 
@@ -289,6 +288,30 @@ def test_plot_profile_reports_unsupported_non_dash_data(
     monkeypatch.setattr(plots.st, "write", lambda message: writes.append(str(message)))
     plots.plot_profile(SimpleNamespace(source="SHELX"), SimpleNamespace(), 0)
     assert writes == ["Profile plotting is currently only supported with DASH data"]
+
+
+def test_plot_profile_handles_missing_source_and_incomplete_dash_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing source and incomplete DASH fields render notices instead of crashing."""
+    writes: list[str] = []
+    monkeypatch.setattr(plots.st, "write", lambda message: writes.append(str(message)))
+    plots.plot_profile(SimpleNamespace(source=None), SimpleNamespace(), 0)
+    assert writes == ["Profile plotting is currently only supported with DASH data"]
+    writes.clear()
+    structure = SimpleNamespace(
+        source="DASH",
+        ignore_H_atoms=False,
+        profile=[],
+        PawleyChiSq=None,
+    )
+    result = SimpleNamespace(
+        best_chisqd_with_h=None,
+        profile_chisqd=None,
+        calculated_profile=None,
+    )
+    plots.plot_profile(structure, result, i=0)
+    assert writes == ["Profile data is incomplete for DASH profile plotting"]
 
 
 def test_plot_profile_writes_dash_statistics_and_profile_html(

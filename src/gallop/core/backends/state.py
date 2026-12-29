@@ -14,11 +14,11 @@ caches, or :func:`reset_backend_state` for an unconditional reset.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
-import threading
 from types import MappingProxyType
 
 from torch import Tensor

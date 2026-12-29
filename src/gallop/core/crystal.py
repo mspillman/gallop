@@ -3,11 +3,12 @@ GALLOP Crystal class, used to hold all of the information need for GALLOP SDPD
 attempts.
 """
 
+import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol, cast
-import json
-import logging
+
 import numpy as np
 from pymatgen.core.lattice import Lattice
 
@@ -56,8 +57,9 @@ def _validate_restraint_spec(
         if f"atom{index + 1}" not in specification
     ]
     if missing_atoms:
+        article = "An" if restraint_type == "angle" else "A"
         raise ValueError(
-            f"A {restraint_type} restraint requires {', '.join(missing_atoms)}"
+            f"{article} {restraint_type} restraint requires {', '.join(missing_atoms)}"
         )
     return (
         str(restraint_type),
@@ -594,13 +596,17 @@ class Crystal(object):
         * **Unique atom labels** (no ``zm`` keys): ``atom1`` to ``atom4`` are
           unique labels across all Z-matrices and are mapped to global indices in
           both the full and hydrogen-filtered atom tables.
-        * **Z-matrix selectors** (all ``zm1`` to ``zm4`` supplied): each ``zmN``
-          is either the integer position of a Z-matrix in :attr:`zmatrices`
-          (one-based by default; see ``indexing``) or a filename/filename
-          fragment of a loaded Z-matrix. Atoms are then addressed within that
-          Z-matrix by integer index (respecting ``indexing``) or by atom label.
-          Mixing selector and label addressing across the atoms of one restraint
-          is not allowed.
+        * **Z-matrix selectors** (all ``zmN`` for the restraint's atoms
+          supplied: ``zm1``–``zm2`` for distances and ``zm1``–``zm4`` for
+          angles/torsions): each ``zmN`` is either the integer position of a
+          Z-matrix in :attr:`zmatrices` (one-based by default; see ``indexing``)
+          or a selector string resolved in the order exact path -> basename ->
+          unique substring (ambiguity raises ``ValueError``). Atoms are then
+          addressed within that Z-matrix by non-hydrogen integer index
+          (respecting ``indexing``) or by atom label. Mixing selector and label
+          addressing across the atoms of one restraint is not allowed, and
+          atom labels must be unique across all Z-matrices when using the
+          label path.
 
         The atom indices are appended with ``value`` and ``weight`` and stored
         in the matching full and no-H restraint list for the restraint type.

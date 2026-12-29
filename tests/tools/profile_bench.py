@@ -15,10 +15,10 @@ No optimisations are applied here; this is the measurement that should decide
 which ones are worth doing.
 """
 
-from collections.abc import Callable
-from typing import Any
 import os
 import sys
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import torch
@@ -27,15 +27,16 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs, chisqd
-from gallop.io.zmatrix import add_zmatrix
 from tool_bundle import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,
     intensities_from_inputs,
 )
+
+from gallop.core import chisqd, chisqd_inputs
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 DEV = torch.device("cuda")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 10000

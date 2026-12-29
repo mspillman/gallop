@@ -15,9 +15,7 @@ import torch
 import torch_optimizer as t_optim
 
 import gallop.core.backends.selector as backends
-from gallop.core import chisqd_inputs
-from gallop.core import geometry
-from gallop.core import restraints
+from gallop.core import chisqd_inputs, geometry, restraints
 from gallop.optim.local_config import MinimiseConfig
 
 

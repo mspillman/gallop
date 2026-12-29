@@ -2,12 +2,13 @@
 Provides functions for the web app focussed on user settings
 """
 
-from typing import TypeVar
+import sys
 from collections import defaultdict
 from pathlib import Path
-import sys
-import torch
+from typing import TypeVar
+
 import streamlit as st
+import torch
 
 # GALLOP related
 import gallop
@@ -26,7 +27,6 @@ from gallop.optim.schedules import (
     MIN_ONE_CYCLE_COOLDOWN,
     MIN_ONE_CYCLE_WARMUP_ITERATIONS,
 )
-
 
 _Option = TypeVar("_Option")
 

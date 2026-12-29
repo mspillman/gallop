@@ -14,11 +14,11 @@ Every cell is a fresh process, so allocator state and JIT caching cannot leak
 between configurations.
 """
 
-from typing import Any
 import json
 import os
 import subprocess
 import sys
+from typing import Any
 
 from tool_data import case_available
 

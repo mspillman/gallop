@@ -20,12 +20,11 @@ import torch
 from pymatgen.core import Lattice
 from pymatgen.symmetry import groups
 
-from gallop.core.space_group import ResolvedSpaceGroup, resolve_space_group
-
-import gallop.core.intensities as I
-from gallop.core.backends import state as backend_state
-import gallop.core.scattering as scattering
 import gallop.core.chisqd_inputs as chisqd_inputs
+import gallop.core.intensities as I
+import gallop.core.scattering as scattering
+from gallop.core.backends import state as backend_state
+from gallop.core.space_group import ResolvedSpaceGroup, resolve_space_group
 
 STANDARD_SPACE_GROUP_COVERAGE = [
     1,

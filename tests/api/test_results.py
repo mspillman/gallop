@@ -8,14 +8,14 @@ import numpy as np
 import pytest
 import torch
 
-from gallop.api.results import RunResult, RunSummary, run_settings_to_settings
 from gallop.api import RunSummary as ApiRunSummary
+from gallop.api.results import RunResult, RunSummary, run_settings_to_settings
 from gallop.config import DistanceRestraint, RunSettings
 from gallop.core import chisqd, chisqd_inputs
 from gallop.core.backends.selector import Backend, BackendUnavailableError
 from gallop.core.crystal import Crystal
-from gallop.optim.settings import Settings
 from gallop.io.zmatrix import add_zmatrix
+from gallop.optim.settings import Settings
 
 
 def test_default_run_settings_and_optimiser_settings_agree() -> None:

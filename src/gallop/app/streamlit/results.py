@@ -6,7 +6,6 @@ import base64
 import datetime
 import glob
 import os
-from collections import OrderedDict
 
 import streamlit as st
 
@@ -34,11 +33,11 @@ def browse_solved_zips() -> None:
     if not os.path.exists("GALLOP_results"):
         st.sidebar.write("No results directory found!")
     else:
-        folders = []
+        folders: list[bool] = []
         st.sidebar.write("Show results from:")
         sorteddates = _valid_archive_dates("GALLOP_results")
-        yearmonths = OrderedDict()
-        for i, s in enumerate(sorteddates):
+        yearmonths: dict[str, list[str]] = {}
+        for s in sorteddates:
             yearmonth = "-".join(s.split("-")[:2])
             if yearmonth not in yearmonths:
                 yearmonths[yearmonth] = [s]
@@ -54,7 +53,7 @@ def browse_solved_zips() -> None:
                     )
                     all_vals += 1
 
-        for i, d in enumerate(zip(sorteddates, folders)):
+        for d in zip(sorteddates, folders):
             if d[1]:
                 with st.expander(label=d[0], expanded=True):
                     col1, col2 = st.columns([1, 3])
@@ -70,7 +69,7 @@ def browse_solved_zips() -> None:
                         for path, _ in sorted(
                             archive_entries,
                             reverse=True,
-                            key=lambda entry: str(entry[1]),
+                            key=lambda entry: entry[1],
                         )
                     ]
                     for zipname in zipnames:

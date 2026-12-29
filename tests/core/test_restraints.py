@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, replace
 import sys
+from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,8 +11,8 @@ import pytest
 import torch
 
 from gallop.core import backends, restraints
-from gallop.core.backends import state as backend_state
 from gallop.core.backends import selector
+from gallop.core.backends import state as backend_state
 from gallop.core.backends.cache import backend_cache
 from gallop.core.backends.state import BackendDomain
 

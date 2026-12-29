@@ -2,26 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import hashlib
 import json
+import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-import time
 from typing import Any
 
 import numpy as np
 import pytest
 import torch
 
-from gallop.core import chisqd, chisqd_inputs, geometry, intensities
+from gallop.core import chisqd, chisqd_inputs, geometry, intensities, restraints
 from gallop.core.backends import selector as backends
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.cache import backend_cache, clear_process_caches
 from gallop.core.backends.state import BackendDomain
-from gallop.io import cif as io_cif
-from gallop.core import restraints
 from gallop.core.crystal import Crystal
+from gallop.io import cif as io_cif
 from gallop.io.zmatrix import add_zmatrix
 
 

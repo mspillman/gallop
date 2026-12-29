@@ -4,7 +4,6 @@ Sidebar controls and structure/parameter display tables for the Streamlit app.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
 import os
 
 import numpy as np
@@ -19,11 +18,6 @@ from gallop.core import chisqd, chisqd_inputs
 from gallop.core.crystal import Crystal
 
 from . import settings
-
-if TYPE_CHECKING:
-    from pymatgen.core.lattice import Lattice
-
-    from gallop.core.space_group import ResolvedSpaceGroup
 
 
 def improve_GPU_memory_use(runner: Runner) -> None:
@@ -123,6 +117,11 @@ def display_info(
             st.table(gallop_info)
     with col2:
         with st.expander(label="Data", expanded=False):
+            dspacing = struct.dspacing
+            if dspacing is not None and 0 < n_reflections <= len(dspacing):
+                resolution = str(dspacing[n_reflections - 1])
+            else:
+                resolution = "unavailable"
             data_info = [
                 ["Wavelength", str(struct.wavelength)],
                 [
@@ -130,10 +129,7 @@ def display_info(
                     str(run_settings.calculation.reflection_percentage),
                 ],
                 ["Number of reflections", str(n_reflections)],
-                [
-                    "Data resolution",
-                    str(cast(np.ndarray, struct.dspacing)[n_reflections - 1]),
-                ],
+                ["Data resolution", resolution],
                 ["Pawley Refinement Software", pawley_program],
             ]
             data_info = pd.DataFrame(data_info, columns=["Parameter", "Value"])
@@ -143,19 +139,34 @@ def display_info(
     col1, col2 = st.columns([2, 2])
     with col1:
         with st.expander(label="Unit Cell", expanded=False):
-            space_group = cast("ResolvedSpaceGroup", struct.space_group).symbol
-            lattice = cast("Lattice", struct.lattice)
-            cell_info = [
-                ["a", str(np.around(lattice.a, 3))],
-                ["b", str(np.around(lattice.b, 3))],
-                ["c", str(np.around(lattice.c, 3))],
-                ["al", str(np.around(lattice.alpha, 3))],
-                ["be", str(np.around(lattice.beta, 3))],
-                ["ga", str(np.around(lattice.gamma, 3))],
-                ["Volume", str(np.around(lattice.volume, 3))],
-                ["Space Group", space_group],
-            ]
-            # ["International number", struct.sg_number]]
+            resolved_space_group = struct.space_group
+            space_group = (
+                resolved_space_group.symbol
+                if resolved_space_group is not None
+                else "unavailable"
+            )
+            lattice = struct.lattice
+            if lattice is not None:
+                cell_values = [
+                    ["a", str(np.around(lattice.a, 3))],
+                    ["b", str(np.around(lattice.b, 3))],
+                    ["c", str(np.around(lattice.c, 3))],
+                    ["al", str(np.around(lattice.alpha, 3))],
+                    ["be", str(np.around(lattice.beta, 3))],
+                    ["ga", str(np.around(lattice.gamma, 3))],
+                    ["Volume", str(np.around(lattice.volume, 3))],
+                ]
+            else:
+                cell_values = [
+                    ["a", "unavailable"],
+                    ["b", "unavailable"],
+                    ["c", "unavailable"],
+                    ["al", "unavailable"],
+                    ["be", "unavailable"],
+                    ["ga", "unavailable"],
+                    ["Volume", "unavailable"],
+                ]
+            cell_info = [*cell_values, ["Space Group", space_group]]
             cell_info = pd.DataFrame(cell_info, columns=["Parameter", "Value"])
             cell_info.index = [""] * len(cell_info)
             st.table(cell_info)

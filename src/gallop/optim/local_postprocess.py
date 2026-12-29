@@ -13,9 +13,7 @@ import numpy as np
 import torch
 
 from gallop.core import chisqd as chisqd_core
-from gallop.core import chisqd_inputs
-from gallop.core import geometry
-from gallop.core import intensities
+from gallop.core import chisqd_inputs, geometry, intensities
 from gallop.core.device import resolve_device
 from gallop.io.results import write_best_result_cif
 from gallop.optim.local_config import MinimiseConfig

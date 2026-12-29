@@ -10,13 +10,13 @@ import torch
 from pymatgen.core import Lattice, Structure
 
 from gallop.core import chisqd, chisqd_inputs, intensities
-from gallop.core.space_group import resolve_space_group, same_symmetry_operations
-from gallop.io.cif_writer import DASHCifWriter
-from gallop.optim.settings import Settings
-from gallop.io import cif as io_cif
-from gallop.io.results import write_best_result_cif
 from gallop.core.crystal import Crystal
+from gallop.core.space_group import resolve_space_group, same_symmetry_operations
+from gallop.io import cif as io_cif
+from gallop.io.cif_writer import DASHCifWriter
+from gallop.io.results import write_best_result_cif
 from gallop.io.zmatrix import add_zmatrix
+from gallop.optim.settings import Settings
 
 
 def test_cif_coordinate_reader_populates_structure(test_data_dir: Path) -> None:

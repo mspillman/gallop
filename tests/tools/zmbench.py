@@ -12,11 +12,12 @@ Reports three numbers per stage:
   cpu     - time for the CPU to issue the calls without waiting (launch cost)
 """
 
-from collections.abc import Callable
-from typing import Any
 import os
 import sys
 import time
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import torch
 
@@ -24,16 +25,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs
-from gallop.io.zmatrix import add_zmatrix
 from tool_bundle import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,
-    intensity_chisqd,
     intensities_from_inputs,
+    intensity_chisqd,
 )
+
+from gallop.core import chisqd_inputs
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 DATA = os.path.join(ROOT, "src", "gallop", "example_data")
 
@@ -179,7 +181,7 @@ print(f"  GPU (throughput): {t_batch:8.3f} ms")
 print(f"  CPU issue cost  : {t_issue:8.3f} ms per call")
 print(f"  -> {'CPU-launch bound' if t_issue > t_batch else 'GPU bound'}")
 
-from torch.profiler import profile, ProfilerActivity
+from torch.profiler import ProfilerActivity, profile
 
 with profile(activities=[ProfilerActivity.CUDA]) as prof:
     fn()

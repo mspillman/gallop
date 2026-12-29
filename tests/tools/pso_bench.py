@@ -58,14 +58,14 @@ lost. The file also records the PSO_* environment, git SHA and library
 versions.
 """
 
-from typing import Any
-import os
-import sys
-import json
-import time
 import hashlib
+import json
+import os
 import platform
 import subprocess
+import sys
+import time
+from typing import Any
 
 import numpy as np
 
@@ -190,13 +190,13 @@ cfg = VARIANTS[variant]
 for k, v in cfg["env"].items():
     os.environ[k] = v
 
+import torch
+
+import gallop
 from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 from gallop.optim import Swarm, local, seed_everything
 from gallop.optim.settings import Settings
-
-import torch
-import gallop
-from gallop.io.zmatrix import add_zmatrix
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(REPO, "src", "gallop", "example_data")

@@ -2,8 +2,9 @@
 Z-matrix fragment representation and internal-coordinate helpers.
 """
 
-from typing import Any, cast
 import json
+from typing import Any, cast
+
 import numpy as np
 
 #
@@ -175,6 +176,10 @@ class Fragment(object):
         into the no-H index space. ``n_H_connected`` records, for each remaining
         heavy atom, how many hydrogen atoms were bonded to it in the original
         Z-matrix.
+
+        Raises:
+            ValueError: If the Z-matrix contains only hydrogen atoms, so there
+                are no heavy atoms into which connections can be remapped.
         """
         coords_no_H, bond_connection_no_H = [], []
         angle_connection_no_H, torsion_connection_no_H = [], []
@@ -216,6 +221,10 @@ class Fragment(object):
                     n_H_connected[parent - 1] += 1
                 j += 1
             i += 1
+        if not old_vs_new_index:
+            raise ValueError(
+                "Cannot remove hydrogens from a Z-matrix with no heavy atoms"
+            )
         old_vs_new_index_array = np.vstack(old_vs_new_index)
         coords_no_H_array = np.array(coords_no_H)
         bond_connection_no_H_array = np.array(bond_connection_no_H).astype(int)

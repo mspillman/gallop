@@ -12,10 +12,10 @@ tile (S x R) and the backward tile (S x atoms) separately. Indicative timings
 fresh process.
 """
 
-from collections.abc import Callable
-from typing import Any
 import os
 import sys
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import torch
@@ -24,12 +24,13 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from gallop.core.crystal import Crystal
-from gallop.core import chisqd_inputs
-from gallop.core.backends import intensities_triton as ti
-from gallop.io.zmatrix import add_zmatrix
 from tool_bundle import geometry_from_inputs
 from tool_data import case_available
+
+from gallop.core import chisqd_inputs
+from gallop.core.backends import intensities_triton as ti
+from gallop.core.crystal import Crystal
+from gallop.io.zmatrix import add_zmatrix
 
 DEV = torch.device("cuda")
 target = sys.argv[1] if len(sys.argv) > 1 else "verap"

@@ -32,8 +32,8 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 if TYPE_CHECKING:
-    from gallop.optim.swarm import Swarm
     from gallop.core.fragments import Fragment
+    from gallop.optim.swarm import Swarm
 
 from gallop.optim.swarm_representation import wrapped_norm
 

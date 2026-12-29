@@ -1,10 +1,10 @@
 """χ² tests: closed-form oracle, algebraic identity equivalence, and profile-tensor cache behaviour."""
 
 from __future__ import annotations
-from pathlib import Path
-from typing import Any
 
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -411,7 +411,7 @@ def test_profile_chisqd_identity_matches_original() -> None:
 
 def test_get_chisqd_matches_manual_pipeline(data_dir: Path) -> None:
     """get_chisqd matches the explicit asymmetric-coords, intensity and chi-squared pipeline."""
-    from gallop.core import intensities, geometry
+    from gallop.core import geometry, intensities
     from gallop.core.crystal import Crystal
 
     structure = Crystal(name="Famotidine_chisqd_pipeline", ignore_H_atoms=True)

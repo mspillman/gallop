@@ -27,21 +27,24 @@ Usage:
 """
 
 from __future__ import annotations
-from typing import TYPE_CHECKING, Any
+
 import argparse
 import json
 import platform
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
 from gallop.io.zmatrix import add_zmatrix
 
 if TYPE_CHECKING:
     from types import ModuleType
 
     import torch
+
     from gallop.core.crystal import Crystal
 
 REPO = Path(__file__).resolve().parents[2]
@@ -111,8 +114,8 @@ def _load_structure(dataset: str) -> Crystal:
 
 def _load_cif_structure(dataset: str) -> Crystal:
     """Load a structure from the synthetic CIF inputs."""
-    from gallop.io import cif as io_cif
     from gallop.core.crystal import Crystal
+    from gallop.io import cif as io_cif
 
     case = CASES[dataset]
     s = Crystal(name=case["name"], ignore_H_atoms=True)
@@ -247,13 +250,14 @@ def compute_chain(
     """Suite A: chain forward/grads, chisqd iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
-    from gallop.core import chisqd
     from tool_bundle import (
         chisqd_from_inputs,
         geometry_from_inputs,
-        intensity_chisqd,
         intensities_from_inputs,
+        intensity_chisqd,
     )
+
+    from gallop.core import chisqd
 
     try:
         import triton
@@ -392,11 +396,12 @@ def compute_intensity(
     """Suite B: intensity forward/grads, non-contiguous hkl, CIF intensities."""
     configure_backend(backend)
     import torch
-    from gallop.core import chisqd, chisqd_inputs
     from tool_bundle import (
         geometry_from_inputs,
         intensities_from_inputs,
     )
+
+    from gallop.core import chisqd, chisqd_inputs
 
     try:
         import triton
@@ -486,11 +491,12 @@ def compute_minimise(
     """Suite B: short local.minimise run and its final/best outputs."""
     configure_backend(backend)
     import torch
-    from gallop.core import chisqd_inputs
     from tool_bundle import (
         geometry_from_inputs,
         intensities_from_inputs,
     )
+
+    from gallop.core import chisqd_inputs
     from gallop.optim import local, seed_everything
 
     try:
