@@ -946,7 +946,7 @@ Keep all intermediate work local on `refactor`/lane branches; do not push or ope
 
 ## Final audit
 
-Completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NOTES (no P0/product P1); remediation landed in `e6c66fe`/`9ea8f5c`, and full final gates passed before delivery push.
+Completed read-only on immutable snapshot `fe42bdb` with verdict APPROVE WITH NOTES (no P0/product P1); remediation landed in `e6c66fe`/`9ea8f5c`. Pre-push hardening A1–A4/B1–B12, follow-up audits and final B9 gates are complete; final code state is ready for the `origin/development` push once authentication is available.
 
 ## 7. Definition of done
 
