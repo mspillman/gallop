@@ -25,7 +25,7 @@ from gallop.core.space_group import ResolvedSpaceGroup, validate_space_group_ope
 logger = logging.getLogger(__name__)
 
 
-class Crystal(object):
+class Crystal:
     """
     The main class used in GALLOP to hold all of the information
     about a crystal structure that is needed for SDPD attempts.
@@ -104,6 +104,8 @@ class Crystal(object):
         self.cif_species_no_H: list[str] | np.ndarray | None = None
         self.cif_frac_coords: np.ndarray | None = None
         self.cif_species: list[str] | np.ndarray | None = None
+        self.cif_occus: np.ndarray | None = None
+        self.cif_occus_no_H: np.ndarray | None = None
         self.data_file: str | None = None
         self.dspacing: np.ndarray | None = None
         self.data_resolution: float | None = None
@@ -116,7 +118,7 @@ class Crystal(object):
         self.PawleyChiSq: str | float | None = None
         self.centrosymmetric: bool | None = None
         self.affine_matrices: np.ndarray | None = None
-        self.CIF_dw_factors: dict[str, float] | None = None
+        self.cif_dw_factors: dict[str, float] | None = None
         self.total_degrees_of_freedom: int | None = None
         self.total_external_degrees_of_freedom: int | None = None
         self.total_internal_degrees_of_freedom: int | None = None
@@ -142,10 +144,14 @@ class Crystal(object):
 
     def to_json(self, return_json: bool = True) -> str | dict[str, Any]:
         """
-        Save a structure object to a JSON formatted string or dictionary that can
-        be used to instantiate a structure object from a string (or file).
-        Private transient attributes such as the profile tensor cache are
-        omitted, and NumPy integer scalars are converted to Python ``int``.
+        Save a structure object to a JSON-compatible string or dictionary.
+
+        The wire format maps each public attribute to a ``[value, is_array]``
+        pair (NumPy arrays are ``[nested_list, True]``; scalars are
+        ``[value, False]``), while ``zmatrices``, ``lattice`` and
+        ``space_group`` use their own nested serialisers. Private transient
+        attributes such as the profile tensor cache are omitted, and NumPy
+        integer scalars are converted to Python ``int``.
 
         Args:
             return_json (bool, optional): If True, return a JSON formatted
@@ -179,11 +185,11 @@ class Crystal(object):
 
     def from_json(self, attributes: str | dict[str, Any], is_json: bool = True) -> None:
         """
-        Load a structure object from JSON formatted string
+        Load a structure object from its :meth:`to_json` representation.
 
         Args:
-            attributes (str or dict): JSON formatted string of a structure
-                                    produced by the to_json method
+            attributes (str or dict): JSON string or dictionary produced by
+                :meth:`to_json`; file paths are not accepted.
             is_json (bool, optional): Toggles reading dict directly or using a
                 JSON formatted string. Default is True
         """

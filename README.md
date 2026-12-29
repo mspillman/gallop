@@ -19,7 +19,7 @@ An article describing the approach taken by this code is available from [CrystEn
 
 [_CrystEngComm_, 2021, **23**, 6481 - 6485](https://pubs.rsc.org/en/content/articlelanding/2021/CE/D1CE00978H)
 
-_GALLOP_ is a recently developed hybrid algorithm for crystal structure determination from powder diffraction data (SDPD), which combines fast local optimisation with a particle swarm optimiser. An introduction to the algorithm can be found in [this blog post]([https://mspillman.github.io/blog/gallop/pxrd/python/2021/10/30/Introduction-to-GALLOP.html](https://mspillman.github.io/blog/posts/2021-10-30-introduction-to-gallop.html)). We have also published [an article](https://pubs.rsc.org/en/content/articlelanding/2022/ce/d2ce00520d) showing how _GALLOP_ can be used to efficiently solve the conformations of rings. This is also covered in a [blog post](https://mspillman.github.io/blog/gallop/pxrd/python/restraints/2022/05/30/Restraints-for-rings-and-stereochemistry.html).
+_GALLOP_ is a recently developed hybrid algorithm for crystal structure determination from powder diffraction data (SDPD), which combines fast local optimisation with a particle swarm optimiser. An introduction to the algorithm can be found in [this blog post](https://mspillman.github.io/blog/posts/2021-10-30-introduction-to-gallop.html). We have also published [an article](https://pubs.rsc.org/en/content/articlelanding/2022/ce/d2ce00520d) showing how _GALLOP_ can be used to efficiently solve the conformations of rings. This is also covered in a [blog post](https://mspillman.github.io/blog/gallop/pxrd/python/restraints/2022/05/30/Restraints-for-rings-and-stereochemistry.html).
 
 This repository provides an implementation of _GALLOP_ that is capable of running on graphics processing units (GPUs). The use of hardware accelerators provides significant performance advantages over CPU-based methods, allowing complex crystal structures to be solved rapidly. GALLOP has also been tested on TPUs, though at this point there is no significant advantage, and it entails some additional complexity. If you require TPU acceleration, please contact me for more information.
 
@@ -169,7 +169,7 @@ In general, the script or notebook should:
 4. Create a _GALLOP_ Swarm object, and generate the initial positions of the particles
 5. Define the settings needed for the local optimisation
 6. Optionally find an appropriate ```learning_rate``` for the local optimiser
-6. Have a loop that performs some number of local optimisation steps, followed by a swarm update step.
+7. Have a loop that performs some number of local optimisation steps, followed by a swarm update step.
 
 The supported programmatic entry point is `gallop.api.Runner` with a typed
 `RunRequest`; it owns the run loop, reporting, backend selection and per-run
@@ -374,7 +374,7 @@ configuration using the tables below.
 |---|---|---|
 | `gallop.structure` (`Structure`) | `gallop.core.crystal` (`Crystal`) | `Structure.add_zmatrix` becomes `gallop.io.zmatrix.add_zmatrix(crystal, filename)`. |
 | `gallop.z_matrix` (`Z_matrix`) | `gallop.core.fragments` (`Fragment`) | Z-matrix readers/writers live in `gallop.io.zmatrix`. |
-| `gallop.chi2` | `gallop.core.chisqd` | `get_chi_2` becomes `get_chisqd`; `get_chi2_from_CIF` becomes `get_chisqd_from_cif`; `calc_int_chisqd` and `calc_prof_chisqd` keep their names. |
+| `gallop.chi2` | `gallop.core.chisqd` | `get_chi_2` becomes `get_chisqd`; `get_chi2_from_cif` becomes `get_chisqd_from_cif`; `calc_int_chisqd` and `calc_prof_chisqd` keep their names. |
 | `gallop.tensor_prep` | `gallop.core.chisqd_inputs` | `get_all_required_tensors` becomes `build_chisqd_inputs` (returns `ChisqdInputs`); `normalise_chisqd_inputs` validates an existing input container. `get_restraint_tensors` returns a frozen `RestraintInputs` container. |
 | `gallop.zm_to_cart` | `gallop.core.geometry` | `get_asymmetric_coords` becomes `asymmetric_coords` (takes `ChisqdInputs`); `get_asymmetric_coords_from_numpy` remains. `zm_to_cart_writer` and `unrolled_module_writer` were removed. |
 | `gallop.intensities` | `gallop.core.intensities` | `calculate_intensities(inputs, asymmetric_frac_coords, ...)` takes a `ChisqdInputs` container. |
@@ -382,7 +382,7 @@ configuration using the tables below.
 | `gallop.intensities_triton`, `gallop.zm_to_cart_triton` | `gallop.core.backends.intensities_triton`, `gallop.core.backends.zmchain_triton` | Optional Triton kernels; backend selection and `Backend` live in `gallop.core.backends.selector`. |
 | `gallop.multiGPU` | `gallop.api.multigpu` | `MultiGpuBackend`; the old module-level `multiGPU`/`minimise` functions were removed. |
 | `gallop.files.dash`, `gsas`, `topas`, `shelx` | `gallop.io.dash`, `gsas`, `topas`, `shelx` | Parser classes and registry live in `gallop.io.registry`; old `get_data_from_*` and `get_shelx_data` wrappers were removed. |
-| `gallop.files` (`get_CIF_atomic_coords_and_species`, `DASHCifWriter`, result/trajectory/animation helpers) | `gallop.io.cif`, `gallop.io.cif_writer`, `gallop.io.results`, `gallop.report.viz` | `save_CIF_of_best_result` becomes `gallop.io.results.write_best_result_cif`; `get_multiple_CIFs_from_trajectory` becomes `gallop.io.results.trajectory_cif_frames`; `save_animation_from_trajectory` moves to `gallop.report.viz`. |
+| `gallop.files` (`get_CIF_atomic_coords_and_species`, `DASHCifWriter`, result/trajectory/animation helpers) | `gallop.io.cif` (`get_cif_atomic_coords_and_species`), `gallop.io.cif_writer`, `gallop.io.results`, `gallop.report.viz` | `save_CIF_of_best_result` becomes `gallop.io.results.write_best_result_cif`; `get_multiple_CIFs_from_trajectory` becomes `gallop.io.results.trajectory_cif_frames`; `save_animation_from_trajectory` moves to `gallop.report.viz`. |
 | `gallop.gallop_streamlit` | `gallop.app.streamlit.main` | Streamlit app entry point. |
 | `gallop.streamlit_utils.*` | `gallop.app.streamlit.*` | Package initialisers are re-export interfaces only; helpers live in named modules. |
 | `gallop.cli` | `gallop.app.streamlit.launcher` | The `gallop-ui` console entry point remains; `python -m gallop.cli` is removed. |
@@ -396,7 +396,7 @@ configuration using the tables below.
 |---|---|---|
 | `chi2` / `chi_2` identifiers and result keys | `chisqd` | Examples: `best_subswarm_chisqd`, `profile_chisqd`, `min_chisqd`, `chisqd_solved`; canonical `chisqd` spelling throughout. |
 | `get_asymmetric_coords(...)` | `asymmetric_coords(...)` | Consumes a `ChisqdInputs` container. |
-| `get_chi_2(...)`, `get_chi2_from_CIF(...)` | `get_chisqd(...)`, `get_chisqd_from_cif(...)` | Use `calc_int_chisqd` / `calc_prof_chisqd` for direct intensity/profile terms. |
+| `get_chi_2(...)`, `get_chi2_from_cif(...)` | `get_chisqd(...)`, `get_chisqd_from_cif(...)` | Use `calc_int_chisqd` / `calc_prof_chisqd` for direct intensity/profile terms. |
 | `DASHCifWriter(significant_figures=...)` | `DASHCifWriter(decimal_places=...)` | Precision keyword renamed; still writes fixed decimal places (default 8). |
 | `save_animation_from_trajectory(Crystal=...)` | `save_animation_from_trajectory(crystal=...)` | Crystal argument is lowercase and optional when `cifs` are supplied. |
 | `Structure.get_expanded`, `get_coords_occus_elements`, `get_coeffs_dwfactors_occus`, `generate_intensity_calculation_prefix` | `gallop.core.scattering` helpers | The corresponding `Crystal` methods moved to the scattering module. |

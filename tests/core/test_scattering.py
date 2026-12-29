@@ -46,7 +46,7 @@ def _example_cif_crystal(data_dir: Path, test_data_dir: Path, dataset: str) -> C
     sdi, _zmatrices = _EXAMPLES[dataset]
     structure = Crystal(name=f"scattering_cif_{dataset}", ignore_H_atoms=True)
     structure.add_data(str(data_dir / sdi), source="DASH")
-    io_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_cif_atomic_coords_and_species(
         structure, str(test_data_dir / "cif" / _CIF_FILES[dataset])
     )
     return structure

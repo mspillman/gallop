@@ -158,7 +158,12 @@ def calc_prof_chisqd(
         PyTorch Tensor: A tensor with shape (n_particles,) containing the profile
                         chi-square values
     """
+    if profile.shape[0] < 3:
+        raise ValueError("profile chi-squared requires at least 3 profile points")
     if M is not None and b is not None and c is not None and D is not None:
+        n_points_value = int(n_points if n_points is not None else profile.shape[0])
+        if n_points_value < 3:
+            raise ValueError("profile chi-squared requires at least 3 profile points")
         if backend_state.announce_once(BackendAnnouncement.PROFILE_CHISQD_IDENTITY):
             logger.info("using the profile chisqd algebraic identity")
         return cast(Callable[..., Tensor], _ProfChisqdIdentity.apply)(
@@ -168,7 +173,7 @@ def calc_prof_chisqd(
             c,
             D,
             scale_numerator,
-            int(n_points if n_points is not None else profile.shape[0]),
+            n_points_value,
         )
 
     # Calculate the profiles by matrix multiplication
@@ -326,6 +331,12 @@ def get_chisqd_from_cif(
         device (torch device, optional): Where to run the calculations.
             If None, checks to see if a GPU is present and runs on it if so.
             Defaults to None.
+        backend (str, optional): Geometric/intensity backend selection.
+            Defaults to automatic selection.
+        allow_compile (bool, optional): Whether the compile intensity tier
+            may be used. Defaults to True.
+        compile_mode (str, optional): Torch compile mode for the compile tier.
+            Defaults to ``"default"``.
 
     Returns:
         numpy array: The chisqd value obtained from the CIF
@@ -338,7 +349,7 @@ def get_chisqd_from_cif(
         verbose=False,
         include_dw_factors=include_dw_factors,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     if inputs.asymmetric_frac_coords is None:
         raise ValueError("CIF inputs did not produce asymmetric coordinates")
@@ -394,7 +405,14 @@ def calc_int_chisqd(
     observed_intensities: Tensor,
     chisqd_scale_sum_1_1: Tensor,
 ) -> Tensor:
-    """Calculate intensity chi-squared (David et al.) using the canonical identity form."""
+    """Calculate intensity chi-squared (David et al.) using the canonical identity form.
+
+    Raises:
+        ValueError: If fewer than 3 reflections are supplied (the denominator is
+            ``n_reflections - 2``).
+    """
+    if calculated_intensities.shape[1] < 3:
+        raise ValueError("intensity chi-squared requires at least 3 reflections")
     return _calc_int_chisqd_identity(
         calculated_intensities,
         inverse_covariance_matrix,

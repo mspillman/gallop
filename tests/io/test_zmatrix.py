@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from gallop.core.crystal import Crystal
+from gallop.io.models import ZMatrixData
 from gallop.io.zmatrix import (
     add_zmatrix,
     fragment_from_zmatrix,
@@ -240,3 +241,41 @@ def test_gaussian_zmatrix_full_fourth_atom_row_converts_without_aliasing(
     assert fragment.torsion_connection.tolist() == [-1, -1, 0, 0]
     assert fragment.initial_cartesian.shape == (4, 3)
     assert np.isfinite(fragment.initial_cartesian).all()
+
+
+def _zmatrix_payload(**overrides: object) -> dict[str, object]:
+    """Return a valid four-atom Z-matrix payload with overrides for validation tests."""
+    payload: dict[str, object] = {
+        "elements": ("C", "C", "C", "C"),
+        "coords": np.array(
+            [[0.0, 0.0, 0.0], [1.5, 90.0, 0.0], [1.5, 90.0, 0.0], [1.5, 109.5, 180.0]],
+            dtype=np.float64,
+        ),
+        "bond_connection": np.array([0, 1, 2, 3], dtype=np.int64),
+        "angle_connection": np.array([0, 0, 1, 2], dtype=np.int64),
+        "torsion_connection": np.array([0, 0, 0, 1], dtype=np.int64),
+        "bond_refinable": np.zeros(4, dtype=np.int64),
+        "angle_refinable": np.zeros(4, dtype=np.int64),
+        "torsion_refinable": np.zeros(4, dtype=np.int64),
+        "occus": np.ones(4, dtype=np.float64),
+        "atom_names": ("C1", "C2", "C3", "C4"),
+        "dw_factors": {},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_zmatrix_data_rejects_out_of_range_or_self_connections() -> None:
+    """Connection indices must reference earlier one-based atoms and stay in bounds."""
+    with pytest.raises(ValueError, match="atom index"):
+        fragment_from_zmatrix(
+            ZMatrixData(**_zmatrix_payload(bond_connection=np.array([0, 1, 2, 99])))
+        )
+    with pytest.raises(ValueError, match="expected an earlier atom"):
+        fragment_from_zmatrix(
+            ZMatrixData(**_zmatrix_payload(torsion_connection=np.array([0, 0, 0, 0])))
+        )
+    with pytest.raises(ValueError, match="atom index"):
+        fragment_from_zmatrix(
+            ZMatrixData(**_zmatrix_payload(angle_connection=np.array([0, 0, 1, -1])))
+        )

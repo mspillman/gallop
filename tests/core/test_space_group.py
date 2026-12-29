@@ -118,7 +118,7 @@ def _synthetic_cif_crystal(
     crystal.inverse_covariance_matrix = np.eye(n_refl, dtype=np.float64)
     crystal.cif_species_no_H = ["C", "N", "O"]
     crystal.cif_frac_coords_no_H = rng.random((3, 3))
-    crystal.CIF_dw_factors = {"C": 2.0, "N": 2.5, "O": 3.0}
+    crystal.cif_dw_factors = {"C": 2.0, "N": 2.5, "O": 3.0}
     crystal.total_external_degrees_of_freedom = 0
     crystal.total_internal_degrees_of_freedom = 0
     return crystal
@@ -365,7 +365,7 @@ def test_nonstandard_settings_reference_intensities_use_generic_expansion(
         dtype=torch.float64,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.asymmetric_frac_coords is not None
     assert crystal.space_group is not None
@@ -415,7 +415,7 @@ def test_origin_choice_settings_reference_intensities_match_expansion(
         dtype=torch.float64,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.centrosymmetric is False
     assert inputs.asymmetric_frac_coords is not None
@@ -447,7 +447,7 @@ def test_nonstandard_setting_fused_intensities_and_chisqd_match_reference(
         dtype=torch.float32,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.asymmetric_frac_coords is not None
     assert crystal.space_group is not None
@@ -548,7 +548,7 @@ def test_origin_choice_inversion_uses_both_structure_factor_components() -> None
         dtype=torch.float64,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.centrosymmetric is False
     assert inputs.asymmetric_frac_coords is not None
@@ -605,7 +605,7 @@ def test_standard_inversion_settings_keep_origin_centered_intensity_shortcut(
         dtype=torch.float64,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.centrosymmetric is True
 
@@ -740,7 +740,7 @@ def test_build_chisqd_inputs_defaults_to_generic_path_without_resolved_setting()
         dtype=torch.float64,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.centrosymmetric is False
     with pytest.raises(ValueError, match="centrosymmetric"):

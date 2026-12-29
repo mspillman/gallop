@@ -42,12 +42,8 @@ from gallop.optim.swarm import Swarm
 
 logger = logging.getLogger(__name__)
 
-_TOLERANCES = {
-    "geometry_relative": 1e-5,
-    "intensity_relative": 2e-4,
-    "chisqd_relative": 1e-6,
-    "weighted_gradient_relative": 5e-5,
-}
+# Radians added to torsion columns when randomising the worst particles.
+TORSION_SHADOW_PERTURBATION_RAD = 0.157
 
 
 class Runner:
@@ -71,9 +67,6 @@ class Runner:
         self.learning_rate: float = self.settings.lr
         self.learning_rate_search: LearningRateSearch | None = None
         self.metadata: dict[str, Any] = self._build_metadata()
-        self._baseline_fused_stages: tuple[bool, bool] = (
-            self._resolve_baseline_fused_stages()
-        )
         self.results: list[list[RunResult]] = []
 
     def _build_structure(self) -> Crystal:
@@ -164,7 +157,7 @@ class Runner:
         )
 
     def _build_metadata(self) -> dict[str, Any]:
-        """Select backends up front and record versions, seed, device and tolerances."""
+        """Select backends up front and record versions, seed and device."""
         requested_backend = (
             self.settings.backend.value
             if isinstance(self.settings.backend, Backend)
@@ -185,22 +178,7 @@ class Runner:
             "cuda_arch": _cuda_arch(self.device),
             "seed": self.settings.seed,
             "device": str(self.device),
-            "tolerances": dict(_TOLERANCES),
         }
-
-    def _resolve_baseline_fused_stages(self) -> tuple[bool, bool]:
-        """Return whether geometry and intensity select fused with no disable flags."""
-        baseline = resolved_backend_metadata(
-            self.settings,
-            is_cuda=self.device.type == "cuda",
-            triton_available=triton_available(),
-            has_restraints=False,
-            disable_state={flag: False for flag in backend_disable_state()},
-        )
-        return (
-            baseline["geometry_backend"] == Backend.FUSED.value,
-            baseline["intensities_backend"] == Backend.FUSED.value,
-        )
 
     def _refresh_metadata(
         self, result_metadata: dict[str, Any] | None = None
@@ -230,27 +208,6 @@ class Runner:
                 or reported.get("compile_disabled")
             ),
         }
-        if reported.get("fused_disabled"):
-            # Legacy metadata only reports the umbrella flag, so infer each
-            # affected stage from the pre-disable capability unless that stage
-            # reported fused or carried its own precise disable flag.
-            baseline_geometry, baseline_intensity = self._baseline_fused_stages
-            geometry_reported = reported.get("geometry_backend")
-            if (
-                baseline_geometry
-                and "geometry_fused_disabled" not in reported
-                and not combined_state["geometry_fused_disabled"]
-                and geometry_reported != Backend.FUSED.value
-            ):
-                combined_state["geometry_fused_disabled"] = True
-            intensity_reported = reported.get("intensities_backend")
-            if (
-                baseline_intensity
-                and "intensities_fused_disabled" not in reported
-                and not combined_state["intensities_fused_disabled"]
-                and intensity_reported != Backend.FUSED.value
-            ):
-                combined_state["intensities_fused_disabled"] = True
         resolved = resolved_backend_metadata(
             self.settings,
             is_cuda=self.device.type == "cuda",

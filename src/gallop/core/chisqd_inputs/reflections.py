@@ -45,6 +45,10 @@ def get_data_related_tensors(
     if crystal.hkl is None or crystal.lattice is None:
         raise ValueError("crystal must contain hkl and lattice data")
     total_reflections = len(crystal.hkl)
+    if total_reflections < 3:
+        raise ValueError(
+            "reflection data must contain at least 3 reflections for chi-squared"
+        )
     if n_reflections is not None:
         if n_reflections <= 0:
             raise ValueError("Cannot optimise with <= 0 reflections")
@@ -52,6 +56,8 @@ def get_data_related_tensors(
             n_reflections = total_reflections
     else:
         n_reflections = total_reflections
+    if n_reflections < 3:
+        raise ValueError("at least 3 reflections are required for chi-squared")
     if verbose:
         res: Any = None
         try:

@@ -9,7 +9,12 @@ import torch
 from torch import Tensor
 
 from gallop.core import scattering
-from gallop.core.chisqd_inputs.models import ChisqdInputs, ZmTensors
+from gallop.core.backends.cache import backend_cache
+from gallop.core.chisqd_inputs.models import (
+    ChisqdInputs,
+    ReflectionTensors,
+    ZmTensors,
+)
 from gallop.core.chisqd_inputs.normalise import normalise_chisqd_inputs
 from gallop.core.chisqd_inputs.reflections import get_data_related_tensors
 from gallop.core.chisqd_inputs.zm import get_dw_factors, get_zm_related_tensors
@@ -44,6 +49,148 @@ def _convert_coordinate_input(
     return tensor
 
 
+def _static_input_key(
+    crystal: Crystal,
+) -> tuple[Any, ...]:
+    """Return a stable cache key for immutable per-run crystal inputs."""
+    zmat_ids = tuple(
+        (
+            id(zmat),
+            id(getattr(zmat, "initial_D2", None)),
+            id(getattr(zmat, "initial_D2_no_H", None)),
+            id(getattr(zmat, "initial_cartesian", None)),
+            id(getattr(zmat, "initial_cartesian_no_H", None)),
+        )
+        for zmat in crystal.zmatrices
+    )
+    return (
+        id(crystal),
+        zmat_ids,
+        bool(getattr(crystal, "ignore_H_atoms", True)),
+        str(getattr(crystal, "radiation", "")),
+        id(getattr(crystal, "hkl", None)),
+        id(getattr(crystal, "intensities", None)),
+        id(getattr(crystal, "inverse_covariance_matrix", None)),
+        id(getattr(crystal, "affine_matrices", None)),
+        id(getattr(crystal, "lattice", None)),
+        id(getattr(crystal, "cif_frac_coords", None)),
+        id(getattr(crystal, "cif_frac_coords_no_H", None)),
+        id(getattr(crystal, "cif_species", None)),
+        id(getattr(crystal, "cif_species_no_H", None)),
+        id(getattr(crystal, "cif_dw_factors", None)),
+        id(getattr(crystal, "cif_occus", None)),
+        id(getattr(crystal, "cif_occus_no_H", None)),
+        id(getattr(crystal, "space_group", None)),
+    )
+
+
+def _cached_zm_tensors(
+    crystal: Crystal,
+    n_samples: int,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> ZmTensors:
+    """Return cached fragment topology/reference tensors for a run."""
+    key = (
+        "zm",
+        _static_input_key(crystal),
+        n_samples,
+        str(dtype),
+        str(device),
+    )
+    cache = backend_cache("chisqd_static")
+    hit: tuple[ZmTensors, Crystal] | None = cache.get(key)
+    if hit is not None:
+        return hit[0]
+    tensors = get_zm_related_tensors(crystal, n_samples, dtype, device)
+    cache[key] = (tensors, crystal)
+    return tensors
+
+
+def _cached_reflection_tensors(
+    crystal: Crystal,
+    n_reflections: int | None,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> ReflectionTensors:
+    """Return cached reflection/symmetry tensors for a run."""
+    key = (
+        "reflection",
+        _static_input_key(crystal),
+        n_reflections,
+        str(dtype),
+        str(device),
+    )
+    cache = backend_cache("chisqd_static")
+    hit: tuple[ReflectionTensors, Crystal] | None = cache.get(key)
+    if hit is not None:
+        return hit[0]
+    tensors = get_data_related_tensors(
+        crystal,
+        n_reflections,
+        dtype,
+        device,
+        verbose=False,
+    )
+    cache[key] = (tensors, crystal)
+    return tensors
+
+
+def _cached_prefix_tensor(
+    crystal: Crystal,
+    dw_factors: dict[str, float],
+    *,
+    include_dw_factors: bool,
+    from_cif: bool,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> Tensor:
+    """Return a cached full-cell scattering prefix tensor for a run."""
+    key = (
+        "prefix",
+        _static_input_key(crystal),
+        tuple(sorted(dw_factors.items())),
+        include_dw_factors,
+        from_cif,
+        str(dtype),
+        str(device),
+    )
+    cache = backend_cache("chisqd_static")
+    hit: tuple[Tensor, Crystal] | None = cache.get(key)
+    if hit is not None:
+        return hit[0]
+    full_prefix: np.ndarray | None
+    if from_cif:
+        asymm_prefix = scattering.generate_intensity_calculation_prefix(
+            crystal,
+            debye_waller_factors=dw_factors,
+            just_asymmetric=True,
+            from_cif=True,
+        )
+        if asymm_prefix is None:
+            raise ValueError("intensity calculation prefix could not be generated")
+        n_ops = int(np.asarray(crystal.affine_matrices).shape[0])
+        full_prefix = np.tile(asymm_prefix, (1, n_ops))
+    else:
+        full_prefix = scattering.generate_intensity_calculation_prefix(
+            crystal,
+            debye_waller_factors=dw_factors,
+            just_asymmetric=False,
+            from_cif=False,
+        )
+        if full_prefix is None:
+            raise ValueError("intensity calculation prefix could not be generated")
+    assert full_prefix is not None
+    tensor = (
+        torch.from_numpy(np.ascontiguousarray(full_prefix))
+        .type(dtype)
+        .to(device)
+        .contiguous()
+    )
+    cache[key] = (tensor, crystal)
+    return tensor
+
+
 def build_chisqd_inputs(
     crystal: Crystal,
     external: Any = None,
@@ -55,7 +202,7 @@ def build_chisqd_inputs(
     verbose: bool = False,
     include_dw_factors: bool = True,
     requires_grad: bool = True,
-    from_CIF: bool = False,
+    from_cif: bool = False,
 ) -> ChisqdInputs:
     """Build a normalised :class:`ChisqdInputs` container for a crystal.
 
@@ -73,7 +220,7 @@ def build_chisqd_inputs(
         include_dw_factors: Whether to include Debye-Waller factors in the
             atomic scattering prefix.
         requires_grad: Whether coordinate tensors require gradients.
-        from_CIF: If ``True``, use asymmetric fractional coordinates read from
+        from_cif: If ``True``, use asymmetric fractional coordinates read from
             a CIF instead of Z-matrix degrees of freedom.
 
     Returns:
@@ -84,7 +231,7 @@ def build_chisqd_inputs(
         ValueError: If no Z-matrices are present on the Z-matrix path, or if
             coordinate inputs have invalid types or mismatched sample counts.
     """
-    if len(crystal.zmatrices) == 0 and not from_CIF:
+    if len(crystal.zmatrices) == 0 and not from_cif:
         raise ValueError("No Z-matrices have been added!")
     resolved_device = resolve_device(device)
     resolved_dtype = torch.float32 if dtype is None else dtype
@@ -93,7 +240,7 @@ def build_chisqd_inputs(
     internal_tensor: Tensor | None = None
     zm_tensors: ZmTensors | None = None
 
-    if not from_CIF:
+    if not from_cif:
         if crystal.total_external_degrees_of_freedom is None:
             crystal.get_total_degrees_of_freedom()
         n_position = crystal.total_position_degrees_of_freedom
@@ -145,29 +292,37 @@ def build_chisqd_inputs(
                     f"({internal_tensor.shape[0]} != {n_samples})"
                 )
 
-        zm_tensors = get_zm_related_tensors(
+        zm_tensors = _cached_zm_tensors(
             crystal, n_samples, resolved_dtype, resolved_device
         )
 
     if include_dw_factors:
-        if from_CIF:
-            dw_factors = crystal.CIF_dw_factors or {}
+        if from_cif:
+            dw_factors = crystal.cif_dw_factors or {}
         else:
             dw_factors = get_dw_factors(crystal)
     else:
         dw_factors = {}
 
-    reflection_tensors = get_data_related_tensors(
-        crystal,
-        n_reflections,
-        resolved_dtype,
-        resolved_device,
-        verbose=verbose,
-    )
+    if verbose:
+        reflection_tensors = get_data_related_tensors(
+            crystal,
+            n_reflections,
+            resolved_dtype,
+            resolved_device,
+            verbose=True,
+        )
+    else:
+        reflection_tensors = _cached_reflection_tensors(
+            crystal,
+            n_reflections,
+            resolved_dtype,
+            resolved_device,
+        )
     n_reflections_resolved = int(reflection_tensors.hkl.shape[1])
 
     asymmetric_frac_coords: Tensor | None = None
-    if from_CIF:
+    if from_cif:
         if crystal.ignore_H_atoms:
             frac_cif = crystal.cif_frac_coords_no_H
         else:
@@ -183,37 +338,15 @@ def build_chisqd_inputs(
             .contiguous()
         )
 
-    if from_CIF:
-        # The CIF prefix builder returns the asymmetric-unit columns; expand
-        # them over the setting's affine operations in the same op-major order
-        # used by the symmetry expansion for the full-cell prefix.
-        asymm_prefix = scattering.generate_intensity_calculation_prefix(
-            crystal,
-            debye_waller_factors=dw_factors,
-            just_asymmetric=True,
-            from_cif=True,
-        )
-        if asymm_prefix is None:
-            raise ValueError("intensity calculation prefix could not be generated")
-        n_ops = int(np.asarray(crystal.affine_matrices).shape[0])
-        full_prefix = np.tile(asymm_prefix, (1, n_ops))
-    else:
-        generated_prefix = scattering.generate_intensity_calculation_prefix(
-            crystal,
-            debye_waller_factors=dw_factors,
-            just_asymmetric=False,
-            from_cif=False,
-        )
-        if generated_prefix is None:
-            raise ValueError("intensity calculation prefix could not be generated")
-        full_prefix = generated_prefix
-    full_prefix = full_prefix[:n_reflections_resolved]
-    prefix_full = (
-        torch.from_numpy(np.ascontiguousarray(full_prefix))
-        .type(resolved_dtype)
-        .to(resolved_device)
-        .contiguous()
+    full_prefix_tensor = _cached_prefix_tensor(
+        crystal,
+        dw_factors,
+        include_dw_factors=include_dw_factors,
+        from_cif=from_cif,
+        dtype=resolved_dtype,
+        device=resolved_device,
     )
+    prefix_full = full_prefix_tensor[:n_reflections_resolved].contiguous()
 
     empty_tuple: tuple[Tensor, ...] = ()
     empty_dof: tuple[int, ...] = ()

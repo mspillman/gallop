@@ -28,7 +28,7 @@ __all__ = [
     "CifAtomSite",
     "CifData",
     "DASHCifWriter",
-    "get_CIF_atomic_coords_and_species",
+    "get_cif_atomic_coords_and_species",
     "read_cif_data",
     "render_cif_data",
     "resolve_cif_space_group",
@@ -415,8 +415,8 @@ def resolve_cif_space_group(cif: CifData) -> ResolvedSpaceGroup:
     )
 
 
-def get_CIF_atomic_coords_and_species(
-    crystal: Crystal, filename: str, add_CIF_dw_factors: bool = True
+def get_cif_atomic_coords_and_species(
+    crystal: Crystal, filename: str, add_cif_dw_factors: bool = True
 ) -> None:
     """Read a CIF and add fractional atomic coordinates and species to a crystal."""
     logger.warning("Ensure that CIF and structure fit files are in the same setting")
@@ -429,24 +429,28 @@ def get_CIF_atomic_coords_and_species(
         [[site.fract_x, site.fract_y, site.fract_z] for site in sites],
         dtype=np.float64,
     )
-    if add_CIF_dw_factors:
-        crystal.CIF_dw_factors = {}
+    crystal.cif_occus = np.asarray([site.occupancy for site in sites], dtype=np.float64)
+    if add_cif_dw_factors:
+        crystal.cif_dw_factors = {}
         for site in sites:
-            if site.type_symbol not in crystal.CIF_dw_factors:
-                crystal.CIF_dw_factors[site.type_symbol] = (
+            if site.type_symbol not in crystal.cif_dw_factors:
+                crystal.cif_dw_factors[site.type_symbol] = (
                     6.0 if site.type_symbol == "H" else 3.0
                 )
     if crystal.ignore_H_atoms:
         no_h_coords: list[list[float]] = []
         no_h_species: list[str] = []
+        no_h_occus: list[float] = []
         for site in sites:
             if site.type_symbol != "H":
                 no_h_species.append(site.type_symbol)
                 no_h_coords.append([site.fract_x, site.fract_y, site.fract_z])
+                no_h_occus.append(site.occupancy)
         if not no_h_coords:
             raise ValueError(f"{filename}: CIF contains no non-hydrogen atoms")
         crystal.cif_species_no_H = no_h_species
         crystal.cif_frac_coords_no_H = np.asarray(no_h_coords, dtype=np.float64)
+        crystal.cif_occus_no_H = np.asarray(no_h_occus, dtype=np.float64)
 
 
 def _format_esd_number(value: float, esd: float | None) -> str:

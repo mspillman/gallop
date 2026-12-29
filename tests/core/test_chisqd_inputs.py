@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -114,7 +115,7 @@ def test_all_required_tensors_shapes_and_generated_degrees_of_freedom(
     assert inputs.layout is chisqd_inputs.Layout.SAMPLE_MAJOR
     with pytest.raises(ValueError):
         empty = Crystal()
-        chisqd_inputs.build_chisqd_inputs(empty, from_CIF=False)
+        chisqd_inputs.build_chisqd_inputs(empty, from_cif=False)
 
 
 def test_normalise_chisqd_inputs_makes_hkl_contiguous_and_validates_fields(
@@ -322,3 +323,43 @@ def test_normalise_rejects_non_finite_float_inputs(data_dir: Path) -> None:
     bad_hkl[0, 0] = float("nan")
     with pytest.raises(ValueError, match="hkl: values must be finite"):
         chisqd_inputs.normalise_chisqd_inputs(replace(inputs, hkl=bad_hkl))
+
+
+def test_build_chisqd_inputs_reuses_static_tensors_in_run_scope(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeated builds in one run reuse cached reflection, Z-matrix and prefix tensors."""
+    from gallop.core import scattering
+    from gallop.core.backends import run_cache_scope
+
+    structure = _famotidine(data_dir)
+    calls = {"prefix": 0}
+    original_prefix = scattering.generate_intensity_calculation_prefix
+
+    def counting_prefix(*args: object, **kwargs: object) -> Any:
+        """Count prefix generation calls while delegating to the real builder."""
+        calls["prefix"] += 1
+        return original_prefix(*args, **kwargs)
+
+    monkeypatch.setattr(
+        scattering, "generate_intensity_calculation_prefix", counting_prefix
+    )
+    with run_cache_scope():
+        first = chisqd_inputs.build_chisqd_inputs(
+            structure,
+            n_samples=4,
+            n_reflections=6,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+        )
+        second = chisqd_inputs.build_chisqd_inputs(
+            structure,
+            n_samples=4,
+            n_reflections=6,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+        )
+    assert calls["prefix"] == 1
+    assert first.prefix_full.data_ptr() == second.prefix_full.data_ptr()
+    assert first.hkl.data_ptr() == second.hkl.data_ptr()
+    assert first.initial_D2[0].data_ptr() == second.initial_D2[0].data_ptr()

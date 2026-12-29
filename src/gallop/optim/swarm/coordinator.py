@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class Swarm(object):
+class Swarm:
     """Coordinator for the particle swarm optimiser state and public methods."""
 
     def __init__(
@@ -59,7 +59,7 @@ class Swarm(object):
         use_matrix: bool = True,
         limit_velocity: bool = True,
         global_update: bool = False,
-        global_update_freq: int = 10,
+        global_update_freq: int = 100,
         vmax: float = 1,
         settings: Settings | None = None,
     ) -> None:
@@ -117,7 +117,7 @@ class Swarm(object):
                 regions of the hypersurface. Setting this to an integer will
                 activate the global update when
                 ``(run + 1) % global_update_freq == 0`` and ``run != 0``.
-                Defaults to 10. If the frequency exceeds the run length it
+                Defaults to 100. If the frequency exceeds the run length it
                 never triggers; validate configured values against
                 ``n_GALLOP_iters`` when the setting must take effect.
             vmax (float, optional): Scale factor for the velocity limits when
@@ -234,7 +234,7 @@ class Swarm(object):
 
         Delegates to :meth:`SwarmRepresentation.position_from_dof`: angles are
         stored as native radians for the default wrapped layout and as sine/cosine
-        pairs only for the legacy ``sincos`` layout; quaternions are
+        pairs only for the ``sincos`` layout; quaternions are
         canonicalised and translations are wrapped into the periodic range.
 
         Args:
@@ -271,7 +271,7 @@ class Swarm(object):
         position: np.ndarray,
         particle_best_pos: np.ndarray,
         best_chisqd: np.ndarray,
-        inertia: InertiaValue = "random",
+        inertia: InertiaValue = "ranked",
         c1: float = 1.5,
         c2: float = 1.5,
         inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -387,13 +387,13 @@ class Swarm(object):
         Args:
             result (RunResult, optional): The result from a GALLOP minimise run.
                 Defaults to None.
-            external (numpy array, optional): If no result dict is supplied,
+            external (numpy array, optional): If no result object is supplied,
                 then pass a numpy array of the external DoF. Defaults to None.
-            internal (numpy array, optional): If no result dict is supplied,
+            internal (numpy array, optional): If no result object is supplied,
                 then pass a numpy array of the internal DoF. Defaults to None.
-            chisqd (numpy array, optional): If no result dict is supplied,
+            chisqd (numpy array, optional): If no result object is supplied,
                 then pass a numpy array of the chisqd values. Defaults to None.
-            run (int, optional): If no result dict is supplied, then pass the
+            run (int, optional): If no result object is supplied, then pass the
                 run number. Defaults to None.
             global_update (bool, optional): If True, update all of the particles
                 as a single swarm. Defaults to False.

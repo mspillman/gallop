@@ -40,20 +40,47 @@ class PxrdData(BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
 
-    hkl: NDArray[np.int64]
-    intensities: NDArray[np.float64]
-    inverse_covariance_matrix: NDArray[np.float64]
+    hkl: NDArray[np.int64] = Field(
+        ...,
+        description="Reflection Miller indices with shape (n_refl, 3).",
+    )
+    intensities: NDArray[np.float64] = Field(
+        ...,
+        description="Observed integrated intensities with shape (n_refl,).",
+    )
+    inverse_covariance_matrix: NDArray[np.float64] = Field(
+        ...,
+        description="Symmetric positive-definite inverse covariance (n_refl, n_refl).",
+    )
     lattice: Lattice
     space_group: ResolvedSpaceGroup
     sg_number: int
     source: DataSource
     wavelength: float | None = None
-    twotheta: NDArray[np.float64] | None = None
-    dspacing: NDArray[np.float64] | None = None
+    twotheta: NDArray[np.float64] | None = Field(
+        default=None,
+        description="Two-theta values in degrees, shape (n_refl,) or (n_points,).",
+    )
+    dspacing: NDArray[np.float64] | None = Field(
+        default=None,
+        description="d-spacings in Angstroms, shape (n_refl,).",
+    )
     sigma: NDArray[np.float64] | None = None
-    profile: NDArray[np.float64] | None = None
-    baseline_peaks: NDArray[np.float64] | None = None
-    n_contributing_peaks: NDArray[np.float64] | None = None
+    profile: NDArray[np.float64] | None = Field(
+        default=None,
+        description=(
+            "DASH profile/observed pattern with shape (n_points, 3): "
+            "column 0 is 2-theta, column 1 observed intensity, column 2 positive ESD."
+        ),
+    )
+    baseline_peaks: NDArray[np.float64] | None = Field(
+        default=None,
+        description="Calculated peak profiles with shape (n_refl, n_points).",
+    )
+    n_contributing_peaks: NDArray[np.float64] | None = Field(
+        default=None,
+        description="Per-profile-point contributing peak counts, shape (n_points,).",
+    )
     pawley_chi_sq: float | None = None
     sg_setting: str | None = None
     sg_dash_number: int | None = None

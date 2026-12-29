@@ -69,6 +69,18 @@ def test_one_cycle_updates_first_two_betas_in_long_beta_groups() -> None:
         assert group["betas"] == pytest.approx([0.95, 0.9, 0.5])
 
 
+def test_one_cycle_odd_warmup_window_stays_within_bounds() -> None:
+    """Odd warm-up windows keep learning rates non-negative and beta values bounded."""
+    optimizer = _FakeOptimizer()
+    for iteration in range(4):
+        lr = schedules.adjust_lr_1_cycle(optimizer, iteration, 0.05, 0.5, 3, 4)
+        assert lr >= 0.0
+        for group in optimizer.param_groups:
+            assert group["lr"] >= 0.0
+            assert 0.85 <= group["betas"][0] <= 0.95
+            assert 0.9 <= group["betas"][1] <= 0.9
+
+
 def test_one_cycle_supports_single_cooldown_iteration() -> None:
     """A single cooldown iteration has a valid non-zero tail slope and schedule window."""
     optimizer = _FakeOptimizer()

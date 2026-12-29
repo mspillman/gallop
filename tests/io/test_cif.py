@@ -22,7 +22,7 @@ from gallop.optim.settings import Settings
 def test_cif_coordinate_reader_populates_structure(test_data_dir: Path) -> None:
     """CIF coordinate parsing stores full and no-H coordinates, species and default DW factors."""
     s = Crystal(ignore_H_atoms=True)
-    result = io_cif.get_CIF_atomic_coords_and_species(
+    result = io_cif.get_cif_atomic_coords_and_species(
         s, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
     )
     assert result is None
@@ -31,7 +31,7 @@ def test_cif_coordinate_reader_populates_structure(test_data_dir: Path) -> None:
     assert np.allclose(s.cif_frac_coords[0], [0.1, 0.2, 0.3])
     assert s.cif_species_no_H == ["C", "S"]
     assert s.cif_frac_coords_no_H.shape == (2, 3)
-    assert s.CIF_dw_factors == {"C": 3.0, "S": 3.0}
+    assert s.cif_dw_factors == {"C": 3.0, "S": 3.0}
 
 
 def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
@@ -39,14 +39,14 @@ def test_cif_reader_without_dw_factors_leaves_factor_request_unset(
 ) -> None:
     """Disabling CIF DW-factor extraction still fills coordinates and species."""
     s = Crystal(ignore_H_atoms=False)
-    io_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_cif_atomic_coords_and_species(
         s,
         str(test_data_dir / "cif" / "synthetic_verap.cif"),
-        add_CIF_dw_factors=False,
+        add_cif_dw_factors=False,
     )
     assert s.cif_species == ["C", "O"]
     assert s.cif_frac_coords.shape == (2, 3)
-    assert s.CIF_dw_factors is None
+    assert s.cif_dw_factors is None
 
 
 def _expected_chisqd_from_cif(
@@ -64,7 +64,7 @@ def _expected_chisqd_from_cif(
         verbose=False,
         include_dw_factors=include_dw_factors,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     assert inputs.asymmetric_frac_coords is not None
     calculated = intensities.calculate_intensities(
@@ -88,7 +88,7 @@ def test_get_chisqd_from_cif_matches_manual_pipeline(
     """get_chisqd_from_cif matches the explicit CIF pipeline with and without DW factors."""
     s = Crystal(name="Famotidine_cif", ignore_H_atoms=True)
     s.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    io_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_cif_atomic_coords_and_species(
         s, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
     )
     out = chisqd.get_chisqd_from_cif(
@@ -504,14 +504,14 @@ def test_cif_coordinate_reader_handles_hydrogen_dw_factors_and_no_h_subset(
     )
     io_cif.write_cif_data(data, str(path))
     filtered = Crystal(ignore_H_atoms=True)
-    io_cif.get_CIF_atomic_coords_and_species(filtered, str(path))
+    io_cif.get_cif_atomic_coords_and_species(filtered, str(path))
     assert filtered.cif_species == ["C", "H"]
-    assert filtered.CIF_dw_factors == {"C": 3.0, "H": 6.0}
+    assert filtered.cif_dw_factors == {"C": 3.0, "H": 6.0}
     assert filtered.cif_species_no_H == ["C"]
     assert filtered.cif_frac_coords_no_H.shape == (1, 3)
     assert np.allclose(filtered.cif_frac_coords_no_H[0], [0.1, 0.2, 0.3])
     full = Crystal(ignore_H_atoms=False)
-    io_cif.get_CIF_atomic_coords_and_species(full, str(path))
+    io_cif.get_cif_atomic_coords_and_species(full, str(path))
     assert full.cif_species == ["C", "H"]
     assert full.cif_frac_coords.shape == (2, 3)
     assert full.cif_species_no_H is None
@@ -533,7 +533,7 @@ def test_cif_coordinate_reader_rejects_empty_and_hydrogen_only_sites(
         str(empty_path),
     )
     with pytest.raises(ValueError, match="no_sites.cif: CIF contains no atom sites"):
-        io_cif.get_CIF_atomic_coords_and_species(Crystal(), str(empty_path))
+        io_cif.get_cif_atomic_coords_and_species(Crystal(), str(empty_path))
     hydrogen_only_path = tmp_path / "hydrogen_only.cif"
     io_cif.write_cif_data(
         io_cif.CifData(
@@ -552,7 +552,7 @@ def test_cif_coordinate_reader_rejects_empty_and_hydrogen_only_sites(
     with pytest.raises(
         ValueError, match="hydrogen_only.cif: CIF contains no non-hydrogen atoms"
     ):
-        io_cif.get_CIF_atomic_coords_and_species(
+        io_cif.get_cif_atomic_coords_and_species(
             Crystal(ignore_H_atoms=True), str(hydrogen_only_path)
         )
 
@@ -755,3 +755,53 @@ def test_dash_cif_writer_emits_setting_specific_symbol_hall_and_operations(
     assert resolved_parsed.choice == "b3"
     assert resolved_parsed.is_standard is False
     assert same_symmetry_operations(resolved_parsed.symmetry_ops, resolved.symmetry_ops)
+
+
+def test_cif_reader_preserves_partial_occupancies_for_scattering(
+    tmp_path: Path,
+) -> None:
+    """CIF occupancies survive into the full/no-H scattering inputs."""
+    from gallop.core import scattering
+
+    path = tmp_path / "partial_occupancy.cif"
+    io_cif.write_cif_data(
+        io_cif.CifData(
+            block_name="partial",
+            cell=(5.0, 6.0, 7.0, 90.0, 90.0, 90.0),
+            space_group_name="P 1",
+            space_group_number=1,
+            atom_sites=(
+                io_cif.CifAtomSite(
+                    label="C1",
+                    type_symbol="C",
+                    fract_x=0.1,
+                    fract_y=0.2,
+                    fract_z=0.3,
+                    occupancy=0.25,
+                ),
+                io_cif.CifAtomSite(
+                    label="H1",
+                    type_symbol="H",
+                    fract_x=0.4,
+                    fract_y=0.5,
+                    fract_z=0.6,
+                    occupancy=0.75,
+                ),
+            ),
+        ),
+        str(path),
+    )
+    crystal = Crystal(ignore_H_atoms=True, radiation="X-ray")
+    io_cif.get_cif_atomic_coords_and_species(crystal, str(path))
+    assert np.allclose(crystal.cif_occus, [0.25, 0.75])
+    assert np.allclose(crystal.cif_occus_no_H, [0.25])
+    crystal.lattice = Lattice.cubic(5.0)
+    crystal.space_group = resolve_space_group(it_number=1)
+    crystal.hkl = np.array([[1.0, 0.0, 0.0]], dtype=float)
+    crystal.intensities = np.array([1.0])
+    crystal.inverse_covariance_matrix = np.eye(1)
+    coords, _, _, occus, _, _ = scattering.get_coords_occus_elements(
+        crystal, from_cif=True, just_asymmetric=True
+    )
+    assert coords.shape == (1, 3)
+    assert np.allclose(occus, [0.25])

@@ -24,7 +24,7 @@ the cost of generalising:
 The space group number is not needed: the symmetry comes from the affine
 matrices, and the fall-back equation is valid for any group.
 
-Additional bandwidth/launch savings (follow-up session):
+Additional bandwidth/launch savings:
   * the reflection-only factor 2*cos(psi/2) and the phase shift psi/2 are
     precomputed per reflection ONCE (host-side, cached with the coset analysis)
     and the factor is folded into the cached transposed prefix, so neither
@@ -39,6 +39,7 @@ Kernel dispatch is selected through the backend configuration.
 """
 
 import logging
+import math
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -197,14 +198,28 @@ def _coset_halving(affine: torch.Tensor) -> tuple[Any, ...]:
     if inv is None:
         return np.zeros(3, dtype=np.float64), np.arange(n, dtype=np.int64)
     Ainv = A[inv]
+
+    def operation_key(matrix: np.ndarray) -> tuple[tuple[int, ...], tuple[float, ...]]:
+        """Return the reduced integer-rotation/modulo-1-translation key."""
+        rotation = tuple(int(round(v)) for v in matrix[:3, :3].ravel())
+        translation = np.mod(matrix[:3, 3], 1.0)
+        translation = np.where(
+            np.isclose(translation, 1.0, atol=1e-6)
+            | np.isclose(translation, 0.0, atol=1e-6),
+            0.0,
+            translation,
+        )
+        return rotation, tuple(round(float(v), 6) for v in translation)
+
+    operation_keys = [operation_key(matrix) for matrix in A]
     reps, used = [], np.zeros(n, dtype=bool)
     for s in range(n):
         if used[s]:
             continue
-        comp = Ainv @ A[s]
         partner = None
+        comp_key = operation_key(Ainv @ A[s])
         for k in range(n):
-            if np.allclose(comp, A[k], atol=1e-6):
+            if comp_key == operation_keys[k]:
                 partner = k
                 break
         if partner is None or partner == s:
@@ -293,7 +308,7 @@ def _static_tensors(
     h0 = hkl_c[0].float()
     h1 = hkl_c[1].float()
     h2 = hkl_c[2].float()
-    half_psi = 3.141592653589793 * (h0 * tinv[0] + h1 * tinv[1] + h2 * tinv[2])
+    half_psi = math.pi * (h0 * tinv[0] + h1 * tinv[1] + h2 * tinv[2])
     if halve:
         fac = (2.0 * torch.cos(half_psi)).contiguous()
         psi = half_psi.contiguous()

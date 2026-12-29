@@ -80,7 +80,9 @@ def _ranked_inertia_values(
     zero, infinite and NaN chi-squared values are ordered without a
     divide-by-zero warning.
     """
-    ranks = np.argsort(-best_chisqd if reverse else best_chisqd) + 1
+    order = np.argsort(-best_chisqd if reverse else best_chisqd, kind="stable")
+    ranks = np.empty_like(order)
+    ranks[order] = np.arange(1, order.size + 1)
     values = (
         inertia_bounds[0]
         + (ranks * (inertia_bounds[1] - inertia_bounds[0])) / ranks.shape[0]
@@ -220,6 +222,10 @@ def update_velocity_step(
         or best_chisqd is None
     ):
         raise RuntimeError("swarm state must be initialised before updating velocities")
+    if swarm.n_swarms <= 0 or n_particles % swarm.n_swarms != 0:
+        raise ValueError(
+            "n_particles must be divisible by n_swarms for velocity updates"
+        )
     subswarm = n_particles // swarm.n_swarms
     layout = swarm.representation.velocity_layout()
     col_period = layout.col_period
@@ -265,6 +271,12 @@ def update_velocity_step(
             swarm_chisqd = best_chisqd[begin:end]
             if use_ranked_all and ranked_inertia is not None:
                 inertia = ranked_inertia[begin:end]
+            elif (
+                isinstance(swarm.inertia, np.ndarray)
+                and swarm.inertia.ndim >= 1
+                and swarm.inertia.shape[0] == n_particles
+            ):
+                inertia = swarm.inertia[begin:end]
             else:
                 inertia = swarm.inertia
             new_vel = swarm.PSO_velocity_update(

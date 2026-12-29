@@ -20,9 +20,11 @@ def seed_everything(seed: int = 1234, change_backend: bool = False) -> None:
     Args:
         seed (int, optional): Set the random seed to be used.
             Defaults to 1234.
-        change_backend (bool, optional): Whether to change the backend used to
-            try to make the code more reproducible. At the moment, it doesn't
-            seem to help... default to False
+        change_backend (bool, optional): When True, request deterministic
+            cuDNN/CUBLAS settings via ``torch.use_deterministic_algorithms``
+            and ``torch.backends.cudnn.deterministic``. Defaults to False
+            because CUDA kernels remain non-deterministic for some operations
+            and deterministic mode can reject unsupported kernels.
     """
     random.seed(seed)
     np.random.seed(seed)

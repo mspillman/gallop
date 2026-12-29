@@ -21,6 +21,7 @@ _RUN_CACHE_BOUNDS: dict[str, int] = {
     "fragment": 8,
     "cart": 8,
     "restraint_validation": 8,
+    "chisqd_static": 8,
 }
 
 

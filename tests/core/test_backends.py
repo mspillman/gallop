@@ -1177,6 +1177,19 @@ def test_noncontiguous_hkl_matches_contiguous_reference_output(
     assert torch.equal(contiguous_out, noncontig_out)
 
 
+def test_coset_halving_handles_fractional_translations_modulo_lattice() -> None:
+    """Centric halving recognises inversion cosets when translations differ by lattice vectors."""
+    pytest.importorskip("triton")
+    from gallop.core.backends import intensities_triton as ti
+    from gallop.core.space_group import resolve_space_group
+
+    for it_number, setting in ((14, "b1"), (48, "1")):
+        space_group = resolve_space_group(it_number=it_number, setting=setting)
+        affine = torch.tensor(space_group.affine_matrices, dtype=torch.float64)
+        _tinv, reps = ti._coset_halving(affine)
+        assert len(reps) == len(space_group.symmetry_ops) // 2
+
+
 def test_static_intensity_cache_reuses_coset_analysis_and_keys_dtype(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1440,7 +1453,7 @@ def test_fused_n1_and_cif_chisqd_match_reference(
 
     structure = Crystal(name="Famotidine_cif_backends", ignore_H_atoms=True)
     structure.add_data(str(data_dir / "Famotidine.sdi"), source="DASH")
-    io_cif.get_CIF_atomic_coords_and_species(
+    io_cif.get_cif_atomic_coords_and_species(
         structure, str(test_data_dir / "cif" / "synthetic_famotidine.cif")
     )
     fused_cif = chisqd.get_chisqd_from_cif(

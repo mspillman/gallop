@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -618,8 +619,68 @@ def test_get_new_velocities_clipping_and_ranked_all(
     ranked.velocity = np.ones((4, 2))
     ranked.get_new_velocities(global_update=True, verbose=False)
     assert np.allclose(
-        ranked.velocity, [[0.5, 0.5], [1.0, 1.0], [0.25, 0.25], [0.75, 0.75]]
+        ranked.velocity, [[0.75, 0.75], [0.25, 0.25], [1.0, 1.0], [0.5, 0.5]]
     )
+
+
+def test_update_velocity_step_rejects_non_divisible_subswarms_and_slices_inertia() -> (
+    None
+):
+    """Subswarm updates require exact particle division and slice per-particle inertia."""
+    import pytest as _pytest
+
+    from gallop.optim.swarm import updates as swarm_updates
+
+    bad_swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=4,
+        n_swarms=3,
+        settings=_pso_settings(wrap=True, quat=False, asu=False, perm=False),
+    )
+    bad_swarm.position = np.zeros((4, 2))
+    bad_swarm.velocity = np.zeros((4, 2))
+    bad_swarm.particle_best_position = np.zeros((4, 2))
+    bad_swarm.best_chisqd = np.ones(4)
+    with _pytest.raises(ValueError, match="divisible"):
+        swarm_updates.update_velocity_step(bad_swarm, global_update=False)
+
+    good_swarm = Swarm(
+        _synthetic_structure(),
+        n_particles=4,
+        n_swarms=2,
+        c1=0.0,
+        c2=0.0,
+        limit_velocity=False,
+        settings=_pso_settings(wrap=True, quat=False, asu=False, perm=False),
+    )
+    good_swarm.position = np.zeros((4, 2))
+    good_swarm.velocity = np.ones((4, 2))
+    good_swarm.particle_best_position = np.zeros((4, 2))
+    good_swarm.best_chisqd = np.array([4.0, 1.0, 9.0, 2.0])
+    good_swarm.inertia = np.array([[0.1], [0.2], [0.3], [0.4]])
+    actual_update = good_swarm.PSO_velocity_update
+
+    def recording_update(
+        previous_velocity: np.ndarray,
+        position: np.ndarray,
+        particle_best_pos: np.ndarray,
+        best_chisqd: np.ndarray,
+        **kwargs: Any,
+    ) -> np.ndarray:
+        """Record inertia shapes and delegate to the normal velocity update."""
+        seen.append(np.asarray(kwargs["inertia"]).shape)
+        return actual_update(
+            previous_velocity,
+            position,
+            particle_best_pos,
+            best_chisqd,
+            **kwargs,
+        )
+
+    seen: list[tuple[int, ...]] = []
+    good_swarm.PSO_velocity_update = recording_update  # type: ignore[method-assign]
+    swarm_updates.update_velocity_step(good_swarm, global_update=False)
+    assert seen == [(2, 1), (2, 1)]
 
 
 def test_velocity_update_wraps_translation_and_torsion_antipodal_differences(

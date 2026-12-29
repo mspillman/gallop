@@ -230,7 +230,7 @@ class ParticleSwarmSettings(_TypedSection):
     vmax: float = Field(default=1.0, gt=0.0)
     pso_representation: Literal["angles", "sincos"] = Field(
         default="angles",
-        description="Swarm coordinate representation: native angles or legacy sine/cosine pairs.",
+        description="Swarm coordinate representation: native angle layout or sine/cosine-pair layout.",
     )
     pso_quat_correct: bool = Field(
         default=True,

@@ -132,7 +132,7 @@ def zm_forward_kernel(
         ux = Cx - Bx
         uy = Cy - By
         uz = Cz - Bz
-        rsu = 1.0 / tl.sqrt(ux * ux + uy * uy + uz * uz)
+        rsu = 1.0 / tl.maximum(tl.sqrt(ux * ux + uy * uy + uz * uz), 1e-12)
         bcx = ux * rsu
         bcy = uy * rsu
         bcz = uz * rsu
@@ -143,7 +143,7 @@ def zm_forward_kernel(
         wx = vy * bcz - vz * bcy
         wy = vz * bcx - vx * bcz
         wz = vx * bcy - vy * bcx
-        rsw = 1.0 / tl.sqrt(wx * wx + wy * wy + wz * wz)
+        rsw = 1.0 / tl.maximum(tl.sqrt(wx * wx + wy * wy + wz * wz), 1e-12)
         nx = wx * rsw
         ny = wy * rsw
         nz = wz * rsw
@@ -313,7 +313,7 @@ def zm_backward_kernel(
         ux = Cx - Bx
         uy = Cy - By
         uz = Cz - Bz
-        rsu = 1.0 / tl.sqrt(ux * ux + uy * uy + uz * uz)
+        rsu = 1.0 / tl.maximum(tl.sqrt(ux * ux + uy * uy + uz * uz), 1e-12)
         bcx = ux * rsu
         bcy = uy * rsu
         bcz = uz * rsu
@@ -324,7 +324,7 @@ def zm_backward_kernel(
         wx = vy * bcz - vz * bcy
         wy = vz * bcx - vx * bcz
         wz = vx * bcy - vy * bcx
-        rsw = 1.0 / tl.sqrt(wx * wx + wy * wy + wz * wz)
+        rsw = 1.0 / tl.maximum(tl.sqrt(wx * wx + wy * wy + wz * wz), 1e-12)
         nx = wx * rsw
         ny = wy * rsw
         nz = wz * rsw

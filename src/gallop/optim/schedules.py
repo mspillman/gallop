@@ -105,21 +105,25 @@ def adjust_lr_1_cycle(
             f"(at least one cooldown iteration), got final={final}, "
             f"num_iterations={num_iterations}"
         )
-    increment = (high - low) / (final // 2)
-    b1_increment = (upperb1 - lowb1) / (final // 2)
-    b2_increment = (upperb2 - lowb2) / (final // 2)
+    n_warmup = final // 2
+    n_down = final - n_warmup
+    increment_up = (high - low) / n_warmup
+    increment_down = (high - low) / n_down
+    b1_increment_up = (upperb1 - lowb1) / n_warmup
+    b1_increment_down = (upperb1 - lowb1) / n_down
+    b2_increment_up = (upperb2 - lowb2) / n_warmup
+    b2_increment_down = (upperb2 - lowb2) / n_down
     final_increment = low / (num_iterations - final)
     lr, b1, b2 = 0.0, 0.0, 0.0
-    if iteration < final // 2:
-        lr = increment * (iteration) + low
-        b1 = upperb1 - b1_increment * iteration
-        b2 = lowb2 + b2_increment * iteration
+    if iteration < n_warmup:
+        lr = increment_up * iteration + low
+        b1 = upperb1 - b1_increment_up * iteration
+        b2 = lowb2 + b2_increment_up * iteration
     elif iteration <= final:
-        lr = ((increment * (final // 2)) + low) - (
-            increment * ((iteration) - (final // 2))
-        )
-        b1 = lowb1 + b1_increment * (iteration - (final // 2))
-        b2 = upperb2 - b2_increment * (iteration - (final // 2))
+        steps_down = iteration - n_warmup
+        lr = high - increment_down * steps_down
+        b1 = lowb1 + b1_increment_down * steps_down
+        b2 = upperb2 - b2_increment_down * steps_down
     else:
         lr = low - (final_increment * (iteration - final))
         b1 = upperb1

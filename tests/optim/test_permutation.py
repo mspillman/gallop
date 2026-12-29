@@ -215,3 +215,34 @@ def test_permutation_dispatch_runs_when_asu_is_disabled(
     assert update.shape == vec.shape
     assert np.isfinite(update).all()
     assert sw.permutation_stats["calls"] >= 1
+
+
+def test_identical_uses_full_fragment_arrays_when_hydrogens_are_included() -> None:
+    """H-inclusive matching distinguishes fragments that differ only in hydrogen geometry."""
+    from types import SimpleNamespace
+
+    def fragment(h_shift: float) -> SimpleNamespace:
+        """Build a minimal fragment carrying both full and no-H geometry arrays."""
+        heavy_cart = np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]])
+        full_cart = np.vstack([heavy_cart, [[0.0, 1.0 + h_shift, 0.0]]])
+        d2 = np.ones((1, 3), dtype=float)
+        return SimpleNamespace(
+            elements=["C", "C", "H"],
+            elements_no_H=["C", "C"],
+            bond_connection=np.array([-1, 0, 1]),
+            bond_connection_no_H=np.array([-1, 0]),
+            angle_connection=np.array([-1, -1, 0]),
+            angle_connection_no_H=np.array([-1, -1]),
+            torsion_connection=np.array([-1, -1, -1]),
+            torsion_connection_no_H=np.array([-1, -1]),
+            torsion_refinable_indices=np.array([], dtype=int),
+            torsion_refinable_indices_no_H=np.array([], dtype=int),
+            initial_D2=d2,
+            initial_D2_no_H=d2,
+            initial_cartesian=full_cart,
+            initial_cartesian_no_H=heavy_cart,
+        )
+
+    left, right = fragment(0.0), fragment(0.2)
+    assert P.identical(left, right, ignore_hydrogens=True)[0] is True
+    assert P.identical(left, right, ignore_hydrogens=False)[0] is False

@@ -114,10 +114,13 @@ class Fragment(object):
 
     def from_json(self, attributes: str | dict[str, Any], is_json: bool = True) -> None:
         """
-        Load Z-matrix from a JSON formatted string
+        Load a fragment from its :meth:`to_json` representation.
 
         Args:
-            attribute_string (str): json string with all attributes of a ZM
+            attributes (str or dict): JSON string or dictionary of fragment
+                attributes produced by :meth:`to_json`.
+            is_json (bool, optional): Read JSON text when True, otherwise read
+                the supplied dictionary directly. Defaults to True.
         """
         attributes_dict: dict[str, Any]
         if is_json:

@@ -113,7 +113,7 @@ def _sample_latin_subswarm(
     child_seeds: list[np.random.SeedSequence] | None,
     j: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Draw one Latin-hypercube subswarm block (Haar or legacy rotations)."""
+    """Draw one Latin-hypercube subswarm block (Haar or in-range rotations)."""
     total_pos = counts.n_pos
     total_rot = counts.n_rot
     total_tors = counts.n_tors
@@ -154,7 +154,7 @@ def _sample_latin_subswarm(
 def _sample_uniform_subswarm(
     counts: DofCounts, *, subswarm: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Draw one uniform subswarm block (legacy torsion range preserved)."""
+    """Draw one uniform subswarm block with torsions in [-1, 1]."""
     tot_external = counts.n_pos + counts.n_rot
     total_tors = counts.n_tors
     rand_ext = np.random.uniform(-1, 1, size=(subswarm, tot_external))

@@ -55,7 +55,9 @@ def intensities_from_full_cell_contents(
     Args:
         frac_all (Tensor): Coordinates of all atoms in the unit cell
         hkl (Tensor): Miller indices
-        intensity_calc_prefix_fs (Tensor): atomic scattering factors etc
+        intensity_calc_prefix_fs (Tensor): Per-reflection, per-cell-atom
+            scattering prefix (``f * occupancy * Debye-Waller``), shape
+            ``(n_reflections, n_cell_atoms)``
         centrosymmetric (bool): True only when the space group has an
             origin-centered inversion (integral inversion translation modulo
             the unit cell), which makes the full-cell sine sum vanish

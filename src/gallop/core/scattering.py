@@ -149,11 +149,16 @@ def get_coords_occus_elements(
     if crystal.ignore_H_atoms:
         fractional_coords = crystal.cif_frac_coords_no_H
         all_atoms_elements_cif: list[str] | np.ndarray = crystal.cif_species_no_H
+        cif_occus = crystal.cif_occus_no_H
     else:
         fractional_coords = crystal.cif_frac_coords
         all_atoms_elements_cif = crystal.cif_species
+        cif_occus = crystal.cif_occus
     all_atoms_coords_cif = fractional_coords
-    all_occus_cif = np.ones(all_atoms_coords_cif.shape[0])
+    if cif_occus is None:
+        all_occus_cif = np.ones(all_atoms_coords_cif.shape[0])
+    else:
+        all_occus_cif = np.asarray(cif_occus, dtype=np.float64)
     return (
         all_atoms_coords_cif,
         all_atoms_elements_cif,

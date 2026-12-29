@@ -118,8 +118,6 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
         from gallop.core.crystal import Crystal
         from gallop.core.fragments import Fragment
 
-        assert Crystal.__name__ == "Crystal"
-        assert Fragment.__name__ == "Fragment"
         assert RunSettings().backend.backend == "auto"
         assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
         """

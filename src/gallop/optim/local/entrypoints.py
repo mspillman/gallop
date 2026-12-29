@@ -35,12 +35,16 @@ logger = logging.getLogger(__name__)
 __all__ = ["find_learning_rate", "get_loss", "minimise"]
 
 
+DEFAULT_LR_SEARCH_MIN_LOG10 = -4.0
+DEFAULT_LR_SEARCH_MAX = 0.15
+
+
 def find_learning_rate(
     crystal: Crystal,
     external: Any = None,
     internal: Any = None,
-    min_lr: float = -4,
-    max_lr: float = np.log10(0.15),
+    min_lr: float = DEFAULT_LR_SEARCH_MIN_LOG10,
+    max_lr: float = float(np.log10(DEFAULT_LR_SEARCH_MAX)),
     n_trials: int = 200,
     settings: Settings | None = None,
     plot: bool = False,

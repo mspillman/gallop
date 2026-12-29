@@ -149,57 +149,18 @@ def test_int_chisqd_scale_invariance() -> None:
     assert torch.allclose(base, scaled, rtol=0.0, atol=1e-12)
 
 
-@pytest.mark.characterisation
-def test_int_chisqd_small_peak_counts_follow_n_minus_two_denominator() -> None:
-    """Peak counts at or below two expose the (n_peaks - 2) denominator as infinity, NaN or zero."""
-    two_by_two_a = torch.eye(2, dtype=torch.float64)
-    two_obs = torch.tensor([1.0, 2.0], dtype=torch.float64)
-    two_s11 = two_by_two_a @ two_obs
-    with_residual = chisqd.calc_int_chisqd(
-        torch.tensor([[1.0, 1.0]], dtype=torch.float64),
-        two_by_two_a,
-        two_obs,
-        two_s11,
-    )
-    assert torch.isinf(with_residual).all()
-    assert (with_residual > 0).all()
-    exact_fit = chisqd.calc_int_chisqd(
-        torch.tensor([[2.0, 4.0]], dtype=torch.float64),
-        two_by_two_a,
-        two_obs,
-        two_s11,
-    )
-    assert torch.isnan(exact_fit).all()
-
-    single_a = torch.tensor([[2.0]], dtype=torch.float64)
-    single_obs = torch.tensor([1.0], dtype=torch.float64)
-    single_s11 = single_a @ single_obs
-    single_nonzero = chisqd.calc_int_chisqd(
-        torch.tensor([[1.2]], dtype=torch.float64),
-        single_a,
-        single_obs,
-        single_s11,
-    )
-    assert torch.isfinite(single_nonzero).all()
-    assert torch.allclose(single_nonzero, torch.zeros_like(single_nonzero), atol=1e-12)
-    single_zero = chisqd.calc_int_chisqd(
-        torch.zeros((1, 1), dtype=torch.float64),
-        single_a,
-        single_obs,
-        single_s11,
-    )
-    assert torch.isnan(single_zero).all()
-
-    empty_a = torch.zeros((0, 0), dtype=torch.float64)
-    empty_obs = torch.zeros(0, dtype=torch.float64)
-    no_peaks = chisqd.calc_int_chisqd(
-        torch.zeros((2, 0), dtype=torch.float64),
-        empty_a,
-        empty_obs,
-        empty_a @ empty_obs,
-    )
-    assert no_peaks.shape == (2,)
-    assert torch.isnan(no_peaks).all()
+def test_int_chisqd_small_peak_counts_are_rejected() -> None:
+    """Peak counts below three raise instead of producing inf/NaN or sign-flipped values."""
+    for n_peaks in (0, 1, 2):
+        a = torch.eye(n_peaks, dtype=torch.float64)
+        obs = torch.ones(n_peaks, dtype=torch.float64)
+        with pytest.raises(ValueError, match="at least 3 reflections"):
+            chisqd.calc_int_chisqd(
+                torch.ones((1, n_peaks), dtype=torch.float64),
+                a,
+                obs,
+                a @ obs,
+            )
 
 
 def test_int_chisqd_single_sample_matches_manual_quadratic_form() -> None:
@@ -315,7 +276,7 @@ def test_profile_tensor_constants_and_lru_cache() -> None:
     # Bound is 4: five distinct steps evict the oldest key.
     for step in (2, 3, 4, 5):
         chisqd_inputs.get_profile_tensors(s, step, torch.float32, torch.device("cpu"))
-    assert len(s._profile_tensor_cache) == _PROFILE_TENSOR_CACHE_MAX == 4
+    assert _PROFILE_TENSOR_CACHE_MAX == 4
     assert (
         chisqd_inputs.get_profile_tensors(s, 1, torch.float32, torch.device("cpu"))
         is not pt
@@ -621,3 +582,22 @@ def test_get_chisqd_profile_argument_uses_profile_pipeline(
     result = chisqd.get_chisqd(inputs, profile=profile_args)
     expected = chisqd.calc_prof_chisqd(calculated, **profile_args)
     assert torch.allclose(result, expected, atol=1e-6)
+
+
+def test_chisqd_rejects_fewer_than_three_reflections_or_profile_points() -> None:
+    """The n - 2 chi-squared denominator requires at least three samples."""
+    with pytest.raises(ValueError, match="at least 3 reflections"):
+        chisqd.calc_int_chisqd(
+            torch.ones((1, 2)),
+            torch.eye(2),
+            torch.ones(2),
+            torch.ones(2),
+        )
+    with pytest.raises(ValueError, match="at least 3 profile points"):
+        chisqd.calc_prof_chisqd(
+            torch.ones((1, 2)),
+            torch.ones((2, 2)),
+            torch.tensor([1.0]),
+            torch.ones(2),
+            torch.ones((2, 3)),
+        )

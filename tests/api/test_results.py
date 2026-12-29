@@ -1,4 +1,4 @@
-"""Run-result legacy mapping and configuration-conversion tests."""
+"""Run-result and configuration-conversion tests."""
 
 from __future__ import annotations
 

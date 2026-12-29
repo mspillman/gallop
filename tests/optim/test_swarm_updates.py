@@ -54,11 +54,22 @@ def test_resolve_inertia_variants() -> None:
 
     r_ranked = resolve_inertia("r_ranked", best, (0.0, 1.0), 3)
     assert isinstance(r_ranked, np.ndarray)
-    assert np.allclose(r_ranked[:, 0], [1.0, 1.0 / 3.0, 2.0 / 3.0])
+    assert np.allclose(r_ranked[:, 0], [2.0 / 3.0, 1.0, 1.0 / 3.0])
 
     ranked_all = resolve_inertia("ranked_all", best, (0.0, 1.0), 3)
     assert isinstance(ranked_all, np.ndarray)
     assert np.allclose(ranked_all, ranked)
+
+
+def test_resolve_inertia_ranks_non_involutive_ordering_correctly() -> None:
+    """Ranked inertia assigns the lowest value to the lowest chisqd, not argsort order."""
+    best = np.array([4.0, 1.0, 9.0, 2.0])
+    ranked = resolve_inertia("ranked", best, (0.0, 1.0), 4)
+    assert isinstance(ranked, np.ndarray)
+    assert np.allclose(ranked[:, 0], [0.75, 0.25, 1.0, 0.5])
+    reverse = resolve_inertia("r_ranked", best, (0.0, 1.0), 4)
+    assert isinstance(reverse, np.ndarray)
+    assert np.allclose(reverse[:, 0], [0.5, 1.0, 0.25, 0.75])
 
 
 def test_resolve_inertia_rejects_unknown_and_constant_strategies() -> None:

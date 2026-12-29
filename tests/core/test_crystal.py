@@ -514,7 +514,7 @@ def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> No
     assert coeffs.shape == (1, 4, 2)
     assert np.allclose(coeffs[0], xray_params["C"])
     assert dwfactors.tolist() == pytest.approx([0.0])
-    assert xray.CIF_dw_factors is None
+    assert xray.cif_dw_factors is None
 
     zs, coeffs, _occus, dwfactors = scattering.get_coeffs_dwfactors_occus(
         xray, dummy, {"C": 2.5}, None, from_cif=False

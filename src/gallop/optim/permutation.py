@@ -64,13 +64,16 @@ IDENTICAL_ATOL = 1e-9
 # ---------------------------------------------------------------------------
 
 
-def _internal_geometry(zobj: "Fragment") -> tuple[np.ndarray, np.ndarray | None]:
+def _internal_geometry(
+    zobj: "Fragment", *, ignore_hydrogens: bool = True
+) -> tuple[np.ndarray, np.ndarray | None]:
     """Placement-invariant internal geometry: D2 and interatomic distances."""
-    d2 = getattr(zobj, "initial_D2_no_H", None)
+    suffix = "_no_H" if ignore_hydrogens else ""
+    d2 = getattr(zobj, f"initial_D2{suffix}", None)
     if d2 is None or np.asarray(d2).size == 0:
         d2 = getattr(zobj, "initial_D2", None)
     d2 = np.asarray(d2, dtype=np.float64).reshape(-1)
-    cart = getattr(zobj, "initial_cartesian_no_H", None)
+    cart = getattr(zobj, f"initial_cartesian{suffix}", None)
     if cart is None:
         cart = getattr(zobj, "initial_cartesian", None)
     if cart is None:
@@ -80,22 +83,25 @@ def _internal_geometry(zobj: "Fragment") -> tuple[np.ndarray, np.ndarray | None]
     return d2, np.linalg.norm(d, axis=-1)
 
 
-def _signature(zobj: "Fragment") -> dict[str, tuple[Any, ...]]:
+def _signature(
+    zobj: "Fragment", *, ignore_hydrogens: bool = True
+) -> dict[str, tuple[Any, ...]]:
     """Return the element, connectivity and refinable-torsion signature of a fragment."""
+    suffix = "_no_H" if ignore_hydrogens else ""
 
     def arr(name: str) -> tuple[Any, ...]:
         """Return a flattened tuple view of a fragment connectivity attribute."""
         return tuple(np.asarray(getattr(zobj, name)).reshape(-1).tolist())
 
-    raw_elements = getattr(zobj, "elements_no_H", None)
+    raw_elements = getattr(zobj, f"elements{suffix}", None)
     return dict(
         elements=() if raw_elements is None else tuple(raw_elements),
-        bond=arr("bond_connection_no_H"),
-        angle=arr("angle_connection_no_H"),
-        torsion=arr("torsion_connection_no_H"),
+        bond=arr(f"bond_connection{suffix}"),
+        angle=arr(f"angle_connection{suffix}"),
+        torsion=arr(f"torsion_connection{suffix}"),
         refinable=tuple(
             sorted(
-                np.asarray(getattr(zobj, "torsion_refinable_indices_no_H", []))
+                np.asarray(getattr(zobj, f"torsion_refinable_indices{suffix}", []))
                 .reshape(-1)
                 .tolist()
             )
@@ -103,13 +109,18 @@ def _signature(zobj: "Fragment") -> dict[str, tuple[Any, ...]]:
     )
 
 
-def identical(a: "Fragment", b: "Fragment") -> tuple[bool, str]:
+def identical(
+    a: "Fragment", b: "Fragment", *, ignore_hydrogens: bool = True
+) -> tuple[bool, str]:
     """(verdict, reason) for interchangeability under the identity mapping.
 
     The reason string lets a caller or test see why a pair was rejected,
     including same-connectivity copies whose refined internal geometry differs.
     """
-    sa, sb = _signature(a), _signature(b)
+    sa, sb = (
+        _signature(a, ignore_hydrogens=ignore_hydrogens),
+        _signature(b, ignore_hydrogens=ignore_hydrogens),
+    )
     if not sa["elements"] or not sb["elements"]:
         return False, "missing element list"
     if len(sa["elements"]) != len(sb["elements"]):
@@ -121,8 +132,8 @@ def identical(a: "Fragment", b: "Fragment") -> tuple[bool, str]:
             return False, f"{k} connectivity differs"
     if sa["refinable"] != sb["refinable"]:
         return False, "refinable torsion set differs"
-    d2a, ia = _internal_geometry(a)
-    d2b, ib = _internal_geometry(b)
+    d2a, ia = _internal_geometry(a, ignore_hydrogens=ignore_hydrogens)
+    d2b, ib = _internal_geometry(b, ignore_hydrogens=ignore_hydrogens)
     if d2a.shape != d2b.shape:
         return False, "D2 shape differs"
     if not np.array_equal(d2a, d2b) and not np.allclose(
@@ -144,7 +155,10 @@ def identical(a: "Fragment", b: "Fragment") -> tuple[bool, str]:
 
 
 def detect_groups(
-    zmatrices: list["Fragment"], verbose: bool = False
+    zmatrices: list["Fragment"],
+    verbose: bool = False,
+    *,
+    ignore_hydrogens: bool = True,
 ) -> list[list[int]]:
     """Groups of fragment indices that are exactly interchangeable (size >= 2).
 
@@ -163,7 +177,9 @@ def detect_groups(
 
     for i in range(n):
         for j in range(i + 1, n):
-            ok, reason = identical(zmatrices[i], zmatrices[j])
+            ok, reason = identical(
+                zmatrices[i], zmatrices[j], ignore_hydrogens=ignore_hydrogens
+            )
             if verbose:
                 tag = "interchangeable" if ok else "NOT interchangeable"
                 logger.info("    frags %s,%s: %s - %s", i, j, tag, reason)
@@ -182,7 +198,11 @@ def groups_for(state: "Swarm", verbose: bool = False) -> list[list[int]]:
     """Cached ``detect_groups`` for a Swarm instance's structure."""
     cached = state.permutation_groups
     if cached is None:
-        cached = detect_groups(state.crystal.zmatrices, verbose=verbose)
+        cached = detect_groups(
+            state.crystal.zmatrices,
+            verbose=verbose,
+            ignore_hydrogens=bool(getattr(state.crystal, "ignore_H_atoms", True)),
+        )
         state.permutation_groups = cached
     return cached
 
@@ -192,12 +212,15 @@ def groups_for(state: "Swarm", verbose: bool = False) -> list[list[int]]:
 # ---------------------------------------------------------------------------
 
 
-def torsion_slices(zmatrices: list["Fragment"]) -> list[slice]:
+def torsion_slices(
+    zmatrices: list["Fragment"], *, ignore_hydrogens: bool = True
+) -> list[slice]:
     """Column range of each fragment's refinable torsions in the state vector."""
+    suffix = "_no_H" if ignore_hydrogens else ""
     out, start = [], 0
     for z in zmatrices:
         k = len(
-            np.asarray(getattr(z, "torsion_refinable_indices_no_H", [])).reshape(-1)
+            np.asarray(getattr(z, f"torsion_refinable_indices{suffix}", [])).reshape(-1)
         )
         out.append(slice(start, start + k))
         start += k
@@ -205,7 +228,11 @@ def torsion_slices(zmatrices: list["Fragment"]) -> list[slice]:
 
 
 def torsion_columns(
-    zmatrices: list["Fragment"], st: Mapping[str, Any], wrap: bool
+    zmatrices: list["Fragment"],
+    st: Mapping[str, Any],
+    wrap: bool,
+    *,
+    ignore_hydrogens: bool = True,
 ) -> list[np.ndarray]:
     """Absolute column indices of each fragment's torsion block.
 
@@ -213,7 +240,7 @@ def torsion_columns(
     cosines, so a fragment's block is two disjoint ranges and is NOT a single
     slice. Getting this wrong leaves a swapped torsion block unrepaired.
     """
-    sl = torsion_slices(zmatrices)
+    sl = torsion_slices(zmatrices, ignore_hydrogens=ignore_hydrogens)
     n_tors = sl[-1].stop if sl else 0
     n_pos, n_rot = st["n_pos"], st["n_rot"]
     start = (n_pos + n_rot) if wrap else (2 * n_pos + n_rot)
@@ -320,7 +347,12 @@ def permutation_minimal_image(
 
     wrap = state.representation.is_angles
     idx = np.arange(n)
-    tsl_abs = torsion_columns(state.crystal.zmatrices, st, wrap)
+    tsl_abs = torsion_columns(
+        state.crystal.zmatrices,
+        st,
+        wrap,
+        ignore_hydrogens=bool(getattr(state.crystal, "ignore_H_atoms", True)),
+    )
     swapped = np.zeros(n, dtype=bool)
 
     for g in gs:

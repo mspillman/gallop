@@ -47,6 +47,8 @@ def get_profile_tensors(
             "profile inputs require numpy profile, baseline_peaks and "
             "n_contributing_peaks arrays"
         )
+    if profile_np.shape[0] < 3:
+        raise ValueError("profile must contain at least 3 points for chi-squared")
     key = (
         id(profile_np),
         id(baseline_np),

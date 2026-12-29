@@ -302,8 +302,31 @@ def load_zmatrix_data(filename: str, zmformat: str = "DASH") -> ZMatrixData:
     )
 
 
+def _validate_connection_indices(data: ZMatrixData, filename: str | None) -> None:
+    """Require connection indices to be in-range one-based atom references."""
+    n_atoms = len(data.elements)
+    for name, connections in (
+        ("bond_connection", data.bond_connection),
+        ("angle_connection", data.angle_connection),
+        ("torsion_connection", data.torsion_connection),
+    ):
+        for atom_index, connection in enumerate(connections):
+            if connection < 0 or connection > n_atoms:
+                raise ValueError(
+                    f"{filename or '<zmatrix>'}: atom {atom_index + 1} has "
+                    f"invalid {name} {int(connection)}; expected an atom index "
+                    f"in [0, {n_atoms}]"
+                )
+            if atom_index >= 3 and connection < 1:
+                raise ValueError(
+                    f"{filename or '<zmatrix>'}: atom {atom_index + 1} has "
+                    f"invalid {name} {int(connection)}; expected an earlier atom"
+                )
+
+
 def fragment_from_zmatrix(data: ZMatrixData, filename: str | None = None) -> Fragment:
     """Convert a validated ZMatrixData record into a core Fragment representation."""
+    _validate_connection_indices(data, filename)
     fragment = Fragment()
     fragment.filename = "" if filename is None else filename
     fragment.elements = list(data.elements)

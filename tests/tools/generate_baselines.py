@@ -120,7 +120,7 @@ def _load_cif_structure(dataset: str) -> Crystal:
     case = CASES[dataset]
     s = Crystal(name=case["name"], ignore_H_atoms=True)
     s.add_data(str(DATA / case["sdi"]), source="DASH")
-    io_cif.get_CIF_atomic_coords_and_species(s, str(CIF_DIR / case["cif"]))
+    io_cif.get_cif_atomic_coords_and_species(s, str(CIF_DIR / case["cif"]))
     return s
 
 
@@ -450,7 +450,7 @@ def compute_intensity(
         dtype=torch.float32,
         verbose=False,
         requires_grad=False,
-        from_CIF=True,
+        from_cif=True,
     )
     if t_cif.asymmetric_frac_coords is None:
         raise AssertionError("CIF inputs require asymmetric coordinates")

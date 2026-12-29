@@ -249,6 +249,7 @@ class AsuPlacement:
         if self._setup_cache is not None:
             return self._setup_cache
         S = self._crystal
+        suffix = "_no_H" if bool(getattr(S, "ignore_H_atoms", True)) else ""
         aff = np.asarray(S.affine_matrices, dtype=np.float64).reshape(-1, 4, 4)
         ops = [
             (aff[k, :3, :3].copy(), aff[k, :3, 3].copy()) for k in range(aff.shape[0])
@@ -268,7 +269,7 @@ class AsuPlacement:
                 rot_col += 4
             else:
                 rot_cols = None
-            cart = getattr(zobj, "initial_cartesian_no_H", None)
+            cart = getattr(zobj, f"initial_cartesian{suffix}", None)
             if cart is None:
                 cart = getattr(zobj, "initial_cartesian", None)
             cart = None if cart is None else np.asarray(cart).reshape(-1, 3)
@@ -285,13 +286,15 @@ class AsuPlacement:
                 allowed = list(proper)
             else:
                 ref = set(
-                    np.asarray(getattr(zobj, "torsion_refinable_indices_no_H", [[]]))
+                    np.asarray(
+                        getattr(zobj, f"torsion_refinable_indices{suffix}", [[]])
+                    )
                     .reshape(-1)
                     .tolist()
                 )
-                bond = np.asarray(getattr(zobj, "bond_connection_no_H", []))
-                ang = np.asarray(getattr(zobj, "angle_connection_no_H", []))
-                tor = np.asarray(getattr(zobj, "torsion_connection_no_H", []))
+                bond = np.asarray(getattr(zobj, f"bond_connection{suffix}", []))
+                ang = np.asarray(getattr(zobj, f"angle_connection{suffix}", []))
+                tor = np.asarray(getattr(zobj, f"torsion_connection{suffix}", []))
                 achiral = (
                     bool(mirror_representable(cart, bond, ang, tor, ref))
                     if len(bond)

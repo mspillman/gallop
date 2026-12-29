@@ -71,7 +71,7 @@ the fused/GPU checks are marked `triton` and run with `uv run pytest -m triton`.
 | `pso_analyse.py` | McNemar / paired Wilcoxon / first-crossing analysis of `pso_bench_results/`. |
 | `pso_converge.py` | Manual convergence protocol: seeds × repo-owned examples × arms, per-iteration best χ², iterations-to-threshold, final best χ²; cell-level progress JSON (complete cells skipped, partial cells overwritten); `--smoke` tiny CPU path (no timing claims). Real protocol run is deferred until after the refactor gate. |
 | `pso_bench_results/` | Local-only result JSONs (gitignored), including `profile/` and `archive_fast_trig0/`; never tracked because some derive from external datasets. |
-| `pso_converge_results/` | Local-only convergence protocol JSON output (gitignored); compact enough to promote only in a curated evidence commit. |
+| `pso_converge_results/` (and `pso_converge_smoke_results/` for `--smoke`) | Local-only convergence protocol JSON output (gitignored); compact enough to promote only in a curated evidence commit. |
 
 ## Golden baseline fixtures
 
