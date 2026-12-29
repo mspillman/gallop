@@ -20,6 +20,7 @@ from gallop import optim  # noqa: E402
 from gallop.api import runner as runner_module  # noqa: E402
 from gallop.app.streamlit import settings as ui_settings  # noqa: E402
 from gallop.app.streamlit import structure as streamlit_structure  # noqa: E402
+from gallop.app.streamlit.settings import storage as settings_storage  # noqa: E402
 from gallop.core.backends import active_run_cache  # noqa: E402
 
 pytestmark = pytest.mark.ui
@@ -38,7 +39,7 @@ def _prepare_app_environment(
     monkeypatch.setenv("TRITON_CACHE_DIR", str(tmp_path / "triton"))
     monkeypatch.setenv("CUDA_CACHE_PATH", str(tmp_path / "cuda_cache"))
     monkeypatch.setenv("CUDA_CACHE_DISABLE", "1")
-    monkeypatch.setattr(ui_settings, "_platform_data_root", lambda: tmp_path)
+    monkeypatch.setattr(settings_storage, "_platform_data_root", lambda: tmp_path)
     user_dir = tmp_path / "gallop" / "user_settings"
     user_dir.mkdir(parents=True)
     tiny_run = RunSettings(

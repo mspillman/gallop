@@ -1,0 +1,12 @@
+"""Shared constants for the Streamlit settings panel."""
+
+from gallop.optim.schedules import MIN_ONE_CYCLE_COOLDOWN as MIN_ONE_CYCLE_COOLDOWN
+from gallop.optim.schedules import (
+    MIN_ONE_CYCLE_WARMUP_ITERATIONS as MIN_ONE_CYCLE_WARMUP_ITERATIONS,
+)
+
+DEFAULT_SETTINGS_FILENAME = "Default.json"
+MEMORY_OPT_LABEL = "Reduce local optimisation speed to improve GPU memory use"
+MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS = MIN_ONE_CYCLE_WARMUP_ITERATIONS
+MIN_ONE_CYCLE_LO_ITERS = MIN_ONE_CYCLE_COOLDOWN + MIN_ONE_CYCLE_OUTSIDE_COOLDOWN_ITERS
+MIN_POSITIVE_WIDGET_VALUE = 0.0001

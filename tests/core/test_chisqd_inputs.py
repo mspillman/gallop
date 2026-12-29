@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import numpy as np
@@ -134,18 +134,14 @@ def test_normalise_chisqd_inputs_makes_hkl_contiguous_and_validates_fields(
     non_contiguous = inputs.hkl.t().contiguous().t()
     assert not non_contiguous.is_contiguous()
     normalised = chisqd_inputs.normalise_chisqd_inputs(
-        chisqd_inputs.replace(inputs, hkl=non_contiguous)
+        replace(inputs, hkl=non_contiguous)
     )
     assert normalised.hkl.is_contiguous()
     assert torch.equal(normalised.hkl, inputs.hkl)
     with pytest.raises(ValueError, match="hkl: must have shape"):
-        chisqd_inputs.normalise_chisqd_inputs(
-            chisqd_inputs.replace(inputs, hkl=torch.zeros((2, 8)))
-        )
+        chisqd_inputs.normalise_chisqd_inputs(replace(inputs, hkl=torch.zeros((2, 8))))
     with pytest.raises(ValueError, match="hkl: expected a torch.Tensor"):
-        chisqd_inputs.normalise_chisqd_inputs(
-            chisqd_inputs.replace(inputs, hkl=np.zeros((3, 8)))
-        )
+        chisqd_inputs.normalise_chisqd_inputs(replace(inputs, hkl=np.zeros((3, 8))))
 
 
 def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:

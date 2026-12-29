@@ -21,8 +21,8 @@ pytest.importorskip("streamlit.testing.v1")
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from gallop.app.streamlit import settings as ui_settings  # noqa: E402
 from gallop.app.streamlit import sidebar_ui  # noqa: E402
+from gallop.app.streamlit.settings import storage as settings_storage  # noqa: E402
 
 pytestmark = pytest.mark.ui
 
@@ -100,7 +100,7 @@ def test_app_reset_clears_session_state(
     tmp_path: Path,
 ) -> None:
     """Clicking reset in the full app clears session keys and rerenders cleanly."""
-    monkeypatch.setattr(ui_settings, "_platform_data_root", lambda: tmp_path)
+    monkeypatch.setattr(settings_storage, "_platform_data_root", lambda: tmp_path)
     app_path = repo_root / "src" / "gallop" / "app" / "streamlit" / "main.py"
     app = AppTest.from_file(str(app_path), default_timeout=20)
     app.run()

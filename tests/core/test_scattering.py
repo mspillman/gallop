@@ -282,6 +282,31 @@ def test_scattering_tables_are_loaded_once_and_cached(
         scattering._load_scattering_table.cache_clear()
 
 
+def test_packaged_scattering_data_tables_load_and_validate() -> None:
+    """Packaged atomic-number and scattering tables cover expected entries and reject malformed data."""
+    scattering._load_scattering_table.cache_clear()
+    atomic = scattering._load_atomic_numbers()
+    assert atomic[1] == "H"
+    assert atomic[118] == "Og"
+    assert len(atomic) == 118
+    xray = scattering._load_scattering_table(False)
+    neutron = scattering._load_scattering_table(True)
+    assert len(xray) >= 90
+    assert "C" in xray and len(xray["C"]) == 4
+    assert "H" in neutron
+    with pytest.raises(ValueError, match="non-empty object"):
+        scattering._validate_scattering_table({}, is_neutron=True)
+    with pytest.raises(ValueError, match="finite"):
+        scattering._validate_scattering_table({"H": float("nan")}, is_neutron=True)
+    with pytest.raises(ValueError, match="4 pairs"):
+        scattering._validate_scattering_table({"C": [[1.0, 2.0]]}, is_neutron=False)
+    with pytest.raises(ValueError, match="invalid values"):
+        scattering._validate_scattering_table(
+            {"C": [[1.0, float("inf")], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]},
+            is_neutron=False,
+        )
+
+
 def test_hydrogen_absorption_reports_failing_atomic_number() -> None:
     """Missing absorbed-hydrogen coefficients name the derived atomic number and host symbol."""
     lattice = Lattice.cubic(10.0)

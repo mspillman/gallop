@@ -2,8 +2,12 @@
 
 Audit date: 2026-12-18. Baseline: `refactor` at `25fa656` (post-B11 packages,
 B10 terminology, B3/B7/B8 and review-note backlog).
-No source or data files were split or moved by this audit; the proposals below
-require maintainer approval before implementation.
+
+**Implementation status:** maintainer approved the full plan; implementation
+landed in `1600545` (data assets + mappings), `3aca859` (Triton kernel splits),
+and the cohesive package/helper splits in the following hardening commit.
+The proposals below are retained as the audit record. `io/cif.py` and
+test/tool file splits were intentionally left as accepted cohesive modules.
 
 ## Scope and method
 

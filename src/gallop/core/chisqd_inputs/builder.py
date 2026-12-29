@@ -1,0 +1,312 @@
+"""Build complete chisqd inputs and preferred-orientation tensors."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import torch
+from torch import Tensor
+
+from gallop.core import scattering
+from gallop.core.chisqd_inputs.models import ChisqdInputs, ZmTensors
+from gallop.core.chisqd_inputs.normalise import normalise_chisqd_inputs
+from gallop.core.chisqd_inputs.reflections import get_data_related_tensors
+from gallop.core.chisqd_inputs.zm import get_dw_factors, get_zm_related_tensors
+from gallop.core.device import resolve_device
+
+
+def _convert_coordinate_input(
+    value: Any,
+    field: str,
+    dtype: torch.dtype,
+    device: torch.device,
+    requires_grad: bool,
+) -> Tensor:
+    """Convert a NumPy/Torch coordinate array into a normalised tensor."""
+    if isinstance(value, Tensor):
+        tensor = value.detach().to(device=device, dtype=dtype).contiguous().clone()
+    elif isinstance(value, np.ndarray):
+        tensor = (
+            torch.from_numpy(value).to(device=device, dtype=dtype).contiguous().clone()
+        )
+    else:
+        raise ValueError(
+            f"{field}: expected a numpy.ndarray or torch.Tensor, got {type(value).__name__}"
+        )
+    if requires_grad:
+        tensor.requires_grad_(True)
+    else:
+        tensor.requires_grad_(False)
+    return tensor
+
+
+def build_chisqd_inputs(
+    Crystal: Any,
+    external: Any = None,
+    internal: Any = None,
+    n_samples: int = 10000,
+    device: torch.device | str | None = None,
+    dtype: torch.dtype | None = None,
+    n_reflections: int | None = None,
+    verbose: bool = False,
+    include_dw_factors: bool = True,
+    requires_grad: bool = True,
+    from_CIF: bool = False,
+) -> ChisqdInputs:
+    """Build a normalised :class:`ChisqdInputs` container for a crystal.
+
+    Args:
+        Crystal: Class containing the PXRD data and Z-matrices.
+        external: External DoF array/tensor, or ``None`` to sample randomly.
+        internal: Internal DoF array/tensor, or ``None`` to sample randomly.
+        n_samples: Sample count used when random coordinates are generated.
+        device: Device specification resolved through
+            :func:`gallop.core.device.resolve_device`; ``None`` selects CUDA
+            when available and CPU otherwise.
+        dtype: Working floating-point dtype; defaults to ``torch.float32``.
+        n_reflections: Number of reflections to include; ``None`` uses all.
+        verbose: Whether to log reflection-slice information.
+        include_dw_factors: Whether to include Debye-Waller factors in the
+            atomic scattering prefix.
+        requires_grad: Whether coordinate tensors require gradients.
+        from_CIF: If ``True``, use asymmetric fractional coordinates read from
+            a CIF instead of Z-matrix degrees of freedom.
+
+    Returns:
+        A validated :class:`ChisqdInputs` ready for geometry/intensity
+        calculations.
+
+    Raises:
+        ValueError: If no Z-matrices are present on the Z-matrix path, or if
+            coordinate inputs have invalid types or mismatched sample counts.
+    """
+    if len(Crystal.zmatrices) == 0 and not from_CIF:
+        raise ValueError("No Z-matrices have been added!")
+    if Crystal.total_external_degrees_of_freedom is None:
+        Crystal.get_total_degrees_of_freedom()
+
+    resolved_device = resolve_device(device)
+    resolved_dtype = torch.float32 if dtype is None else dtype
+
+    external_tensor: Tensor | None = None
+    internal_tensor: Tensor | None = None
+    zm_tensors: ZmTensors | None = None
+
+    if not from_CIF:
+        if external is None:
+            pos = torch.rand((n_samples, Crystal.total_position_degrees_of_freedom))
+            rot = torch.rand((n_samples, Crystal.total_rotation_degrees_of_freedom))
+            rot -= 0.5
+            rot *= 2
+            external_tensor = (
+                torch.cat([pos, rot], dim=1)
+                .type(resolved_dtype)
+                .to(resolved_device)
+                .contiguous()
+            )
+            if requires_grad:
+                external_tensor.requires_grad_(True)
+        else:
+            external_tensor = _convert_coordinate_input(
+                external,
+                "external",
+                resolved_dtype,
+                resolved_device,
+                requires_grad,
+            )
+            n_samples = int(external_tensor.shape[0])
+
+        if internal is None:
+            tor = torch.rand((n_samples, Crystal.total_internal_degrees_of_freedom))
+            tor -= 0.5
+            tor *= 2 * np.pi
+            internal_tensor = tor.type(resolved_dtype).to(resolved_device).contiguous()
+            if requires_grad:
+                internal_tensor.requires_grad_(True)
+        else:
+            internal_tensor = _convert_coordinate_input(
+                internal,
+                "internal",
+                resolved_dtype,
+                resolved_device,
+                requires_grad,
+            )
+            if int(internal_tensor.shape[0]) != n_samples:
+                raise ValueError(
+                    "internal: sample count must match external "
+                    f"({internal_tensor.shape[0]} != {n_samples})"
+                )
+
+        zm_tensors = get_zm_related_tensors(
+            Crystal, n_samples, resolved_dtype, resolved_device
+        )
+
+    if include_dw_factors:
+        if from_CIF:
+            dw_factors = Crystal.CIF_dw_factors or {}
+        else:
+            dw_factors = get_dw_factors(Crystal)
+    else:
+        dw_factors = {}
+
+    reflection_tensors = get_data_related_tensors(
+        Crystal,
+        n_reflections,
+        resolved_dtype,
+        resolved_device,
+        verbose=verbose,
+    )
+    n_reflections_resolved = int(reflection_tensors.hkl.shape[1])
+
+    asymmetric_frac_coords: Tensor | None = None
+    if from_CIF:
+        if Crystal.ignore_H_atoms:
+            n_atoms_asymmetric = int(Crystal.cif_frac_coords_no_H.shape[0])
+            asymmetric_np = Crystal.cif_frac_coords_no_H.reshape(
+                1, n_atoms_asymmetric, 3
+            )
+        else:
+            n_atoms_asymmetric = int(Crystal.cif_frac_coords.shape[0])
+            asymmetric_np = Crystal.cif_frac_coords.reshape(1, n_atoms_asymmetric, 3)
+        asymmetric_frac_coords = (
+            torch.from_numpy(np.ascontiguousarray(asymmetric_np))
+            .type(resolved_dtype)
+            .to(resolved_device)
+            .contiguous()
+        )
+
+    if from_CIF:
+        # The CIF prefix builder returns the asymmetric-unit columns; expand
+        # them over the setting's affine operations in the same op-major order
+        # used by the symmetry expansion for the full-cell prefix.
+        asymm_prefix = scattering.generate_intensity_calculation_prefix(
+            Crystal,
+            debye_waller_factors=dw_factors,
+            just_asymmetric=True,
+            from_cif=True,
+        )
+        if asymm_prefix is None:
+            raise ValueError("intensity calculation prefix could not be generated")
+        n_ops = int(np.asarray(Crystal.affine_matrices).shape[0])
+        full_prefix = np.tile(asymm_prefix, (1, n_ops))
+    else:
+        generated_prefix = scattering.generate_intensity_calculation_prefix(
+            Crystal,
+            debye_waller_factors=dw_factors,
+            just_asymmetric=False,
+            from_cif=False,
+        )
+        if generated_prefix is None:
+            raise ValueError("intensity calculation prefix could not be generated")
+        full_prefix = generated_prefix
+    full_prefix = full_prefix[:n_reflections_resolved]
+    prefix_full = (
+        torch.from_numpy(np.ascontiguousarray(full_prefix))
+        .type(resolved_dtype)
+        .to(resolved_device)
+        .contiguous()
+    )
+
+    empty_tuple: tuple[Tensor, ...] = ()
+    empty_dof: tuple[int, ...] = ()
+    if zm_tensors is None:
+        position = rotation = torsion = empty_tuple
+        initial_D2 = bond_connection = angle_connection = empty_tuple
+        torsion_connection = torsion_refinable_indices = empty_tuple
+        init_cart_coords: tuple[Tensor | None, ...] = ()
+        zmatrices_degrees_of_freedom = empty_dof
+    else:
+        position = zm_tensors.position
+        rotation = zm_tensors.rotation
+        torsion = zm_tensors.torsion
+        initial_D2 = zm_tensors.initial_D2
+        zmatrices_degrees_of_freedom = zm_tensors.zmatrices_degrees_of_freedom
+        bond_connection = zm_tensors.bond_connection
+        angle_connection = zm_tensors.angle_connection
+        torsion_connection = zm_tensors.torsion_connection
+        torsion_refinable_indices = zm_tensors.torsion_refinable_indices
+        init_cart_coords = zm_tensors.init_cart_coords
+
+    space_group = getattr(Crystal, "space_group", None)
+    intensity_centrosymmetric = False
+    if space_group is not None:
+        intensity_centrosymmetric = bool(
+            getattr(space_group, "has_origin_centered_inversion", False)
+        )
+    inputs = ChisqdInputs(
+        external=external_tensor,
+        internal=internal_tensor,
+        hkl=reflection_tensors.hkl,
+        prefix_full=prefix_full,
+        affine=reflection_tensors.affine,
+        lattice_inv=reflection_tensors.lattice_inv,
+        observed=reflection_tensors.observed,
+        inv_cov=reflection_tensors.inv_cov,
+        chisqd_scale_sum_1_1=reflection_tensors.chisqd_scale_sum_1_1,
+        centrosymmetric=intensity_centrosymmetric,
+        position=position,
+        rotation=rotation,
+        torsion=torsion,
+        initial_D2=initial_D2,
+        zmatrices_degrees_of_freedom=zmatrices_degrees_of_freedom,
+        bond_connection=bond_connection,
+        angle_connection=angle_connection,
+        torsion_connection=torsion_connection,
+        torsion_refinable_indices=torsion_refinable_indices,
+        init_cart_coords=init_cart_coords,
+        asymmetric_frac_coords=asymmetric_frac_coords,
+    )
+    return normalise_chisqd_inputs(inputs, dtype=resolved_dtype, device=resolved_device)
+
+
+def get_PO_tensors(
+    Crystal: Any,
+    PO_axis: tuple[int, int, int],
+    n_reflections: int | None,
+    n_samples: int,
+    device: torch.device | str,
+    dtype: torch.dtype,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Pre-calculate tensors for the preferred-orientation correction.
+
+    Adapted from GSAS-II ``GSASIIstrMath.py > GetPrefOri``.
+
+    Args:
+        Crystal: GALLOP Crystal object.
+        PO_axis: Miller indices for the orientation axis.
+        n_reflections: Reflection count; ``None`` uses all and oversized values
+            are clamped.
+        n_samples: Number of independent samples.
+        device: Target device specification.
+        dtype: Floating-point dtype for returned tensors.
+
+    Returns:
+        Tuple of ``(cosP, sinP, factor)`` where ``cosP`` and ``sinP`` have one
+        entry per reflection and ``factor`` has shape ``(n_samples, 1)`` with
+        ``requires_grad=True``.
+    """
+    device = resolve_device(device)
+    total_reflections = len(Crystal.hkl)
+    if n_reflections is not None:
+        if n_reflections <= 0:
+            raise ValueError("Cannot optimise with <= 0 reflections")
+        if n_reflections > total_reflections:
+            n_reflections = total_reflections
+    else:
+        n_reflections = total_reflections
+    PO_axis_array = np.array(PO_axis)
+    hkl = Crystal.hkl[:n_reflections]
+    metric = Crystal.lattice.reciprocal_lattice.metric_tensor
+    u = hkl / np.sqrt(
+        np.einsum("kj,kj->k", hkl, np.einsum("ij,kj->ki", metric, hkl))
+    ).reshape(-1, 1)
+    cosP = np.einsum("ij,j->i", u, np.inner(metric, PO_axis_array))
+    one_minus_cosPsqd = 1.0 - cosP**2
+    one_minus_cosPsqd[one_minus_cosPsqd < 0.0] *= 0.0
+    sinP = np.sqrt(one_minus_cosPsqd)
+    cosP_t = torch.from_numpy(cosP).type(dtype).to(device)
+    sinP_t = torch.from_numpy(sinP).type(dtype).to(device)
+    factor = torch.from_numpy(np.ones(n_samples).reshape(-1, 1)).type(dtype).to(device)
+    factor.requires_grad_(True)
+    return cosP_t, sinP_t, factor

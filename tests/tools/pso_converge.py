@@ -224,7 +224,7 @@ def _code_digest() -> str:
         "src/gallop/core/backends/intensities_triton.py",
         "src/gallop/core/backends/intensities_triton_kernels.py",
         "src/gallop/core/chisqd.py",
-        "src/gallop/core/chisqd_inputs.py",
+        "src/gallop/core/chisqd_inputs/builder.py",
         "tests/tools/pso_converge.py",
     ):
         try:

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import importlib.metadata
 import logging
 import multiprocessing as mp
 import time
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 import numpy as np
 import torch
@@ -21,6 +20,12 @@ from gallop.api.metadata import (
 )
 from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
+from gallop.api.runner_devices import _cuda_arch, _triton_version
+from gallop.api.runner_models import LearningRateSearch as LearningRateSearch
+from gallop.api.runner_models import NullReporter as NullReporter
+from gallop.api.runner_models import ProgressUpdate as ProgressUpdate
+from gallop.api.runner_models import Reporter as Reporter
+from gallop.api.runner_models import is_out_of_memory_error as is_out_of_memory_error
 from gallop.config.request import RunRequest
 from gallop.core.backends import (
     Backend,
@@ -43,96 +48,6 @@ _TOLERANCES = {
     "chisqd_relative": 1e-6,
     "weighted_gradient_relative": 5e-5,
 }
-
-
-@dataclass(frozen=True, slots=True)
-class ProgressUpdate:
-    """Progress payload sent to a Reporter before and after one optimisation iteration."""
-
-    run_index: int
-    total_runs: int
-    iteration: int
-    total_iterations: int
-    message: str
-    result: RunResult | None = None
-    elapsed_seconds: float = 0.0
-
-
-@dataclass(frozen=True, slots=True)
-class LearningRateSearch:
-    """Completed learning-rate sweep payload sent to a Reporter."""
-
-    trial_values: np.ndarray
-    losses: np.ndarray
-    multiplication_factor: float
-    learning_rate: float
-
-
-@runtime_checkable
-class Reporter(Protocol):
-    """Progress and warning callbacks for Runner.
-
-    Reporters may additionally implement the optional ``local_progress`` and
-    ``learning_rate`` hooks; Runner calls those hooks only when they exist on
-    the supplied reporter object.
-    """
-
-    def progress(self, update: ProgressUpdate) -> None:
-        """Receive a progress or iteration-completion update."""
-
-    def warn(self, message: str) -> None:
-        """Receive a non-fatal warning message."""
-
-
-class NullReporter:
-    """Default reporter that logs warnings and ignores progress updates."""
-
-    def progress(self, update: ProgressUpdate) -> None:
-        """Ignore a progress update."""
-        del update
-
-    def warn(self, message: str) -> None:
-        """Log a warning message."""
-        logger.warning("%s", message)
-
-    def local_progress(
-        self, iteration: int, total_iterations: int, min_chisqd: float
-    ) -> None:
-        """Ignore a local-optimiser progress update."""
-        del iteration, total_iterations, min_chisqd
-
-    def learning_rate(self, result: LearningRateSearch) -> None:
-        """Ignore a completed learning-rate search."""
-        del result
-
-
-def is_out_of_memory_error(exc: BaseException) -> bool:
-    """Return whether an exception represents a CUDA or GPU out-of-memory failure.
-
-    Native ``torch.cuda.OutOfMemoryError`` instances are classified directly;
-    the message check keeps older ``RuntimeError`` messages from CUDA drivers
-    and user code classified as memory guidance rather than unknown errors.
-    """
-    return isinstance(exc, torch.cuda.OutOfMemoryError) or (
-        "out of memory" in str(exc).lower()
-    )
-
-
-def _triton_version() -> str:
-    """Return the installed Triton package version, or 'absent'."""
-    try:
-        return importlib.metadata.version("triton")
-    except importlib.metadata.PackageNotFoundError:
-        return "absent"
-
-
-def _cuda_arch(device: torch.device) -> str:
-    """Return the CUDA compute-capability label for a device, or 'cpu'."""
-    if device.type != "cuda" or not torch.cuda.is_available():
-        return "cpu"
-    index = 0 if device.index is None else int(device.index)
-    major, minor = torch.cuda.get_device_capability(index)
-    return f"sm_{major}{minor}"
 
 
 class Runner:

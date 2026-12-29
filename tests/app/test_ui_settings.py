@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import streamlit as st
+import torch
 
 from gallop.config import (
     BackendSettings,
@@ -136,17 +138,17 @@ def _install_settings_widgets(
         """Capture text written by a settings panel."""
         captured["writes"].append(" ".join(str(arg) for arg in args))
 
-    monkeypatch.setattr(ui_settings.st.sidebar, "expander", _noop_context)
-    monkeypatch.setattr(ui_settings.st, "tabs", fake_tabs)
-    monkeypatch.setattr(ui_settings.st, "number_input", fake_number_input)
-    monkeypatch.setattr(ui_settings.st, "checkbox", fake_checkbox)
-    monkeypatch.setattr(ui_settings.st, "selectbox", fake_selectbox)
-    monkeypatch.setattr(ui_settings.st, "text_input", fake_text_input)
-    monkeypatch.setattr(ui_settings.st, "multiselect", fake_multiselect)
-    monkeypatch.setattr(ui_settings.st, "warning", record_warning)
-    monkeypatch.setattr(ui_settings.st, "error", record_error)
-    monkeypatch.setattr(ui_settings.st, "write", record_write)
-    monkeypatch.setattr(ui_settings.st, "caption", lambda *args: None)
+    monkeypatch.setattr(st.sidebar, "expander", _noop_context)
+    monkeypatch.setattr(st, "tabs", fake_tabs)
+    monkeypatch.setattr(st, "number_input", fake_number_input)
+    monkeypatch.setattr(st, "checkbox", fake_checkbox)
+    monkeypatch.setattr(st, "selectbox", fake_selectbox)
+    monkeypatch.setattr(st, "text_input", fake_text_input)
+    monkeypatch.setattr(st, "multiselect", fake_multiselect)
+    monkeypatch.setattr(st, "warning", record_warning)
+    monkeypatch.setattr(st, "error", record_error)
+    monkeypatch.setattr(st, "write", record_write)
+    monkeypatch.setattr(st, "caption", lambda *args: None)
     return captured
 
 
@@ -167,9 +169,9 @@ def _configure_cuda(
         """Return a deterministic device label for each GPU index."""
         return f"GPU{index}"
 
-    monkeypatch.setattr(ui_settings.torch.cuda, "is_available", fake_is_available)
-    monkeypatch.setattr(ui_settings.torch.cuda, "device_count", fake_device_count)
-    monkeypatch.setattr(ui_settings.torch.cuda, "get_device_name", fake_get_device_name)
+    monkeypatch.setattr(torch.cuda, "is_available", fake_is_available)
+    monkeypatch.setattr(torch.cuda, "device_count", fake_device_count)
+    monkeypatch.setattr(torch.cuda, "get_device_name", fake_get_device_name)
 
 
 def _attribute_chain(node: ast.AST) -> list[str] | None:
@@ -210,9 +212,7 @@ def test_ui_warning_uses_streamlit_single_message_api(
 ) -> None:
     """Unknown loaded options call Streamlit's warning with one formatted message."""
     captured: list[str] = []
-    monkeypatch.setattr(
-        ui_settings.st, "warning", lambda message: captured.append(message)
-    )
+    monkeypatch.setattr(st, "warning", lambda message: captured.append(message))
     options = ui_settings.get_options("DiffGrad", ["Adam", "Yogi"])
     assert options[0] == "DiffGrad"
     assert captured == ["Unknown option loaded from settings file: DiffGrad"]
@@ -223,9 +223,7 @@ def test_get_options_moves_existing_value_first_without_warning(
 ) -> None:
     """A known saved option is moved to the front without mutating the caller list."""
     warnings: list[str] = []
-    monkeypatch.setattr(
-        ui_settings.st, "warning", lambda message: warnings.append(message)
-    )
+    monkeypatch.setattr(st, "warning", lambda message: warnings.append(message))
     source_options = ["Adam", "Yogi", "DiffGrad"]
     options = ui_settings.get_options("Yogi", source_options)
     assert options == ["Yogi", "Adam", "DiffGrad"]

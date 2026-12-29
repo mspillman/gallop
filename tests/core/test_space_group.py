@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import spglib
@@ -743,5 +745,5 @@ def test_build_chisqd_inputs_defaults_to_generic_path_without_resolved_setting()
     assert inputs.centrosymmetric is False
     with pytest.raises(ValueError, match="centrosymmetric"):
         chisqd_inputs.normalise_chisqd_inputs(
-            chisqd_inputs.replace(inputs, centrosymmetric=1)  # type: ignore[arg-type]
+            replace(inputs, centrosymmetric=1)  # type: ignore[arg-type]
         )
