@@ -97,10 +97,12 @@ function makeMockViewer() {
   const viewer: any = {
     setBackgroundColor: vi.fn(),
     addModel: vi.fn((data: string) => {
-      const atomCount = data
-        .split('\n')
-        .filter((line) => line.startsWith('ATOM ')).length;
-      // Real CIF parsing leaves atom.index unset when assignBonds is false.
+      const lines = data.split('\n');
+      const countsLine = lines.find((line) => line.includes('V2000'));
+      const atomCount = countsLine
+        ? Number(countsLine.trim().split(/\s+/)[0])
+        : lines.filter((line) => line.startsWith('ATOM ')).length;
+      // Real CIF/SDF parsing leaves atom.index unset when assignBonds is false.
       const atoms = Array.from({ length: atomCount }, (_, index) => ({
         serial: index,
         atom: '',

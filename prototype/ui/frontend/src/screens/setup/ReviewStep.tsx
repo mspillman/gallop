@@ -22,6 +22,28 @@ function activeRunDevice(run: RunSnapshot): string {
   return String(direct).trim().toLowerCase();
 }
 
+function devicesForRun(run: RunSnapshot): string[] {
+  const settings = (run.provenance?.settings?.run ?? {}) as Record<string, any>;
+  const division = settings.particle_division;
+  if (settings.device === 'multi' && Array.isArray(division) && division.length > 0) {
+    return division.map((item: any) => `cuda:${Number(item?.[0] ?? 0)}`);
+  }
+  const device = activeRunDevice(run);
+  return device ? [device] : [];
+}
+
+function devicesForDraft(draft: any, planned: Record<string, any>, validation: any): string[] {
+  const settings = (draft.settings?.run ?? {}) as Record<string, any>;
+  const division = settings.particle_division;
+  if (settings.device === 'multi' && Array.isArray(division) && division.length > 0) {
+    return division.map((item: any) => `cuda:${Number(item?.[0] ?? 0)}`);
+  }
+  const device = String(planned.device ?? validation?.backend_preview?.device ?? settings.device ?? '')
+    .trim()
+    .toLowerCase();
+  return device && device !== 'auto' && device !== 'multi' ? [device] : [];
+}
+
 export function ReviewStep({
   onEdit,
   onBack,
@@ -69,17 +91,15 @@ export function ReviewStep({
   if (activeRun) activeRunMap.set(activeRun.id, activeRun);
   for (const run of activeRuns) activeRunMap.set(run.id, run);
   const allActiveRuns = Array.from(activeRunMap.values()).filter((run) => isActiveStatus(run.status));
-  const requestedDevice = String(
-    planned.device ?? validation?.backend_preview?.device ?? draft.settings.run?.device ?? '',
-  )
-    .trim()
-    .toLowerCase();
-  const conflictingRun = requestedDevice
-    ? allActiveRuns.find((run) => {
-        const device = activeRunDevice(run);
-        return device.length > 0 && device === requestedDevice;
-      })
-    : undefined;
+  const requestedDevices = devicesForDraft(draft, planned, validation);
+  const conflictPair = allActiveRuns
+    .map((run) => ({
+      run,
+      shared: requestedDevices.filter((device) => devicesForRun(run).includes(device)),
+    }))
+    .find((entry) => entry.shared.length > 0);
+  const conflictingRun = conflictPair?.run;
+  const conflictingDevices = conflictPair?.shared ?? [];
 
   const labelFor = (path: string): string => {
     for (const section of schema?.sections ?? []) {
@@ -115,14 +135,26 @@ export function ReviewStep({
         {conflictingRun && (
           <Banner severity="warning" title="A run is already using this device">
             <strong>{conflictingRun.name}</strong> is {conflictingRun.status.replace(/_/g, ' ')} on{' '}
-            <span className="mono">{activeRunDevice(conflictingRun) || conflictingRun.device}</span>. Launching now
+            <span className="mono">{conflictingDevices.join(', ') || activeRunDevice(conflictingRun) || conflictingRun.device}</span>. Launching now
             will share that GPU/device with the active run. Consider <strong>Add to queue</strong> so this run starts
             after it finishes, or choose a different device in Run settings.
           </Banner>
         )}
-        {ackIssues.length > 0 && (
+        {(ackIssues.length > 0 ||
+          draft.acknowledgements.includes('gsas_pickle') ||
+          draft.files.some((file) => file.kind === 'gsas_gpx_pickle')) && (
           <div className="review-ack">
-            {ackIssues.map((issue) => (
+            {(ackIssues.length > 0
+              ? ackIssues
+              : [
+                  {
+                    code: 'gsas_pickle',
+                    path: 'files',
+                    severity: 'warning' as const,
+                    message: 'GSAS-II .gpx is a Python pickle stream and requires explicit trust acknowledgement.',
+                  },
+                ]
+            ).map((issue) => (
               <label key={issue.code} className="checkbox-row">
                 <input
                   type="checkbox"
@@ -305,8 +337,9 @@ export function ReviewStep({
             <div>
               <dt>Reflections</dt>
               <dd>
-                {planned.reflections_selected ?? '—'} / {planned.reflections_available ?? '—'} · cutoff{' '}
-                {draft.settings.calculation?.percentage_cutoff ?? '—'}% · DW{' '}
+                {planned.reflections_selected ?? '—'} / {planned.reflections_available ?? '—'} ·{' '}
+                {planned.reflection_percentage ?? draft.settings.calculation?.reflection_percentage ?? '—'}% reflections ·
+                correlation cutoff {draft.settings.calculation?.percentage_cutoff ?? '—'} · DW{' '}
                 {draft.settings.calculation?.include_dw_factors ? 'included' : 'excluded'}
               </dd>
             </div>
@@ -413,15 +446,17 @@ export function ReviewStep({
           </Button>
         </div>
         <div className="row-gap-sm">
-          <Button
-            variant="secondary"
-            icon="queue"
-            disabled={blocked || launching !== null}
-            loading={launching === 'queue'}
-            onClick={() => onLaunch(true)}
-          >
-            Add to queue
-          </Button>
+          {allActiveRuns.length > 0 && (
+            <Button
+              variant="secondary"
+              icon="queue"
+              disabled={blocked || launching !== null}
+              loading={launching === 'queue'}
+              onClick={() => onLaunch(true)}
+            >
+              Add to queue
+            </Button>
+          )}
           <Button
             variant="primary"
             size="lg"

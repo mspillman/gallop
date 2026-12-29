@@ -71,7 +71,12 @@ export function SetupScreen() {
     setLaunchIssues([]);
     try {
       const response = await api.launchRun(workspaceId, queue, draft);
-      pushToast(queue ? 'Run added to the queue with a snapshot of this draft.' : 'Run launched with an immutable snapshot.', 'success', {
+      pushToast(
+        response.queued
+          ? 'Run added to the queue with a snapshot of this draft.'
+          : 'Run launched with an immutable snapshot.',
+        'success',
+        {
         action: { label: 'Open monitor', onClick: () => navigate(`/runs/${response.run_id}`) },
       });
       await refreshActiveRun();

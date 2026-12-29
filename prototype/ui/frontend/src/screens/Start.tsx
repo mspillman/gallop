@@ -71,7 +71,7 @@ export function StartScreen() {
     if (!activeRun) return;
     const timer = window.setInterval(() => void loadRuns(), 3000);
     return () => window.clearInterval(timer);
-  }, [activeRun, loadRuns]);
+  }, [activeRun?.id, activeRun?.status, loadRuns]);
 
   const runExampleAction = async (exampleId: string, action: ExampleAction) => {
     setBusyExample({ id: exampleId, action });

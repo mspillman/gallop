@@ -345,6 +345,7 @@ export function RestraintEditor({
     const pickValues = Array.from({ length: count }, (_, index) => updated[ATOM_KEYS[index]]);
     if (preview && pickValues.every((value) => !isBlankSelector(value))) {
       const coords: Vec3[] = [];
+      const fragmentIndices = new Set<number>();
       let complete = true;
       for (let index = 0; index < count; index += 1) {
         const resolved = resolvePreviewAtom(
@@ -356,9 +357,12 @@ export function RestraintEditor({
           complete = false;
           break;
         }
+        fragmentIndices.add(resolved.fragment.fragment_index);
         coords.push({ x: resolved.atom.x, y: resolved.atom.y, z: resolved.atom.z });
       }
-      if (complete) {
+      // Fragment previews use independent local coordinate frames (and a display
+      // offset), so cross-fragment geometry is not a valid restraint target.
+      if (complete && fragmentIndices.size === 1) {
         const target = computeRestraintValue(updated.type, coords);
         if (target !== null) updated.value = target;
       }

@@ -79,10 +79,6 @@ export function SettingsStep({
   const [level, setLevelState] = useState<DetailLevel>(readDetailLevel);
   const [showOnlyChanged, setShowOnlyChanged] = useState(false);
   const [previewPreset, setPreviewPreset] = useState<Preset | null>(null);
-  if (!draft) return null;
-  const settings = draft.settings;
-  const defaults = schema?.defaults ?? {};
-  const issues = validation?.issues ?? [];
   const fieldMap = useMemo(() => {
     const map = new Map<string, SettingsFieldMeta>();
     for (const section of schema?.sections ?? []) {
@@ -90,6 +86,10 @@ export function SettingsStep({
     }
     return map;
   }, [schema]);
+  if (!draft) return null;
+  const settings = draft.settings;
+  const defaults = schema?.defaults ?? {};
+  const issues = validation?.issues ?? [];
   const changedList = schema ? changedSettingsPaths(schema, settings, defaults) : [];
   const changedSet = new Set(changedList);
   const planned = validation?.planned ?? {};

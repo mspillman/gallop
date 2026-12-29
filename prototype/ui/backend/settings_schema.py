@@ -189,10 +189,10 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "optimiser.n_cooldown": {
         "label": "Cooldown iterations",
-        "description": "Cooldown steps for the 1cycle schedule. Must be at least 2 and less than LO steps.",
+        "description": "Cooldown steps for the 1cycle schedule. Must be at least 1 and leave at least 2 steps for the main cycle.",
         "level": "advanced",
         "kind": "int",
-        "min": 0,
+        "min": 1,
         "step": 1,
     },
     "optimiser.loss": {

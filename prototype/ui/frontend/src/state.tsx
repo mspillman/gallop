@@ -129,8 +129,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const versionRef = useRef<number | null>(null);
   const workspaceIdRef = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
+  const validateTimer = useRef<number | null>(null);
   const toastCounter = useRef(1);
   const validationSeq = useRef(0);
+  const validatedDraftRef = useRef<Draft | null>(null);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((current) => current.filter((item) => item.id !== id));
@@ -185,6 +187,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         const result = await api.validate(ws, current);
         if (validationSeq.current === seq) {
+          validatedDraftRef.current = current;
           applyValidation(result);
         }
       } catch (error) {
@@ -223,6 +226,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const loadWorkspace = useCallback(
     async (id: string) => {
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
+      validatedDraftRef.current = null;
       setSavingState('idle');
       setSaveError(null);
       setSaveIssues([]);
@@ -290,7 +302,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (!id) return;
     try {
       const runs = await api.listRuns({ workspace: id, status: 'active' });
-      setActiveRun(runs[0] ?? null);
+      const running = runs.find((run) => run.status !== 'queued');
+      setActiveRun(running ?? runs[0] ?? null);
     } catch {
       /* keep previous active pill on transient errors */
     }
@@ -326,15 +339,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setSavingState('saving');
     try {
       const envelope = await api.putDraft(ws, currentDraft, versionRef.current);
+      if (workspaceIdRef.current !== ws) return;
       setVersionBoth(envelope.version);
       setConflict(null);
       setSaveError(null);
       setSaveIssues([]);
       setSavingState('saved');
-      if (draftRef.current === currentDraft) {
+      if (draftRef.current === currentDraft && validatedDraftRef.current !== currentDraft) {
         await validateDraft(ws, currentDraft);
       }
     } catch (error) {
+      if (workspaceIdRef.current !== ws) return;
       setSavingState('error');
       if (error instanceof ApiError && error.status === 409 && error.extra?.current) {
         setConflict(error.extra.current as DraftEnvelope);
@@ -355,6 +370,19 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }, 450);
   }, [flushSave]);
 
+  const scheduleValidation = useCallback(
+    (ws: string, current: Draft) => {
+      if (validateTimer.current !== null) window.clearTimeout(validateTimer.current);
+      validateTimer.current = window.setTimeout(() => {
+        validateTimer.current = null;
+        if (workspaceIdRef.current === ws && draftRef.current === current) {
+          void validateDraft(ws, current);
+        }
+      }, 300);
+    },
+    [validateDraft],
+  );
+
   const updateDraft = useCallback(
     (mutator: (draft: Draft) => void) => {
       const current = draftRef.current;
@@ -363,26 +391,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       mutator(next);
       draftRef.current = next;
       setDraft(next);
+      validatedDraftRef.current = null;
       setSavingState('saving');
       scheduleSave();
       const ws = workspaceIdRef.current;
-      if (ws) {
-        // Validate immediately against the supplied draft for responsive readiness.
-        const seq = validationSeq.current + 1;
-        validationSeq.current = seq;
-        setValidating(true);
-        api
-          .validate(ws, next)
-          .then((result) => {
-            if (validationSeq.current === seq) applyValidation(result);
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            if (validationSeq.current === seq) setValidating(false);
-          });
-      }
+      if (ws) scheduleValidation(ws, next);
     },
-    [applyValidation, scheduleSave],
+    [scheduleSave, scheduleValidation],
   );
 
   const applyDraft = useCallback(
@@ -391,6 +406,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;
       }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
+      validatedDraftRef.current = null;
       setConflict(null);
       setSaveError(null);
       setSaveIssues([]);
@@ -486,27 +506,52 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const setWorkspaceId = useCallback(
     (id: string) => {
       if (id === workspaceIdRef.current) return;
-      if (saveTimer.current !== null) {
-        window.clearTimeout(saveTimer.current);
-        saveTimer.current = null;
-      }
-      workspaceIdRef.current = id;
-      setWorkspaceIdState(id);
-      try {
-        localStorage.setItem('gallop-workspace', id);
-      } catch {
-        /* ignore */
-      }
-      void loadWorkspace(id).catch((error) => {
-        pushToast(error instanceof Error ? error.message : 'Could not load workspace.', 'error');
-      });
+      void (async () => {
+        try {
+          await flushSave();
+        } catch {
+          /* flushSave handles its own errors */
+        }
+        if (id === workspaceIdRef.current) return;
+        if (saveTimer.current !== null) {
+          window.clearTimeout(saveTimer.current);
+          saveTimer.current = null;
+        }
+        if (validateTimer.current !== null) {
+          window.clearTimeout(validateTimer.current);
+          validateTimer.current = null;
+        }
+        workspaceIdRef.current = id;
+        setWorkspaceIdState(id);
+        try {
+          localStorage.setItem('gallop-workspace', id);
+        } catch {
+          /* ignore */
+        }
+        void loadWorkspace(id).catch((error) => {
+          pushToast(error instanceof Error ? error.message : 'Could not load workspace.', 'error');
+        });
+      })();
     },
-    [loadWorkspace, pushToast],
+    [flushSave, loadWorkspace, pushToast],
   );
 
   const createWorkspace = useCallback(
     async (name: string) => {
       const created = await api.createWorkspace(name);
+      try {
+        await flushSave();
+      } catch {
+        /* flushSave handles its own errors */
+      }
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
       await reloadWorkspaces();
       workspaceIdRef.current = created.id;
       setWorkspaceIdState(created.id);
@@ -519,7 +564,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       pushToast(`Workspace “${created.name}” created.`, 'success');
       return created;
     },
-    [loadWorkspace, pushToast, reloadWorkspaces],
+    [flushSave, loadWorkspace, pushToast, reloadWorkspaces],
   );
 
   const reloadPresets = useCallback(async () => {

@@ -186,26 +186,26 @@ export function programmeRequiredFiles(programme: Programme): { required: string
     case 'DASH':
       return {
         required: ['.sdi Pawley data', '.hcv, .pik, .tic and .dsl companion files', '.zmatrix fragment files'],
-        optional: ['.dbf MDB torsion distributions', '.json settings document'],
-        extensions: ['.sdi', '.hcv', '.pik', '.tic', '.dsl', '.zmatrix', '.dbf', '.json'],
+        optional: ['.dbf MDB torsion distributions'],
+        extensions: ['.sdi', '.hcv', '.pik', '.tic', '.dsl', '.zmatrix', '.dbf'],
       };
     case 'GSAS-II':
       return {
         required: ['.gpx project file (Python pickle — trusted sources only)', '.zmatrix fragment files'],
-        optional: ['.dbf MDB torsion distributions', '.json settings document'],
-        extensions: ['.gpx', '.zmatrix', '.dbf', '.json'],
+        optional: ['.dbf MDB torsion distributions'],
+        extensions: ['.gpx', '.zmatrix', '.dbf'],
       };
     case 'TOPAS':
       return {
         required: ['.out Pawley output (experimental)', '.zmatrix fragment files'],
-        optional: ['.dbf MDB torsion distributions', '.json settings document'],
-        extensions: ['.out', '.zmatrix', '.dbf', '.json'],
+        optional: ['.dbf MDB torsion distributions'],
+        extensions: ['.out', '.zmatrix', '.dbf'],
       };
     case 'SHELX':
       return {
         required: ['.hkl HKLF 4 reflections', '.cif or .ins cell/space group (experimental)', '.zmatrix fragment files'],
-        optional: ['.dbf MDB torsion distributions', '.json settings document'],
-        extensions: ['.hkl', '.ins', '.cif', '.zmatrix', '.dbf', '.json'],
+        optional: ['.dbf MDB torsion distributions'],
+        extensions: ['.hkl', '.ins', '.cif', '.zmatrix', '.dbf'],
       };
   }
 }

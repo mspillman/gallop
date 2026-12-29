@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, downloadJson } from '../api';
 import { useApp } from '../state';
 import { useRoute, Link } from '../router';
@@ -62,21 +62,27 @@ export function CompareScreen() {
     }
   };
 
+  const compareSeq = useRef(0);
   const loadCompare = useCallback(async (ids: string[]) => {
     if (ids.length < 2) {
       setCompare(null);
+      setLoading(false);
       return;
     }
+    const seq = compareSeq.current + 1;
+    compareSeq.current = seq;
     setLoading(true);
     setError(null);
     try {
       const result = await api.compareRuns(ids);
+      if (compareSeq.current !== seq) return;
       setCompare(result);
     } catch (err) {
+      if (compareSeq.current !== seq) return;
       setCompare(null);
       setError(err instanceof Error ? err.message : 'Could not compare runs.');
     } finally {
-      setLoading(false);
+      if (compareSeq.current === seq) setLoading(false);
     }
   }, []);
 

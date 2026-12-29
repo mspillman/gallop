@@ -69,19 +69,16 @@ PROGRAMME_EXTENSIONS: dict[Programme, dict[str, tuple[FileRole, str]]] = {
         ".tic": ("supporting", "dash_tic"),
         ".dsl": ("supporting", "dash_dsl"),
         ".dbf": ("mdb", "dbf_mdb"),
-        ".json": ("settings", "settings_json"),
     },
     "GSAS-II": {
         ".gpx": ("primary", "gsas_gpx_pickle"),
         ".zmatrix": ("zmatrix", "zmatrix"),
         ".dbf": ("mdb", "dbf_mdb"),
-        ".json": ("settings", "settings_json"),
     },
     "TOPAS": {
         ".out": ("primary", "topas_out"),
         ".zmatrix": ("zmatrix", "zmatrix"),
         ".dbf": ("mdb", "dbf_mdb"),
-        ".json": ("settings", "settings_json"),
     },
     "SHELX": {
         ".hkl": ("hkl", "shelx_hkl"),
@@ -89,7 +86,6 @@ PROGRAMME_EXTENSIONS: dict[Programme, dict[str, tuple[FileRole, str]]] = {
         ".cif": ("cell", "shelx_cif"),
         ".zmatrix": ("zmatrix", "zmatrix"),
         ".dbf": ("mdb", "dbf_mdb"),
-        ".json": ("settings", "settings_json"),
     },
 }
 
@@ -314,8 +310,7 @@ def classify_upload(
     default_role, kind = table[ext]
     if role_hint is None:
         return default_role, kind
-    allowed_roles = {role for role, _kind in table.values() if role != "supporting"}
-    if role_hint not in table[ext][0:1] and role_hint not in allowed_roles:
+    if role_hint != default_role:
         raise UnsupportedFile(
             f"Role `{role_hint}` is not valid for `{Path(filename).name}`; expected `{default_role}`."
         )

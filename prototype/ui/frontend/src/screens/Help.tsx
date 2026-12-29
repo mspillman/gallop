@@ -81,7 +81,7 @@ function Quickstart() {
             <p>From this worktree (loopback-only by default):</p>
             <pre className="code-block">python prototype/ui/backend/server.py --port 8765</pre>
             <p>
-              The server writes workspaces under <code>prototype/ui/var</code> (override with{' '}
+              The server writes workspaces under the platform user workspace root (see Diagnostics for the exact path; override with{' '}
               <code>--workspace-root</code> or <code>GALLOP_UI_WORKSPACE_ROOT</code>) and serves the built frontend from{' '}
               <code>prototype/ui/frontend/dist</code>.
             </p>
@@ -431,7 +431,7 @@ function TroubleshootingHelp() {
       </Card>
       <Card title="Where files live">
         <p>
-          All state lives under the workspace root (default <code>prototype/ui/var</code>): wallets under{' '}
+          All state lives under the workspace root (see Diagnostics for the current path): workspaces under{' '}
           <code>workspaces/&lt;id&gt;/uploads</code> and <code>runs/&lt;run-id&gt;/</code> (inputs, request.json,
           settings.json, manifest.json, log.txt, outputs/cifs, outputs/series, archive ZIP). Nothing is written to the
           process CWD; downloads are normal HTTP endpoints.
@@ -512,6 +512,18 @@ function DiagnosticsHelp() {
               <dt>Workspace root</dt>
               <dd className="mono path-line">{system.workspace_root}</dd>
             </div>
+            {(system.workspace_notices ?? []).length > 0 && (
+              <div>
+                <dt>Workspace notices</dt>
+                <dd>
+                  <ul className="plain-list">
+                    {(system.workspace_notices ?? []).map((notice, index) => (
+                      <li key={`${notice.kind ?? 'notice'}-${index}`}>{notice.message}</li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Current workspace</dt>
               <dd className="mono path-line">{workspace?.path ?? '—'}</dd>

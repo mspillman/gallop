@@ -229,6 +229,7 @@ export interface SystemInfo {
   env_overrides: Record<string, string>;
   workspace_root: string;
   default_workspace: string;
+  workspace_notices?: { kind?: string; path?: string; message?: string; [key: string]: unknown }[];
   server: { host: string; port: number; loopback: boolean; bind_host: string };
   prototype_limits: Record<string, boolean>;
 }

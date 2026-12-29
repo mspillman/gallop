@@ -685,7 +685,8 @@ class RunManager:
         record.snapshot["events_revision"] = event_id
         record.events.append(event)
         self._append_event_file(record.run_dir, event)
-        self._persist_snapshot(record)
+        if event_type != "log":
+            self._persist_snapshot(record)
         self._condition.notify_all()
         return event
 
@@ -737,7 +738,10 @@ class RunManager:
             snapshot["status"] = mapping.get(phase, snapshot.get("status", "running"))
             return
         if event_type == "run.metadata":
-            metadata = data.get("metadata") or {}
+            metadata = dict(data.get("metadata") or {})
+            for extra_key in ("use_multi_gpu", "n_reflections"):
+                if extra_key in data:
+                    metadata[extra_key] = data.get(extra_key)
             snapshot["metadata"] = {**(snapshot.get("metadata") or {}), **metadata}
             snapshot["resolved_backend"] = metadata.get("resolved_backend") or snapshot.get("resolved_backend")
             snapshot["device"] = metadata.get("device") or snapshot.get("device")
@@ -1216,7 +1220,9 @@ class RunManager:
             },
             "artifacts": snapshot.get("artifacts", []),
             "series_files": sorted(
-                path.name for path in (outputs_dir / "series").glob("*.json")
+                path.name
+                for path in (outputs_dir / "series").glob("*.json")
+                if not path.name.startswith("swarm_full_")
             ),
             "versions": {
                 "gallop": gallop.__version__,
@@ -1253,6 +1259,8 @@ class RunManager:
                         archive.write(path, str(item["filename"]))
             archive.write(manifest_path, "manifest.json")
             for series_path in sorted((outputs_dir / "series").glob("*.json")):
+                if series_path.name.startswith("swarm_full_"):
+                    continue
                 archive.write(series_path, f"series/{series_path.name}")
             if convergence_csv.is_file():
                 archive.write(convergence_csv, f"series/{convergence_csv.name}")

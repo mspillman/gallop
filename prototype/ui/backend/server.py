@@ -359,7 +359,7 @@ def create_app(
             "run_settings": document.settings.model_dump(mode="json"),
             "launch_options": document.launch.model_dump(mode="json"),
         }
-        filename = f"{document.name}" if document.name.endswith(".json") else f"{document.name}.json"
+        filename = f"{document.id}.json"
         return JSONResponse(
             content=body,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
@@ -403,7 +403,11 @@ def create_app(
 
     @app.delete("/api/v1/workspaces/{workspace_id}")
     def delete_workspace(workspace_id: str) -> dict[str, Any]:
-        """Delete a non-default workspace."""
+        """Delete a non-default workspace when it has no active runs."""
+        store.get_workspace(workspace_id)
+        active = manager.list_runs(workspace_id=workspace_id, status="active")
+        if active:
+            raise ApiError(409, "Cancel or wait for active runs in this workspace before deleting it.")
         store.delete_workspace(workspace_id)
         return {"deleted": True}
 
@@ -584,8 +588,12 @@ def create_app(
             while True:
                 if await request.is_disconnected():
                     break
-                events, terminal = manager.read_events_since(run_id, current)
-                local_event, local_seq = manager.read_local_progress_since(run_id, local_seq)
+                events, terminal = await asyncio.to_thread(
+                    manager.read_events_since, run_id, current
+                )
+                local_event, local_seq = await asyncio.to_thread(
+                    manager.read_local_progress_since, run_id, local_seq
+                )
                 terminal_sent = False
                 for event in events:
                     current = int(event["id"])

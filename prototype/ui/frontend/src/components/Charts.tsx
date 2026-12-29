@@ -333,6 +333,25 @@ export function normaliseLrSweep(
   };
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Resolve CSS custom properties passed as series colours into canvas-safe colours. */
+function resolveCssColor(color: string): string {
+  if (!color || !color.startsWith('var(')) return color;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return color;
+  const match = color.match(/^var\((--[^,\)]+)\)/);
+  if (!match) return color;
+  const resolved = window.getComputedStyle(document.documentElement).getPropertyValue(match[1]).trim();
+  return resolved || color;
+}
+
 function tooltipBase(palette: ChartPalette) {
   return {
     backgroundColor: palette.surface,
@@ -346,11 +365,11 @@ function tooltipBase(palette: ChartPalette) {
 }
 
 function tooltipRow(color: string, label: string, value: string): string {
-  return `<div class="chart-echart-row"><span class="chart-echart-dot" style="background:${color}"></span><span>${label}</span><span class="chart-echart-value">${value}</span></div>`;
+  return `<div class="chart-echart-row"><span class="chart-echart-dot" style="background:${color}"></span><span>${escapeHtml(label)}</span><span class="chart-echart-value">${escapeHtml(value)}</span></div>`;
 }
 
 function tooltipHtml(title: string, rows: string[]): string {
-  return `<div class="chart-echart-tip"><div class="chart-echart-title">${title}</div>${rows.join('')}</div>`;
+  return `<div class="chart-echart-tip"><div class="chart-echart-title">${escapeHtml(title)}</div>${rows.join('')}</div>`;
 }
 
 function axisLabelStyle(palette: ChartPalette) {
@@ -460,11 +479,13 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       if (x < 0 || y < 0) return;
       if (container.clientWidth > 0 && x > container.clientWidth) return;
       if (container.clientHeight > 0 && y > container.clientHeight) return;
+      event.preventDefault();
       drag = { startX: x, startY: y, moved: false };
     };
 
     const onMouseMove = (event: MouseEvent) => {
       if (!drag) return;
+      event.preventDefault();
       const { x, y } = localPoint(event);
       const width = Math.abs(x - drag.startX);
       const height = Math.abs(y - drag.startY);
@@ -498,28 +519,15 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       const startValue = convert(Math.min(startX, x));
       const endValue = convert(Math.max(startX, x));
       if (!Number.isFinite(startValue) || !Number.isFinite(endValue) || startValue === endValue) return;
-      // Convert the selected value range to percentages so the chart's datazoom
-      // event reports start/end and the zoom persists across option rebuilds.
-      let action: { type: string; start?: number; end?: number; startValue?: number; endValue?: number } = {
-        type: 'dataZoom',
-        startValue,
-        endValue,
-      };
+      // Use value-based dataZoom directly: this works for value axes (including
+      // log-transformed swarm axes) and avoids relying on option min/max metadata.
       try {
-        const rawOption = chart.getOption() as any;
-        const xAxisOption = Array.isArray(rawOption?.xAxis) ? rawOption.xAxis[0] : rawOption?.xAxis;
-        const axisMin = Number(xAxisOption?.min);
-        const axisMax = Number(xAxisOption?.max);
-        if (Number.isFinite(axisMin) && Number.isFinite(axisMax) && axisMax > axisMin) {
-          const low = Math.max(0, ((Math.min(startValue, endValue) - axisMin) / (axisMax - axisMin)) * 100);
-          const high = Math.min(100, ((Math.max(startValue, endValue) - axisMin) / (axisMax - axisMin)) * 100);
-          if (high > low) action = { type: 'dataZoom', start: low, end: high };
-        }
-      } catch {
-        /* fall back to startValue/endValue when option metadata is unavailable */
-      }
-      try {
-        chart.dispatchAction(action);
+        chart.dispatchAction({
+          type: 'dataZoom',
+          dataZoomIndex: 0,
+          startValue: Math.min(startValue, endValue),
+          endValue: Math.max(startValue, endValue),
+        });
       } catch {
         return;
       }
@@ -540,20 +548,21 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
 
     const onDoubleClick = (event: MouseEvent) => {
       event.preventDefault();
+      event.stopPropagation();
       try {
-        chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 });
       } catch {
         /* ignore */
       }
     };
 
     container.addEventListener('mousedown', onMouseDown, true);
-    container.addEventListener('dblclick', onDoubleClick);
+    container.addEventListener('dblclick', onDoubleClick, true);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     return () => {
       container.removeEventListener('mousedown', onMouseDown, true);
-      container.removeEventListener('dblclick', onDoubleClick);
+      container.removeEventListener('dblclick', onDoubleClick, true);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
       if (swallowClick) container.removeEventListener('click', swallowClick, true);
@@ -817,11 +826,19 @@ export function LineChart({
   const hasData = series.some((item) =>
     item.points.some((point) => Number.isFinite(point.x) && Number.isFinite(point.y)),
   );
+  const resolvedSeries = useMemo(
+    () => series.map((item) => ({ ...item, color: resolveCssColor(item.color) })),
+    [series, palette],
+  );
+  const resolvedMarkers = useMemo(
+    () => markers.map((marker) => ({ ...marker, color: marker.color ? resolveCssColor(marker.color) : marker.color })),
+    [markers, palette],
+  );
   const option = useMemo(
     () =>
       buildLineOption({
-        series,
-        markers,
+        series: resolvedSeries,
+        markers: resolvedMarkers,
         xLabel,
         yLabel,
         logY,
@@ -831,7 +848,7 @@ export function LineChart({
       }),
     // `zoomed` changes when reset restores the zoom window; datazoom itself updates the ref only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [series, markers, xLabel, yLabel, logY, selectedX, palette, zoomed],
+    [resolvedSeries, resolvedMarkers, xLabel, yLabel, logY, selectedX, palette, zoomed],
   );
   const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
   const { containerRef, chartRef, ready, failed, resetZoom, zoomBox } = useEChart(option, handlers);
@@ -1675,12 +1692,228 @@ export function ProfileChart({
   );
 }
 
+export function buildPatternPreviewOption({
+  x,
+  observed,
+  xLabel,
+  palette,
+  zoom,
+}: {
+  x: number[];
+  observed: number[];
+  xLabel: string;
+  palette: ChartPalette;
+  zoom: { start: number; end: number };
+}): EChartsCoreOption {
+  const count = Math.min(x.length, observed.length);
+  const points: [number, number][] = [];
+  for (let index = 0; index < count; index += 1) {
+    const xv = x[index];
+    const yv = observed[index];
+    if (Number.isFinite(xv) && Number.isFinite(yv)) points.push([xv, yv]);
+  }
+  if (!points.length) return {};
+  const xs = points.map((point) => point[0]);
+  const ys = points.map((point) => point[1]);
+  let xMin = Math.min(...xs);
+  let xMax = Math.max(...xs);
+  if (xMin === xMax) {
+    xMin -= 0.5;
+    xMax += 0.5;
+  }
+  let yMin = Math.min(...ys);
+  let yMax = Math.max(...ys);
+  const yPad = yMax === yMin ? Math.max(Math.abs(yMin) * 0.05, 1) : (yMax - yMin) * 0.05;
+  yMin -= yPad;
+  yMax += yPad;
+  return {
+    animation: false,
+    grid: { left: 58, right: 22, top: 18, bottom: 46 },
+    tooltip: {
+      ...tooltipBase(palette),
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' } },
+      formatter: (params: any) => {
+        const items = Array.isArray(params) ? params : [params];
+        const first = items[0];
+        if (!first) return '';
+        const raw = first.value;
+        const xv = Array.isArray(raw) ? Number(raw[0]) : Number(first.axisValue);
+        const yv = Array.isArray(raw) ? Number(raw[1]) : Number(raw);
+        if (!Number.isFinite(xv) || !Number.isFinite(yv)) return '';
+        return tooltipHtml(`${xLabel} ${fmtMetric(xv, 3)}`, [
+          tooltipRow(palette.observed, 'Observed', fmtMetric(yv, 1)),
+        ]);
+      },
+    },
+    xAxis: {
+      type: 'value',
+      min: xMin,
+      max: xMax,
+      name: xLabel,
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    yAxis: {
+      type: 'value',
+      min: yMin,
+      max: yMax,
+      name: 'Observed intensity',
+      nameLocation: 'middle',
+      nameRotate: 90,
+      nameGap: 44,
+      nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
+      ...axisLineStyle(palette),
+      axisLabel: { ...axisLabelStyle(palette), formatter: (value: number) => fmtTick(value), hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: palette.grid } },
+    },
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        start: zoom.start,
+        end: zoom.end,
+        filterMode: 'none',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: false,
+        moveOnMouseWheel: false,
+      },
+    ],
+    series: [
+      {
+        name: 'Observed',
+        type: 'line',
+        data: points,
+        showSymbol: false,
+        lineStyle: { color: palette.observed, width: 1.3 },
+        itemStyle: { color: palette.observed },
+        animation: false,
+      },
+    ],
+  };
+}
+
+/** Observed-only PXRD pattern preview sharing the chart/zoom infrastructure. */
+export function PatternPreviewChart({
+  x,
+  observed,
+  xLabel = '2θ (°)',
+  height = 300,
+  ariaLabel,
+}: {
+  x: number[];
+  observed: number[];
+  xLabel?: string;
+  height?: number;
+  ariaLabel?: string;
+}) {
+  const palette = useChartPalette();
+  const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const points = useMemo(() => {
+    const count = Math.min(x.length, observed.length);
+    const next: { x: number; y: number }[] = [];
+    for (let index = 0; index < count; index += 1) {
+      if (Number.isFinite(x[index]) && Number.isFinite(observed[index])) {
+        next.push({ x: x[index], y: observed[index] });
+      }
+    }
+    return next;
+  }, [x, observed]);
+  const label = ariaLabel ?? `Observed PXRD pattern preview (${xLabel})`;
+  const option = useMemo(
+    () =>
+      buildPatternPreviewOption({
+        x,
+        observed,
+        xLabel,
+        palette,
+        zoom: { start: zoom.start, end: zoom.end },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [x, observed, xLabel, palette, zoomed],
+  );
+  const handlers = useMemo<ChartEventHandlers>(
+    () => ({
+      datazoom: onDataZoom,
+      updateAxisPointer: (params: any) => {
+        const axes: any[] = Array.isArray(params?.axesInfo) ? params.axesInfo : [];
+        const info = axes.find((entry) => entry?.axisDim === 'x') ?? axes[0];
+        if (!info) return;
+        const raw = info.value;
+        const xValue = Array.isArray(raw) ? Number(raw[0]) : Number(raw);
+        if (!Number.isFinite(xValue) || points.length === 0) return;
+        let nearest = points[0];
+        for (const point of points) {
+          if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
+        }
+        setCursor(nearest);
+      },
+      globalout: () => setCursor(null),
+    }),
+    [onDataZoom, points],
+  );
+  const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
+  useEffect(() => {
+    resetZoomState();
+    resetZoom();
+    setCursor(null);
+  }, [x, observed, resetZoomState, resetZoom]);
+  const hasData = points.length > 0;
+  const readout = cursor
+    ? `Cursor · ${xLabel} ${fmtMetric(cursor.x, 3)} · Observed ${fmtMetric(cursor.y, 1)}`
+    : `Hover across the pattern for values; drag to box-zoom, scroll to zoom, double-click to reset. ${points.length.toLocaleString()} data points.`;
+  return (
+    <div className="chart-wrap">
+      <div className="chart-toolbar">
+        <div className="chart-legend" aria-hidden="true">
+          <span className="legend-item">
+            <span className="legend-swatch" style={{ background: palette.observed }} /> Observed pattern
+          </span>
+          <span className="legend-meta">{points.length.toLocaleString()} points · no downsampling</span>
+        </div>
+        <div className="chart-controls">
+          <button
+            type="button"
+            className="chart-btn"
+            disabled={!zoomed}
+            onClick={() => {
+              resetZoomState();
+              resetZoom();
+            }}
+          >
+            Reset zoom
+          </button>
+        </div>
+      </div>
+      <ChartSurface
+        containerRef={containerRef}
+        height={height}
+        ariaLabel={label}
+        failed={failed}
+        fallback={<p>Observed pattern preview unavailable.</p>}
+        hidden={!hasData}
+        zoomBox={zoomBox}
+      />
+      <div className="chart-readout" aria-live="polite">
+        {readout}
+      </div>
+    </div>
+  );
+}
+
 export function buildLrSweepOption({
   sweep,
   palette,
+  zoom = { start: 0, end: 100 },
 }: {
   sweep: NormalisedLrSweep;
   palette: ChartPalette;
+  zoom?: { start: number; end: number };
 }): EChartsCoreOption {
   if (sweep.points.length === 0) return {};
   const lrs = sweep.points.map((point) => point.learningRate);
@@ -1837,6 +2070,18 @@ export function buildLrSweepOption({
         splitLine: { show: false },
       },
     ],
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        start: zoom.start,
+        end: zoom.end,
+        filterMode: 'none',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: false,
+        moveOnMouseWheel: false,
+      },
+    ],
     series,
   };
 }
@@ -1854,8 +2099,19 @@ export function LearningRateChart({
 }) {
   const palette = useChartPalette();
   const sweep = useMemo(() => normaliseLrSweep(data, selectedLr), [data, selectedLr]);
-  const option = useMemo(() => buildLrSweepOption({ sweep, palette }), [sweep, palette]);
-  const { containerRef, failed, zoomBox } = useEChart(option);
+  const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
+  const option = useMemo(
+    () =>
+      buildLrSweepOption({
+        sweep,
+        palette,
+        zoom: { start: zoom.start, end: zoom.end },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sweep, palette, zoomed],
+  );
+  const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
+  const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
   const hasData = sweep.points.length > 0;
   const selectedLabel = sweep.selected
     ? `Selected lr ${fmtLr(sweep.selected.learningRate)} · raw loss ${fmtMetric(sweep.selected.loss, 2)} · loss / min ${fmtMetric(sweep.selected.normalised, 3)}`
@@ -1875,6 +2131,19 @@ export function LearningRateChart({
           <span className="legend-item">
             <span className="legend-swatch legend-swatch-best" /> Selected trial
           </span>
+        </div>
+        <div className="chart-controls">
+          <button
+            type="button"
+            className="chart-btn"
+            disabled={!zoomed}
+            onClick={() => {
+              resetZoomState();
+              resetZoom();
+            }}
+          >
+            Reset zoom
+          </button>
         </div>
       </div>
       <ChartSurface

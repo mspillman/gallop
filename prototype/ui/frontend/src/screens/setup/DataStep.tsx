@@ -4,7 +4,7 @@ import { useApp } from '../../state';
 import { Link } from '../../router';
 import { Badge, Banner, Button, Card, EmptyState, IconButton, StatTile } from '../../components/ui';
 import { Icon } from '../../components/Icon';
-import { DataPreviewChart } from '../../components/DataPreviewChart';
+import { PatternPreviewChart } from '../../components/Charts';
 import type { DataPreview, FileRef, Issue, Programme } from '../../types';
 import {
   formatBytes,
@@ -395,7 +395,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
               )}
             </div>
             {hasProfileData ? (
-              <DataPreviewChart
+              <PatternPreviewChart
                 x={previewX}
                 observed={previewObserved}
                 xLabel={dataPreview.x_label || '2θ (°)'}

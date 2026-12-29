@@ -88,28 +88,35 @@ function buildPreviewModel(preview: StructurePreview): PreviewModel | null {
     }
   }
   if (!atoms.length) return null;
-  const lines = [
-    'data_preview',
-    'loop_',
-    '_atom_site_group_PDB',
-    '_atom_site_id',
-    '_atom_site_type_symbol',
-    '_atom_site_label',
-    '_atom_site_auth_atom_id',
-    '_atom_site_Cartn_x',
-    '_atom_site_Cartn_y',
-    '_atom_site_Cartn_z',
-    '_atom_site_occupancy',
-    '_atom_site_B_iso_or_equiv',
-  ];
-  for (const { atom, offsetX } of atoms) {
-    const label = sanitizeCifToken(atom.label || `${atom.element}${atom.serial}`);
-    const element = sanitizeCifToken(atom.element || 'X');
-    lines.push(
-      `ATOM ${atom.serial} ${element} ${label} ${label} ${(atom.x + offsetX).toFixed(6)} ${atom.y.toFixed(6)} ${atom.z.toFixed(6)} 1.0 20.0`,
-    );
+  // Emit an SDF/MOL block with an explicit bond table so 3Dmol renders all bonds
+  // (including ring closures) instead of requiring bond inference from a CIF.
+  const serialToIndex = new Map<number, number>();
+  atoms.forEach(({ atom }, index) => serialToIndex.set(atom.serial, index + 1));
+  const molBonds: Array<[number, number]> = [];
+  for (const [serialA, serialB] of bonds) {
+    const a = serialToIndex.get(serialA);
+    const b = serialToIndex.get(serialB);
+    if (a == null || b == null || a === b) continue;
+    molBonds.push(a < b ? [a, b] : [b, a]);
   }
-  return { data: lines.join('\n'), atoms, bonds };
+  const counts = `${String(atoms.length).padStart(3)}${String(molBonds.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`;
+  const lines = ['GALLOP preview', '  GALLOP', '', counts];
+  for (const { atom, offsetX } of atoms) {
+    const element = sanitizeCifToken(atom.element || 'X').slice(0, 2);
+    const x = (atom.x + offsetX).toFixed(4).padStart(10);
+    const y = atom.y.toFixed(4).padStart(10);
+    const z = atom.z.toFixed(4).padStart(10);
+    lines.push(`${x}${y}${z} ${element.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+  }
+  for (const [a, b] of molBonds) {
+    lines.push(`${String(a).padStart(3)}${String(b).padStart(3)}  1  0  0  0  0`);
+  }
+  lines.push('M  END');
+  return { data: lines.join('\n'), atoms, bonds: molBonds.map(([a, b]) => {
+    const entryA = atoms[a - 1]?.atom;
+    const entryB = atoms[b - 1]?.atom;
+    return [entryA?.serial ?? a, entryB?.serial ?? b] as [number, number];
+  }) };
 }
 
 function baseStyleSpec(styleMode: ViewerStyle) {
@@ -339,16 +346,11 @@ export function StructureViewer({
     try {
       if (!modelData) return;
       const options = usePreview
-        ? {
-            doAssembly: false,
-            duplicateAssemblyAtoms: false,
-            normalizeAssembly: false,
-            assignBonds: false,
-          }
+        ? { assignBonds: false }
         : pickMode
           ? { doAssembly: false, duplicateAssemblyAtoms: false, normalizeAssembly: false }
           : { doAssembly: true, normalizeAssembly: true, duplicateAssemblyAtoms: true };
-      const model = viewer.addModel(modelData, 'cif', options);
+      const model = viewer.addModel(modelData, usePreview ? 'sdf' : 'cif', options);
       if (usePreview && previewModel) {
         const modelAtoms: any[] =
           typeof model.selectedAtoms === 'function' ? model.selectedAtoms({}) : [];

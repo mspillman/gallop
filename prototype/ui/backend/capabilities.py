@@ -11,7 +11,9 @@ import importlib.metadata
 import importlib.util
 import os
 import platform
+import subprocess
 import sys
+import time
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
@@ -266,9 +268,40 @@ def env_overrides() -> dict[str, str]:
     }
 
 
+def _nvidia_smi_utilization() -> dict[int, float]:
+    """Read per-GPU utilisation percentages via nvidia-smi when available."""
+    try:
+        result = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=index,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+    except Exception:
+        return {}
+    if result.returncode != 0:
+        return {}
+    values: dict[int, float] = {}
+    for line in result.stdout.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) != 2:
+            continue
+        try:
+            values[int(parts[0])] = float(parts[1])
+        except ValueError:
+            continue
+    return values
+
+
 def _gpu_resource_stats(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Best-effort per-GPU memory and utilisation sample for available devices."""
     gpus: list[dict[str, Any]] = []
+    smi_utilization: dict[int, float] | None = None
     for device in devices:
         if not device.get("available") or device.get("index") is None:
             continue
@@ -295,6 +328,10 @@ def _gpu_resource_stats(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     utilization = float(value)
         except Exception:
             pass
+        if utilization is None:
+            if smi_utilization is None:
+                smi_utilization = _nvidia_smi_utilization()
+            utilization = smi_utilization.get(index)
         gpus.append(
             {
                 "index": index,
@@ -307,8 +344,15 @@ def _gpu_resource_stats(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return gpus
 
 
+_RESOURCE_CACHE: tuple[float, ResourceStats] | None = None
+
+
 def gather_resource_stats() -> ResourceStats:
     """Sample host CPU, memory, load average and GPU usage without crashing."""
+    global _RESOURCE_CACHE
+    now_monotonic = time.monotonic()
+    if _RESOURCE_CACHE is not None and now_monotonic - _RESOURCE_CACHE[0] < 1.5:
+        return _RESOURCE_CACHE[1]
     timestamp = datetime.now(timezone.utc).isoformat()
     cpu_percent: float | None = None
     memory_used: int | None = None
@@ -332,7 +376,7 @@ def gather_resource_stats() -> ResourceStats:
         gpus = _gpu_resource_stats(probe_devices())
     except Exception:
         gpus = []
-    return ResourceStats(
+    stats = ResourceStats(
         timestamp=timestamp,
         cpu_percent=cpu_percent,
         memory_used_bytes=memory_used,
@@ -340,6 +384,8 @@ def gather_resource_stats() -> ResourceStats:
         load_average=load_average,
         gpus=gpus,
     )
+    _RESOURCE_CACHE = (now_monotonic, stats)
+    return stats
 
 
 def gather_system(
