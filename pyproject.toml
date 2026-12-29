@@ -69,8 +69,7 @@ gallop = [
     "example_data/*.dsl",
     "example_data/*.xye",
     "user_settings/Default.json",
-    "atomic_scattering_params.json",
-    "neutron_scattering_length.json",
+    "data/*.json",
 ]
 
 

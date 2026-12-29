@@ -12,9 +12,20 @@ from typing import NamedTuple, Protocol, cast
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import streamlit as st
+from pydantic import BaseModel
 
 import gallop
-from gallop.config import RunSettings, UIState, load_settings_document
+from gallop.config import (
+    BackendSettings,
+    CalculationSettings,
+    LocalOptimiserSettings,
+    ParticleSwarmSettings,
+    RunControlSettings,
+    RunSettings,
+    StructureSettings,
+    UIState,
+    load_settings_document,
+)
 from gallop.core.crystal import Crystal
 from gallop.result import RunResult
 
@@ -51,60 +62,30 @@ class FileSelection(NamedTuple):
     step: int
 
 
-_FIELD_SECTIONS: dict[str, tuple[str, str]] = {
-    "n_GALLOP_runs": ("run", "n_GALLOP_runs"),
-    "n_GALLOP_iters": ("run", "n_GALLOP_iters"),
-    "seed": ("run", "seed"),
-    "device": ("run", "device"),
-    "particle_division": ("run", "particle_division"),
-    "temperature": ("structure", "temperature"),
-    "ignore_H_atoms": ("structure", "ignore_H_atoms"),
-    "include_PO": ("calculation", "include_PO"),
-    "PO_axis": ("calculation", "PO_axis"),
-    "reflection_percentage": ("calculation", "reflection_percentage"),
-    "include_dw_factors": ("calculation", "include_dw_factors"),
-    "percentage_cutoff": ("calculation", "percentage_cutoff"),
-    "optim": ("optimiser", "optim"),
-    "n_LO_iters": ("optimiser", "n_LO_iters"),
-    "find_lr": ("optimiser", "find_lr"),
-    "find_lr_auto_mult": ("optimiser", "find_lr_auto_mult"),
-    "mult": ("optimiser", "mult"),
-    "lr": ("optimiser", "lr"),
-    "learning_rate_schedule": ("optimiser", "learning_rate_schedule"),
-    "n_cooldown": ("optimiser", "n_cooldown"),
-    "loss": ("optimiser", "loss"),
-    "torsion_shadowing": ("optimiser", "torsion_shadowing"),
-    "Z_prime": ("optimiser", "Z_prime"),
-    "shadow_iters": ("optimiser", "shadow_iters"),
-    "restraint_weight_type": ("optimiser", "restraint_weight_type"),
-    "restraints": ("optimiser", "restraints"),
-    "n_swarms": ("pso", "n_swarms"),
-    "swarm_size": ("pso", "swarm_size"),
-    "global_update": ("pso", "global_update"),
-    "global_update_freq": ("pso", "global_update_freq"),
-    "randomise_worst": ("pso", "randomise_worst"),
-    "randomise_percentage": ("pso", "randomise_percentage"),
-    "randomise_freq": ("pso", "randomise_freq"),
-    "c1": ("pso", "c1"),
-    "c2": ("pso", "c2"),
-    "inertia": ("pso", "inertia"),
-    "inertia_bounds": ("pso", "inertia_bounds"),
-    "limit_velocity": ("pso", "limit_velocity"),
-    "vmax": ("pso", "vmax"),
-    "inertia_type": ("pso", "inertia_type"),
-    "pso_representation": ("pso", "pso_representation"),
-    "pso_quat_correct": ("pso", "pso_quat_correct"),
-    "pso_haar_init": ("pso", "pso_haar_init"),
-    "pso_asu": ("pso", "pso_asu"),
-    "pso_perm": ("pso", "pso_perm"),
-    "pso_clamp_frac": ("pso", "pso_clamp_frac"),
-    "backend": ("backend", "backend"),
-    "geometry_backend": ("backend", "geometry_backend"),
-    "intensities_backend": ("backend", "intensities_backend"),
-    "triton_block_s": ("backend", "triton_block_s"),
-    "allow_compile": ("backend", "allow_compile"),
-    "compile_mode": ("backend", "compile_mode"),
+_SECTION_MODELS: dict[str, type[BaseModel]] = {
+    "run": RunControlSettings,
+    "structure": StructureSettings,
+    "calculation": CalculationSettings,
+    "optimiser": LocalOptimiserSettings,
+    "pso": ParticleSwarmSettings,
+    "backend": BackendSettings,
 }
+
+
+def _derive_field_sections() -> dict[str, tuple[str, str]]:
+    """Map every run-settings field to its owning section from the pydantic models."""
+    mapping: dict[str, tuple[str, str]] = {}
+    for section, model in _SECTION_MODELS.items():
+        for field_name in model.model_fields:
+            if field_name in mapping:
+                raise ValueError(
+                    f"settings field {field_name!r} appears in multiple sections"
+                )
+            mapping[field_name] = (section, field_name)
+    return mapping
+
+
+_FIELD_SECTIONS = _derive_field_sections()
 _UI_FIELDS = set(UIState.model_fields)
 settings_labels = list(_FIELD_SECTIONS) + sorted(_UI_FIELDS)
 

@@ -304,10 +304,12 @@ def test_intensity_prefix_matches_independent_xray_electron_and_neutron_formulas
     None
 ):
     """Scattering prefixes reproduce X-ray, electron and neutron formulas from the shipped tables."""
-    with open(Path(gallop.__file__).parent / "atomic_scattering_params.json") as handle:
+    with open(
+        Path(gallop.__file__).parent / "data" / "atomic_scattering_params.json"
+    ) as handle:
         xray_params = np.array(json.load(handle)["C"])
     with open(
-        Path(gallop.__file__).parent / "neutron_scattering_length.json"
+        Path(gallop.__file__).parent / "data" / "neutron_scattering_length.json"
     ) as handle:
         neutron_length = json.load(handle)["C"]
 
@@ -490,10 +492,12 @@ def test_add_data_single_crystal_source_characterisation(
 
 def test_get_coeffs_dwfactors_occus_direct_table_choice_and_h_absorption() -> None:
     """Scattering coefficients, occupancies and Debye-Waller factors follow radiation, source and H-absorption rules."""
-    with open(Path(gallop.__file__).parent / "atomic_scattering_params.json") as handle:
+    with open(
+        Path(gallop.__file__).parent / "data" / "atomic_scattering_params.json"
+    ) as handle:
         xray_params = json.load(handle)
     with open(
-        Path(gallop.__file__).parent / "neutron_scattering_length.json"
+        Path(gallop.__file__).parent / "data" / "neutron_scattering_length.json"
     ) as handle:
         neutron_lengths = json.load(handle)
     lattice = Lattice.cubic(10.0)

@@ -6,6 +6,7 @@ import os
 
 from gallop.config import RunRequest, RunSettings, UIState
 from gallop.core.crystal import Crystal
+from gallop.core.restraints import RESTRAINT_ATOM_COUNTS
 
 
 def get_name(
@@ -102,7 +103,9 @@ def build_run_request(
     )
 
 
-_RESTRAINT_FIELD_COUNTS = {"distance": 4, "angle": 6, "torsion": 6}
+_RESTRAINT_FIELD_COUNTS = {
+    restraint_type: count + 2 for restraint_type, count in RESTRAINT_ATOM_COUNTS.items()
+}
 
 
 def _parse_ui_restraint(

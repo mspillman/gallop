@@ -77,6 +77,9 @@ jobs:
               "gallop/example_data/FOGVIG03_1.zmatrix",
               "gallop/example_data/Verap.sdi",
               "gallop/example_data/Reference for datasets.txt",
+              "gallop/data/atomic_numbers.json",
+              "gallop/data/atomic_scattering_params.json",
+              "gallop/data/neutron_scattering_length.json",
           }
           required_sdist = {
               "src/gallop/py.typed",
@@ -86,6 +89,9 @@ jobs:
               "src/gallop/example_data/Famotidine.sdi",
               "src/gallop/example_data/FOGVIG03_1.zmatrix",
               "src/gallop/example_data/Reference for datasets.txt",
+              "src/gallop/data/atomic_numbers.json",
+              "src/gallop/data/atomic_scattering_params.json",
+              "src/gallop/data/neutron_scattering_length.json",
           }
           forbidden_segments = {"tests", "triton_kernels"}
           external_markers = (

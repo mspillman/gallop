@@ -1,4 +1,3 @@
-# coding: utf-8
 """Typed restraint inputs and weighted penalty calculation.
 
 Restraint topology and target values are static for a run, so they are built
@@ -12,6 +11,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any, cast
 
 import torch
@@ -23,6 +23,9 @@ from gallop.core.backends.cache import backend_cache
 from gallop.core.backends.state import BackendDomain
 
 logger = logging.getLogger(__name__)
+
+
+RESTRAINT_ATOM_COUNTS = MappingProxyType({"distance": 2, "angle": 4, "torsion": 4})
 
 
 class RestraintType(StrEnum):

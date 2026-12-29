@@ -13,11 +13,10 @@ import numpy as np
 from pymatgen.core.lattice import Lattice
 
 import gallop.core.fragments as fragments
+from gallop.core.restraints import RESTRAINT_ATOM_COUNTS
 from gallop.core.space_group import ResolvedSpaceGroup, validate_space_group_operations
 
 logger = logging.getLogger(__name__)
-
-_RESTRAINT_ATOM_COUNTS = {"distance": 2, "angle": 4, "torsion": 4}
 
 
 class _RestraintConfig(Protocol):
@@ -50,7 +49,7 @@ def _validate_restraint_spec(
         raise ValueError("You must supply a restraint value")
     if "weight" not in specification:
         raise ValueError("You must supply a restraint weight")
-    n_atoms = _RESTRAINT_ATOM_COUNTS[str(restraint_type)]
+    n_atoms = RESTRAINT_ATOM_COUNTS[str(restraint_type)]
     missing_atoms = [
         f"atom{index + 1}"
         for index in range(n_atoms)

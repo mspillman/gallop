@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import math
 from collections.abc import Mapping
 from functools import lru_cache
+from importlib.resources import files
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -23,134 +24,12 @@ from pymatgen.core.structure import Structure
 
 logger = logging.getLogger(__name__)
 
-_PACKAGE_DIR = os.path.dirname(os.path.dirname(__file__))
 _XRAY_SCATTERING_FILE = "atomic_scattering_params.json"
 _NEUTRON_SCATTERING_FILE = "neutron_scattering_length.json"
+_ATOMIC_NUMBERS_FILE = "atomic_numbers.json"
 _REFLECTION_CHUNK_SIZE = 1024
 _SCATTERING_S2_FACTOR = 41.78214
 _ELECTRON_SCATTERING_PREFACTOR = 0.023934
-
-
-atomic_numbers = {
-    1: "H",
-    2: "He",
-    3: "Li",
-    4: "Be",
-    5: "B",
-    6: "C",
-    7: "N",
-    8: "O",
-    9: "F",
-    10: "Ne",
-    11: "Na",
-    12: "Mg",
-    13: "Al",
-    14: "Si",
-    15: "P",
-    16: "S",
-    17: "Cl",
-    18: "Ar",
-    19: "K",
-    20: "Ca",
-    21: "Sc",
-    22: "Ti",
-    23: "V",
-    24: "Cr",
-    25: "Mn",
-    26: "Fe",
-    27: "Co",
-    28: "Ni",
-    29: "Cu",
-    30: "Zn",
-    31: "Ga",
-    32: "Ge",
-    33: "As",
-    34: "Se",
-    35: "Br",
-    36: "Kr",
-    37: "Rb",
-    38: "Sr",
-    39: "Y",
-    40: "Zr",
-    41: "Nb",
-    42: "Mo",
-    43: "Tc",
-    44: "Ru",
-    45: "Rh",
-    46: "Pd",
-    47: "Ag",
-    48: "Cd",
-    49: "In",
-    50: "Sn",
-    51: "Sb",
-    52: "Te",
-    53: "I",
-    54: "Xe",
-    55: "Cs",
-    56: "Ba",
-    57: "La",
-    58: "Ce",
-    59: "Pr",
-    60: "Nd",
-    61: "Pm",
-    62: "Sm",
-    63: "Eu",
-    64: "Gd",
-    65: "Tb",
-    66: "Dy",
-    67: "Ho",
-    68: "Er",
-    69: "Tm",
-    70: "Yb",
-    71: "Lu",
-    72: "Hf",
-    73: "Ta",
-    74: "W",
-    75: "Re",
-    76: "Os",
-    77: "Ir",
-    78: "Pt",
-    79: "Au",
-    80: "Hg",
-    81: "Tl",
-    82: "Pb",
-    83: "Bi",
-    84: "Po",
-    85: "At",
-    86: "Rn",
-    87: "Fr",
-    88: "Ra",
-    89: "Ac",
-    90: "Th",
-    91: "Pa",
-    92: "U",
-    93: "Np",
-    94: "Pu",
-    95: "Am",
-    96: "Cm",
-    97: "Bk",
-    98: "Cf",
-    99: "Es",
-    100: "Fm",
-    101: "Md",
-    102: "No",
-    103: "Lr",
-    104: "Rf",
-    105: "Db",
-    106: "Sg",
-    107: "Bh",
-    108: "Hs",
-    109: "Mt",
-    110: "Ds",
-    111: "Rg",
-    112: "Cn",
-    113: "Nh",
-    114: "Fl",
-    115: "Mc",
-    116: "Lv",
-    117: "Ts",
-    118: "Og",
-}
 
 
 def get_expanded(
@@ -285,9 +164,82 @@ def get_coords_occus_elements(
     )
 
 
+def _load_atomic_numbers() -> Mapping[int, str]:
+    """Load and cache the validated atomic-number to element-symbol table.
+
+    Returns:
+        Read-only mapping from atomic number (1-118) to element symbol.
+    """
+    with (
+        files("gallop.data")
+        .joinpath(_ATOMIC_NUMBERS_FILE)
+        .open("r", encoding="utf-8") as handle
+    ):
+        raw: Any = json.load(handle)
+    if not isinstance(raw, dict) or len(raw) != 118:
+        raise ValueError("atomic_numbers data must contain exactly 118 entries")
+    table: dict[int, str] = {}
+    for key, value in raw.items():
+        try:
+            number = int(key)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid atomic number key {key!r}") from exc
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"invalid element symbol for atomic number {number}")
+        table[number] = value
+    if sorted(table) != list(range(1, 119)):
+        raise ValueError("atomic_numbers data must cover atomic numbers 1..118")
+    return MappingProxyType(table)
+
+
+def _validate_scattering_table(table: Any, *, is_neutron: bool) -> None:
+    """Validate the shape and numeric values of one scattering data table.
+
+    Args:
+        table: Parsed JSON object from the packaged data file.
+        is_neutron: Whether this is the neutron scattering-length table.
+
+    Raises:
+        ValueError: If the table is not a non-empty mapping with valid entries.
+    """
+    if not isinstance(table, dict) or not table:
+        raise ValueError("scattering table must be a non-empty object")
+    for key, value in table.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError(f"invalid scattering-table element key {key!r}")
+        if is_neutron:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+            ):
+                raise ValueError(
+                    f"neutron scattering length for {key!r} must be finite"
+                )
+        else:
+            if not isinstance(value, list) or len(value) != 4:
+                raise ValueError(
+                    f"X-ray scattering coefficients for {key!r} must have 4 pairs"
+                )
+            for pair in value:
+                if (
+                    not isinstance(pair, list)
+                    or len(pair) != 2
+                    or any(
+                        isinstance(item, bool)
+                        or not isinstance(item, (int, float))
+                        or not math.isfinite(float(item))
+                        for item in pair
+                    )
+                ):
+                    raise ValueError(
+                        f"X-ray scattering coefficients for {key!r} contain invalid values"
+                    )
+
+
 @lru_cache(maxsize=2)
 def _load_scattering_table(is_neutron: bool) -> Mapping[str, Any]:
-    """Load and cache a read-only scattering-parameter table.
+    """Load, validate and cache a read-only scattering-parameter table.
 
     The returned mapping is shared by all callers through the cache and must
     not be mutated.
@@ -300,8 +252,9 @@ def _load_scattering_table(is_neutron: bool) -> Mapping[str, Any]:
         Read-only mapping from element symbol to its scattering parameters.
     """
     file_name = _NEUTRON_SCATTERING_FILE if is_neutron else _XRAY_SCATTERING_FILE
-    with open(os.path.join(_PACKAGE_DIR, file_name), encoding="utf-8") as handle:
-        table: dict[str, Any] = json.load(handle)
+    with files("gallop.data").joinpath(file_name).open("r", encoding="utf-8") as handle:
+        table: Any = json.load(handle)
+    _validate_scattering_table(table, is_neutron=is_neutron)
     return MappingProxyType(table)
 
 
@@ -366,7 +319,7 @@ def get_coeffs_dwfactors_occus(
             scattering_symbol = sp.symbol
             try:
                 if new_Z is not None:
-                    scattering_symbol = atomic_numbers.get(
+                    scattering_symbol = _load_atomic_numbers().get(
                         new_Z, f"atomic number {new_Z} (from {sp.symbol})"
                     )
                     c = scattering_params[scattering_symbol]
