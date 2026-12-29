@@ -15,9 +15,9 @@ import torch
 
 from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs, geometry, intensities, restraints
-from gallop.optim.local_config import MinimiseConfig
-from gallop.optim.local_losses import get_loss
-from gallop.optim.local_preparation import (
+from gallop.optim.local.config import MinimiseConfig
+from gallop.optim.local.losses import get_loss
+from gallop.optim.local.preparation import (
     POTensors,
     PreparedRun,
     iteration_geometry_inputs,

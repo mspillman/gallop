@@ -17,9 +17,9 @@ from gallop.api.results import RunResult
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 from gallop.optim import Swarm, seed_everything
-from gallop.optim import swarm as swarm_module
 from gallop.optim.settings import Settings
-from gallop.optim.swarm_representation import wrapped_norm
+from gallop.optim.swarm import coordinator as swarm_module
+from gallop.optim.swarm.representation import wrapped_norm
 
 TOL = 1e-9
 CASES = [
@@ -289,7 +289,7 @@ def test_get_initial_positions_warns_and_preserves_torsions_when_mdb_count_misma
     )
     seed_everything(123)
     swarm = Swarm(structure, n_particles=4, n_swarms=2)
-    with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm_initialisation"):
+    with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm.initialisation"):
         external, internal = swarm.get_initial_positions(
             method="latin", MDB=str(mdb_path)
         )

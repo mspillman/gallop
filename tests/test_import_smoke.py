@@ -207,7 +207,9 @@ def test_optim_and_core_imports_avoid_pydantic_and_config(repo_root: Path) -> No
         )
         from gallop.optim import local, permutation, schedules, seeding, swarm
 
-        assert local.RunResult is not None
+        assert callable(local.minimise)
+        assert callable(local.find_learning_rate)
+        assert callable(local.get_loss)
         assert "pydantic" not in sys.modules
         assert "gallop.config" not in sys.modules
         """

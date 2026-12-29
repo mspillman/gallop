@@ -13,7 +13,7 @@ from typing import Any, Protocol, cast
 
 import numpy as np
 
-from gallop.optim.swarm_representation import SwarmRepresentation
+from gallop.optim.swarm.representation import SwarmRepresentation
 
 logger = logging.getLogger(__name__)
 

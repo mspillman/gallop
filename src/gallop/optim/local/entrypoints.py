@@ -3,8 +3,8 @@
 ``minimise`` resolves configuration, prepares tensors and optimiser state, runs
 the forward optimisation loop, then computes best-particle reference outputs and
 optional result artefacts. The configuration, preparation, forward-loop and
-post-processing stages live in focused ``local_*`` modules; this module keeps
-the public entry points and the learning-rate search.
+post-processing stages live in focused sibling modules; this module keeps the
+public entry points and the learning-rate search.
 """
 
 from __future__ import annotations
@@ -16,14 +16,14 @@ from typing import Any
 import numpy as np
 import torch
 
-from gallop.optim.local_config import (
+from gallop.optim.local.config import (
     MinimiseOverrides,
     resolve_config,
 )
-from gallop.optim.local_loop import run_forward_optimisation
-from gallop.optim.local_losses import get_loss as get_loss
-from gallop.optim.local_postprocess import postprocess_result
-from gallop.optim.local_preparation import prepare_run
+from gallop.optim.local.loop import run_forward_optimisation
+from gallop.optim.local.losses import get_loss as get_loss
+from gallop.optim.local.postprocess import postprocess_result
+from gallop.optim.local.preparation import prepare_run
 from gallop.optim.settings import Settings
 from gallop.result import RunResult
 

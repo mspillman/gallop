@@ -16,7 +16,7 @@ import torch_optimizer as t_optim
 
 import gallop.core.backends.selector as backends
 from gallop.core import chisqd_inputs, geometry, restraints
-from gallop.optim.local_config import MinimiseConfig
+from gallop.optim.local.config import MinimiseConfig
 
 
 @dataclass(frozen=True, slots=True)

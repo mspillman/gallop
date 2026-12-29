@@ -20,7 +20,7 @@ from typing import Any, TypedDict, cast
 
 import numpy as np
 
-from gallop.optim.swarm_representation import (
+from gallop.optim.swarm.representation import (
     SwarmConfig,
     SwarmRepresentation,
     wrap_fractional,

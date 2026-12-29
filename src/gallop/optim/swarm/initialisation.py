@@ -15,7 +15,7 @@ from typing import Any, cast
 import numpy as np
 from scipy.stats import gaussian_kde, qmc
 
-from gallop.optim.swarm_representation import DofCounts
+from gallop.optim.swarm.representation import DofCounts
 
 logger = logging.getLogger(__name__)
 

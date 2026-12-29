@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from gallop.optim.settings import Settings
-from gallop.optim.swarm_representation import (
+from gallop.optim.swarm.representation import (
     DofCounts,
     SwarmConfig,
     SwarmRepresentation,

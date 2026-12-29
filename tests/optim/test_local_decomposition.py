@@ -16,14 +16,12 @@ from gallop.core import chisqd_inputs
 from gallop.core.backends import selector as backend_selector
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendDomain
-from gallop.optim import (
-    local,
-    local_config,
-    local_loop,
-    local_postprocess,
-    local_preparation,
-)
-from gallop.optim.local_config import MinimiseConfig, MinimiseOverrides
+from gallop.optim import local
+from gallop.optim.local import config as local_config
+from gallop.optim.local import loop as local_loop
+from gallop.optim.local import postprocess as local_postprocess
+from gallop.optim.local import preparation as local_preparation
+from gallop.optim.local.config import MinimiseConfig, MinimiseOverrides
 from gallop.optim.settings import Settings
 from gallop.result import RunResult
 
@@ -652,7 +650,7 @@ def test_verbose_progress_reports_one_based_best_iteration(
         po_tensors=None,
         optimizer=torch.optim.SGD([external, internal], lr=0.02),
     )
-    caplog.set_level("INFO", logger="gallop.optim.local_loop")
+    caplog.set_level("INFO", logger="gallop.optim.local.loop")
     forward = local_loop.run_forward_optimisation(config, prepared)
     messages = [record.getMessage() for record in caplog.records]
     assert len(messages) == 3

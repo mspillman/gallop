@@ -1,14 +1,13 @@
-# coding: utf-8
 """Particle-swarm coordinator used by the GALLOP optimiser.
 
 ``Swarm`` keeps the mutable particle state and the public PSO methods. The
 numerical work is delegated to focused collaborators:
 
-* :mod:`gallop.optim.swarm_representation` - DoF layout/conversion, wrapped
+* :mod:`gallop.optim.swarm.representation` - DoF layout/conversion, wrapped
   differences, quaternion canonicalisation and velocity clamping;
-* :mod:`gallop.optim.swarm_initialisation` - seeded LHC/Haar/KDE/MDB sampling;
-* :mod:`gallop.optim.swarm_updates` - velocity, position, best and reset rules;
-* :mod:`gallop.optim.swarm_asu` - ASU minimal-image/fragment placement, with
+* :mod:`gallop.optim.swarm.initialisation` - seeded LHC/Haar/KDE/MDB sampling;
+* :mod:`gallop.optim.swarm.updates` - velocity, position, best and reset rules;
+* :mod:`gallop.optim.swarm.asu` - ASU minimal-image/fragment placement, with
   identical-copy S_k assignment delegated to :mod:`gallop.optim.permutation`.
 """
 
@@ -20,10 +19,10 @@ from typing import Any
 import numpy as np
 
 from gallop.optim.settings import Settings
-from gallop.optim.swarm_asu import AsuPlacement
-from gallop.optim.swarm_initialisation import sample_initial_positions
-from gallop.optim.swarm_representation import SwarmConfig, SwarmRepresentation
-from gallop.optim.swarm_updates import (
+from gallop.optim.swarm.asu import AsuPlacement
+from gallop.optim.swarm.initialisation import sample_initial_positions
+from gallop.optim.swarm.representation import SwarmConfig, SwarmRepresentation
+from gallop.optim.swarm.updates import (
     InertiaValue,
     ResultLike,
     compute_velocity_update,
@@ -32,7 +31,7 @@ from gallop.optim.swarm_updates import (
     update_position_step,
     update_velocity_step,
 )
-from gallop.optim.swarm_updates import update_best as apply_best_update
+from gallop.optim.swarm.updates import update_best as apply_best_update
 
 logger = logging.getLogger(__name__)
 

@@ -11,7 +11,8 @@ adapters are removed rather than aliased. See the migration table in
 
 - **Package layout:** the package moved to `src/gallop/` and is split by
   responsibility (`core/`, `io/`, `config/`, `api/`, `optim/`, `report/` and
-  `app/streamlit/`). The old top-level `gallop/*` modules and the
+  `app/streamlit/`), with `optim.local` and `optim.swarm` as packages whose
+  initialisers expose the public facades. The old top-level `gallop/*` modules and the
   `gallop.files`/`gallop.streamlit_utils` layout are removed. `import gallop`
   is lazy and works without the optional UI or CUDA stacks.
 - **Renamed types and functions:** `Structure` → `Crystal`

@@ -10,7 +10,7 @@ from pymatgen.core import Lattice
 from gallop.core.crystal import Crystal
 from gallop.core.space_group import resolve_space_group
 from gallop.optim.settings import Settings
-from gallop.optim.swarm_asu import (
+from gallop.optim.swarm.asu import (
     AsuPlacement,
     FragmentSpec,
     dihedral,
@@ -18,7 +18,7 @@ from gallop.optim.swarm_asu import (
     quaternions_from_rotation_matrices,
     rotation_matrices,
 )
-from gallop.optim.swarm_representation import SwarmConfig, SwarmRepresentation
+from gallop.optim.swarm.representation import SwarmConfig, SwarmRepresentation
 
 
 def _placement(wrap: bool) -> tuple[AsuPlacement, FragmentSpec]:

@@ -204,12 +204,8 @@ gallop/files/__init__.py       →     gallop/io/cif.py          CIF read/write 
                                      gallop/io/zmatrix.py      DASH/Gaussian Z-matrix readers
                                      gallop/report/viz.py      py3Dmol (F1/F30) — rendering only
                                      gallop/report/__init__.py  public re-exports only
-gallop/optim/local.py          →     gallop/optim/local.py
-gallop/optim/swarm.py          →     gallop/optim/swarm.py             small Swarm coordinator/facade
-                                       gallop/optim/swarm_representation.py  DoF layout/conversion/wrap/canonicalise
-                                       gallop/optim/swarm_initialisation.py  seeded LHC/Haar/KDE/MDB sampling
-                                       gallop/optim/swarm_updates.py     velocity/position/best/reset updates
-                                       gallop/optim/swarm_asu.py         ASU minimal-image/fragment placement
+gallop/optim/local.py          →     gallop/optim/local/ (package; __init__ facade + entrypoints/config/loop/losses/preparation/postprocess)
+gallop/optim/swarm.py          →     gallop/optim/swarm/ (package; __init__ facade + coordinator/representation/initialisation/updates/asu)
 gallop/optim/permutation.py    →     gallop/optim/permutation.py   S_k assignment, behind pso_perm setting, default off
                                      gallop/optim/schedules.py  ← extracted (F13)
                                      gallop/optim/settings.py   Settings (frozen dataclass, + backend fields)
@@ -698,4 +694,4 @@ edge); C3 dispatch rule → §3.1 predicates (compile tier only); Phase 7 →
 Phase 8 gated retirement; jaxtyping-always-on → conditional (D4); NewTypes →
 dropped (D3); `ChisqdInputs` → §5 contract with layouts and normalisation.
 Superseded visuals: the §3.1 import-direction diagram gains `core/backends/`
-and the `api→config→optim/core` conversion arrow for backend fields. PSO rework: §0.9 ground truth, §4 config rows, §10 contract, D38 gate; its layout is decomposed into focused `optim/swarm*.py` modules in Phase 6.5 while keeping the public `Swarm` facade and dynamics unchanged.
+and the `api→config→optim/core` conversion arrow for backend fields. PSO rework: §0.9 ground truth, §4 config rows, §10 contract, D38 gate; its layout is decomposed into the focused `optim/swarm/` package in Phase 6.5/B11 while keeping the public `Swarm` facade and dynamics unchanged.

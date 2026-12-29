@@ -12,8 +12,11 @@ import torch
 from gallop.core import chisqd, chisqd_inputs, geometry, intensities, restraints
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
-from gallop.optim import local, local_loop, seed_everything
+from gallop.optim import local, seed_everything
+from gallop.optim.local import entrypoints as local_minimise_module
+from gallop.optim.local import loop as local_loop
 from gallop.optim.settings import Settings
+from gallop.result import RunResult
 
 N_SAMPLES = 256
 
@@ -52,7 +55,7 @@ def _reference_settings() -> Settings:
 @pytest.fixture(autouse=True)
 def _cpu_reference_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep local-minimiser tests on the CPU reference path without compile overhead."""
-    monkeypatch.setattr(local, "Settings", _reference_settings)
+    monkeypatch.setattr(local_minimise_module, "Settings", _reference_settings)
 
 
 @pytest.fixture
@@ -305,16 +308,16 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """find_learning_rate logs an error without settings and computes the adjusted best rate from losses."""
-    caplog.set_level("ERROR", logger="gallop.optim.local")
+    caplog.set_level("ERROR", logger="gallop.optim.local.entrypoints")
     assert local.find_learning_rate(_famotidine, settings=None) is None
     assert "Minimiser Settings are needed" in caplog.text
     captured: dict[str, object] = {}
 
-    def fake_minimise(Crystal: object, **kwargs: object) -> local.RunResult:
+    def fake_minimise(Crystal: object, **kwargs: object) -> RunResult:
         """Record arguments and return a fixed loss trace."""
         del Crystal
         captured.update(kwargs)
-        return local.RunResult(
+        return RunResult(
             external=np.zeros((1, 1)),
             internal=np.zeros((1, 1)),
             chisqd=np.array([1.0]),
@@ -322,7 +325,7 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
             losses=np.array([5.0, 2.0, 3.0, 4.0, 6.0]),
         )
 
-    monkeypatch.setattr(local, "minimise", fake_minimise)
+    monkeypatch.setattr(local_minimise_module, "minimise", fake_minimise)
     settings = Settings(backend="reference")
     result = local.find_learning_rate(
         _famotidine,
@@ -823,7 +826,7 @@ def test_minimise_empty_restraint_lists_match_unrestrained_run(
     external, internal = _fixed_dofs(_famotidine)
     external = external[:16]
     internal = internal[:16]
-    results: dict[bool | None, local.RunResult] = {}
+    results: dict[bool | None, RunResult] = {}
     for use_restraints in (None, False, True):
         results[use_restraints] = local.minimise(
             _famotidine,
@@ -1003,7 +1006,7 @@ def test_minimise_fused_matches_reference_contract_and_values(
     """A short CUDA minimisation run matches the reference contract and numeric result arrays."""
     external, internal = _fixed_dofs(_famotidine)
 
-    def run(fused: bool) -> local.RunResult:
+    def run(fused: bool) -> RunResult:
         """Run one short CUDA minimisation on the fused or reference backend."""
         return local.minimise(
             _famotidine,
@@ -1052,10 +1055,10 @@ def test_find_learning_rate_auto_multiplier_and_constant_schedule(
     }
     current = {"losses": traces["rising"]}
 
-    def fake_minimise(Crystal: object, **kwargs: object) -> local.RunResult:
+    def fake_minimise(Crystal: object, **kwargs: object) -> RunResult:
         """Return one fixed loss trace controlled by the test."""
         del Crystal, kwargs
-        return local.RunResult(
+        return RunResult(
             external=np.zeros((1, 1)),
             internal=np.zeros((1, 1)),
             chisqd=np.array([1.0]),
@@ -1063,7 +1066,7 @@ def test_find_learning_rate_auto_multiplier_and_constant_schedule(
             losses=current["losses"],
         )
 
-    monkeypatch.setattr(local, "minimise", fake_minimise)
+    monkeypatch.setattr(local_minimise_module, "minimise", fake_minimise)
     settings = Settings(backend="reference")
     trials, losses, factor, best = local.find_learning_rate(
         _famotidine,

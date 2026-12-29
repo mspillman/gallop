@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 import torch
 
-from gallop.optim.local_config import LossSpec
+from gallop.optim.local.config import LossSpec
 
 
 def weighted_restraint_penalty(

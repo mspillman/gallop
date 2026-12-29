@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from gallop.optim.settings import Settings
-from gallop.optim.swarm_representation import SwarmConfig, SwarmRepresentation
-from gallop.optim.swarm_updates import (
+from gallop.optim.swarm.representation import SwarmConfig, SwarmRepresentation
+from gallop.optim.swarm.updates import (
     compute_velocity_update,
     reset_state,
     resolve_inertia,

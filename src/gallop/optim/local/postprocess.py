@@ -16,9 +16,9 @@ from gallop.core import chisqd as chisqd_core
 from gallop.core import chisqd_inputs, geometry, intensities
 from gallop.core.device import resolve_device
 from gallop.io.results import write_best_result_cif
-from gallop.optim.local_config import MinimiseConfig
-from gallop.optim.local_loop import ForwardOutput
-from gallop.optim.local_preparation import POTensors
+from gallop.optim.local.config import MinimiseConfig
+from gallop.optim.local.loop import ForwardOutput
+from gallop.optim.local.preparation import POTensors
 from gallop.result import RunResult
 
 

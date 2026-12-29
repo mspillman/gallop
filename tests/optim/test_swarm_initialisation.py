@@ -8,13 +8,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gallop.optim.swarm_initialisation import (
+from gallop.optim.swarm.initialisation import (
     _mdb_bin_centres,
     haar_quaternions,
     read_mdb_distributions,
     sample_initial_positions,
 )
-from gallop.optim.swarm_representation import DofCounts
+from gallop.optim.swarm.representation import DofCounts
 
 
 def test_haar_quaternions_unit_norm_and_seeded() -> None:
@@ -199,7 +199,7 @@ def test_sampling_skips_all_zero_mdb_row_with_warning(
         counts, n_particles=4, n_swarms=1, method="uniform", haar_init=False
     )
     np.random.seed(3)
-    with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm_initialisation"):
+    with caplog.at_level(logging.WARNING, logger="gallop.optim.swarm.initialisation"):
         samples = sample_initial_positions(
             counts,
             n_particles=4,

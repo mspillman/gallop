@@ -15,6 +15,7 @@ from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 from gallop.optim import local, seed_everything
 from gallop.optim.settings import Settings
+from gallop.result import RunResult
 
 
 def _famotidine_with_restraints(data_dir: Path) -> Crystal:
@@ -90,7 +91,7 @@ def _run_minimise(
     settings: Settings,
     n_iterations: int = 1,
     loss: str | Callable[..., torch.Tensor] | None = None,
-) -> local.RunResult:
+) -> RunResult:
     """Run a short local-minimisation with saved losses and gradients."""
     return local.minimise(
         structure,

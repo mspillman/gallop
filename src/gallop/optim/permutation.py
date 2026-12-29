@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from gallop.core.fragments import Fragment
     from gallop.optim.swarm import Swarm
 
-from gallop.optim.swarm_representation import wrapped_norm
+from gallop.optim.swarm.representation import wrapped_norm
 
 logger = logging.getLogger(__name__)
 
