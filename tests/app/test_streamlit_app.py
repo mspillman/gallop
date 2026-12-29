@@ -110,10 +110,12 @@ def _set_example_tiny_configuration(app: AppTest) -> None:
     _find_number_input(app, "Number of swarms").set_value(1)
     _find_number_input(app, "Number of particles per swarm").set_value(1)
     _find_number_input(app, "Total number of iterations per run").set_value(1)
-    _find_number_input(app, "Number of LO steps per GALLOP iteration").set_value(100)
+    _find_number_input(
+        app, "Number of local-optimisation (LO) steps per GALLOP iteration"
+    ).set_value(100)
     _find_number_input(app, "Cooldown iters").set_value(2)
     _find_checkbox(app, "Find learning rate").set_value(False)
-    _find_selectbox(app, "Device to perform LO").set_value("CPU")
+    _find_selectbox(app, "Device to perform local optimisation (LO)").set_value("CPU")
     app.run()
     assert not app.exception
 
@@ -186,7 +188,9 @@ def test_app_reports_small_one_cycle_lo_steps_without_exception(
     app = AppTest.from_file(str(app_path), default_timeout=30)
     app.run()
     assert not app.exception
-    _find_number_input(app, "Number of LO steps per GALLOP iteration").set_value(2)
+    _find_number_input(
+        app, "Number of local-optimisation (LO) steps per GALLOP iteration"
+    ).set_value(2)
     app.run()
     assert not app.exception
     errors = [str(element.value) for element in app.error]

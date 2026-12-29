@@ -14,8 +14,8 @@ arms; each cell is updated after every iteration and the driver resumes at cell
 level (complete cells are skipped; partial cells are overwritten from the start).
 Results are written to local-only, gitignored `tests/tools/pso_converge_results/`
 by default (use `--outdir` for a curated location). The real protocol is 100
-subswarms × 1000 particles (the historical GALLOP protocol): launch it with
-enough time / GPU budget after the refactor gate. A tiny CPU smoke path is
+subswarms × 1000 particles (the historical GALLOP protocol): launch it when a long
+GPU budget is available. A tiny CPU smoke path is
 provided for validating the tool itself (no timing claims):
 
     .venv/bin/python tests/tools/pso_converge.py --smoke
@@ -455,7 +455,7 @@ def run_cell(args: argparse.Namespace) -> int:
             settings=_local_settings,
             n_reflections=len(s.hkl),
             check_min=100,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             profile=False,

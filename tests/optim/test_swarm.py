@@ -490,7 +490,7 @@ def test_get_new_velocities_defaults_to_configured_global_update(
 def test_get_new_velocities_global_and_subswarm_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Global updates use one global best and append history; subswarm updates replace per block."""
+    """Global and subswarm updates both keep one current chi-squared value per subswarm."""
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
     settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     for global_update in (True, False):
@@ -514,7 +514,7 @@ def test_get_new_velocities_global_and_subswarm_paths(
         swarm.get_new_velocities(global_update=global_update, verbose=False)
         if global_update:
             expected_velocity = np.tile([0.0, 1.0], (4, 1))
-            expected_chisqd = [1.0, 2.0, 1.0, 2.0]
+            expected_chisqd = [1.0, 2.0]
         else:
             expected_velocity = np.array(
                 [[0.0, 1.0], [0.0, 1.0], [0.0, 2.0], [0.0, 2.0]]
@@ -528,7 +528,7 @@ def test_get_new_velocities_global_and_subswarm_paths(
 def test_global_update_progress_history_is_snapshotted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Global-update progress entries preserve the history at each velocity update."""
+    """Global-update progress snapshots keep one current value per subswarm."""
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
     swarm = Swarm(
         _synthetic_structure(),
@@ -548,8 +548,8 @@ def test_global_update_progress_history_is_snapshotted(
     swarm.velocity = np.zeros((4, 2))
     swarm.get_new_velocities(global_update=True, verbose=False)
     swarm.get_new_velocities(global_update=True, verbose=False)
-    assert swarm.best_subswarm_chisqd == [1.0, 2.0, 1.0, 2.0]
-    assert swarm.swarm_progress == [[1.0, 2.0], [1.0, 2.0, 1.0, 2.0]]
+    assert swarm.best_subswarm_chisqd == [1.0, 2.0]
+    assert swarm.swarm_progress == [[1.0, 2.0], [1.0, 2.0]]
 
 
 @pytest.mark.parametrize(
@@ -887,7 +887,7 @@ def test_update_position_overrides_n_swarms_with_real_subswarm_bookkeeping(
 def test_update_position_global_update_frequency_uses_real_velocity_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The run cadence switches the real velocity update between subswarm replacement and global append."""
+    """The run cadence switches between subswarm and global updates without growing subswarm state."""
     monkeypatch.setattr(swarm_module.np.random, "uniform", _uniform_ones)
     settings = _pso_settings(wrap=True, quat=False, asu=False, perm=False)
     swarm = Swarm(
@@ -922,7 +922,7 @@ def test_update_position_global_update_frequency_uses_real_velocity_path(
         global_update=False,
         verbose=False,
     )
-    assert len(swarm.best_subswarm_chisqd) == 6
+    assert len(swarm.best_subswarm_chisqd) == 3
     swarm.update_position(
         external=external,
         internal=internal,

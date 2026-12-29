@@ -21,11 +21,6 @@ def _d2_matrix(zm: np.ndarray) -> np.ndarray:
     )
 
 
-#
-# Things to add - extract occupancies from the ZM
-#
-
-
 class Fragment(object):
     """
     The GALLOP representation of Z-matrices.

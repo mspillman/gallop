@@ -448,7 +448,7 @@ def test_general_settings_updates_run_controls_temperature_and_name(
             "Data collection temperature / K": 150.0,
         },
         checkboxes={
-            "Save animation of trajectory of best particle during LO": True,
+            "Save animation of trajectory of best particle during local optimisation (LO)": True,
         },
         texts={"Crystal name (optional)": "My Crystal"},
     )
@@ -503,7 +503,7 @@ def test_local_settings_maps_multiple_gpus_to_particle_division(
     _configure_cuda(monkeypatch, available=True, device_count=2)
     captured = _install_settings_widgets(
         monkeypatch,
-        selectboxes={"Device to perform LO": "Multiple GPUs"},
+        selectboxes={"Device to perform local optimisation (LO)": "Multiple GPUs"},
         numbers={
             "Enter % of particles to run on 0 = GPU0": 70.0,
             "Enter % of particles to run on 1 = GPU1": 30.0,
@@ -567,8 +567,12 @@ def test_local_settings_parses_comma_separated_po_axis(
     _configure_cuda(monkeypatch, available=False, device_count=0)
     _install_settings_widgets(
         monkeypatch,
-        checkboxes={"Include PO correction": True},
-        texts={"Miller Indices for PO axis (separated by commas)": "1, 0, -1"},
+        checkboxes={
+            "Include March-Dollase preferred-orientation (PO) correction": True
+        },
+        texts={
+            "Miller indices for the preferred-orientation (PO) axis (separated by commas)": "1, 0, -1"
+        },
     )
     run_settings, _ = ui_settings.local_settings(
         loaded_run.model_copy(deep=True),
@@ -592,8 +596,12 @@ def test_local_settings_keeps_existing_po_axis_when_input_invalid(
     _configure_cuda(monkeypatch, available=False, device_count=0)
     captured = _install_settings_widgets(
         monkeypatch,
-        checkboxes={"Include PO correction": True},
-        texts={"Miller Indices for PO axis (separated by commas)": "one,0,0"},
+        checkboxes={
+            "Include March-Dollase preferred-orientation (PO) correction": True
+        },
+        texts={
+            "Miller indices for the preferred-orientation (PO) axis (separated by commas)": "one,0,0"
+        },
     )
     run_settings, _ = ui_settings.local_settings(
         loaded_run.model_copy(deep=True),
@@ -834,7 +842,8 @@ def test_local_settings_clamps_non_one_cycle_cooldown_to_lo_steps(
     loaded_ui = UIState()
     _configure_cuda(monkeypatch, available=False, device_count=0)
     _install_settings_widgets(
-        monkeypatch, numbers={"Number of LO steps per GALLOP iteration": 2}
+        monkeypatch,
+        numbers={"Number of local-optimisation (LO) steps per GALLOP iteration": 2},
     )
     run_settings, _ = ui_settings.local_settings(
         loaded_run.model_copy(deep=True),

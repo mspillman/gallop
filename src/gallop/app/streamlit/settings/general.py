@@ -67,7 +67,7 @@ def general_settings(
                     "https://pytorch.org/docs/stable/notes/randomness.html"
                 )
             ui_state.animate_structure = st.checkbox(
-                "Save animation of trajectory of best particle during LO",
+                "Save animation of trajectory of best particle during local optimisation (LO)",
                 value=loaded_ui.animate_structure,
             )
             if ui_state.animate_structure:

@@ -153,6 +153,25 @@ def calc_prof_chisqd(
         weights (PyTorch Tensor):                Tensor of (1/esd)**2 values, Precalculated to
                                                     save time. Shape (n_points,).
         profile (PyTorch Tensor):                Tensor of the PIK profile, Shape (n_points, 3)
+        M (Tensor, optional):                    Precomputed ``B diag(w) B^T`` matrix of
+                                                    shape (n_reflections, n_reflections),
+                                                    where ``B`` is ``baseline_peaks`` and
+                                                    ``w`` is ``weights``.
+        b (Tensor, optional):                    Precomputed ``B @ ones`` vector of shape
+                                                    (n_reflections,).
+        c (Tensor, optional):                    Precomputed ``B @ (w * observed)`` vector
+                                                    of shape (n_reflections,), where
+                                                    ``observed`` is ``profile[:, 1]``.
+        D (Tensor, optional):                    Precomputed scalar ``sum(w * observed**2)``.
+        n_points (int, optional):                Number of contributing profile points
+                                                    represented by the identity constants;
+                                                    defaults to ``profile.shape[0]``.
+
+    When all of ``M``, ``b``, ``c`` and ``D`` are supplied, the profile
+    chi-squared is evaluated through the exact algebraic identity without
+    materialising the profile; otherwise only ``baseline_peaks``, ``profile``,
+    ``scale_numerator`` and ``weights`` are used and the profile is computed
+    directly.
 
     Returns:
         PyTorch Tensor: A tensor with shape (n_particles,) containing the profile

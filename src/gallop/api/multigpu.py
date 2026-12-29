@@ -93,7 +93,7 @@ def run_gpu_worker(task: GpuTask) -> GpuResult:
         n_reflections=task.config.n_reflections,
         learning_rate=task.config.learning_rate,
         save_trajectories=task.config.save_trajectories,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=task.config.use_progress_bar,
         verbose=task.config.verbose,
         profile=task.config.profile,

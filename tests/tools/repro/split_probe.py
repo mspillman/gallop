@@ -99,7 +99,7 @@ ext, intn = sw.get_initial_positions()
 ext, intn = np.asarray(ext), np.asarray(intn)
 
 base_settings = local.get_minimiser_settings(s2)
-base_settings.update(dict(n_iterations=ITERS, n_cooldown=20, save_CIF=False,
+base_settings.update(dict(n_iterations=ITERS, n_cooldown=20, save_cif=False,
                           learning_rate=3e-2, verbose=False,
                           use_progress_bar=False, check_min=10 ** 9))
 

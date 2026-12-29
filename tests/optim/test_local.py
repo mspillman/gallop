@@ -211,7 +211,7 @@ def test_minimise_result_contract_and_profile_outputs(_famotidine: Crystal) -> N
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -242,7 +242,7 @@ def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) ->
         n_cooldown=2,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -255,7 +255,7 @@ def test_minimise_improves_chi_squared_from_fixed_start(_famotidine: Crystal) ->
 def test_minimise_leaves_ignore_H_atoms_unchanged_and_writes_no_cif_when_disabled(
     _famotidine: Crystal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The ignore-H flag is left unchanged and save_CIF=False writes no files in the working directory."""
+    """The ignore-H flag is left unchanged and save_cif=False writes no files in the working directory."""
     external, internal = _fixed_dofs(_famotidine)
     monkeypatch.chdir(tmp_path)
     _famotidine.ignore_H_atoms = True
@@ -269,7 +269,7 @@ def test_minimise_leaves_ignore_H_atoms_unchanged_and_writes_no_cif_when_disable
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -293,7 +293,7 @@ def test_minimise_torsion_shadowing_requires_internal_coordinates(
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -344,7 +344,7 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
     assert factor == pytest.approx(0.75)
     assert best == pytest.approx(0.75 * trials[1])
     assert captured["learning_rate_schedule"] == "array"
-    assert captured["save_CIF"] is False
+    assert captured["save_cif"] is False
     assert captured["save_loss"] is True
 
 
@@ -360,13 +360,13 @@ def test_minimise_optional_outputs_and_po_factor(_famotidine: Crystal) -> None:
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
         learning_rate=0.02,
         include_PO=True,
-        PO_axis=(0, 1, 0),
+        po_axis=(0, 1, 0),
         save_trajectories=True,
         save_grad=True,
         save_loss=True,
@@ -392,7 +392,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             optimizer=name,
@@ -411,7 +411,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             optimizer="not-an-optimizer",
@@ -427,7 +427,7 @@ def test_minimise_optimizer_selection_and_errors(_famotidine: Crystal) -> None:
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             optimizer=object(),
@@ -450,7 +450,7 @@ def test_minimise_accepts_duck_typed_custom_optimizer(_famotidine: Crystal) -> N
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         optimizer=optimizer,
@@ -520,7 +520,7 @@ def test_minimise_loop_applies_learning_rate_schedules(
             n_cooldown=n_cooldown,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule=schedule,
@@ -559,7 +559,7 @@ def test_minimise_unknown_schedule_raises_before_first_step(
             n_cooldown=2,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             optimizer=optimizer,
@@ -595,7 +595,7 @@ def test_minimise_rejects_invalid_1cycle_cooldown_before_first_step(
             n_cooldown=n_cooldown,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             optimizer=optimizer,
@@ -620,7 +620,7 @@ def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -638,7 +638,7 @@ def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -648,6 +648,34 @@ def test_minimise_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
     assert ignored.best_chisqd_with_h != pytest.approx(
         float(ignored.chisqd.min()), rel=1e-6
     )
+
+
+def test_minimise_profile_h_inclusive_chisqd_contract(_famotidine: Crystal) -> None:
+    """Profile runs with H included report H-inclusive intensity chi-squared separately."""
+    external, internal = _fixed_dofs(_famotidine)
+    _famotidine.ignore_H_atoms = False
+    result = local.minimise(
+        _famotidine,
+        external=external[:4],
+        internal=internal[:4],
+        n_samples=4,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_cif=False,
+        use_progress_bar=False,
+        verbose=False,
+        profile=True,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert result.best_chisqd_with_h is not None
+    assert np.isfinite(result.best_chisqd_with_h)
+    assert result.best_chisqd_with_h != pytest.approx(float(result.chisqd.min()))
+    assert result.profile_chisqd is not None
+    assert result.best_chisqd_with_h != pytest.approx(result.profile_chisqd)
 
 
 def test_minimise_restraint_objective_and_gradients(_famotidine: Crystal) -> None:
@@ -666,7 +694,7 @@ def test_minimise_restraint_objective_and_gradients(_famotidine: Crystal) -> Non
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -685,7 +713,7 @@ def test_minimise_restraint_objective_and_gradients(_famotidine: Crystal) -> Non
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -764,7 +792,7 @@ def test_minimise_restraint_weighting_modes_scale_penalty(_famotidine: Crystal) 
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -802,7 +830,7 @@ def test_minimise_active_restraints_reduce_penalty_and_loss(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -839,7 +867,7 @@ def test_minimise_empty_restraint_lists_match_unrestrained_run(
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -893,7 +921,7 @@ def test_minimise_restraint_indices_follow_ignore_h_setting(
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -944,7 +972,7 @@ def test_minimise_torsion_shadowing_restores_full_internal_width_and_signs(
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -989,7 +1017,7 @@ def test_minimise_leaves_ignore_h_unchanged_after_post_processing_failure(
             n_cooldown=1,
             device=torch.device("cpu"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -1020,7 +1048,7 @@ def test_minimise_fused_matches_reference_contract_and_values(
             n_cooldown=1,
             device=torch.device("cuda"),
             dtype=torch.float32,
-            save_CIF=False,
+            save_cif=False,
             use_progress_bar=False,
             verbose=False,
             learning_rate_schedule="constant",
@@ -1123,7 +1151,7 @@ def test_minimise_small_particle_subset_computes_profile_without_broadcast_error
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -1149,7 +1177,7 @@ def test_minimise_profile_objective_with_reflection_subset(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         profile=True,
@@ -1176,7 +1204,7 @@ def test_minimise_postprocessing_honours_reflection_and_dw_options(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         include_dw_factors=False,
@@ -1192,7 +1220,7 @@ def test_minimise_postprocessing_honours_reflection_and_dw_options(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         include_dw_factors=False,
@@ -1237,7 +1265,7 @@ def test_minimise_best_particle_reference_uses_configured_dtype(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=dtype,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -1266,7 +1294,7 @@ def test_minimise_does_not_mutate_input_degree_arrays(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",
@@ -1292,7 +1320,7 @@ def test_minimise_auto_start_time_is_used_in_cif_filename(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=True,
+        save_cif=True,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",

@@ -59,7 +59,7 @@ def select_device(
         device_options = ["CPU"]
         loaded_device = "CPU"
     options = get_options(loaded_device, device_options)
-    selected_device = st.selectbox("Device to perform LO", options)
+    selected_device = st.selectbox("Device to perform local optimisation (LO)", options)
     if selected_device != "Multiple GPUs":
         return label_to_device(selected_device), None
     st.write("Note: no progress bars in multi-GPU mode")

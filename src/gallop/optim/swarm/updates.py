@@ -255,10 +255,10 @@ def update_velocity_step(
             col_period=col_period,
             quat_slices=quat_slices,
         )
-        for j in range(swarm.n_swarms):
-            begin = j * subswarm
-            end = (j + 1) * subswarm
-            swarm.best_subswarm_chisqd.append(best_chisqd[begin:end].min())
+        swarm.best_subswarm_chisqd = [
+            float(best_chisqd[j * subswarm : (j + 1) * subswarm].min())
+            for j in range(swarm.n_swarms)
+        ]
         swarm.swarm_progress.append(list(swarm.best_subswarm_chisqd))
     else:
         subswarm_best: list[float] = []

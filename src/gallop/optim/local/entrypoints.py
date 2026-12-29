@@ -117,7 +117,7 @@ def find_learning_rate(
         learning_rate=trial_values,
         learning_rate_schedule="array",
         run=-1,
-        save_CIF=False,
+        save_cif=False,
         save_loss=True,
         save_trajectories=save_trajectories,
         use_progress_bar=use_progress_bar,
@@ -196,12 +196,12 @@ def minimise(
     include_dw_factors: bool | None = None,
     chisqd_solved: float | None = None,
     use_progress_bar: bool = True,
-    save_CIF: bool = True,
+    save_cif: bool = True,
     progress_callback: Callable[[int, int, float], None] | None = None,
     use_restraints: bool | None = None,
     restraint_weight_type: str | None = None,
     include_PO: bool | None = None,
-    PO_axis: tuple[int, int, int] | None = None,
+    po_axis: tuple[int, int, int] | None = None,
     notebook: bool = False,
     profile: bool = False,
     step: int = 1,
@@ -272,11 +272,11 @@ def minimise(
         verbose (bool, optional): Log information during the run.
             Defaults to False.
         print_every (int, optional):    If verbose is True, then how frequently
-            to print out the information on the run progress. Also controls
+            to log the information on the run progress. Also controls
             how often the best chisqd value is updated for the progress-bar.
-        betas (list, optional): beta1 and beta2 values to use in Adam. Defaults
-            to [0.9, 0.9] (if None set) which is equivalent to
-            [beta1=0.9, beta2=0.9]
+        betas (tuple[float, float] | list[float], optional): beta1 and beta2
+            values to use in Adam. Defaults to (0.9, 0.9) when None, which is
+            equivalent to beta1=0.9 and beta2=0.9.
         eps (float, optional): Epsilon value to use in Adam or Adam derived
             optimizers. Defaults to 1e-8.
         loss (str or function, optional):   Pytorch requires a scalar to
@@ -335,7 +335,7 @@ def minimise(
             If None, then this is ignored. Defaults to None.
         use_progress_bar (bool, optional): Use a progress bar to provide visual
             feedback on run progress. Defaults to True.
-        save_CIF (bool, optional): Save a CIF of the best structure found
+        save_cif (bool, optional): Save a CIF of the best structure found
             after optimising. Defaults to True.
         progress_callback (callable, optional): Optional callback receiving
             (iteration, total_iterations, min_chisqd) for UI progress.
@@ -351,7 +351,7 @@ def minimise(
         include_PO (bool, optional): Include a preferred orientation correction
             to the intensities during optimization. Defaults to the configured
             settings value.
-        PO_axis (tuple, optional): The axis along which to apply the
+        po_axis (tuple, optional): The axis along which to apply the
             March-Dollase PO correction. Defaults to the configured settings
             value.
         notebook (bool, optional): If the code is running in a Jupyter notebook,
@@ -397,12 +397,12 @@ def minimise(
         include_dw_factors=include_dw_factors,
         chisqd_solved=chisqd_solved,
         use_progress_bar=use_progress_bar,
-        save_CIF=save_CIF,
+        save_cif=save_cif,
         progress_callback=progress_callback,
         use_restraints=use_restraints,
         restraint_weight_type=restraint_weight_type,
         include_PO=include_PO,
-        PO_axis=PO_axis,
+        po_axis=po_axis,
         notebook=notebook,
         profile=profile,
         step=step,

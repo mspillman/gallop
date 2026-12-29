@@ -414,7 +414,7 @@ for i in range(N_ITERS):
         settings=_local_settings,
         n_reflections=len(s.hkl),
         check_min=100,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         profile=_profile,

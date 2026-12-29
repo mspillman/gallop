@@ -99,12 +99,12 @@ def _base_overrides(**overrides: Any) -> MinimiseOverrides:
         "include_dw_factors": None,
         "chisqd_solved": None,
         "use_progress_bar": False,
-        "save_CIF": False,
+        "save_cif": False,
         "progress_callback": None,
         "use_restraints": None,
         "restraint_weight_type": None,
         "include_PO": None,
-        "PO_axis": None,
+        "po_axis": None,
         "notebook": False,
         "profile": False,
         "step": 1,
@@ -159,7 +159,7 @@ def test_resolve_config_applies_settings_defaults_and_explicit_overrides() -> No
     assert config.optimiser.optimizer == "Yogi"
     assert config.optimiser.loss == "sse"
     assert config.model.include_PO is True
-    assert config.model.PO_axis == (1, 0, 0)
+    assert config.model.po_axis == (1, 0, 0)
     assert config.model.use_restraints is True
     assert config.model.dtype is torch.float32
     assert config.model.n_reflections == 12
@@ -214,7 +214,7 @@ def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> 
             step=2,
             verbose=True,
             print_every=5,
-            save_CIF=True,
+            save_cif=True,
         ),
     )
     assert config.backend.geometry_backend == "fused"
@@ -230,7 +230,7 @@ def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> 
     assert config.model.step == 2
     assert config.output.verbose is True
     assert config.output.print_every == 5
-    assert config.output.save_CIF is True
+    assert config.output.save_cif is True
 
 
 def test_resolve_config_validates_1cycle_cooldown_window() -> None:

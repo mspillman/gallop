@@ -1,4 +1,11 @@
-"""Typed run settings, composed section models and application UI state."""
+"""Typed run settings, composed section models and application UI state.
+
+Persisted settings keys retain the historical DASH-era casing used by the
+packaged ``Default.json`` and user settings files, including ``n_GALLOP_runs``,
+``n_GALLOP_iters``, ``n_LO_iters``, ``include_PO``, ``PO_axis`` and ``Z_prime``.
+Python code should treat those names as the serialized schema rather than
+renaming individual fields.
+"""
 
 from __future__ import annotations
 

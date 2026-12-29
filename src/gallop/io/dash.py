@@ -31,9 +31,11 @@ def get_DASH_inverse_covariance_matrix(
         j = i + 1
         for corr in off_diag_elements[i]:
             if j >= n_refl:
-                raise ValueError(
-                    "too many correlation entries for the reflection count"
-                )
+                if float(corr) != 0.0:
+                    raise ValueError(
+                        "too many non-zero correlation entries for the reflection count"
+                    )
+                continue
             if float(corr) >= percentage_cutoff_inv_cov:
                 matrix[i, j] = 0.01 * sigma_array[i] * sigma_array[j] * float(corr)
                 matrix[j, i] += matrix[i, j]
@@ -105,8 +107,14 @@ def read_DASH_hcv(
     hkl = np.asarray(hkl_rows, dtype=np.int64)
     intensity = np.asarray(intensities, dtype=np.float64)
     sigma = np.asarray(sigma_values, dtype=np.float64)
+    trimmed_correlations = [
+        row_correlations[: max(n_refl - 1 - index, 0)]
+        for index, row_correlations in enumerate(correlations)
+    ]
     inverse_covariance = get_DASH_inverse_covariance_matrix(
-        correlations, sigma, percentage_cutoff_inv_cov=percentage_cutoff_inv_cov
+        trimmed_correlations,
+        sigma,
+        percentage_cutoff_inv_cov=percentage_cutoff_inv_cov,
     )
     return hkl, intensity, sigma, inverse_covariance
 

@@ -1,6 +1,6 @@
 """
-GALLOP Crystal class, used to hold all of the information need for GALLOP SDPD
-attempts.
+Crystal structure record holding atoms, reflections, space-group data and
+optimisation state for GALLOP SDPD runs.
 """
 
 import json
@@ -115,7 +115,7 @@ class Crystal:
         self.profile: list[float] | np.ndarray = []
         self.baseline_peaks: list[float] | np.ndarray = []
         self.n_contributing_peaks: list[float] | np.ndarray = []
-        self.PawleyChiSq: str | float | None = None
+        self.pawley_chisq: str | float | None = None
         self.centrosymmetric: bool | None = None
         self.affine_matrices: np.ndarray | None = None
         self.cif_dw_factors: dict[str, float] | None = None
@@ -290,10 +290,10 @@ class Crystal:
         self.sg_setting = data.sg_setting
         self.unit_cell = data.unit_cell
         if data.single_crystal:
-            self.PawleyChiSq = "Single Crystal"
+            self.pawley_chisq = "Single Crystal"
             self.source = "dash single crystal"
         else:
-            self.PawleyChiSq = data.pawley_chi_sq
+            self.pawley_chisq = data.pawley_chi_sq
             self.source = data.source.value
         if data.twotheta is not None and data.twotheta.size:
             self.dspacing = self.get_resolution(data.twotheta)

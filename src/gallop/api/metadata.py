@@ -73,6 +73,14 @@ def backend_disable_state() -> dict[str, bool]:
     }
 
 
+def merge_disable_state(*states: Mapping[str, Any] | None) -> dict[str, bool]:
+    """Merge backend disable flags from several metadata-like mappings."""
+    merged: dict[str, bool] = {}
+    for flag in _DISABLE_FLAGS:
+        merged[flag] = any(bool(state.get(flag)) for state in states if state)
+    return merged
+
+
 def fallback_note_list(value: Any) -> list[str]:
     """Return full fallback-note strings from a joined string or note sequence."""
     if value is None:

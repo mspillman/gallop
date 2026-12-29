@@ -39,6 +39,16 @@ def test_topas_matrix_parses_negative_values() -> None:
     assert matrix[1, 1] == 0.75
 
 
+def test_topas_matrix_parses_concatenated_positive_and_negative_tokens() -> None:
+    """Concatenated signed covariance values preserve positives and all negatives."""
+    lines = [
+        ["iprm", "1", "0.5-0.25-0.125"],
+        ["iprm", "2", "-1.0-2.0-3.0"],
+    ]
+    matrix = topas.get_TOPAS_matrix(lines)
+    assert matrix.tolist() == [[0.5, -0.25, -0.125], [-1.0, -2.0, -3.0]]
+
+
 def test_topas_output_loads_cell_reflections_and_inverse_covariance(
     tmp_path: Path,
 ) -> None:

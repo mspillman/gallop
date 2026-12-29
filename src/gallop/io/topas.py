@@ -2,12 +2,33 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 from pymatgen.core.lattice import Lattice
 
 from gallop.core.space_group import resolve_space_group
 from gallop.io.models import DataSource, PxrdData
 from gallop.io.parsing import parse_float, parse_int
+
+_TOPAS_NUMBER_RE = re.compile(r"[+-]?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:[eE][+-]?\d+)?")
+
+
+def _parse_topas_row_values(item: str, line_no: int) -> list[float]:
+    """Parse one TOPAS covariance token containing concatenated signed values."""
+    values: list[float] = []
+    position = 0
+    while position < len(item):
+        match = _TOPAS_NUMBER_RE.match(item, position)
+        if match is None:
+            raise ValueError(
+                f"malformed TOPAS covariance value {item!r} on row {line_no}"
+            )
+        values.append(float(match.group(0)))
+        position = match.end()
+    if not values:
+        raise ValueError(f"malformed TOPAS covariance value {item!r} on row {line_no}")
+    return values
 
 
 def get_TOPAS_matrix(lines: list[list[str]]) -> np.ndarray:
@@ -21,18 +42,7 @@ def get_TOPAS_matrix(lines: list[list[str]]) -> np.ndarray:
             try:
                 row.append(float(item))
             except ValueError:
-                minus_indices = [i for i, char in enumerate(item) if char == "-"]
-                split = item.split("-")
-                if len(minus_indices) > 1 and len(split) >= 3:
-                    row.append(-1.0 * float(split[1]))
-                    row.append(-1.0 * float(split[2]))
-                elif len(split) >= 2 and split[0]:
-                    row.append(float(split[0]))
-                    row.append(-1.0 * float(split[1]))
-                else:
-                    raise ValueError(
-                        f"malformed TOPAS covariance value {item!r} on row {line_no}"
-                    ) from None
+                row.extend(_parse_topas_row_values(item, line_no))
         matrix.append(row)
     array = np.asarray(matrix, dtype=np.float64)
     if array.ndim != 2:

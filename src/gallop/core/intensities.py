@@ -154,22 +154,11 @@ def apply_MD_PO_correction(
 # Intensity reference body and compiled tier.
 #
 # The reference body expands the asymmetric unit with the setting-aware affine
-# matrices and evaluates the full-cell structure factor. It has no
-# space-group-specific branches: the same traceable PyTorch operations serve
-# every space group and every setting. On non-Triton CUDA the compiled body is
-# substantially faster than the eager reference (measured warm compile/reference
-# ratio ~0.35 on the packaged Famotidine example), so automatic selection
-# chooses the compile tier for CUDA inputs. On CPU the compiled body is also
-# faster once warm (~8-13x, ratio ~0.08-0.12), but the first compiled call costs
-# several seconds (~6 s), a break-even of a few hundred calls (~200-260) against
-# ~50,000 intensity calls in a default 100-iteration x 500-local-iteration run;
-# automatic CPU compilation would impose that multi-second first call and a
-# C++/Inductor toolchain dependency on every CPU install and single-call use, so
-# CPU auto-selection stays on the eager reference while explicit
-# backend="compile" remains available for long CPU runs. Compilation is
-# controlled by the explicit allow_compile and compile_mode arguments resolved
-# from Settings; the measurements live in
-# tests/baselines/compile_vs_reference.json.
+# matrices and evaluates the full-cell structure factor without
+# space-group-specific branches. Compile-tier selection policy, measured
+# timings and break-even rationale are documented canonically in
+# :func:`gallop.core.backends.selector.resolve_intensity_backend`; the raw
+# measurements live in tests/baselines/compile_vs_reference.json.
 # ---------------------------------------------------------------------------
 
 _COMPILE_MODES = frozenset({"default", "reduce-overhead"})
@@ -203,14 +192,11 @@ def calculate_intensities(
             Non-sample-major coordinates are consumed directly only by the
             fused Triton path; lower tiers receive a contiguous permuted copy.
         backend: Explicit backend name or ``None``/"auto" for automatic
-            selection. Automatic selection only chooses the compile tier for
-            CUDA inputs: on CPU the compiled body is ~8-13x faster once warm
-            but the first call costs ~6 s (break-even of a few hundred calls,
-            ~200-260, against ~50,000 intensity calls in a default run) and adds
-            a C++/Inductor toolchain dependency to every install and single-call
-            use, whereas an explicit ``"compile"`` request remains available on
-            CPU for long runs. On non-Triton CUDA the measured warm
-            compile/reference ratio is ~0.35.
+            selection. Automatic selection chooses the compile tier only for
+            CUDA inputs; see
+            :func:`gallop.core.backends.selector.resolve_intensity_backend` for
+            the measured policy rationale and
+            ``tests/baselines/compile_vs_reference.json`` for the timings.
         allow_compile: Whether the compile tier may be used.
         compile_mode: ``torch.compile`` mode for the compile tier.
 

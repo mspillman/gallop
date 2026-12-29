@@ -72,7 +72,7 @@ def best_particle_reference(
                 po_tensors.factor[best_index].cpu().reshape(1, 1),
             )
 
-    if ignore_H_setting:
+    if ignore_H_setting or model.profile:
         chisqd_h = chisqd_core.calc_int_chisqd(
             best_intensities,
             inverse_covariance_matrix=best_inputs.inv_cov,
@@ -153,7 +153,7 @@ def postprocess_result(
         result.gradients = forward.gradients
     if po_tensors is not None:
         result.md_factor = po_tensors.factor.detach().cpu().numpy() ** 2
-        result.po_axis = model.PO_axis
-    if output.save_CIF:
+        result.po_axis = model.po_axis
+    if output.save_cif:
         write_best_result_cif(crystal, result, forward.start_time, model.n_reflections)
     return result

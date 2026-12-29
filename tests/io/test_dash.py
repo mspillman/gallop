@@ -56,6 +56,21 @@ def test_dash_auxiliary_readers(data_dir: Path) -> None:
     assert inv_cov.shape == (228, 228)
 
 
+def test_dash_hcv_allows_trailing_zero_correlations(tmp_path: Path) -> None:
+    """Trailing zero correlation entries beyond the remaining reflections are accepted."""
+    path = tmp_path / "synthetic.hcv"
+    path.write_text(
+        "1 0 0 10.0 1.0 1 50.0 0.0 0.0\n0 1 0 8.0 1.0 2 25.0 0.0\n0 0 1 5.0 1.0 3 0.0\n"
+    )
+    hkl, intensity, sigma, inv_cov = dash.read_DASH_hcv(str(path))
+    assert hkl.shape == (3, 3)
+    assert intensity.tolist() == [10.0, 8.0, 5.0]
+    assert sigma.tolist() == [1.0, 1.0, 1.0]
+    assert inv_cov.shape == (3, 3)
+    assert inv_cov[0, 1] == pytest.approx(0.5)
+    assert inv_cov[1, 2] == pytest.approx(0.25)
+
+
 def test_dash_inverse_covariance_matrix_cutoff_and_diagonal() -> None:
     """Inverse covariance populates diagonals as sigma squared and honours the correlation cutoff."""
     off_diag = [[50.0], [10.0], []]

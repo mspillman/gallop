@@ -132,7 +132,7 @@ def plot_profile(struct: Crystal, result: RunResult, i: int) -> None:
         profile_chisqd = result.profile_chisqd
         profile = struct.profile
         calculated_profile = result.calculated_profile
-        pawley_chisqd = struct.PawleyChiSq
+        pawley_chisqd = struct.pawley_chisq
         if (
             best_chisqd_with_h is None
             or profile_chisqd is None

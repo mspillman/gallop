@@ -16,6 +16,7 @@ from gallop.api.metadata import (
     backend_disable_state,
     combine_fallback_notes,
     merge_backend_metadata,
+    merge_disable_state,
     resolved_backend_metadata,
 )
 from gallop.api.multigpu import MultiGpuBackend
@@ -186,28 +187,7 @@ class Runner:
         """Refresh runner metadata for fused or compile fallbacks and return a copy."""
         reported = dict(result_metadata or {})
         core_state = backend_disable_state()
-        combined_state = {
-            "geometry_fused_disabled": bool(
-                core_state["geometry_fused_disabled"]
-                or self.metadata.get("geometry_fused_disabled")
-                or reported.get("geometry_fused_disabled")
-            ),
-            "intensities_fused_disabled": bool(
-                core_state["intensities_fused_disabled"]
-                or self.metadata.get("intensities_fused_disabled")
-                or reported.get("intensities_fused_disabled")
-            ),
-            "restraints_fused_disabled": bool(
-                core_state["restraints_fused_disabled"]
-                or self.metadata.get("restraints_fused_disabled")
-                or reported.get("restraints_fused_disabled")
-            ),
-            "compile_disabled": bool(
-                core_state["compile_disabled"]
-                or self.metadata.get("compile_disabled")
-                or reported.get("compile_disabled")
-            ),
-        }
+        combined_state = merge_disable_state(core_state, self.metadata, reported)
         resolved = resolved_backend_metadata(
             self.settings,
             is_cuda=self.device.type == "cuda",
@@ -368,11 +348,11 @@ class Runner:
             Z_prime=settings.Z_prime,
             restraint_weight_type=settings.restraint_weight_type,
             include_PO=settings.include_PO,
-            PO_axis=settings.PO_axis,
+            po_axis=settings.PO_axis,
             profile=self.request.profile,
             step=self.request.step,
             save_trajectories=self.request.save_trajectories,
-            save_CIF=self.request.save_cif,
+            save_cif=self.request.save_cif,
             run=iteration,
             start_time=start_time,
             use_progress_bar=self.request.use_progress_bar,

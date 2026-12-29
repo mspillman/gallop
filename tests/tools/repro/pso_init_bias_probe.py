@@ -80,7 +80,7 @@ def harvest(s):
     sw = make_swarm(s)
     external, internal = sw.get_initial_positions()
     settings = local.get_minimiser_settings(s)
-    settings.update(dict(save_CIF=False, use_progress_bar=False, verbose=False))
+    settings.update(dict(save_cif=False, use_progress_bar=False, verbose=False))
     # NOTE: start_time must be the fixed start of the run, as in pso_bench.py -
     # the minimiser uses it for its time budget, so a fresh timestamp per
     # iteration silently changes the protocol (and the results).

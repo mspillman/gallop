@@ -530,7 +530,7 @@ def compute_minimise(
         check_min=100,
         learning_rate=0.05,
         learning_rate_schedule="1cycle",
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         print_every=1000,

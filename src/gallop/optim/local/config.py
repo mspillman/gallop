@@ -57,7 +57,7 @@ class ModelPolicy:
     include_dw_factors: bool
     restraint_weight_type: str
     include_PO: bool
-    PO_axis: tuple[int, int, int]
+    po_axis: tuple[int, int, int]
     use_restraints: bool
     profile: bool
     step: int
@@ -76,7 +76,7 @@ class OutputPolicy:
     save_loss: bool
     chisqd_solved: float | None
     use_progress_bar: bool
-    save_CIF: bool
+    save_cif: bool
     progress_callback: Callable[[int, int, float], None] | None
     notebook: bool
 
@@ -133,12 +133,12 @@ class MinimiseOverrides:
     include_dw_factors: bool | None
     chisqd_solved: float | None
     use_progress_bar: bool
-    save_CIF: bool
+    save_cif: bool
     progress_callback: Callable[[int, int, float], None] | None
     use_restraints: bool | None
     restraint_weight_type: str | None
     include_PO: bool | None
-    PO_axis: tuple[int, int, int] | None
+    po_axis: tuple[int, int, int] | None
     notebook: bool
     profile: bool
     step: int
@@ -235,7 +235,7 @@ def resolve_config(
     include_po = (
         settings.include_PO if overrides.include_PO is None else overrides.include_PO
     )
-    po_axis = settings.PO_axis if overrides.PO_axis is None else overrides.PO_axis
+    po_axis = settings.PO_axis if overrides.po_axis is None else overrides.po_axis
     use_restraints = _resolve_restraint_flag(crystal, overrides.use_restraints)
 
     geometry_backend = (
@@ -275,7 +275,7 @@ def resolve_config(
         include_dw_factors=include_dw_factors,
         restraint_weight_type=restraint_weight_type,
         include_PO=include_po,
-        PO_axis=po_axis,
+        po_axis=po_axis,
         use_restraints=use_restraints,
         profile=overrides.profile,
         step=overrides.step,
@@ -290,7 +290,7 @@ def resolve_config(
         save_loss=overrides.save_loss,
         chisqd_solved=overrides.chisqd_solved,
         use_progress_bar=overrides.use_progress_bar,
-        save_CIF=overrides.save_CIF,
+        save_cif=overrides.save_cif,
         progress_callback=overrides.progress_callback,
         notebook=overrides.notebook,
     )

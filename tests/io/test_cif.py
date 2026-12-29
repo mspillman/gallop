@@ -150,7 +150,7 @@ def test_write_best_result_cif_writes_named_cif_and_restores_state(
         n_cooldown=1,
         device=torch.device("cpu"),
         dtype=torch.float32,
-        save_CIF=False,
+        save_cif=False,
         use_progress_bar=False,
         verbose=False,
         learning_rate_schedule="constant",

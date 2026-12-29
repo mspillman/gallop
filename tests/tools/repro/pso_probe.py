@@ -74,7 +74,7 @@ swarm = Swarm(s, n_particles=N_PARTICLES, n_swarms=N_SWARMS,
               inertia="ranked", inertia_bounds=(0.4, 0.9),
               c1=1.5, c2=1.5, limit_velocity=True, vmax=cfg["vmax"])
 settings = local.get_minimiser_settings(s)
-settings.update(dict(save_CIF=False, use_progress_bar=False, verbose=False))
+settings.update(dict(save_cif=False, use_progress_bar=False, verbose=False))
 
 wrap_mode = os.environ.get("GALLOP_PSO_WRAP", "1") != "0"
 col_period, quat_slices = swarm._swarm_layout()

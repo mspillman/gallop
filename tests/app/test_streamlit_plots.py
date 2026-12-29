@@ -303,7 +303,7 @@ def test_plot_profile_handles_missing_source_and_incomplete_dash_data(
         source="DASH",
         ignore_H_atoms=False,
         profile=[],
-        PawleyChiSq=None,
+        pawley_chisq=None,
     )
     result = SimpleNamespace(
         best_chisqd_with_h=None,
@@ -348,7 +348,7 @@ def test_plot_profile_writes_dash_statistics_and_profile_html(
         source="DASH",
         ignore_H_atoms=True,
         profile=np.array([[1.0, 10.0, 1.0], [2.0, 20.0, 1.0]]),
-        PawleyChiSq=10.0,
+        pawley_chisq=10.0,
     )
     result = SimpleNamespace(
         best_chisqd_with_h=1.23456,

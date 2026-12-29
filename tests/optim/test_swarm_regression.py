@@ -170,8 +170,6 @@ _CASES: dict[str, dict[str, object]] = {
         "pbest_pos": "6fab33fc3cf64a3326dc87960cacad99b9038f6808b6f58a4e1bf54cd14e23ad",
         "best": "f4b477855b1c63a0f40ee77becee3ab24822d792f917eb30e11c6b1a8c7cf0c8",
         "progress": [
-            np.float64(12.873963099895358),
-            np.float64(13.21797001910663),
             np.float64(12.556238617807157),
             np.float64(12.376554681797847),
         ],

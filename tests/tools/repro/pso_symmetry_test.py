@@ -52,7 +52,7 @@ N_RUN = max(300, len(s.hkl))
 swarm = Swarm(s, n_particles=N_RUN, n_swarms=1)
 ext0, int0 = swarm.get_initial_positions()
 settings = local.get_minimiser_settings(s)
-settings.update(dict(n_iterations=60, n_cooldown=20, save_CIF=False,
+settings.update(dict(n_iterations=60, n_cooldown=20, save_cif=False,
                      use_progress_bar=False, verbose=False))
 res = local.minimise(s, external=np.asarray(ext0), internal=np.asarray(int0),
                      **settings)

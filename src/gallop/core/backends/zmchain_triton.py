@@ -123,11 +123,9 @@ def _build_fragment(
         raise Unsupported("unexpected initial_D2 shape")
     n_samples = D2_all.shape[0]
     # initial_D2 is built with .repeat() from a single template, so every sample
-    # is identical. Verify cheaply rather than assume.
-    if n_samples > 1:
-        for r in {n_samples // 2, n_samples - 1}:
-            if not torch.equal(D2_all[r], D2_all[0]):
-                raise Unsupported("initial_D2 is not sample-invariant")
+    # is identical. Verify the full tensor rather than assuming or spot-checking.
+    if n_samples > 1 and not torch.equal(D2_all, D2_all[:1].expand_as(D2_all)):
+        raise Unsupported("initial_D2 is not sample-invariant")
 
     D2 = D2_all[0].contiguous()
     n_atoms = D2.shape[0]
@@ -352,7 +350,7 @@ def _shared_cart(cart: torch.Tensor) -> tuple[torch.Tensor, tuple[torch.Tensor, 
         return hit
     if cart.dim() != 3 or cart.shape[2] != 3:
         raise Unsupported("unexpected init_cart_coords shape")
-    if cart.shape[0] > 1 and not torch.equal(cart[0], cart[-1]):
+    if cart.shape[0] > 1 and not torch.equal(cart, cart[:1].expand_as(cart)):
         raise Unsupported("rigid cart coords are not sample-invariant")
     shared = cart[0].contiguous()
     hit = (shared, (cart,))  # keepalive: data_ptr is part of the key

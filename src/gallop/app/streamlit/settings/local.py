@@ -41,7 +41,7 @@ def local_settings(
                 1,
                 int(
                     st.number_input(
-                        "Number of LO steps per GALLOP iteration",
+                        "Number of local-optimisation (LO) steps per GALLOP iteration",
                         min_value=1,
                         max_value=None,
                         value=loaded_run.optimiser.n_LO_iters,
@@ -60,7 +60,7 @@ def local_settings(
             run_settings.run.device = selected_device
             run_settings.run.particle_division = division
             run_settings.calculation.include_PO = st.checkbox(
-                "Include PO correction",
+                "Include March-Dollase preferred-orientation (PO) correction",
                 value=loaded_run.calculation.include_PO,
                 key="include_PO",
             )
@@ -69,7 +69,7 @@ def local_settings(
                     str(value) for value in loaded_run.calculation.PO_axis
                 )
                 PO_axis = st.text_input(
-                    "Miller Indices for PO axis (separated by commas)",
+                    "Miller indices for the preferred-orientation (PO) axis (separated by commas)",
                     value=PO_axis,
                     max_chars=None,
                     key=None,

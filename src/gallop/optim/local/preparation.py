@@ -180,7 +180,7 @@ def make_po_tensors(
     model = config.model
     cos_p, sin_p, factor = chisqd_inputs.get_PO_tensors(
         crystal,
-        model.PO_axis,
+        model.po_axis,
         model.n_reflections,
         n_samples,
         model.device,

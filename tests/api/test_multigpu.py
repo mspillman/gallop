@@ -119,7 +119,7 @@ def test_run_gpu_worker_restores_structure_and_returns_device_result(
     assert args["dtype"] is torch.float64
     assert args["learning_rate"] == 0.25
     assert args["save_trajectories"] is True
-    assert args["save_CIF"] is False
+    assert args["save_cif"] is False
     assert args["use_progress_bar"] is True
     assert args["verbose"] is True
     assert args["profile"] is True

@@ -92,7 +92,7 @@ n_tors = s.total_internal_degrees_of_freedom
 assert N % GROUP == 0
 n_groups = N // GROUP
 settings = local.get_minimiser_settings(s)
-settings.update(dict(save_CIF=False, use_progress_bar=False, verbose=False))
+settings.update(dict(save_cif=False, use_progress_bar=False, verbose=False))
 LR = settings["learning_rate"]
 LOSS = settings["loss"]
 N_ITER = settings["n_iterations"]

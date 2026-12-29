@@ -62,6 +62,50 @@ def parse_backend(value: str | Backend | None) -> Backend | None:
         raise ValueError(f"unknown backend {value!r}; choose {names} or auto") from exc
 
 
+def _resolve_explicit_tier(
+    explicit: Backend,
+    *,
+    fused_label: str,
+    unavailable_reason: str | None,
+    fused_available: bool,
+    compile_label: str | None = None,
+    compile_unavailable_reason: str | None = None,
+    compile_available: bool = True,
+    compile_forbidden_reason: str | None = None,
+) -> Backend | None:
+    """Validate one explicit backend tier and return it, or None for a non-explicit tier.
+
+    Each resolver passes its domain labels so existing error wording remains
+    stable while the capability and availability checks are shared.
+    """
+    if explicit is Backend.REFERENCE:
+        return Backend.REFERENCE
+    if explicit is Backend.FUSED:
+        if unavailable_reason is not None:
+            raise BackendUnavailableError(
+                f"{fused_label} unavailable: {unavailable_reason}"
+            )
+        if not fused_available:
+            raise BackendUnavailableError(
+                f"{fused_label} unavailable: Triton kernels are not available"
+            )
+        return Backend.FUSED
+    if explicit is Backend.COMPILE:
+        if compile_forbidden_reason is not None:
+            raise BackendUnavailableError(compile_forbidden_reason)
+        assert compile_label is not None
+        if compile_unavailable_reason is not None:
+            raise BackendUnavailableError(
+                f"{compile_label} unavailable: {compile_unavailable_reason}"
+            )
+        if not compile_available:
+            raise BackendUnavailableError(
+                f"{compile_label} unavailable: compilation is disabled"
+            )
+        return Backend.COMPILE
+    return None
+
+
 def resolve_chain_backend(
     requested: str | Backend | None,
     unavailable_reason: str | None,
@@ -70,22 +114,18 @@ def resolve_chain_backend(
 ) -> Backend:
     """Resolve a ZM-to-Cart backend from an explicit request or automatic selection."""
     explicit = parse_backend(requested)
-    if explicit is Backend.COMPILE:
-        raise BackendUnavailableError(
-            "compile backend is not available for ZM->Cart geometry"
+    if explicit is not None:
+        resolved = _resolve_explicit_tier(
+            explicit,
+            fused_label="fused ZM->Cart backend",
+            unavailable_reason=unavailable_reason,
+            fused_available=fused_available,
+            compile_forbidden_reason=(
+                "compile backend is not available for ZM->Cart geometry"
+            ),
         )
-    if explicit is Backend.FUSED:
-        if unavailable_reason is not None:
-            raise BackendUnavailableError(
-                f"fused ZM->Cart backend unavailable: {unavailable_reason}"
-            )
-        if not fused_available:
-            raise BackendUnavailableError(
-                "fused ZM->Cart backend unavailable: Triton kernels are not available"
-            )
-        return Backend.FUSED
-    if explicit is Backend.REFERENCE:
-        return Backend.REFERENCE
+        assert resolved is not None
+        return resolved
     if unavailable_reason is None and fused_available:
         return Backend.FUSED
     return Backend.REFERENCE
@@ -142,28 +182,18 @@ def resolve_intensity_backend(
     uses the compiled tier when the fused tier is unavailable.
     """
     explicit = parse_backend(requested)
-    if explicit is Backend.FUSED:
-        if fused_unavailable_reason is not None:
-            raise BackendUnavailableError(
-                f"fused intensity backend unavailable: {fused_unavailable_reason}"
-            )
-        if not fused_available:
-            raise BackendUnavailableError(
-                "fused intensity backend unavailable: Triton kernels are not available"
-            )
-        return Backend.FUSED
-    if explicit is Backend.COMPILE:
-        if compile_unavailable_reason is not None:
-            raise BackendUnavailableError(
-                f"compile intensity backend unavailable: {compile_unavailable_reason}"
-            )
-        if not compile_available:
-            raise BackendUnavailableError(
-                "compile intensity backend unavailable: compilation is disabled"
-            )
-        return Backend.COMPILE
-    if explicit is Backend.REFERENCE:
-        return Backend.REFERENCE
+    if explicit is not None:
+        resolved = _resolve_explicit_tier(
+            explicit,
+            fused_label="fused intensity backend",
+            unavailable_reason=fused_unavailable_reason,
+            fused_available=fused_available,
+            compile_label="compile intensity backend",
+            compile_unavailable_reason=compile_unavailable_reason,
+            compile_available=compile_available,
+        )
+        assert resolved is not None
+        return resolved
     if fused_unavailable_reason is None and fused_available:
         return Backend.FUSED
     if is_cuda and compile_unavailable_reason is None and compile_available:
@@ -182,22 +212,18 @@ def resolve_restraint_backend(
 ) -> Backend:
     """Resolve a restraint-penalty backend from an explicit request or automatic selection."""
     explicit = parse_backend(requested)
-    if explicit is Backend.COMPILE:
-        raise BackendUnavailableError(
-            "compile backend is not available for restraint penalties"
+    if explicit is not None:
+        resolved = _resolve_explicit_tier(
+            explicit,
+            fused_label="fused restraint backend",
+            unavailable_reason=unavailable_reason,
+            fused_available=fused_available,
+            compile_forbidden_reason=(
+                "compile backend is not available for restraint penalties"
+            ),
         )
-    if explicit is Backend.FUSED:
-        if unavailable_reason is not None:
-            raise BackendUnavailableError(
-                f"fused restraint backend unavailable: {unavailable_reason}"
-            )
-        if not fused_available:
-            raise BackendUnavailableError(
-                "fused restraint backend unavailable: Triton kernels are not available"
-            )
-        return Backend.FUSED
-    if explicit is Backend.REFERENCE:
-        return Backend.REFERENCE
+        assert resolved is not None
+        return resolved
     if unavailable_reason is None and fused_available:
         return Backend.FUSED
     return Backend.REFERENCE
@@ -238,6 +264,13 @@ def restraint_capable(
     )
 
 
+def _sample_invariant(tensor: torch.Tensor) -> bool:
+    """Return whether every sample row of ``tensor`` equals its first row."""
+    if tensor.shape[0] <= 1:
+        return True
+    return bool(torch.equal(tensor, tensor[:1].expand_as(tensor)))
+
+
 def chain_unavailable_reason(inputs: ChisqdInputs) -> str | None:
     """Return why the fused ZM->Cart path cannot handle this input, or None if capable."""
     external = inputs.external
@@ -275,15 +308,31 @@ def chain_unavailable_reason(inputs: ChisqdInputs) -> str | None:
             return "unexpected initial_D2 shape"
         if d2.shape[0] != external.shape[0]:
             return "initial_D2 sample count mismatch"
-        if d2.shape[0] > 1:
-            for row in {d2.shape[0] // 2, d2.shape[0] - 1}:
-                if not torch.equal(d2[row], d2[0]):
-                    return "initial_D2 is not sample-invariant"
+        if not _sample_invariant(d2):
+            return "initial_D2 is not sample-invariant"
         refs = refinable_indices[i].reshape(-1)
         if refs.numel() and bool((refs < 3).any().item()):
             return "refinable torsion defined on one of the first 3 atoms"
         if d2.shape[1] < 4:
             return "fragment too small for the fused path"
+    for i, fragment_dof in enumerate(dof):
+        if fragment_dof > 7:
+            continue
+        cart = inputs.init_cart_coords[i]
+        if not isinstance(cart, torch.Tensor):
+            return "rigid fragment is missing Cartesian coordinates"
+        if cart.ndim != 3 or cart.shape[2] != 3:
+            return "unexpected init_cart_coords shape"
+        if cart.shape[0] != external.shape[0]:
+            return "init_cart_coords sample count mismatch"
+        if not _sample_invariant(cart):
+            return "init_cart_coords are not sample-invariant"
+        if not _is_cuda(cart):
+            return "rigid Cartesian coordinates are not on CUDA"
+        if cart.dtype != torch.float32:
+            return f"rigid Cartesian dtype {cart.dtype} is not float32"
+        if cart.requires_grad:
+            return "rigid Cartesian coordinates require gradients"
     return None
 
 
