@@ -335,7 +335,7 @@ def _chain_unavailable_reason_uncached(inputs: ChisqdInputs) -> str | None:
         if d2.shape[1] < 4:
             return "fragment too small for the fused path"
     for i, fragment_dof in enumerate(dof):
-        if fragment_dof > 7:
+        if fragment_dof != 7:
             continue
         cart = inputs.init_cart_coords[i]
         if not isinstance(cart, torch.Tensor):

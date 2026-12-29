@@ -216,7 +216,7 @@ def test_chain_capability_validates_every_rigid_cartesian_row(
         rotation=(torch.tensor([3, 4, 5, 6]),),
         torsion=(torch.empty(0, dtype=torch.long),),
         initial_D2=(torch.zeros((n_samples, 4, 3), dtype=torch.float32),),
-        zmatrices_degrees_of_freedom=(6,),
+        zmatrices_degrees_of_freedom=(7,),
         torsion_refinable_indices=(torch.empty(0, dtype=torch.long),),
         init_cart_coords=(base_cart.clone(),),
     )
