@@ -60,13 +60,22 @@ def _static_input_key(
             id(getattr(zmat, "initial_D2_no_H", None)),
             id(getattr(zmat, "initial_cartesian", None)),
             id(getattr(zmat, "initial_cartesian_no_H", None)),
+            id(getattr(zmat, "bond_connection", None)),
+            id(getattr(zmat, "angle_connection", None)),
+            id(getattr(zmat, "torsion_connection", None)),
+            id(getattr(zmat, "bond_connection_no_H", None)),
+            id(getattr(zmat, "angle_connection_no_H", None)),
+            id(getattr(zmat, "torsion_connection_no_H", None)),
+            id(getattr(zmat, "torsion_refinable_indices", None)),
+            id(getattr(zmat, "torsion_refinable_indices_no_H", None)),
         )
         for zmat in crystal.zmatrices
     )
     return (
-        id(crystal),
         zmat_ids,
         bool(getattr(crystal, "ignore_H_atoms", True)),
+        bool(getattr(crystal, "absorb_H_Z_increase", False)),
+        bool(getattr(crystal, "absorb_H_occu_increase", False)),
         str(getattr(crystal, "radiation", "")),
         id(getattr(crystal, "hkl", None)),
         id(getattr(crystal, "intensities", None)),

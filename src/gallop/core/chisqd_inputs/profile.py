@@ -16,7 +16,11 @@ _PROFILE_TENSOR_CACHE_MAX = 4
 
 
 def get_profile_tensors(
-    crystal: Crystal, step: int, dtype: torch.dtype, device: torch.device | str
+    crystal: Crystal,
+    step: int,
+    dtype: torch.dtype,
+    device: torch.device | str,
+    n_reflections: int | None = None,
 ) -> dict[str, Any]:
     """Build or retrieve cached tensors and constants for profile chi-squared.
 
@@ -30,17 +34,19 @@ def get_profile_tensors(
         step: Stride applied to profile points.
         dtype: Floating-point dtype for returned tensors.
         device: Target device specification.
+        n_reflections: Optional reflection subset size; slices baseline peaks
+            to the optimised reflections.
 
     Returns:
         Dictionary of profile tensors, weights and algebraic identity constants.
     """
     device = resolve_device(device)
     profile_np = crystal.profile
-    baseline_np = crystal.baseline_peaks
+    baseline_source = crystal.baseline_peaks
     contributing_np = crystal.n_contributing_peaks
     if (
         not isinstance(profile_np, np.ndarray)
-        or not isinstance(baseline_np, np.ndarray)
+        or not isinstance(baseline_source, np.ndarray)
         or not isinstance(contributing_np, np.ndarray)
     ):
         raise ValueError(
@@ -49,13 +55,21 @@ def get_profile_tensors(
         )
     if profile_np.shape[0] < 3:
         raise ValueError("profile must contain at least 3 points for chi-squared")
+    if n_reflections is not None:
+        if n_reflections < 3:
+            raise ValueError("profile must use at least 3 reflections")
+        n_reflections = min(int(n_reflections), int(baseline_source.shape[0]))
+    baseline_np = (
+        baseline_source if n_reflections is None else baseline_source[:n_reflections]
+    )
     key = (
         id(profile_np),
-        id(baseline_np),
+        id(baseline_source),
         id(contributing_np),
         int(step),
         str(dtype),
         str(device),
+        int(n_reflections) if n_reflections is not None else -1,
     )
     cache = getattr(crystal, "_profile_tensor_cache", None)
     if cache is None:
@@ -64,7 +78,7 @@ def get_profile_tensors(
     if key in cache:
         cached = cache.pop(key)
         cached_out: dict[str, Any] = cached[0]
-        cache[key] = (cached_out, profile_np, baseline_np, contributing_np)
+        cache[key] = (cached_out, profile_np, baseline_source, contributing_np)
         return cached_out
     subset = contributing_np > 0
     baseline_peaks = (
@@ -93,5 +107,5 @@ def get_profile_tensors(
 
     while len(cache) >= _PROFILE_TENSOR_CACHE_MAX:
         cache.pop(next(iter(cache)))
-    cache[key] = (out, profile_np, baseline_np, contributing_np)
+    cache[key] = (out, profile_np, baseline_source, contributing_np)
     return out

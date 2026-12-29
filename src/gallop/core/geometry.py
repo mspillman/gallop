@@ -93,21 +93,9 @@ def zm_to_cart(
         c_minus_b = C - B
         bc_norm = c_minus_b.norm(p=2, dim=-1, keepdim=True)
         ab = B - A
-        if bool((bc_norm < 1e-12).any()):
-            logger.warning(
-                "Degenerate NeRF geometry at atom %s: zero-length bond vector; "
-                "clamping normalisation",
-                i + 1,
-            )
         bc = c_minus_b.div(bc_norm.clamp_min(1e-12))
         n_1 = torch.cross(ab, bc)
         n_1_norm = n_1.norm(p=2, dim=-1, keepdim=True)
-        if bool((n_1_norm < 1e-12).any()):
-            logger.warning(
-                "Degenerate NeRF geometry at atom %s: collinear bond/angle "
-                "vectors; clamping normalisation",
-                i + 1,
-            )
         n = n_1.div(n_1_norm.clamp_min(1e-12))
         n_bc = torch.cross(n, bc)
         M = torch.stack((bc, n_bc, n), dim=-1)

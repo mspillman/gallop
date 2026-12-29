@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 import torch
@@ -39,6 +39,15 @@ DEFAULT_LR_SEARCH_MIN_LOG10 = -4.0
 DEFAULT_LR_SEARCH_MAX = 0.15
 
 
+class LearningRateSweep(NamedTuple):
+    """Outcome of a learning-rate sweep."""
+
+    trial_values: np.ndarray
+    losses: np.ndarray
+    multiplication_factor: float
+    learning_rate: float
+
+
 def find_learning_rate(
     crystal: Crystal,
     external: Any = None,
@@ -60,7 +69,7 @@ def find_learning_rate(
     use_progress_bar: bool = True,
     verbose: bool = False,
     progress_callback: Callable[[int, int, float], None] | None = None,
-) -> tuple[np.ndarray, np.ndarray, float, float] | None:
+) -> LearningRateSweep:
     """Sweep a log-spaced range of learning rates and return the best trial.
 
     Runs the local minimiser once per trial rate and chooses the rate at the
@@ -91,12 +100,14 @@ def find_learning_rate(
         progress_callback: Optional per-iteration callback for UI progress.
 
     Returns:
-        Trial rates, losses, multiplication factor and adjusted best learning
-        rate; None when no runtime settings are supplied.
+        Named record with trial rates, losses, multiplication factor and
+        adjusted best learning rate.
+
+    Raises:
+        ValueError: If ``settings`` is not supplied.
     """
     if settings is None:
-        logger.error("Minimiser Settings are needed for find_learning_rate")
-        return None
+        raise ValueError("settings are required for find_learning_rate")
     trial_values = np.logspace(min_lr, max_lr, n_trials)
     result = minimise(
         crystal,
@@ -146,7 +157,12 @@ def find_learning_rate(
         else:
             factor = 0.75
         best_lr *= factor
-    return trial_values, np.asarray(losses), factor, best_lr
+    return LearningRateSweep(
+        trial_values=np.asarray(trial_values),
+        losses=np.asarray(losses),
+        multiplication_factor=float(factor),
+        learning_rate=float(best_lr),
+    )
 
 
 def minimise(

@@ -57,7 +57,7 @@ class SwarmState(Protocol):
         position: np.ndarray,
         particle_best_pos: np.ndarray,
         best_chisqd: np.ndarray,
-        inertia: InertiaValue = "random",
+        inertia: InertiaValue = "ranked",
         c1: float = 1.5,
         c2: float = 1.5,
         inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -160,7 +160,7 @@ def compute_velocity_update(
     particle_best_pos: np.ndarray,
     global_best_pos: np.ndarray,
     best_chisqd: np.ndarray,
-    inertia: InertiaValue = "random",
+    inertia: InertiaValue = "ranked",
     c1: float = 1.5,
     c2: float = 1.5,
     inertia_bounds: tuple[float, float] = (0.4, 0.9),
@@ -237,7 +237,7 @@ def update_velocity_step(
         use_ranked_all = True
     if global_update:
         if verbose:
-            logger.info("Global")
+            logger.info("Global update across all particles")
         if use_ranked_all and ranked_inertia is not None:
             inertia: InertiaValue = ranked_inertia
         else:
@@ -366,7 +366,7 @@ def update_position_step(
     swarm.position = swarm.position + swarm.velocity
     if verbose:
         logger.info(
-            "%s %s %s %s %s %s",
+            "velocity min=%s max=%s mean=%s std=%s abs_mean=%s abs_std=%s",
             swarm.velocity.min(),
             swarm.velocity.max(),
             swarm.velocity.mean(),

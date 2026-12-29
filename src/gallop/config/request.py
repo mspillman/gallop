@@ -18,7 +18,7 @@ class RunRequest(BaseModel):
     zmatrices: list[str] = Field(default_factory=list)
     hkl_file: str | None = None
     name: str | None = None
-    percentage_cutoff: float | None = None
+    percentage_cutoff: float | None = Field(default=None, ge=0.0, le=100.0)
     profile: bool = False
     step: int = Field(default=1, ge=1)
     save_trajectories: bool = False

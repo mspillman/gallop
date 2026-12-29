@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pytest
 import torch
 from scipy.spatial.transform import Rotation
 
@@ -111,23 +110,19 @@ def test_changing_one_torsion_changes_only_dependent_atoms(data_dir: Path) -> No
             assert torch.allclose(out[0, atom], out[1, atom], atol=1e-6)
 
 
-def test_torch_zm_to_cart_clamps_degenerate_normals(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Degenerate zero-length/collinear frames log warnings and produce finite coordinates."""
+def test_torch_zm_to_cart_clamps_degenerate_normals() -> None:
+    """Degenerate zero-length/collinear frames are clamped and produce finite coordinates."""
     init_d2 = torch.ones((1, 4, 3), dtype=torch.float32)
     links = torch.zeros(4, dtype=torch.long)
-    with caplog.at_level("WARNING", logger="gallop.core.geometry"):
-        out = geometry.zm_to_cart(
-            torch.zeros((1, 0), dtype=torch.float32),
-            init_d2,
-            links,
-            links,
-            links,
-            torch.empty(0, dtype=torch.long),
-        )
+    out = geometry.zm_to_cart(
+        torch.zeros((1, 0), dtype=torch.float32),
+        init_d2,
+        links,
+        links,
+        links,
+        torch.empty(0, dtype=torch.long),
+    )
     assert torch.isfinite(out).all()
-    assert "Degenerate NeRF geometry" in caplog.text
 
 
 def test_rotation_matrices_are_proper_orthogonal_and_match_scipy_transposed() -> None:

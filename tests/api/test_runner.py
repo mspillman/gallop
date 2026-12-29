@@ -559,7 +559,7 @@ def test_runner_uses_learning_rate_search_when_enabled(
         """Record search arguments and return a fixed learning-rate search result."""
         del structure
         captured_find_lr.update(kwargs)
-        return (
+        return runner_module.local_optimiser.LearningRateSweep(
             np.array([0.01, 0.02]),
             np.array([5.0, 2.0]),
             0.75,
@@ -887,7 +887,9 @@ def test_runner_accepts_minimal_reporter_without_optional_hooks(
         """Invoke the local progress callback and return a fixed search result."""
         del structure
         kwargs["progress_callback"](1, 1, 0.5)
-        return np.array([-2.0, -1.0]), np.array([4.0, 2.0]), 0.75, 0.01
+        return runner_module.local_optimiser.LearningRateSweep(
+            np.array([-2.0, -1.0]), np.array([4.0, 2.0]), 0.75, 0.01
+        )
 
     def fake_minimise(
         structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any

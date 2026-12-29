@@ -151,9 +151,9 @@ def display_info(
                     ["a", str(np.around(lattice.a, 3))],
                     ["b", str(np.around(lattice.b, 3))],
                     ["c", str(np.around(lattice.c, 3))],
-                    ["al", str(np.around(lattice.alpha, 3))],
-                    ["be", str(np.around(lattice.beta, 3))],
-                    ["ga", str(np.around(lattice.gamma, 3))],
+                    ["alpha", str(np.around(lattice.alpha, 3))],
+                    ["beta", str(np.around(lattice.beta, 3))],
+                    ["gamma", str(np.around(lattice.gamma, 3))],
                     ["Volume", str(np.around(lattice.volume, 3))],
                 ]
             else:
@@ -179,6 +179,7 @@ def display_info(
                 filename = os.path.split(zm.filename)[-1]
                 dof = zm.degrees_of_freedom
                 if zm.rotation_degrees_of_freedom == 4:
+                    # Quaternions store four components but contribute three DoF.
                     dof -= 1
                 zm_info.append([filename, str(dof)])
                 dof_tot += dof

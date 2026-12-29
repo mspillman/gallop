@@ -89,6 +89,8 @@ def dash_profile_fields(
     crystal: Crystal,
     result: RunResult,
     best_intensities: torch.Tensor,
+    step: int = 1,
+    n_reflections: int | None = None,
 ) -> None:
     """Populate the DASH rescaled profile chi-squared fields for the best particle."""
     if crystal.source is None or crystal.source.lower() != "dash":
@@ -103,21 +105,23 @@ def dash_profile_fields(
             "and n_contributing_peaks arrays"
         )
     intensity_values = best_intensities.detach().cpu().numpy().reshape(-1)
-    n_reflections = int(intensity_values.shape[0])
-    calc_profile = (
-        intensity_values.reshape(n_reflections, 1)
-        * crystal.baseline_peaks[:n_reflections]
-    ).sum(axis=0)
+    n_refl = int(intensity_values.shape[0]) if n_reflections is None else n_reflections
+    baseline = crystal.baseline_peaks[:n_refl]
     subset = crystal.n_contributing_peaks != 0
-    sum1 = calc_profile[subset].sum()
-    sum2 = crystal.profile[:, 1][subset].sum()
+    profile_subset = crystal.profile[subset][::step]
+    if profile_subset.shape[0] < 3:
+        raise ValueError("profile post-processing requires at least 3 points")
+    calc_profile_full = (intensity_values.reshape(n_refl, 1) * baseline).sum(axis=0)
+    calc_profile = calc_profile_full[subset][::step]
+    sum1 = calc_profile.sum()
+    sum2 = profile_subset[:, 1].sum()
     rescale = sum2 / sum1
     profile_chisqd = (
-        (crystal.profile[:, 2] ** (-2))
-        * (rescale * calc_profile - crystal.profile[:, 1]) ** 2
-    )[subset].sum() / (subset.sum() - 2)
+        (profile_subset[:, 2] ** (-2))
+        * (rescale * calc_profile - profile_subset[:, 1]) ** 2
+    ).sum() / (profile_subset.shape[0] - 2)
     result.profile_chisqd = float(profile_chisqd)
-    result.calculated_profile = rescale * calc_profile
+    result.calculated_profile = rescale * calc_profile_full
 
 
 def postprocess_result(
@@ -134,7 +138,13 @@ def postprocess_result(
         crystal, result, config, po_tensors
     )
     result.best_chisqd_with_h = best_chisqd_with_h
-    dash_profile_fields(crystal, result, best_intensities)
+    dash_profile_fields(
+        crystal,
+        result,
+        best_intensities,
+        step=model.step,
+        n_reflections=model.n_reflections,
+    )
     if output.save_trajectories:
         result.trajectories = forward.trajectories
     if output.save_loss:

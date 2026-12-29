@@ -424,6 +424,33 @@ def _uniform_ones(
     return np.ones(size, dtype=float)
 
 
+def test_swarm_constructor_honours_settings_for_pso_parameters() -> None:
+    """Settings supply PSO parameters when explicit constructor values are omitted."""
+    settings = Settings(
+        n_swarms=3,
+        swarm_size=2,
+        c1=2.0,
+        c2=0.5,
+        inertia_type="random",
+        inertia_bounds=(0.2, 0.4),
+        global_update=True,
+        global_update_freq=7,
+        limit_velocity=False,
+        vmax=2.0,
+    )
+    swarm = Swarm(_synthetic_structure(), settings=settings)
+    assert swarm.n_swarms == 3
+    assert swarm.n_particles == 6
+    assert swarm.c1 == 2.0
+    assert swarm.c2 == 0.5
+    assert swarm.inertia == "random"
+    assert swarm.inertia_bounds == (0.2, 0.4)
+    assert swarm.global_update is True
+    assert swarm.global_update_freq == 7
+    assert swarm.limit_velocity is False
+    assert swarm.vmax == 2.0
+
+
 def test_get_initial_positions_rejects_fewer_particles_than_swarms() -> None:
     """A particle count below the subswarm count raises instead of producing zero particles."""
     swarm = Swarm(_synthetic_structure(), n_particles=5, n_swarms=10)

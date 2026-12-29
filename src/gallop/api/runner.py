@@ -300,16 +300,13 @@ class Runner:
                 verbose=False,
                 progress_callback=self._report_local_progress,
             )
-        if result is None:
-            raise RuntimeError("learning-rate search did not return an estimate")
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        trial_values, losses, factor, learning_rate = result
         search = LearningRateSearch(
-            trial_values=np.asarray(trial_values),
-            losses=np.asarray(losses),
-            multiplication_factor=float(factor),
-            learning_rate=float(learning_rate),
+            trial_values=np.asarray(result.trial_values),
+            losses=np.asarray(result.losses),
+            multiplication_factor=float(result.multiplication_factor),
+            learning_rate=float(result.learning_rate),
         )
         self.learning_rate_search = search
         self._report_learning_rate(search)

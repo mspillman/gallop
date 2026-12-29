@@ -307,10 +307,9 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """find_learning_rate logs an error without settings and computes the adjusted best rate from losses."""
-    caplog.set_level("ERROR", logger="gallop.optim.local.entrypoints")
-    assert local.find_learning_rate(_famotidine, settings=None) is None
-    assert "Minimiser Settings are needed" in caplog.text
+    """find_learning_rate requires settings and returns a named sweep record."""
+    with pytest.raises(ValueError, match="settings are required"):
+        local.find_learning_rate(_famotidine, settings=None)
     captured: dict[str, object] = {}
 
     def fake_minimise(Crystal: object, **kwargs: object) -> RunResult:
@@ -336,8 +335,10 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
         plot=False,
         multiplication_factor=0.75,
     )
-    assert result is not None
-    trials, losses, factor, best = result
+    trials = result.trial_values
+    losses = result.losses
+    factor = result.multiplication_factor
+    best = result.learning_rate
     assert np.allclose(trials, np.logspace(-3, -1, 5))
     assert np.array_equal(losses, np.array([5.0, 2.0, 3.0, 4.0, 6.0]))
     assert factor == pytest.approx(0.75)
@@ -1130,6 +1131,33 @@ def test_minimise_small_particle_subset_computes_profile_without_broadcast_error
     )
     assert result.chisqd.shape == (4,)
     assert result.calculated_profile is not None
+    assert np.isfinite(result.profile_chisqd)
+
+
+def test_minimise_profile_objective_with_reflection_subset(
+    _famotidine: Crystal,
+) -> None:
+    """Profile optimisation works with a reflection subset smaller than the available data."""
+    external, internal = _fixed_dofs(_famotidine)
+    result = local.minimise(
+        _famotidine,
+        external=external[:4],
+        internal=internal[:4],
+        n_samples=4,
+        n_reflections=32,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_CIF=False,
+        use_progress_bar=False,
+        verbose=False,
+        profile=True,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+    )
+    assert np.isfinite(result.chisqd).all()
+    assert result.profile_chisqd is not None
     assert np.isfinite(result.profile_chisqd)
 
 

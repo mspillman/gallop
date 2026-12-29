@@ -45,22 +45,22 @@ class Swarm:
     def __init__(
         self,
         crystal: Crystal,
-        n_particles: int = 10000,
-        n_swarms: int = 10,
+        n_particles: int | None = None,
+        n_swarms: int | None = None,
         particle_best_position: np.ndarray | None = None,
         best_chisqd: np.ndarray | None = None,
         velocity: np.ndarray | None = None,
         position: np.ndarray | None = None,
         best_subswarm_chisqd: list[float] | None = None,
-        inertia: InertiaValue = "ranked",
-        c1: float = 1.5,
-        c2: float = 1.5,
-        inertia_bounds: tuple[float, float] = (0.4, 0.9),
+        inertia: InertiaValue | None = None,
+        c1: float | None = None,
+        c2: float | None = None,
+        inertia_bounds: tuple[float, float] | None = None,
         use_matrix: bool = True,
-        limit_velocity: bool = True,
-        global_update: bool = False,
-        global_update_freq: int = 100,
-        vmax: float = 1,
+        limit_velocity: bool | None = None,
+        global_update: bool | None = None,
+        global_update_freq: int | None = None,
+        vmax: float | None = None,
         settings: Settings | None = None,
     ) -> None:
         """
@@ -126,30 +126,60 @@ class Swarm:
                 to Settings() with angles representation, quaternion correction,
                 Haar initialisation and ASU canonicalisation enabled.
         """
+        resolved_settings = settings if settings is not None else Settings()
+        resolved_n_swarms = resolved_settings.n_swarms if n_swarms is None else n_swarms
+        resolved_n_particles = (
+            resolved_settings.swarm_size * resolved_n_swarms
+            if n_particles is None
+            else n_particles
+        )
+        resolved_inertia: InertiaValue = (
+            (
+                resolved_settings.inertia
+                if resolved_settings.inertia_type == "constant"
+                else resolved_settings.inertia_type
+            )
+            if inertia is None
+            else inertia
+        )
         self.crystal = crystal
         self.particle_best_position: np.ndarray | None = particle_best_position
         self.best_chisqd: np.ndarray | None = best_chisqd
         self.velocity: np.ndarray | None = velocity
         self.position: np.ndarray | None = position
-        self.n_swarms = n_swarms
+        self.n_swarms = resolved_n_swarms
         if best_subswarm_chisqd is not None:
             self.best_subswarm_chisqd = best_subswarm_chisqd
         else:
             self.best_subswarm_chisqd = []
-        self.inertia: InertiaValue = inertia
-        self.c1 = c1
-        self.c2 = c2
-        self.inertia_bounds = inertia_bounds
+        self.inertia: InertiaValue = resolved_inertia
+        self.c1 = resolved_settings.c1 if c1 is None else c1
+        self.c2 = resolved_settings.c2 if c2 is None else c2
+        self.inertia_bounds = (
+            resolved_settings.inertia_bounds
+            if inertia_bounds is None
+            else inertia_bounds
+        )
         self.use_matrix = use_matrix
         self.swarm_progress: list[Any] = []
-        self.limit_velocity = limit_velocity
-        self.n_particles = n_particles
+        self.limit_velocity = (
+            resolved_settings.limit_velocity
+            if limit_velocity is None
+            else limit_velocity
+        )
+        self.n_particles = resolved_n_particles
         self.best_low_res_chisqd: float | None = None
         self.best_high_res_chisqd: float | None = None
-        self.global_update = global_update
-        self.global_update_freq = global_update_freq
-        self.vmax = vmax
-        self.settings = settings if settings is not None else Settings()
+        self.global_update = (
+            resolved_settings.global_update if global_update is None else global_update
+        )
+        self.global_update_freq = (
+            resolved_settings.global_update_freq
+            if global_update_freq is None
+            else global_update_freq
+        )
+        self.vmax = resolved_settings.vmax if vmax is None else vmax
+        self.settings = resolved_settings
         self.config = SwarmConfig.from_settings(self.settings)
         self.representation = SwarmRepresentation(self.crystal, self.config)
         self.asu = AsuPlacement(self.crystal, self.representation, self.config)
@@ -299,7 +329,7 @@ class Swarm:
                 ranked_all are programmatic-only strategies. A per-particle
                 numpy array or numeric scalar (int, float or NumPy
                 integer/floating) assigns the supplied inertia directly.
-                Defaults to "random".
+                Defaults to "ranked".
             c1 (float, optional): c1 (social) parameter in PSO equation.
                 Defaults to 1.5.
             c2 (float, optional): c2 (cognitive) parameter in PSO equation.

@@ -237,7 +237,11 @@ def prepare_run(
     )
     profile_tensors = (
         chisqd_inputs.get_profile_tensors(
-            crystal, model.step, model.dtype, model.device
+            crystal,
+            model.step,
+            model.dtype,
+            model.device,
+            n_reflections=model.n_reflections,
         )
         if model.profile
         else None

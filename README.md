@@ -222,9 +222,7 @@ lr = local.find_learning_rate(
     settings=settings,
     n_reflections=len(mystructure.hkl),
 )
-if lr is None:
-    raise RuntimeError("learning-rate search did not run")
-learning_rate = lr[3]
+learning_rate = lr.learning_rate
 
 # Set the total number of iterations for the GALLOP run
 gallop_iters = 10
