@@ -32,7 +32,7 @@ def _torsion_sin_cos(coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return sin_phi, cos_phi
 
 
-def _make_bundle(
+def _make_inputs(
     *,
     lattice_matrix: torch.Tensor | None = None,
     distance_atoms: torch.Tensor | None = None,
@@ -47,7 +47,7 @@ def _make_bundle(
     torsion_weights: torch.Tensor | None = None,
     device: torch.device | str | None = None,
 ) -> restraints.RestraintInputs:
-    """Build a synthetic restraint bundle with well-shaped empty defaults."""
+    """Build a synthetic restraint input container with well-shaped empty defaults."""
     if lattice_matrix is not None:
         resolved_device = lattice_matrix.device
         dtype = lattice_matrix.dtype
@@ -136,16 +136,16 @@ def _make_bundle(
     )
 
 
-def _empty_bundle() -> restraints.RestraintInputs:
-    """Return an empty restraint bundle on the CPU with an identity lattice."""
-    return _make_bundle()
+def _empty_inputs() -> restraints.RestraintInputs:
+    """Return an empty restraint input container on the CPU with an identity lattice."""
+    return _make_inputs()
 
 
-def _mixed_bundle(
+def _mixed_inputs(
     device: torch.device,
     dtype: torch.dtype = torch.float32,
 ) -> restraints.RestraintInputs:
-    """Return a synthetic mixed distance, angle and torsion bundle on one device."""
+    """Return a synthetic mixed distance, angle and torsion input container on one device."""
     lattice = torch.tensor(
         [[4.0, 0.4, 0.1], [0.2, 5.0, 0.3], [0.0, 0.1, 6.0]],
         device=device,
@@ -164,7 +164,7 @@ def _mixed_bundle(
         device=device,
         dtype=torch.long,
     )
-    return _make_bundle(
+    return _make_inputs(
         lattice_matrix=lattice,
         distance_atoms=distance_atoms,
         distances=torch.tensor([2.4, 3.1, 2.0, 2.8], device=device, dtype=dtype),
@@ -210,11 +210,11 @@ def _strided_view(tensor: torch.Tensor) -> torch.Tensor:
     return padded[:, : int(tensor.shape[1])]
 
 
-def _noncontiguous_mixed_bundle(
+def _noncontiguous_mixed_inputs(
     device: torch.device,
 ) -> restraints.RestraintInputs:
-    """Return a mixed bundle whose static tensors are non-contiguous views."""
-    base = _mixed_bundle(device)
+    """Return a mixed input container whose static tensors are non-contiguous views."""
+    base = _mixed_inputs(device)
     return replace(
         base,
         lattice_matrix=_strided_view(base.lattice_matrix),
@@ -231,22 +231,22 @@ def _noncontiguous_mixed_bundle(
     )
 
 
-def _static_bundle_tensors(
-    bundle: restraints.RestraintInputs,
+def _static_input_tensors(
+    inputs: restraints.RestraintInputs,
 ) -> tuple[torch.Tensor, ...]:
-    """Return every static bundle tensor in the fused wrapper argument order."""
+    """Return every static input container tensor in the fused wrapper argument order."""
     return (
-        bundle.lattice_matrix,
-        bundle.distance_atoms,
-        bundle.distances,
-        bundle.distance_weights,
-        bundle.angle_atoms,
-        bundle.cos_angles,
-        bundle.angle_weights,
-        bundle.torsion_atoms,
-        bundle.sin_torsions,
-        bundle.cos_torsions,
-        bundle.torsion_weights,
+        inputs.lattice_matrix,
+        inputs.distance_atoms,
+        inputs.distances,
+        inputs.distance_weights,
+        inputs.angle_atoms,
+        inputs.cos_angles,
+        inputs.angle_weights,
+        inputs.torsion_atoms,
+        inputs.sin_torsions,
+        inputs.cos_torsions,
+        inputs.torsion_weights,
     )
 
 
@@ -268,12 +268,12 @@ def test_distance_penalty_matches_analytic_geometry() -> None:
     coords = torch.tensor(
         [[[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0]]], dtype=torch.float32
     )
-    bundle = _make_bundle(
+    inputs = _make_inputs(
         distance_atoms=torch.tensor([[0, 1], [0, 2]], dtype=torch.long),
         distances=torch.tensor([5.0, 4.0], dtype=torch.float32),
         distance_weights=torch.tensor([0.5, 2.0], dtype=torch.float32),
     )
-    penalty = restraints.get_restraint_penalties(coords, bundle, backend="reference")
+    penalty = restraints.get_restraint_penalties(coords, inputs, backend="reference")
     expected = 0.5 * (5.0 - 3.0) ** 2 + 2.0 * (4.0 - 4.0) ** 2
     assert penalty.shape == (1,)
     assert torch.allclose(penalty, torch.tensor([expected]), atol=1e-6)
@@ -282,13 +282,13 @@ def test_distance_penalty_matches_analytic_geometry() -> None:
 def test_distance_penalty_uses_lattice_matrix() -> None:
     """Distance terms convert fractional coordinates to Cartesian using the lattice matrix."""
     coords = torch.tensor([[[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]]], dtype=torch.float32)
-    bundle = _make_bundle(
+    inputs = _make_inputs(
         lattice_matrix=torch.diag(torch.tensor([2.0, 2.0, 2.0])),
         distance_atoms=torch.tensor([[0, 1]], dtype=torch.long),
         distances=torch.tensor([3.0], dtype=torch.float32),
         distance_weights=torch.tensor([1.0], dtype=torch.float32),
     )
-    penalty = restraints.get_restraint_penalties(coords, bundle, backend="reference")
+    penalty = restraints.get_restraint_penalties(coords, inputs, backend="reference")
     assert torch.allclose(penalty, torch.zeros(1), atol=1e-6)
 
 
@@ -298,18 +298,18 @@ def test_angle_penalty_matches_cosine_error() -> None:
         [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.0, 0.0]]],
         dtype=torch.float32,
     )
-    bundle = _make_bundle(
+    inputs = _make_inputs(
         angle_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long),
         cos_angles=torch.tensor([0.0], dtype=torch.float32),
         angle_weights=torch.tensor([3.0], dtype=torch.float32),
     )
-    exact = restraints.get_restraint_penalties(coords, bundle, backend="reference")
+    exact = restraints.get_restraint_penalties(coords, inputs, backend="reference")
     assert torch.allclose(exact, torch.zeros(1), atol=1e-6)
-    mismatch_bundle = replace(
-        bundle, cos_angles=torch.tensor([1.0], dtype=torch.float32)
+    mismatch_inputs = replace(
+        inputs, cos_angles=torch.tensor([1.0], dtype=torch.float32)
     )
     mismatch = restraints.get_restraint_penalties(
-        coords, mismatch_bundle, backend="reference"
+        coords, mismatch_inputs, backend="reference"
     )
     assert torch.allclose(mismatch, torch.tensor([3.0]), atol=1e-6)
 
@@ -322,20 +322,20 @@ def test_torsion_penalty_matches_sine_cosine_error() -> None:
     )
     sin_phi, cos_phi = _torsion_sin_cos(coords)
     expected = 2.5 * ((sin_phi - 0.0) ** 2 + (cos_phi - 0.0) ** 2)
-    bundle = _make_bundle(
+    inputs = _make_inputs(
         torsion_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long),
         sin_torsions=torch.tensor([0.0], dtype=torch.float32),
         cos_torsions=torch.tensor([0.0], dtype=torch.float32),
         torsion_weights=torch.tensor([2.5], dtype=torch.float32),
     )
-    penalty = restraints.get_restraint_penalties(coords, bundle, backend="reference")
+    penalty = restraints.get_restraint_penalties(coords, inputs, backend="reference")
     assert torch.allclose(penalty, expected, atol=1e-5)
 
 
-def test_empty_restraint_bundle_returns_zero_per_sample() -> None:
-    """An empty bundle returns a zero vector with one entry per sample."""
+def test_empty_restraint_inputs_returns_zero_per_sample() -> None:
+    """An empty input container returns a zero vector with one entry per sample."""
     coords = torch.zeros((4, 3, 3), dtype=torch.float32)
-    penalty = restraints.get_restraint_penalties(coords, _empty_bundle())
+    penalty = restraints.get_restraint_penalties(coords, _empty_inputs())
     assert penalty.shape == (4,)
     assert torch.equal(penalty, torch.zeros(4))
 
@@ -343,40 +343,42 @@ def test_empty_restraint_bundle_returns_zero_per_sample() -> None:
 def test_empty_restraint_fast_path_skips_reference_and_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Empty bundles and empty sample batches return zeros without penalty or backend work."""
+    """Empty input containers and empty sample batches return zeros without penalty or backend work."""
 
     def fail_reference(*args: object, **kwargs: object) -> torch.Tensor:
         """Fail if the reference penalty is entered on an empty fast path."""
         del args, kwargs
-        raise AssertionError("reference penalty should not run for an empty bundle")
+        raise AssertionError(
+            "reference penalty should not run for an empty input container"
+        )
 
     monkeypatch.setattr(restraints, "_reference_restraint_penalties", fail_reference)
     coords = torch.randn((5, 4, 3))
     empty_penalty = restraints.get_restraint_penalties(
-        coords, _empty_bundle(), backend="reference"
+        coords, _empty_inputs(), backend="reference"
     )
     assert torch.equal(empty_penalty, torch.zeros(5))
     no_samples = restraints.get_restraint_penalties(
-        torch.empty((0, 6, 3)), _mixed_bundle(torch.device("cpu"))
+        torch.empty((0, 6, 3)), _mixed_inputs(torch.device("cpu"))
     )
     assert no_samples.shape == (0,)
 
 
 def test_restraint_penalties_reject_invalid_coordinate_layouts() -> None:
     """Invalid coordinate rank or component axes raise layout-specific ValueErrors."""
-    bundle = _mixed_bundle(torch.device("cpu"))
+    inputs = _mixed_inputs(torch.device("cpu"))
     with pytest.raises(ValueError, match="three-dimensional"):
         restraints.get_restraint_penalties(
-            torch.zeros((4, 6), dtype=torch.float32), bundle, backend="reference"
+            torch.zeros((4, 6), dtype=torch.float32), inputs, backend="reference"
         )
     with pytest.raises(ValueError, match="sample-major"):
         restraints.get_restraint_penalties(
-            torch.zeros((4, 6, 4), dtype=torch.float32), bundle, backend="reference"
+            torch.zeros((4, 6, 4), dtype=torch.float32), inputs, backend="reference"
         )
     with pytest.raises(ValueError, match="atom-major"):
         restraints.get_restraint_penalties(
             torch.zeros((6, 4, 4), dtype=torch.float32),
-            bundle,
+            inputs,
             coords_sample_major=False,
             backend="reference",
         )
@@ -386,18 +388,18 @@ def test_restraint_penalties_reject_invalid_coordinate_layouts() -> None:
 def test_restraint_penalties_reject_non_positive_block_size(block_s: int) -> None:
     """Non-positive sample block sizes raise ValueError before any penalty work."""
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=2)
-    bundle = _mixed_bundle(torch.device("cpu"))
+    inputs = _mixed_inputs(torch.device("cpu"))
     with pytest.raises(ValueError, match="triton_block_s must be positive"):
         restraints.get_restraint_penalties(
-            coords, bundle, backend="reference", triton_block_s=block_s
+            coords, inputs, backend="reference", triton_block_s=block_s
         )
 
 
-def test_restraint_bundle_reports_type_flags_and_is_frozen() -> None:
-    """A mixed bundle exposes canonical type flags and rejects attribute mutation."""
-    bundle = _mixed_bundle(torch.device("cpu"))
-    assert bundle.has_restraints is True
-    assert bundle.active_types == frozenset(
+def test_restraint_inputs_reports_type_flags_and_is_frozen() -> None:
+    """A mixed input container exposes canonical type flags and rejects attribute mutation."""
+    inputs = _mixed_inputs(torch.device("cpu"))
+    assert inputs.has_restraints is True
+    assert inputs.active_types == frozenset(
         {
             restraints.RestraintType.DISTANCE,
             restraints.RestraintType.ANGLE,
@@ -405,14 +407,14 @@ def test_restraint_bundle_reports_type_flags_and_is_frozen() -> None:
         }
     )
     with pytest.raises(FrozenInstanceError):
-        bundle.distance_atoms = torch.empty((0, 2), dtype=torch.long)
+        inputs.distance_atoms = torch.empty((0, 2), dtype=torch.long)
 
 
-def test_restraint_bundle_validation_rejects_bad_shapes_and_flags() -> None:
+def test_restraint_inputs_validation_rejects_bad_shapes_and_flags() -> None:
     """Malformed index blocks and active-type mismatches raise field-level errors."""
     with pytest.raises(ValueError, match="distance_atoms"):
-        _make_bundle(distance_atoms=torch.zeros((1, 3), dtype=torch.long))
-    valid = _mixed_bundle(torch.device("cpu"))
+        _make_inputs(distance_atoms=torch.zeros((1, 3), dtype=torch.long))
+    valid = _mixed_inputs(torch.device("cpu"))
     with pytest.raises(ValueError, match="distance_atoms"):
         replace(valid, distance_atoms=torch.zeros((4, 3), dtype=torch.long))
     with pytest.raises(ValueError, match="active_types"):
@@ -422,9 +424,9 @@ def test_restraint_bundle_validation_rejects_bad_shapes_and_flags() -> None:
 
 
 @pytest.mark.parametrize("field", ["distance_atoms", "angle_atoms", "torsion_atoms"])
-def test_restraint_bundle_rejects_negative_atom_indices(field: str) -> None:
-    """Negative atom indices are rejected at bundle construction with field context."""
-    valid = _mixed_bundle(torch.device("cpu"))
+def test_restraint_inputs_rejects_negative_atom_indices(field: str) -> None:
+    """Negative atom indices are rejected at input container construction with field context."""
+    valid = _mixed_inputs(torch.device("cpu"))
     atoms = getattr(valid, field).clone()
     atoms[1, 0] = -1
     with pytest.raises(
@@ -434,9 +436,9 @@ def test_restraint_bundle_rejects_negative_atom_indices(field: str) -> None:
         replace(valid, **{field: atoms})
 
 
-def test_restraint_bundle_reports_actual_value_field_names_and_tensor_types() -> None:
+def test_restraint_inputs_reports_actual_value_field_names_and_tensor_types() -> None:
     """Value-block validation names real fields and checks tensor types before ranks."""
-    valid = _mixed_bundle(torch.device("cpu"))
+    valid = _mixed_inputs(torch.device("cpu"))
     with pytest.raises(ValueError, match=r"sin_torsions must have shape \(4,\)"):
         replace(valid, sin_torsions=torch.zeros((3,), dtype=torch.float32))
     with pytest.raises(ValueError, match=r"cos_torsions must have shape \(4,\)"):
@@ -459,11 +461,11 @@ def test_restraint_bundle_reports_actual_value_field_names_and_tensor_types() ->
         ("torsion_atoms", (4, 4)),
     ],
 )
-def test_restraint_bundle_rejects_index_device_mismatch(
+def test_restraint_inputs_rejects_index_device_mismatch(
     field: str, shape: tuple[int, int]
 ) -> None:
     """Index blocks must live on the same device as the lattice matrix."""
-    valid = _mixed_bundle(torch.device("cpu"))
+    valid = _mixed_inputs(torch.device("cpu"))
     mismatched = torch.zeros(shape, dtype=torch.long, device="meta")
     with pytest.raises(
         ValueError,
@@ -486,10 +488,10 @@ def test_restraint_penalties_reject_out_of_range_indices_for_all_backends(
     """Out-of-range indices raise field-level ValueErrors before any backend runs."""
     device = torch.device("cpu")
     coords = _mixed_coordinates(device, n_samples=4)
-    bundle = _mixed_bundle(device)
-    atoms = getattr(bundle, field).clone()
+    inputs = _mixed_inputs(device)
+    atoms = getattr(inputs, field).clone()
     atoms[0, 1] = bad_index
-    mutated = replace(bundle, **{field: atoms})
+    mutated = replace(inputs, **{field: atoms})
     expected = (
         rf"{field} contains atom index {bad_index} at row 0, column 1, "
         rf"out of range for 6 atoms"
@@ -504,7 +506,7 @@ def test_restraint_penalties_reject_out_of_range_indices_for_all_backends(
 def test_restraint_index_validation_cache_avoids_repeat_checks_and_invalidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cached index validations reuse clean bundles and revalidate on any identity or state change."""
+    """Cached index validations reuse clean input containers and revalidate on any identity or state change."""
     cache = backend_cache("restraint_validation")
     cache.clear()
     calls: list[tuple[int, int]] = []
@@ -516,28 +518,28 @@ def test_restraint_index_validation_cache_avoids_repeat_checks_and_invalidates(
         original(inputs, n_atoms)
 
     monkeypatch.setattr(restraints, "_validate_atom_index_blocks", counted)
-    bundle = _mixed_bundle(torch.device("cpu"))
-    restraints.validate_atom_indices(bundle, 6)
-    restraints.validate_atom_indices(bundle, 6)
-    assert calls == [(id(bundle), 6)]
-    restraints.validate_atom_indices(bundle, 7)
-    restraints.validate_atom_indices(bundle, 7)
-    assert calls == [(id(bundle), 6), (id(bundle), 7)]
-    bundle.angle_atoms[0, 0] = 1
-    restraints.validate_atom_indices(bundle, 7)
-    assert calls == [(id(bundle), 6), (id(bundle), 7), (id(bundle), 7)]
-    bundle.torsion_atoms[0, 0] = 9
+    inputs = _mixed_inputs(torch.device("cpu"))
+    restraints.validate_atom_indices(inputs, 6)
+    restraints.validate_atom_indices(inputs, 6)
+    assert calls == [(id(inputs), 6)]
+    restraints.validate_atom_indices(inputs, 7)
+    restraints.validate_atom_indices(inputs, 7)
+    assert calls == [(id(inputs), 6), (id(inputs), 7)]
+    inputs.angle_atoms[0, 0] = 1
+    restraints.validate_atom_indices(inputs, 7)
+    assert calls == [(id(inputs), 6), (id(inputs), 7), (id(inputs), 7)]
+    inputs.torsion_atoms[0, 0] = 9
     with pytest.raises(
         ValueError,
         match="torsion_atoms contains atom index 9 at row 0, column 0, "
         "out of range for 7 atoms",
     ):
-        restraints.validate_atom_indices(bundle, 7)
-    other = _mixed_bundle(torch.device("cpu"))
+        restraints.validate_atom_indices(inputs, 7)
+    other = _mixed_inputs(torch.device("cpu"))
     restraints.validate_atom_indices(other, 6)
     assert calls[-1] == (id(other), 6)
     for _ in range(12):
-        fresh = _mixed_bundle(torch.device("cpu"))
+        fresh = _mixed_inputs(torch.device("cpu"))
         restraints.validate_atom_indices(fresh, 6)
     assert len(cache) <= 8
 
@@ -545,7 +547,7 @@ def test_restraint_index_validation_cache_avoids_repeat_checks_and_invalidates(
 def test_repeated_reference_penalties_validate_indices_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Repeated reference penalties on one frozen bundle validate atom indices once."""
+    """Repeated reference penalties on one frozen input container validate atom indices once."""
     calls: list[int] = []
     original = restraints._validate_atom_index_blocks
 
@@ -556,9 +558,9 @@ def test_repeated_reference_penalties_validate_indices_once(
 
     monkeypatch.setattr(restraints, "_validate_atom_index_blocks", counted)
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
-    bundle = _mixed_bundle(torch.device("cpu"))
-    first = restraints.get_restraint_penalties(coords, bundle, backend="reference")
-    second = restraints.get_restraint_penalties(coords, bundle, backend="reference")
+    inputs = _mixed_inputs(torch.device("cpu"))
+    first = restraints.get_restraint_penalties(coords, inputs, backend="reference")
+    second = restraints.get_restraint_penalties(coords, inputs, backend="reference")
     assert torch.equal(first, second)
     assert calls == [6]
 
@@ -566,12 +568,12 @@ def test_repeated_reference_penalties_validate_indices_once(
 def test_fused_static_tensors_are_normalised_to_contiguous_views() -> None:
     """Fused wrapper normalisation keeps contiguous tensors and copies strided views."""
     triton_impl = pytest.importorskip("gallop.core.backends.restraints_triton")
-    contiguous = _mixed_bundle(torch.device("cpu"))
+    contiguous = _mixed_inputs(torch.device("cpu"))
     normalized = triton_impl._contiguous_static_tensors(contiguous)
-    expected = _static_bundle_tensors(contiguous)
+    expected = _static_input_tensors(contiguous)
     assert all(actual is source for actual, source in zip(normalized, expected))
-    strided = _noncontiguous_mixed_bundle(torch.device("cpu"))
-    strided_tensors = _static_bundle_tensors(strided)
+    strided = _noncontiguous_mixed_inputs(torch.device("cpu"))
+    strided_tensors = _static_input_tensors(strided)
     assert all(not tensor.is_contiguous() for tensor in strided_tensors)
     copied = triton_impl._contiguous_static_tensors(strided)
     assert all(tensor.is_contiguous() for tensor in copied)
@@ -584,7 +586,7 @@ def test_fused_restraint_wrapper_rejects_bad_indices_before_device_checks() -> N
     triton_impl = pytest.importorskip("gallop.core.backends.restraints_triton")
     device = torch.device("cpu")
     coords = _mixed_coordinates(device, n_samples=4)
-    positive = _mixed_bundle(device)
+    positive = _mixed_inputs(device)
     positive.distance_atoms[0, 0] = 6
     with pytest.raises(
         ValueError,
@@ -592,7 +594,7 @@ def test_fused_restraint_wrapper_rejects_bad_indices_before_device_checks() -> N
         "out of range for 6 atoms",
     ):
         triton_impl.calculate_restraint_penalties(coords, positive)
-    negative = _mixed_bundle(device)
+    negative = _mixed_inputs(device)
     negative.distance_atoms[0, 0] = -1
     with pytest.raises(
         ValueError,
@@ -600,7 +602,7 @@ def test_fused_restraint_wrapper_rejects_bad_indices_before_device_checks() -> N
     ):
         triton_impl.calculate_restraint_penalties(coords, negative)
     with pytest.raises(triton_impl.Unsupported, match="CUDA"):
-        triton_impl.calculate_restraint_penalties(coords, _mixed_bundle(device))
+        triton_impl.calculate_restraint_penalties(coords, _mixed_inputs(device))
 
 
 @pytest.mark.triton
@@ -610,7 +612,7 @@ def test_fused_restraint_path_rejects_out_of_range_and_negative_indices_cuda(
     """The CUDA fused path and reference reject invalid direct mutations without disabling fused."""
     device = torch.device("cuda")
     coords = _mixed_coordinates(device, n_samples=8)
-    positive = _mixed_bundle(device)
+    positive = _mixed_inputs(device)
     positive.angle_atoms[0, 2] = 6
     expected_positive = (
         "angle_atoms contains atom index 6 at row 0, column 2, out of range for 6 atoms"
@@ -627,7 +629,7 @@ def test_fused_restraint_path_rejects_out_of_range_and_negative_indices_cuda(
 
     with pytest.raises(ValueError, match=expected_positive):
         restraints_triton.calculate_restraint_penalties(coords, positive)
-    negative = _mixed_bundle(device)
+    negative = _mixed_inputs(device)
     negative.angle_atoms[0, 2] = -1
     expected_negative = "angle_atoms contains negative atom index -1 at row 0, column 2"
     with pytest.raises(ValueError, match=expected_negative):
@@ -650,25 +652,25 @@ def test_each_flag_enables_only_its_own_restraint() -> None:
         ],
         dtype=torch.float32,
     )
-    distance_bundle = _make_bundle(
+    distance_inputs = _make_inputs(
         distance_atoms=torch.tensor([[0, 4]], dtype=torch.long),
         distances=torch.tensor([10.0], dtype=torch.float32),
         distance_weights=torch.tensor([1.0], dtype=torch.float32),
     )
     distance_only = restraints.get_restraint_penalties(
-        coords, distance_bundle, backend="reference"
+        coords, distance_inputs, backend="reference"
     )
     expected_distance = (10.0 - np.sqrt(10.0)) ** 2
     assert torch.allclose(
         distance_only, torch.tensor([expected_distance], dtype=torch.float32), atol=1e-5
     )
-    angle_bundle = _make_bundle(
+    angle_inputs = _make_inputs(
         angle_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long),
         cos_angles=torch.tensor([1.0], dtype=torch.float32),
         angle_weights=torch.tensor([1.0], dtype=torch.float32),
     )
     angle_only = restraints.get_restraint_penalties(
-        coords, angle_bundle, backend="reference"
+        coords, angle_inputs, backend="reference"
     )
     expected_angle = (1.0 + np.sqrt(0.5)) ** 2
     assert torch.allclose(
@@ -682,7 +684,7 @@ def test_uniform_lattice_scaling_scales_distance_penalty_only() -> None:
         [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
         dtype=torch.float32,
     )
-    base_distance = _make_bundle(
+    base_distance = _make_inputs(
         distance_atoms=torch.tensor([[0, 1]], dtype=torch.long),
         distances=torch.tensor([0.0], dtype=torch.float32),
         distance_weights=torch.tensor([1.0], dtype=torch.float32),
@@ -695,15 +697,15 @@ def test_uniform_lattice_scaling_scales_distance_penalty_only() -> None:
         coords, doubled_distance, backend="reference"
     )
     assert torch.allclose(p_double, 4.0 * p_base, atol=1e-5)
-    angle_bundle = _make_bundle(
+    angle_inputs = _make_inputs(
         angle_atoms=torch.tensor([[0, 1, 2, 3]], dtype=torch.long),
         cos_angles=torch.tensor([0.5], dtype=torch.float32),
         angle_weights=torch.tensor([2.0], dtype=torch.float32),
     )
-    angle_bundle_2 = replace(angle_bundle, lattice_matrix=torch.eye(3) * 2.0)
+    angle_inputs_2 = replace(angle_inputs, lattice_matrix=torch.eye(3) * 2.0)
     assert torch.allclose(
-        restraints.get_restraint_penalties(coords, angle_bundle, backend="reference"),
-        restraints.get_restraint_penalties(coords, angle_bundle_2, backend="reference"),
+        restraints.get_restraint_penalties(coords, angle_inputs, backend="reference"),
+        restraints.get_restraint_penalties(coords, angle_inputs_2, backend="reference"),
         atol=1e-6,
     )
 
@@ -711,17 +713,17 @@ def test_uniform_lattice_scaling_scales_distance_penalty_only() -> None:
 def test_reference_penalty_matches_atom_major_layout_and_weighted_gradients() -> None:
     """The reference path accepts atom-major coordinates and returns layout-mapped weighted gradients."""
     device = torch.device("cpu")
-    bundle = _mixed_bundle(device)
+    inputs = _mixed_inputs(device)
     coords_sample_major = _mixed_coordinates(device, n_samples=8)
     coords_atom_major = coords_sample_major.permute(1, 2, 0).contiguous()
     gradient_output = torch.linspace(-1.2, 0.9, steps=8).reshape(8)
     sample_leaf = coords_sample_major.clone().requires_grad_(True)
     atom_leaf = coords_atom_major.clone().requires_grad_(True)
     sample_penalty = restraints.get_restraint_penalties(
-        sample_leaf, bundle, backend="reference"
+        sample_leaf, inputs, backend="reference"
     )
     atom_penalty = restraints.get_restraint_penalties(
-        atom_leaf, bundle, coords_sample_major=False, backend="reference"
+        atom_leaf, inputs, coords_sample_major=False, backend="reference"
     )
     sample_grad = torch.autograd.grad(
         (sample_penalty * gradient_output).sum(), sample_leaf
@@ -741,9 +743,9 @@ def test_reference_penalty_matches_atom_major_layout_and_weighted_gradients() ->
 def test_reference_weighted_gradients_match_finite_differences(kind: str) -> None:
     """Reference weighted gradients match central finite differences for each restraint family."""
     device = torch.device("cpu")
-    mixed = _mixed_bundle(device, dtype=torch.float64)
+    mixed = _mixed_inputs(device, dtype=torch.float64)
     if kind == "distance":
-        bundle = replace(
+        inputs = replace(
             mixed,
             active_types=frozenset({restraints.RestraintType.DISTANCE}),
             angle_atoms=torch.empty((0, 4), dtype=torch.long),
@@ -755,7 +757,7 @@ def test_reference_weighted_gradients_match_finite_differences(kind: str) -> Non
             torsion_weights=torch.empty((0,), dtype=torch.float64),
         )
     elif kind == "angle":
-        bundle = replace(
+        inputs = replace(
             mixed,
             active_types=frozenset({restraints.RestraintType.ANGLE}),
             distance_atoms=torch.empty((0, 2), dtype=torch.long),
@@ -767,7 +769,7 @@ def test_reference_weighted_gradients_match_finite_differences(kind: str) -> Non
             torsion_weights=torch.empty((0,), dtype=torch.float64),
         )
     elif kind == "torsion":
-        bundle = replace(
+        inputs = replace(
             mixed,
             active_types=frozenset({restraints.RestraintType.TORSION}),
             distance_atoms=torch.empty((0, 2), dtype=torch.long),
@@ -778,11 +780,11 @@ def test_reference_weighted_gradients_match_finite_differences(kind: str) -> Non
             angle_weights=torch.empty((0,), dtype=torch.float64),
         )
     else:
-        bundle = mixed
+        inputs = mixed
     coords = _mixed_coordinates(device, n_samples=3).to(torch.float64)
     gradient_output = torch.tensor([1.3, -0.7, 0.25], dtype=torch.float64)
     leaf = coords.clone().requires_grad_(True)
-    penalty = restraints.get_restraint_penalties(leaf, bundle, backend="reference")
+    penalty = restraints.get_restraint_penalties(leaf, inputs, backend="reference")
     analytic = torch.autograd.grad((penalty * gradient_output).sum(), leaf)[0]
     finite_difference = torch.zeros_like(coords)
     epsilon = 1e-6
@@ -793,10 +795,10 @@ def test_reference_weighted_gradients_match_finite_differences(kind: str) -> Non
             minus = coords.clone()
             minus[index] -= epsilon
             p_plus = restraints.get_restraint_penalties(
-                plus, bundle, backend="reference"
+                plus, inputs, backend="reference"
             )
             p_minus = restraints.get_restraint_penalties(
-                minus, bundle, backend="reference"
+                minus, inputs, backend="reference"
             )
             finite_difference[index] = (
                 (p_plus * gradient_output).sum() - (p_minus * gradient_output).sum()
@@ -809,15 +811,15 @@ def test_reference_weighted_gradients_match_finite_differences(kind: str) -> Non
 def test_fused_restraints_accept_noncontiguous_static_views() -> None:
     """Fused kernels normalise non-contiguous static views and match the reference penalty."""
     device = torch.device("cuda")
-    bundle = _mixed_bundle(device)
-    strided = _noncontiguous_mixed_bundle(device)
-    assert all(not tensor.is_contiguous() for tensor in _static_bundle_tensors(strided))
+    inputs = _mixed_inputs(device)
+    strided = _noncontiguous_mixed_inputs(device)
+    assert all(not tensor.is_contiguous() for tensor in _static_input_tensors(strided))
     coords = _mixed_coordinates(device, n_samples=32)
     gradient_output = torch.linspace(-1.1, 0.8, steps=32, device=device)
     reference_leaf = coords.clone().requires_grad_(True)
     fused_leaf = coords.clone().requires_grad_(True)
     reference_penalty = restraints.get_restraint_penalties(
-        reference_leaf, bundle, backend="reference"
+        reference_leaf, inputs, backend="reference"
     )
     fused_penalty = restraints.get_restraint_penalties(
         fused_leaf, strided, backend="fused"
@@ -841,9 +843,9 @@ def test_fused_restraints_accept_noncontiguous_static_views() -> None:
 def test_fused_matches_reference_forward_and_weighted_gradients(kind: str) -> None:
     """Fused restraint kernels match the eager reference for forward and non-uniform weighted gradients."""
     device = torch.device("cuda")
-    mixed = _mixed_bundle(device)
+    mixed = _mixed_inputs(device)
     if kind == "distance":
-        bundle = replace(
+        inputs = replace(
             mixed,
             active_types=frozenset({restraints.RestraintType.DISTANCE}),
             angle_atoms=torch.empty((0, 4), dtype=torch.long, device=device),
@@ -855,7 +857,7 @@ def test_fused_matches_reference_forward_and_weighted_gradients(kind: str) -> No
             torsion_weights=torch.empty((0,), device=device),
         )
     elif kind == "angle":
-        bundle = replace(
+        inputs = replace(
             mixed,
             active_types=frozenset({restraints.RestraintType.ANGLE}),
             distance_atoms=torch.empty((0, 2), dtype=torch.long, device=device),
@@ -867,7 +869,7 @@ def test_fused_matches_reference_forward_and_weighted_gradients(kind: str) -> No
             torsion_weights=torch.empty((0,), device=device),
         )
     elif kind == "torsion":
-        bundle = replace(
+        inputs = replace(
             mixed,
             active_types=frozenset({restraints.RestraintType.TORSION}),
             distance_atoms=torch.empty((0, 2), dtype=torch.long, device=device),
@@ -878,17 +880,17 @@ def test_fused_matches_reference_forward_and_weighted_gradients(kind: str) -> No
             angle_weights=torch.empty((0,), device=device),
         )
     else:
-        bundle = mixed
+        inputs = mixed
     coords = _mixed_coordinates(device, n_samples=64)
     gradient_output = torch.linspace(-1.5, 1.1, steps=64, device=device)
     gradient_output[0] = 0.0
     reference_leaf = coords.clone().requires_grad_(True)
     fused_leaf = coords.clone().requires_grad_(True)
     reference_penalty = restraints.get_restraint_penalties(
-        reference_leaf, bundle, backend="reference"
+        reference_leaf, inputs, backend="reference"
     )
     fused_penalty = restraints.get_restraint_penalties(
-        fused_leaf, bundle, backend="fused"
+        fused_leaf, inputs, backend="fused"
     )
     reference_grad = torch.autograd.grad(
         (reference_penalty * gradient_output).sum(), reference_leaf
@@ -911,12 +913,12 @@ def test_fused_matches_reference_for_both_coordinate_layouts(
 ) -> None:
     """Fused kernels accept both declared coordinate layouts and map weighted gradients back."""
     device = torch.device("cuda")
-    bundle = _mixed_bundle(device)
+    inputs = _mixed_inputs(device)
     coords_sample_major = _mixed_coordinates(device, n_samples=65)
     gradient_output = torch.linspace(-0.9, 1.4, steps=65, device=device)
     reference_leaf = coords_sample_major.clone().requires_grad_(True)
     reference_penalty = restraints.get_restraint_penalties(
-        reference_leaf, bundle, backend="reference"
+        reference_leaf, inputs, backend="reference"
     )
     reference_grad = torch.autograd.grad(
         (reference_penalty * gradient_output).sum(), reference_leaf
@@ -924,7 +926,7 @@ def test_fused_matches_reference_for_both_coordinate_layouts(
     if sample_major:
         fused_input = coords_sample_major.clone().requires_grad_(True)
         fused_penalty = restraints.get_restraint_penalties(
-            fused_input, bundle, coords_sample_major=True, backend="fused"
+            fused_input, inputs, coords_sample_major=True, backend="fused"
         )
         fused_grad = torch.autograd.grad(
             (fused_penalty * gradient_output).sum(), fused_input
@@ -935,7 +937,7 @@ def test_fused_matches_reference_for_both_coordinate_layouts(
         fused_input = coords_atom_major.clone().requires_grad_(True)
         fused_penalty = restraints.get_restraint_penalties(
             fused_input,
-            bundle,
+            inputs,
             coords_sample_major=False,
             backend="fused",
             triton_block_s=32,
@@ -956,16 +958,16 @@ def test_fused_matches_reference_for_both_coordinate_layouts(
 def test_fused_handles_single_sample() -> None:
     """The fused path handles a single sample with a masked partial block."""
     device = torch.device("cuda")
-    bundle = _mixed_bundle(device)
+    inputs = _mixed_inputs(device)
     coords = _mixed_coordinates(device, n_samples=1)
     gradient_output = torch.tensor([-1.3], device=device)
     reference_leaf = coords.clone().requires_grad_(True)
     fused_leaf = coords.clone().requires_grad_(True)
     reference_penalty = restraints.get_restraint_penalties(
-        reference_leaf, bundle, backend="reference"
+        reference_leaf, inputs, backend="reference"
     )
     fused_penalty = restraints.get_restraint_penalties(
-        fused_leaf, bundle, backend="fused", triton_block_s=32
+        fused_leaf, inputs, backend="fused", triton_block_s=32
     )
     reference_grad = torch.autograd.grad(
         (reference_penalty * gradient_output).sum(), reference_leaf
@@ -983,10 +985,10 @@ def test_fused_handles_single_sample() -> None:
 
 def test_explicit_fused_restraint_backend_rejects_cpu_input() -> None:
     """An explicit fused request on CPU coordinates fails with a capability error."""
-    bundle = _mixed_bundle(torch.device("cpu"))
+    inputs = _mixed_inputs(torch.device("cpu"))
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=2)
     with pytest.raises(backends.BackendUnavailableError, match="CUDA"):
-        restraints.get_restraint_penalties(coords, bundle, backend="fused")
+        restraints.get_restraint_penalties(coords, inputs, backend="fused")
 
 
 def test_restraint_selector_capability_and_resolution(
@@ -1049,15 +1051,15 @@ def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
 
     monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
-    bundle = _mixed_bundle(torch.device("cpu"))
+    inputs = _mixed_inputs(torch.device("cpu"))
     caplog.set_level("WARNING", logger="gallop.core.restraints")
-    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
     assert restraints.fused_disabled() is True
     assert calls == ["reference"]
     messages = [record.getMessage() for record in caplog.records]
     assert sum("unavailable" in message for message in messages) == 1
     caplog.clear()
-    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
     assert calls == ["reference", "reference"]
     assert not [
         record for record in caplog.records if "unavailable" in record.getMessage()
@@ -1065,7 +1067,7 @@ def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
     with pytest.raises(
         backends.BackendUnavailableError, match="fused restraint backend unavailable"
     ):
-        restraints.get_restraint_penalties(coords, bundle, backend="fused")
+        restraints.get_restraint_penalties(coords, inputs, backend="fused")
     assert restraints.fused_disabled() is True
 
 
@@ -1103,26 +1105,26 @@ def test_auto_restraint_dispatch_falls_back_after_mid_run_fused_failure(
     monkeypatch.setattr(backends, "restraints_triton", fake_module, raising=False)
     monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
-    bundle = _mixed_bundle(torch.device("cpu"))
+    inputs = _mixed_inputs(torch.device("cpu"))
     caplog.set_level("WARNING", logger="gallop.core.restraints")
-    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
     assert restraints.fused_disabled() is True
     assert calls.count("fused") == 1
     assert calls.count("reference") == 1
     assert any("failed" in record.getMessage() for record in caplog.records)
-    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
     assert calls.count("fused") == 1
     assert calls.count("reference") == 2
     backend_state.reset_fused_state(BackendDomain.RESTRAINTS)
     with pytest.raises(RuntimeError, match="launch failure"):
-        restraints.get_restraint_penalties(coords, bundle, backend="fused")
+        restraints.get_restraint_penalties(coords, inputs, backend="fused")
     assert calls.count("fused") == 2
 
 
-def test_auto_restraint_dispatch_invalid_bundle_keeps_fused_enabled(
+def test_auto_restraint_dispatch_invalid_inputs_keeps_fused_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A bundle validation ValueError on the auto fused path does not disable fused dispatch."""
+    """An input container validation ValueError on the auto fused path does not disable fused dispatch."""
     calls: list[str] = []
     fused_sentinel = torch.full((4,), 6.0)
 
@@ -1147,7 +1149,9 @@ def test_auto_restraint_dispatch_invalid_bundle_keeps_fused_enabled(
         """Fail if the reference fallback runs instead of propagating or using fused."""
         del args, kwargs
         calls.append("reference")
-        raise AssertionError("reference fallback should not run for this bundle")
+        raise AssertionError(
+            "reference fallback should not run for this input container"
+        )
 
     fake_module = SimpleNamespace(
         calculate_restraint_penalties=validating_fused,
@@ -1161,7 +1165,7 @@ def test_auto_restraint_dispatch_invalid_bundle_keeps_fused_enabled(
     monkeypatch.setattr(backends, "restraints_triton", fake_module, raising=False)
     monkeypatch.setattr(restraints, "_reference_restraint_penalties", fail_reference)
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
-    valid = _mixed_bundle(torch.device("cpu"))
+    valid = _mixed_inputs(torch.device("cpu"))
     bad_atoms = valid.distance_atoms.clone()
     bad_atoms[0, 0] = 6
     invalid = replace(valid, distance_atoms=bad_atoms)
@@ -1215,14 +1219,14 @@ def test_restraint_dispatch_handles_fused_unsupported_without_disabling(
     monkeypatch.setattr(backends, "restraints_triton", fake_module, raising=False)
     monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
     coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
-    bundle = _mixed_bundle(torch.device("cpu"))
-    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    inputs = _mixed_inputs(torch.device("cpu"))
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
     assert restraints.fused_disabled() is False
     assert calls == ["fused", "reference"]
-    assert restraints.get_restraint_penalties(coords, bundle) is sentinel
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
     assert calls == ["fused", "reference", "fused", "reference"]
     with pytest.raises(
         backends.BackendUnavailableError,
         match="fused restraint backend unavailable: bad fused layout",
     ):
-        restraints.get_restraint_penalties(coords, bundle, backend="fused")
+        restraints.get_restraint_penalties(coords, inputs, backend="fused")

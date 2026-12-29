@@ -64,7 +64,7 @@ def _make_inputs(
     affine: torch.Tensor,
     centric: bool,
 ) -> chisqd_inputs.ChisqdInputs:
-    """Build a minimal typed input bundle for explicit intensity tensors."""
+    """Build a minimal typed input container for explicit intensity tensors."""
     n_samples = int(coords.shape[0])
     n_reflections = int(hkl.shape[1])
     return chisqd_inputs.ChisqdInputs(

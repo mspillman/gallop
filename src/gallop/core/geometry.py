@@ -176,11 +176,11 @@ def _get_asymmetric_coords_reference(
 ) -> Tensor:
     """
     Generate fractional coordinates of all atoms in the asymmetric unit from
-    a frozen chisqd input bundle using the eager reference path. Uses the NERF
+    a frozen chisqd input container using the eager reference path. Uses the NERF
     method for converting from internal -> Cartesian coordinates.
 
     Args:
-        inputs: Frozen chisqd input bundle containing external/internal degrees
+        inputs: Frozen chisqd input container containing external/internal degrees
             of freedom, per-fragment Z-matrix index blocks, NeRF reference
             tensors, initial rigid coordinates and the inverse lattice matrix.
 
@@ -189,7 +189,7 @@ def _get_asymmetric_coords_reference(
             shape ``(n_samples, n_atoms, 3)``.
 
     Raises:
-        ValueError: If the bundle lacks external or internal coordinates.
+        ValueError: If the input container lacks external or internal coordinates.
     """
     external = inputs.external
     internal = inputs.internal
@@ -313,7 +313,7 @@ def asymmetric_coords(
     while automatic selection falls back to the reference.
 
     Args:
-        inputs: Frozen chisqd input bundle containing coordinates and fragment
+        inputs: Frozen chisqd input container containing coordinates and fragment
             topology tensors.
         atom_major: When ``True`` returns coordinates in the internal
             ``(n_atoms, 3, n_samples)`` layout; the reference fallback performs
@@ -328,7 +328,7 @@ def asymmetric_coords(
         Tensor of fractional coordinates in the requested layout.
 
     Raises:
-        ValueError: If the bundle lacks coordinates or the block size is not
+        ValueError: If the input container lacks coordinates or the block size is not
             positive.
         backends.BackendUnavailableError: If an explicitly requested backend
             cannot handle the input.

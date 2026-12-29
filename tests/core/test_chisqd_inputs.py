@@ -149,7 +149,7 @@ def test_normalise_chisqd_inputs_makes_hkl_contiguous_and_validates_fields(
 
 
 def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
-    """Restraint bundle encodes frozen tensors, active-type flags, field conversions and empty defaults."""
+    """Restraint input container encodes frozen tensors, active-type flags, field conversions and empty defaults."""
     s = _famotidine(data_dir)
     empty = chisqd_inputs.get_restraint_tensors(s, torch.float32, torch.device("cpu"))
     assert isinstance(empty, restraints.RestraintInputs)
@@ -214,10 +214,10 @@ def test_restraint_tensors_empty_and_populated(data_dir: Path) -> None:
         populated.lattice_matrix = torch.eye(3, dtype=torch.float64)
 
 
-def test_restraint_bundle_build_rejects_negative_and_out_of_range_indices(
+def test_restraint_inputs_build_rejects_negative_and_out_of_range_indices(
     data_dir: Path,
 ) -> None:
-    """Bundle construction validates index signs and the upper atom bound."""
+    """Input container construction validates index signs and the upper atom bound."""
     structure = _famotidine(data_dir)
     n_atoms = len(structure.zmatrices[0].atom_names_no_H)
     structure.distance_restraints_no_H = [[-1, 0, 2.0, 0.5]]
@@ -258,7 +258,7 @@ def test_restraint_bundle_build_rejects_negative_and_out_of_range_indices(
         )
 
 
-def test_restraint_bundle_selects_hydrogen_filtered_or_full_indices(
+def test_restraint_inputs_selects_hydrogen_filtered_or_full_indices(
     data_dir: Path,
 ) -> None:
     """The ignore-H flag switches index selection between hydrogen-filtered and full tables."""
@@ -274,22 +274,22 @@ def test_restraint_bundle_selects_hydrogen_filtered_or_full_indices(
     }
     filtered.add_restraint(restraint_spec)
     full.add_restraint(restraint_spec)
-    filtered_bundle = chisqd_inputs.get_restraint_tensors(
+    filtered_inputs = chisqd_inputs.get_restraint_tensors(
         filtered, torch.float32, torch.device("cpu")
     )
-    full_bundle = chisqd_inputs.get_restraint_tensors(
+    full_inputs = chisqd_inputs.get_restraint_tensors(
         full, torch.float32, torch.device("cpu")
     )
     names_no_h = filtered.zmatrices[0].atom_names_no_H
     names_full = full.zmatrices[0].atom_names
-    assert filtered_bundle.distance_atoms.tolist() == [
+    assert filtered_inputs.distance_atoms.tolist() == [
         [names_no_h.index("N4"), names_no_h.index("N2")]
     ]
-    assert full_bundle.distance_atoms.tolist() == [
+    assert full_inputs.distance_atoms.tolist() == [
         [names_full.index("N4"), names_full.index("N2")]
     ]
     assert (
-        filtered_bundle.distance_atoms.tolist() != full_bundle.distance_atoms.tolist()
+        filtered_inputs.distance_atoms.tolist() != full_inputs.distance_atoms.tolist()
     )
 
 

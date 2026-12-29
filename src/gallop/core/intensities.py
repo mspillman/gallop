@@ -185,7 +185,7 @@ def calculate_intensities(
     allow_compile: bool = True,
     compile_mode: str = "default",
 ) -> Tensor:
-    """Calculate PXRD intensities for a typed input bundle and coordinates.
+    """Calculate PXRD intensities for a typed input container and coordinates.
 
     Dispatches to the fused Triton kernel when the capability predicate holds,
     then the torch.compile'd generic symmetry-expansion body, and finally the
@@ -194,7 +194,7 @@ def calculate_intensities(
     condition, while automatic selection falls back to the next tier.
 
     Args:
-        inputs: Frozen chisqd input bundle carrying reflections, scattering
+        inputs: Frozen chisqd input container carrying reflections, scattering
             prefixes, affine matrices and symmetry flags.
         asymmetric_frac_coords: Atomic fractional coordinates in either the
             sample-major (n_samples, n_atoms, 3) layout or, when

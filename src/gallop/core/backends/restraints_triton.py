@@ -1012,7 +1012,7 @@ class _RestraintPenaltyTriton(torch.autograd.Function):
 
 
 def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> None:
-    """Validate static bundle tensors and atom indices before a kernel launch.
+    """Validate static input container tensors and atom indices before a kernel launch.
 
     Static tensors are normalised to contiguous row-major storage by the
     caller before launch because the kernels index them with flat offsets.
@@ -1020,7 +1020,7 @@ def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> No
     Args:
         coords: Atom-major coordinate tensor of shape
             ``(n_atoms, 3, n_samples)``.
-        inputs: Frozen restraint input bundle.
+        inputs: Frozen restraint input container.
 
     Raises:
         Unsupported: If static tensors do not match the coordinate device or
@@ -1053,7 +1053,7 @@ def _validate_static_inputs(coords: torch.Tensor, inputs: RestraintInputs) -> No
 
 
 def _contiguous_static_tensors(inputs: RestraintInputs) -> tuple[torch.Tensor, ...]:
-    """Return the static bundle tensors in kernel argument order as contiguous views.
+    """Return the static input container tensors in kernel argument order as contiguous views.
 
     The kernels read static tensors through flat offsets, so non-contiguous
     views must be copied first. ``Tensor.contiguous`` returns the original
@@ -1088,7 +1088,7 @@ def calculate_restraint_penalties(
             canonical sample-major ``(n_samples, n_atoms, 3)`` layout or the
             atom-major ``(n_atoms, 3, n_samples)`` layout declared by
             ``coords_sample_major``.
-        inputs: Frozen restraint input bundle.
+        inputs: Frozen restraint input container.
         coords_sample_major: Declares the layout of the supplied coordinates.
         block_s: Positive sample-block size for both kernels.
 

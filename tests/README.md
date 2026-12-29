@@ -140,7 +140,7 @@ Do not silently widen a tolerance gate.
 ## Harness tools
 
 `tests/tools/` retains the promoted benchmark/analysis scripts (not pytest
-tests), with shared helpers in `tests/tools/tool_bundle.py` and
+tests), with shared helpers in `tests/tools/tool_inputs.py` and
 `tests/tools/tool_data.py`. `tests/tools/repro/` contains archived probes and
 superseded experiments. See `tests/tools/README.md` for the tool inventory,
 baseline regeneration instructions, and data-policy notes.

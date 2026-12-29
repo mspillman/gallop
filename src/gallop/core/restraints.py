@@ -2,7 +2,7 @@
 """Typed restraint inputs and weighted penalty calculation.
 
 Restraint topology and target values are static for a run, so they are built
-once into the frozen :class:`RestraintInputs` bundle.  The penalty calculation
+once into the frozen :class:`RestraintInputs` container.  The penalty calculation
 itself has an eager PyTorch reference path and, on capable CUDA inputs, a fused
 Triton forward/backward backend selected through the shared backend predicate.
 """
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 class RestraintType(StrEnum):
-    """Kind of geometric restraint encoded in a :class:`RestraintInputs` bundle."""
+    """Kind of geometric restraint encoded in a :class:`RestraintInputs` container."""
 
     DISTANCE = "distance"
     ANGLE = "angle"
@@ -67,7 +67,7 @@ class RestraintInputs:
     torsion_weights: Tensor
 
     def __post_init__(self) -> None:
-        """Validate shapes, dtypes, devices and active-type flags of the static bundle."""
+        """Validate shapes, dtypes, devices and active-type flags of the static input container."""
         _validate_lattice_matrix(self.lattice_matrix)
         device = self.lattice_matrix.device
         _validate_index_block(
@@ -114,7 +114,7 @@ class RestraintInputs:
 
     @property
     def has_restraints(self) -> bool:
-        """Return whether the bundle contains at least one active restraint."""
+        """Return whether the input container contains at least one active restraint."""
         return bool(self.active_types)
 
 
@@ -213,14 +213,14 @@ def _validate_atom_index_blocks(inputs: RestraintInputs, n_atoms: int) -> None:
 def validate_atom_indices(inputs: RestraintInputs, n_atoms: int) -> None:
     """Validate that every restraint atom index lies in ``[0, n_atoms)``.
 
-    Successful validations are cached per bundle identity, atom count and
-    index-tensor mutation version, so repeated calls on a frozen CUDA bundle
+    Successful validations are cached per input container identity, atom count and
+    index-tensor mutation version, so repeated calls on a frozen CUDA input container
     avoid per-call host synchronisation. The cache is bounded and retains
     strong references to its entries, so object-id reuse cannot produce stale
     hits and replaced or in-place-mutated tensors are revalidated.
 
     Args:
-        inputs: Frozen restraint input bundle to validate.
+        inputs: Frozen restraint input container to validate.
         n_atoms: Number of atoms addressed by the coordinate tensor.
 
     Raises:
@@ -355,7 +355,7 @@ def get_restraint_penalties(
 ) -> Tensor:
     """Calculate weighted restraint penalties for the supplied coordinates.
 
-    Empty restraint bundles return a zero vector without converting coordinates
+    Empty restraint input containers return a zero vector without converting coordinates
     or resolving a backend. Non-empty inputs dispatch to the fused Triton
     kernel when the capability predicate holds and to the eager reference path
     otherwise; an explicitly requested incapable backend raises
@@ -365,7 +365,7 @@ def get_restraint_penalties(
         asymmetric_frac_coords: Atomic fractional coordinates in sample-major
             ``(n_samples, n_atoms, 3)`` layout when ``coords_sample_major`` is
             true, or atom-major ``(n_atoms, 3, n_samples)`` otherwise.
-        inputs: Frozen restraint input bundle built once per run.
+        inputs: Frozen restraint input container built once per run.
         coords_sample_major: Declares the layout of the supplied coordinates.
         backend: Explicit backend name or ``None``/``"auto"`` for automatic
             selection.
@@ -445,7 +445,7 @@ def get_restraint_penalties(
                         f"fused restraint backend unavailable: {exc}"
                     ) from exc
             except ValueError:
-                # Bundle validation failures describe this input, not a broken
+                # Input container validation failures describe this input, not a broken
                 # kernel, so surface them without disabling fused for later calls.
                 raise
             except Exception as exc:

@@ -27,7 +27,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from tool_bundle import (
+from tool_inputs import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,

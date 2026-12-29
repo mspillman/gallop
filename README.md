@@ -64,7 +64,7 @@ Space groups are read with their setting metadata (for example the DASH `IT:sett
 ```TITL Famotidine in P121/c1```
 
 ### **Z-matrices**
-_GALLOP_ is able to read Z-matrices that have been produced by the ```MakeZmatrix.exe``` program that is bundled with _DASH_.
+_GALLOP_ is able to read Z-matrices that have been produced by the ```MakeZmatrix.exe``` program that is included with _DASH_.
 
 An example Z-matrix is below, showing the expected format. Lines 1-3 are ignored by _GALLOP_ (but should still be present in the file), line 4 onwards contains information about the atoms. The columns have the following format:
 
@@ -375,9 +375,9 @@ configuration using the tables below.
 | `gallop.structure` (`Structure`) | `gallop.core.crystal` (`Crystal`) | `Structure.add_zmatrix` becomes `gallop.io.zmatrix.add_zmatrix(crystal, filename)`. |
 | `gallop.z_matrix` (`Z_matrix`) | `gallop.core.fragments` (`Fragment`) | Z-matrix readers/writers live in `gallop.io.zmatrix`. |
 | `gallop.chi2` | `gallop.core.chisqd` | `get_chi_2` becomes `get_chisqd`; `get_chi2_from_CIF` becomes `get_chisqd_from_cif`; `calc_int_chisqd` and `calc_prof_chisqd` keep their names. |
-| `gallop.tensor_prep` | `gallop.core.chisqd_inputs` | `get_all_required_tensors` becomes `build_chisqd_inputs` (returns `ChisqdInputs`); `normalise_chisqd_inputs` validates an existing bundle. `get_restraint_tensors` returns a frozen `RestraintInputs` bundle. |
+| `gallop.tensor_prep` | `gallop.core.chisqd_inputs` | `get_all_required_tensors` becomes `build_chisqd_inputs` (returns `ChisqdInputs`); `normalise_chisqd_inputs` validates an existing input container. `get_restraint_tensors` returns a frozen `RestraintInputs` container. |
 | `gallop.zm_to_cart` | `gallop.core.geometry` | `get_asymmetric_coords` becomes `asymmetric_coords` (takes `ChisqdInputs`); `get_asymmetric_coords_from_numpy` remains. `zm_to_cart_writer` and `unrolled_module_writer` were removed. |
-| `gallop.intensities` | `gallop.core.intensities` | `calculate_intensities(inputs, asymmetric_frac_coords, ...)` takes a `ChisqdInputs` bundle. |
+| `gallop.intensities` | `gallop.core.intensities` | `calculate_intensities(inputs, asymmetric_frac_coords, ...)` takes a `ChisqdInputs` container. |
 | `gallop.optim.restraints` | `gallop.core.restraints` | `get_restraint_penalties(asymmetric_frac_coords, RestraintInputs, ...)`; the old multi-tensor dictionary signature was removed. |
 | `gallop.intensities_triton`, `gallop.zm_to_cart_triton` | `gallop.core.backends.intensities_triton`, `gallop.core.backends.zmchain_triton` | Optional Triton kernels; backend selection and `Backend` live in `gallop.core.backends.selector`. |
 | `gallop.multiGPU` | `gallop.api.multigpu` | `MultiGpuBackend`; the old module-level `multiGPU`/`minimise` functions were removed. |
@@ -395,7 +395,7 @@ configuration using the tables below.
 | 0.1.x | 0.2.0 | Notes |
 |---|---|---|
 | `chi2` / `chi_2` identifiers and result keys | `chisqd` | Examples: `best_subswarm_chisqd`, `profile_chisqd`, `min_chisqd`, `chisqd_solved`; canonical `chisqd` spelling throughout. |
-| `get_asymmetric_coords(...)` | `asymmetric_coords(...)` | Consumes a `ChisqdInputs` bundle. |
+| `get_asymmetric_coords(...)` | `asymmetric_coords(...)` | Consumes a `ChisqdInputs` container. |
 | `get_chi_2(...)`, `get_chi2_from_CIF(...)` | `get_chisqd(...)`, `get_chisqd_from_cif(...)` | Use `calc_int_chisqd` / `calc_prof_chisqd` for direct intensity/profile terms. |
 | `DASHCifWriter(significant_figures=...)` | `DASHCifWriter(decimal_places=...)` | Precision keyword renamed; still writes fixed decimal places (default 8). |
 | `save_animation_from_trajectory(Crystal=...)` | `save_animation_from_trajectory(crystal=...)` | Crystal argument is lowercase and optional when `cifs` are supplied. |

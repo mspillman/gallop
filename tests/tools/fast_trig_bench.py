@@ -27,14 +27,14 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from tool_bundle import (
+from tool_data import case_available
+from tool_inputs import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,
     intensities_from_inputs,
     intensity_chisqd,
 )
-from tool_data import case_available
 
 from gallop.core import chisqd_inputs
 from gallop.core.crystal import Crystal

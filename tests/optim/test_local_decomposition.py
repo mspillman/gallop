@@ -28,13 +28,13 @@ from gallop.optim.settings import Settings
 from gallop.result import RunResult
 
 
-def _bundle(
+def _inputs(
     *,
     external: torch.Tensor | None = None,
     internal: torch.Tensor | None = None,
     hkl: torch.Tensor | None = None,
 ) -> chisqd_inputs.ChisqdInputs:
-    """Build a minimal typed input bundle for local-stage unit tests."""
+    """Build a minimal typed input container for local-stage unit tests."""
     ext = torch.zeros((2, 1)) if external is None else external
     intn = torch.zeros((2, 1)) if internal is None else internal
     reflections = torch.zeros((3, 2)) if hkl is None else hkl
@@ -315,9 +315,9 @@ def test_should_report_matches_progress_interval_rules() -> None:
 def test_iteration_geometry_inputs_expands_shadowed_torsions_without_mutating_source() -> (
     None
 ):
-    """Shadowed torsions are expanded into a new input bundle and source tensors stay unchanged."""
+    """Shadowed torsions are expanded into a new input container and source tensors stay unchanged."""
     source_internal = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
-    inputs = _bundle(internal=source_internal)
+    inputs = _inputs(internal=source_internal)
     permutations = torch.tensor([[1.0, 1.0], [1.0, -1.0]])
 
     plain = local_preparation.iteration_geometry_inputs(inputs, None, 2)
@@ -346,7 +346,7 @@ def test_prefer_atom_major_layout_is_explicit_and_feature_gated(
     )
     monkeypatch.setattr(backend_selector, "triton_available", lambda: True)
     backend_state.reset_fused_state(BackendDomain.GEOMETRY)
-    inputs = _bundle()
+    inputs = _inputs()
     auto_config = _base_config(settings=Settings(backend="auto"))
     assert local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is True
 
@@ -388,7 +388,7 @@ def test_prefer_atom_major_layout_falls_back_without_available_fused_backend(
     )
     monkeypatch.setattr(backend_selector, "triton_available", lambda: False)
     backend_state.reset_fused_state(BackendDomain.GEOMETRY)
-    inputs = _bundle()
+    inputs = _inputs()
     auto_config = _base_config(settings=Settings(backend="auto"))
     assert (
         local_preparation.prefer_atom_major_layout(inputs, auto_config, None) is False
@@ -467,7 +467,7 @@ def test_evaluate_chisqd_threads_explicit_layout_and_po_correction(
     monkeypatch.setattr(local_loop.intensities, "apply_MD_PO_correction", fake_po)
     monkeypatch.setattr(local_loop.chisqd_core, "calc_int_chisqd", fake_chisqd)
 
-    inputs = _bundle()
+    inputs = _inputs()
     po_tensors = local_preparation.POTensors(
         cos_p=torch.ones(2), sin_p=torch.zeros(2), factor=torch.ones(2, 1)
     )
@@ -514,7 +514,7 @@ def test_asymmetric_and_intensities_passes_explicit_layout_without_retry(
         local_loop.intensities, "calculate_intensities", fake_intensities
     )
     coords, calculated = local_loop.asymmetric_and_intensities(
-        _bundle(), _base_config(), prefer_atom_major=True
+        _inputs(), _base_config(), prefer_atom_major=True
     )
     assert len(geometry_calls) == 1
     assert len(intensity_calls) == 1
@@ -532,7 +532,7 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         "observed_intensities": torch.tensor([1.0, 2.0, 0.5]),
         "chisqd_scale_sum_1_1": torch.tensor([1.0, 2.0, 0.5]),
     }
-    bundle = chisqd_inputs.ChisqdInputs(
+    inputs = chisqd_inputs.ChisqdInputs(
         external=torch.zeros((1, 1)),
         internal=torch.zeros((1, 1)),
         hkl=torch.zeros((3, 3)),
@@ -554,7 +554,7 @@ def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:
         torsion_refinable_indices=(),
         init_cart_coords=(),
     )
-    intensity_result = local_loop.intensities_to_chisqd(intensities, bundle, None)
+    intensity_result = local_loop.intensities_to_chisqd(intensities, inputs, None)
     assert torch.allclose(
         intensity_result, chisqd_core.calc_int_chisqd(intensities, **chisqd_tensors)
     )
@@ -644,7 +644,7 @@ def test_verbose_progress_reports_one_based_best_iteration(
     external = torch.zeros((1, 1), requires_grad=True)
     internal = torch.zeros((1, 1), requires_grad=True)
     prepared = local_preparation.PreparedRun(
-        tensors=_bundle(external=external, internal=internal),
+        tensors=_inputs(external=external, internal=internal),
         torsion_permutations=None,
         profile_tensors=None,
         restraint_inputs=None,

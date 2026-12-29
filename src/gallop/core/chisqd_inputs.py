@@ -1,10 +1,10 @@
-"""Build and normalise the tensor bundle used by GALLOP's chisqd pipeline.
+"""Build and normalise the tensor input container used by GALLOP's chisqd pipeline.
 
 The public :class:`ChisqdInputs` record is the single typed hand-off between
 the crystal/data description and the geometry, intensity and chi-squared
-computations.  :func:`build_chisqd_inputs` constructs the bundle from a
+computations.  :func:`build_chisqd_inputs` constructs the input container from a
 :class:`~gallop.core.crystal.Crystal` and :func:`normalise_chisqd_inputs`
-validates and normalises an existing bundle once per run.
+validates and normalises an existing input container once per run.
 """
 
 from __future__ import annotations
@@ -126,17 +126,17 @@ class ChisqdInputs:
 
     @property
     def from_cif(self) -> bool:
-        """Return whether this bundle represents the direct-from-CIF path."""
+        """Return whether this input container represents the direct-from-CIF path."""
         return self.asymmetric_frac_coords is not None
 
     @property
     def n_reflections(self) -> int:
-        """Return the number of reflections represented by the bundle."""
+        """Return the number of reflections represented by the input container."""
         return int(self.hkl.shape[1])
 
     @property
     def n_samples(self) -> int:
-        """Return the batch size represented by the bundle."""
+        """Return the batch size represented by the input container."""
         if self.external is not None:
             return int(self.external.shape[0])
         if self.asymmetric_frac_coords is not None:
@@ -147,7 +147,7 @@ class ChisqdInputs:
 
 
 def _require(condition: bool, field: str, message: str) -> None:
-    """Raise a field-level ValueError when a bundle invariant fails."""
+    """Raise a field-level ValueError when an input container invariant fails."""
     if not condition:
         raise ValueError(f"{field}: {message}")
 
@@ -184,13 +184,13 @@ def normalise_chisqd_inputs(
     dtype: torch.dtype | None = None,
     device: torch.device | str | None = None,
 ) -> ChisqdInputs:
-    """Validate and normalise a chisqd input bundle.
+    """Validate and normalise a chisqd input container.
 
     Args:
-        inputs: Bundle constructed by :func:`build_chisqd_inputs` or assembled
+        inputs: Input container constructed by :func:`build_chisqd_inputs` or assembled
             by a caller.
         dtype: Optional working floating-point dtype. When omitted the dtype
-            of the bundle's reference tensors is retained.
+            of the input container's reference tensors is retained.
         device: Optional concrete target device. ``None`` retains the current
             tensor device; strings are resolved through
             :func:`gallop.core.device.resolve_device`.
@@ -441,7 +441,7 @@ def get_zm_related_tensors(
             :func:`gallop.core.device.resolve_device`.
 
     Returns:
-        A :class:`ZmTensors` bundle of index blocks, connectivity tensors and
+        A :class:`ZmTensors` input container of index blocks, connectivity tensors and
         reference coordinates.
     """
     device = resolve_device(device)
@@ -611,7 +611,7 @@ def get_data_related_tensors(
         verbose: Whether to log the selected reflection count and resolution.
 
     Returns:
-        A :class:`ReflectionTensors` bundle of contiguous tensors.
+        A :class:`ReflectionTensors` input container of contiguous tensors.
 
     Raises:
         ValueError: If ``n_reflections`` is non-positive.
@@ -705,7 +705,7 @@ def build_chisqd_inputs(
     requires_grad: bool = True,
     from_CIF: bool = False,
 ) -> ChisqdInputs:
-    """Build a normalised :class:`ChisqdInputs` bundle for a crystal.
+    """Build a normalised :class:`ChisqdInputs` container for a crystal.
 
     Args:
         Crystal: Class containing the PXRD data and Z-matrices.
@@ -885,7 +885,7 @@ def build_chisqd_inputs(
         intensity_centrosymmetric = bool(
             getattr(space_group, "has_origin_centered_inversion", False)
         )
-    bundle = ChisqdInputs(
+    inputs = ChisqdInputs(
         external=external_tensor,
         internal=internal_tensor,
         hkl=reflection_tensors.hkl,
@@ -908,7 +908,7 @@ def build_chisqd_inputs(
         init_cart_coords=init_cart_coords,
         asymmetric_frac_coords=asymmetric_frac_coords,
     )
-    return normalise_chisqd_inputs(bundle, dtype=resolved_dtype, device=resolved_device)
+    return normalise_chisqd_inputs(inputs, dtype=resolved_dtype, device=resolved_device)
 
 
 def get_PO_tensors(
@@ -1008,7 +1008,7 @@ def _restraint_atom_count(Crystal: Any) -> int:
 def get_restraint_tensors(
     Crystal: Any, dtype: torch.dtype, device: torch.device | str
 ) -> restraints.RestraintInputs:
-    """Build the frozen restraint input bundle for one run.
+    """Build the frozen restraint input container for one run.
 
     Topology and target values are read from the crystal once, filtered for
     hydrogen atoms when ``Crystal.ignore_H_atoms`` is set, converted to the
@@ -1020,7 +1020,7 @@ def get_restraint_tensors(
         device: Target device specification.
 
     Returns:
-        Frozen :class:`~gallop.core.restraints.RestraintInputs` bundle with
+        Frozen :class:`~gallop.core.restraints.RestraintInputs` input container with
         well-shaped empty blocks when a restraint family has no rows.
     """
     resolved_device = resolve_device(device)
@@ -1095,7 +1095,7 @@ def get_restraint_tensors(
         )
         if count > 0
     )
-    bundle = restraints.RestraintInputs(
+    inputs = restraints.RestraintInputs(
         lattice_matrix=lattice_matrix,
         active_types=active_types,
         distance_atoms=distance_atoms,
@@ -1109,8 +1109,8 @@ def get_restraint_tensors(
         cos_torsions=cos_torsions,
         torsion_weights=torsion_weights,
     )
-    restraints.validate_atom_indices(bundle, _restraint_atom_count(Crystal))
-    return bundle
+    restraints.validate_atom_indices(inputs, _restraint_atom_count(Crystal))
+    return inputs
 
 
 _PROFILE_TENSOR_CACHE_MAX = 4

@@ -159,10 +159,10 @@ def _reference_restraint_penalty(
     inputs = _reference_inputs(structure, external, internal, requires_grad=False)
     with torch.no_grad():
         coords = geometry.asymmetric_coords(inputs, backend="reference")
-        bundle = chisqd_inputs.get_restraint_tensors(
+        restraint_inputs = chisqd_inputs.get_restraint_tensors(
             structure, torch.float32, torch.device("cpu")
         )
-        penalty = restraints.get_restraint_penalties(coords, bundle)
+        penalty = restraints.get_restraint_penalties(coords, restraint_inputs)
     return penalty.detach().numpy()
 
 
@@ -182,10 +182,10 @@ def _reference_restrained_objective(
         observed_intensities=inputs.observed,
         chisqd_scale_sum_1_1=inputs.chisqd_scale_sum_1_1,
     )
-    bundle = chisqd_inputs.get_restraint_tensors(
+    restraint_inputs = chisqd_inputs.get_restraint_tensors(
         structure, torch.float32, torch.device("cpu")
     )
-    penalty = restraints.get_restraint_penalties(coords, bundle)
+    penalty = restraints.get_restraint_penalties(coords, restraint_inputs)
     if restraint_weight_type == "constant":
         weighted_penalty = penalty
     elif restraint_weight_type == "min_chisqd":
@@ -733,10 +733,10 @@ def test_reference_distance_restraint_penalty_and_gradient_respond_to_torsions(
     assert not np.allclose(baseline, shifted)
     inputs = _reference_inputs(_famotidine, external, internal, requires_grad=True)
     coords = geometry.asymmetric_coords(inputs, backend="reference")
-    bundle = chisqd_inputs.get_restraint_tensors(
+    restraint_inputs = chisqd_inputs.get_restraint_tensors(
         _famotidine, torch.float32, torch.device("cpu")
     )
-    penalty = restraints.get_restraint_penalties(coords, bundle)
+    penalty = restraints.get_restraint_penalties(coords, restraint_inputs)
     penalty.sum().backward()
     assert inputs.internal is not None and inputs.internal.grad is not None
     assert float(inputs.internal.grad.abs().max()) > 0.0
@@ -872,7 +872,7 @@ def test_minimise_restraint_indices_follow_ignore_h_setting(
         inputs: restraints.RestraintInputs,
         **kwargs: Any,
     ) -> torch.Tensor:
-        """Record the restraint bundle and delegate to the reference penalty."""
+        """Record the restraint input container and delegate to the reference penalty."""
         captured.append(inputs)
         return original(coords, inputs, **kwargs)
 
@@ -898,20 +898,20 @@ def test_minimise_restraint_indices_follow_ignore_h_setting(
             restraint_weight_type="constant",
         )
     assert len(captured) == 2
-    no_h_bundle, full_bundle = captured
+    no_h_inputs, full_inputs = captured
     expected_types = {
         restraints.RestraintType.DISTANCE,
         restraints.RestraintType.ANGLE,
         restraints.RestraintType.TORSION,
     }
-    for bundle in (no_h_bundle, full_bundle):
-        assert bundle.active_types == expected_types
-    assert no_h_bundle.distance_atoms.tolist() == [[5, 7]]
-    assert no_h_bundle.angle_atoms.tolist() == [[4, 5, 6, 7]]
-    assert no_h_bundle.torsion_atoms.tolist() == [[4, 5, 6, 7]]
-    assert full_bundle.distance_atoms.tolist() == [[9, 13]]
-    assert full_bundle.angle_atoms.tolist() == [[6, 9, 12, 13]]
-    assert full_bundle.torsion_atoms.tolist() == [[6, 9, 12, 13]]
+    for inputs in (no_h_inputs, full_inputs):
+        assert inputs.active_types == expected_types
+    assert no_h_inputs.distance_atoms.tolist() == [[5, 7]]
+    assert no_h_inputs.angle_atoms.tolist() == [[4, 5, 6, 7]]
+    assert no_h_inputs.torsion_atoms.tolist() == [[4, 5, 6, 7]]
+    assert full_inputs.distance_atoms.tolist() == [[9, 13]]
+    assert full_inputs.angle_atoms.tolist() == [[6, 9, 12, 13]]
+    assert full_inputs.torsion_atoms.tolist() == [[6, 9, 12, 13]]
 
 
 def test_minimise_torsion_shadowing_restores_full_internal_width_and_signs(

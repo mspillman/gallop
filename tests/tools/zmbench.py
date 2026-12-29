@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from tool_bundle import (
+from tool_inputs import (
     chisqd_from_inputs,
     clone_coordinates,
     geometry_from_inputs,

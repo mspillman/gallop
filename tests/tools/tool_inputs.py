@@ -23,7 +23,7 @@ def geometry_from_inputs(
     backend: str | None = None,
     triton_block_s: int = 128,
 ) -> Tensor:
-    """Run the geometry stage for a typed input bundle."""
+    """Run the geometry stage for a typed input container."""
     return geometry.asymmetric_coords(
         inputs,
         atom_major=atom_major,
@@ -41,7 +41,7 @@ def intensities_from_inputs(
     allow_compile: bool = True,
     compile_mode: str = "default",
 ) -> Tensor:
-    """Run the intensity stage for a typed input bundle."""
+    """Run the intensity stage for a typed input container."""
     return intensities.calculate_intensities(
         inputs,
         asymmetric_frac_coords,
@@ -55,7 +55,7 @@ def intensities_from_inputs(
 def intensity_chisqd(
     inputs: chisqd_inputs.ChisqdInputs, calculated_intensities: Tensor
 ) -> Tensor:
-    """Calculate intensity chi-squared for a typed input bundle."""
+    """Calculate intensity chi-squared for a typed input container."""
     return chisqd_core.calc_int_chisqd(
         calculated_intensities,
         inverse_covariance_matrix=inputs.inv_cov,
@@ -75,7 +75,7 @@ def chisqd_from_inputs(
     compile_mode: str = "default",
     triton_block_s: int = 128,
 ) -> Tensor:
-    """Calculate chi-squared from a typed input bundle."""
+    """Calculate chi-squared from a typed input container."""
     return chisqd_core.get_chisqd(
         inputs,
         profile=profile,
@@ -91,7 +91,7 @@ def chisqd_from_inputs(
 def clone_coordinates(
     inputs: chisqd_inputs.ChisqdInputs, *, requires_grad: bool = True
 ) -> chisqd_inputs.ChisqdInputs:
-    """Return a bundle with detached cloned coordinate leaves."""
+    """Return an input container with detached cloned coordinate leaves."""
     if inputs.external is None or inputs.internal is None:
         raise ValueError("cloning coordinates requires external and internal tensors")
     return replace(

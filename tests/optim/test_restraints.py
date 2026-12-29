@@ -191,11 +191,11 @@ def test_minimise_single_iteration_objective_and_gradients_match_manual(
         observed_intensities=tensors.observed,
         chisqd_scale_sum_1_1=tensors.chisqd_scale_sum_1_1,
     )
-    bundle = chisqd_inputs.get_restraint_tensors(
+    inputs = chisqd_inputs.get_restraint_tensors(
         structure, torch.float32, torch.device("cpu")
     )
     penalty = restraints.get_restraint_penalties(
-        asymmetric, bundle, backend="reference"
+        asymmetric, inputs, backend="reference"
     )
     manual_loss = local.get_loss(manual_chisqd, penalty, "sum", weight_type)
     manual_loss.backward()
@@ -211,10 +211,10 @@ def test_minimise_single_iteration_objective_and_gradients_match_manual(
     assert np.allclose(saved_internal, tensors.internal.grad.numpy(), atol=1e-5)
 
 
-def test_restraint_bundle_built_once_per_run(
+def test_restraint_inputs_built_once_per_run(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The optimiser builds the static restraint bundle once before the iteration loop."""
+    """The optimiser builds the static restraint input container once before the iteration loop."""
     structure = _famotidine_with_restraints(data_dir)
     external, internal = _fixed_dofs(structure)
     original = chisqd_inputs.get_restraint_tensors
@@ -223,7 +223,7 @@ def test_restraint_bundle_built_once_per_run(
     def counting_builder(
         crystal: Crystal, dtype: torch.dtype, device: torch.device | str
     ) -> restraints.RestraintInputs:
-        """Count calls to the restraint bundle builder and delegate."""
+        """Count calls to the restraint input container builder and delegate."""
         calls["count"] += 1
         return original(crystal, dtype, device)
 
@@ -250,9 +250,9 @@ def test_empty_restraint_fast_path_in_minimise(
     external, internal = _fixed_dofs(structure)
 
     def fail_reference(*args: object, **kwargs: object) -> torch.Tensor:
-        """Fail if the reference penalty is entered for an empty restraint bundle."""
+        """Fail if the reference penalty is entered for an empty restraint input container."""
         del args, kwargs
-        raise AssertionError("empty restraint bundle should use the fast path")
+        raise AssertionError("empty restraint input container should use the fast path")
 
     monkeypatch.setattr(restraints, "_reference_restraint_penalties", fail_reference)
     result = _run_minimise(
@@ -298,11 +298,11 @@ def test_minimise_callable_loss_receives_weighted_penalty(data_dir: Path) -> Non
         requires_grad=False,
     )
     asymmetric = geometry.asymmetric_coords(tensors, backend="reference")
-    bundle = chisqd_inputs.get_restraint_tensors(
+    inputs = chisqd_inputs.get_restraint_tensors(
         structure, torch.float32, torch.device("cpu")
     )
     raw_penalty = restraints.get_restraint_penalties(
-        asymmetric, bundle, backend="reference"
+        asymmetric, inputs, backend="reference"
     )
     scale = observed["chisqd"].min()
     assert not torch.allclose(observed["penalty"], raw_penalty, atol=1e-4)
@@ -324,11 +324,11 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
     original_penalty = restraints.get_restraint_penalties
 
     def forced_reference(
-        coords: torch.Tensor, bundle: restraints.RestraintInputs, **kwargs: object
+        coords: torch.Tensor, inputs: restraints.RestraintInputs, **kwargs: object
     ) -> torch.Tensor:
         """Force the restraint reference backend while keeping other stages fused."""
         kwargs["backend"] = "reference"
-        return original_penalty(coords, bundle, **kwargs)  # type: ignore[arg-type]
+        return original_penalty(coords, inputs, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(restraints, "get_restraint_penalties", forced_reference)
     reference_result = local.minimise(
@@ -354,11 +354,11 @@ def test_minimise_end_to_end_fused_and_reference_restraints_match(
     )
 
     def forced_fused(
-        coords: torch.Tensor, bundle: restraints.RestraintInputs, **kwargs: object
+        coords: torch.Tensor, inputs: restraints.RestraintInputs, **kwargs: object
     ) -> torch.Tensor:
         """Force the fused restraint backend while keeping other stages fused."""
         kwargs["backend"] = "fused"
-        return original_penalty(coords, bundle, **kwargs)  # type: ignore[arg-type]
+        return original_penalty(coords, inputs, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(restraints, "get_restraint_penalties", forced_fused)
     fused_result = local.minimise(
@@ -420,14 +420,14 @@ def test_fused_penalty_objective_weighting_matches_reference(
         requires_grad=False,
     )
     coords = geometry.asymmetric_coords(tensors, backend="reference").detach()
-    bundle = chisqd_inputs.get_restraint_tensors(structure, torch.float32, device)
+    inputs = chisqd_inputs.get_restraint_tensors(structure, torch.float32, device)
     fused_leaf = coords.clone().requires_grad_(True)
     reference_leaf = coords.clone().requires_grad_(True)
     fused_penalty = restraints.get_restraint_penalties(
-        fused_leaf, bundle, backend="fused"
+        fused_leaf, inputs, backend="fused"
     )
     reference_penalty = restraints.get_restraint_penalties(
-        reference_leaf, bundle, backend="reference"
+        reference_leaf, inputs, backend="reference"
     )
     chisqd_values = torch.linspace(1.5, 4.0, steps=int(coords.shape[0]), device=device)
     fused_loss = local.get_loss(chisqd_values, fused_penalty, loss, weight_type)

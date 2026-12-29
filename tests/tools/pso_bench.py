@@ -33,7 +33,7 @@ period; the old flat-clamp arms keep `vmax=1.0`:
   new_q10_perm   : new_q10 + PSO_PERM=1  (S_k assignment)
   new_q25_perm   : new_q25 + PSO_PERM=1
 
-Leave-one-out from the new bundle (for attributing a regression to one flag):
+Leave-one-out from the new input container (for attributing a regression to one flag):
   new_q10_noasu  : WRAP=1 QUAT=1 HAAR=1 ASU=0   q10
   new_q10_nohaar : WRAP=1 QUAT=1 HAAR=0 ASU=1   q10
   new_q10_noquat : WRAP=1 QUAT=0 HAAR=1 ASU=1   q10
@@ -103,7 +103,7 @@ VARIANTS = {
     "new_q100": dict(env={**_NEW, "PSO_HAAR": "1", "PSO_ASU": "1"}, vmax=10.0),
     # tighter than the original effective clamp (below the 0.10-turn setting)
     "new_q05": dict(env={**_NEW, "PSO_HAAR": "1", "PSO_ASU": "1"}, vmax=0.5),
-    # permutation (S_k) arms: identical-copy assignment on top of the bundle
+    # permutation (S_k) arms: identical-copy assignment on top of the input container
     "new_q10_perm": dict(
         env={
             **_NEW,
@@ -122,8 +122,8 @@ VARIANTS = {
         },
         vmax=2.5,
     ),
-    # leave-one-out from the new-defaults bundle: attributes a regression to a
-    # single flag instead of the bundle. `new_q25` minus one.
+    # leave-one-out from the new-defaults input container: attributes a regression to a
+    # single flag instead of the input container. `new_q25` minus one.
     "new_q25_nohaar": dict(env={**_NEW, "PSO_HAAR": "0", "PSO_ASU": "1"}, vmax=2.5),
     "new_q25_noquat": dict(
         env={
@@ -145,7 +145,7 @@ VARIANTS = {
         },
         vmax=1.0,
     ),
-    # clamp axis at the bundle, for the "quarter turn is too loose" question
+    # clamp axis at the input container, for the "quarter turn is too loose" question
     "new_q10_noasu": dict(env={**_NEW, "PSO_HAAR": "1", "PSO_ASU": "0"}, vmax=1.0),
     "new_q10_nohaar": dict(env={**_NEW, "PSO_HAAR": "0", "PSO_ASU": "1"}, vmax=1.0),
     "new_q10_noquat": dict(

@@ -19,7 +19,7 @@
   },
   "triton_kernels": {
     "module": "gallop.core.backends.restraints_triton",
-    "source_sha256": "245f5200a88eee6d85dd3ff1b73c3bc93a91b93f50ee245d1267d42bb11f54df",
+    "source_sha256": "ae78a1f1fd3c25fd67c4d8a538a16e688ddf2aeb68d00d199211bda53559b059",
     "kernels": {
       "forward": {
         "name": "_restraint_forward_kernel",
@@ -555,5 +555,5 @@
     "low_count_iteration_saving_percent": 19.71,
     "rationale": "Fused restraint penalty and end-to-end loop savings meet the documented materiality thresholds, fused-vs-reference forward and weighted-gradient errors are within the oracle tolerance, and the low-count sensitivity arm does not regress; the eager reference path remains the CPU/oracle path."
   },
-  "notes": "Restraint inputs are a frozen bundle built once per run, so the per-iteration dictionary/tensor setup cost is zero. The eager reference path remains the CPU and oracle path; the fused Triton kernels are selected only when the CUDA float32 capability predicate holds. Atom-major coordinates flow directly from the fused chain into the fused restraint kernel, avoiding layout conversion at restraint consumption. The decision is derived in code from decision_thresholds: accuracy floors are evaluated on the high-count realistic workload, while the low-count sensitivity arm gates only end-to-end loop non-regression because its small mean|reference| penalty denominator amplifies fixed float32 absolute error in mean-denominated relative error."
+  "notes": "Restraint inputs are a frozen input container built once per run, so the per-iteration dictionary/tensor setup cost is zero. The eager reference path remains the CPU and oracle path; the fused Triton kernels are selected only when the CUDA float32 capability predicate holds. Atom-major coordinates flow directly from the fused chain into the fused restraint kernel, avoiding layout conversion at restraint consumption. The decision is derived in code from decision_thresholds: accuracy floors are evaluated on the high-count realistic workload, while the low-count sensitivity arm gates only end-to-end loop non-regression because its small mean|reference| penalty denominator amplifies fixed float32 absolute error in mean-denominated relative error."
 }

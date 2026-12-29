@@ -1,6 +1,6 @@
 """Preparation stages for one local-minimisation run.
 
-Builds torsion-shadowing permutations, the frozen chisqd input bundle,
+Builds torsion-shadowing permutations, the frozen chisqd input container,
 restraint/profile tensors, preferred-orientation tensors and the optimiser.
 """
 

@@ -216,8 +216,8 @@ def _mixed_fragment_tensors(n_samples: int = 2) -> dict[str, object]:
     )
 
 
-def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
-    """Wrap mixed-fragment geometry test tensors in a minimal typed input bundle."""
+def _inputs(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
+    """Wrap mixed-fragment geometry test tensors in a minimal typed input container."""
     external = tensors["external"]
     assert isinstance(external, torch.Tensor)
     return chisqd_inputs.ChisqdInputs(
@@ -253,7 +253,7 @@ def _bundle(tensors: dict[str, object]) -> chisqd_inputs.ChisqdInputs:
 def test_asymmetric_coords_mixed_fragment_types() -> None:
     """Mixed single-atom, rigid-body and flexible fragments preserve atom order and sizes."""
     tensors = _mixed_fragment_tensors(2)
-    out = geometry.asymmetric_coords(_bundle(tensors), backend="reference")
+    out = geometry.asymmetric_coords(_inputs(tensors), backend="reference")
     assert out.shape == (2, 6, 3)
     assert torch.allclose(out[:, 0, :], tensors["external"][:, 0:3], atol=1e-6)
     assert torch.allclose(
@@ -267,10 +267,10 @@ def test_asymmetric_coords_mixed_fragment_types() -> None:
 def test_reference_atom_major_coords_equal_permuted_sample_major_view() -> None:
     """Reference atom-major coordinates are the contiguous (1, 2, 0) permutation of sample-major output."""
     tensors = _mixed_fragment_tensors(2)
-    bundle = _bundle(tensors)
-    sample_major = geometry.asymmetric_coords(bundle, backend="reference")
+    inputs = _inputs(tensors)
+    sample_major = geometry.asymmetric_coords(inputs, backend="reference")
     atom_major = geometry.asymmetric_coords(
-        bundle, backend="reference", atom_major=True
+        inputs, backend="reference", atom_major=True
     )
     expected = sample_major.permute(1, 2, 0).contiguous()
     assert atom_major.shape == (sample_major.shape[1], 3, sample_major.shape[0])
@@ -288,11 +288,11 @@ def test_asymmetric_coords_fragment_dof_edges() -> None:
         tensors["rotation"] = [[], [], []]
         tensors["torsion"] = [[], [], []]
         tensors["init_cart_coords"] = [torch.zeros((2, 0, 3))] * 3
-        out = geometry.asymmetric_coords(_bundle(tensors), backend="reference")
+        out = geometry.asymmetric_coords(_inputs(tensors), backend="reference")
         assert out.shape == (2, 3, 3)
         assert torch.allclose(out[:, 0], base["external"][:, 0:3], atol=1e-6)
     rigid = _mixed_fragment_tensors(2)
-    out = geometry.asymmetric_coords(_bundle(rigid), backend="reference")
+    out = geometry.asymmetric_coords(_inputs(rigid), backend="reference")
     translated_rigid = rigid["init_cart_coords"][1] + rigid["external"][
         :, 3:6
     ].unsqueeze(1)
@@ -300,7 +300,7 @@ def test_asymmetric_coords_fragment_dof_edges() -> None:
     flexible_changed = dict(rigid)
     flexible_changed["internal"] = rigid["internal"] + 0.5
     changed_out = geometry.asymmetric_coords(
-        _bundle(flexible_changed), backend="reference"
+        _inputs(flexible_changed), backend="reference"
     )
     assert not torch.allclose(out[:, 3:], changed_out[:, 3:], atol=1e-6)
 

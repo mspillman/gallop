@@ -28,7 +28,7 @@ class Fragment(object):
         1. If not already available, generate a CIF of the structure from which
             the ZMs are being derived.
         2. Reorder the atoms in the CIF such that all non-H atoms come first.
-        3. Regenerate the ZMs using makeZmatrix.exe (bundled with DASH)
+        3. Regenerate the ZMs using makeZmatrix.exe (included with DASH)
 
     The new ZMs will no longer have H-atoms defining torsion angles and should
     not give any errors with this class.

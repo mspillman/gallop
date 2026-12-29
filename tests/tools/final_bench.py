@@ -18,8 +18,8 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, _REPO)
 sys.path.insert(0, os.path.join(_REPO, "src"))
 
-from tool_bundle import geometry_from_inputs
 from tool_data import case_available
+from tool_inputs import geometry_from_inputs
 
 from gallop.core import chisqd_inputs, intensities
 from gallop.core.backends import intensities_triton

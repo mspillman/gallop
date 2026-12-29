@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Profile the restraint penalty path on CPU and CUDA.
 
-Records the one-time bundle setup cost, reference and fused penalty forward /
+Records the one-time input container setup cost, reference and fused penalty forward /
 backward timings, component and layout overheads, host dispatch time, and how
 the penalty sits inside a full-forward/backward local-optimiser iteration for
 high-count realistic and low-count sensitivity workloads. It also records
@@ -277,12 +277,12 @@ def _load_structure(restraint_counts: dict[str, int]) -> Crystal:
     return structure
 
 
-def _empty_bundle(bundle: restraints.RestraintInputs) -> restraints.RestraintInputs:
-    """Return a well-shaped empty bundle sharing a bundle's lattice, device and dtype."""
-    device = bundle.lattice_matrix.device
-    dtype = bundle.lattice_matrix.dtype
+def _empty_inputs(inputs: restraints.RestraintInputs) -> restraints.RestraintInputs:
+    """Return a well-shaped empty input container sharing an input container's lattice, device and dtype."""
+    device = inputs.lattice_matrix.device
+    dtype = inputs.lattice_matrix.dtype
     return restraints.RestraintInputs(
-        lattice_matrix=bundle.lattice_matrix,
+        lattice_matrix=inputs.lattice_matrix,
         active_types=frozenset(),
         distance_atoms=torch.empty((0, 2), dtype=torch.long, device=device),
         distances=torch.empty((0,), dtype=dtype, device=device),
@@ -298,11 +298,11 @@ def _empty_bundle(bundle: restraints.RestraintInputs) -> restraints.RestraintInp
 
 
 def _only_family(
-    bundle: restraints.RestraintInputs, kind: restraints.RestraintType
+    inputs: restraints.RestraintInputs, kind: restraints.RestraintType
 ) -> restraints.RestraintInputs:
-    """Return a bundle retaining only one restraint family."""
-    device = bundle.lattice_matrix.device
-    dtype = bundle.lattice_matrix.dtype
+    """Return an input container retaining only one restraint family."""
+    device = inputs.lattice_matrix.device
+    dtype = inputs.lattice_matrix.dtype
     empty_d_atoms = torch.empty((0, 2), dtype=torch.long, device=device)
     empty_d_values = torch.empty((0,), dtype=dtype, device=device)
     empty_a_atoms = torch.empty((0, 4), dtype=torch.long, device=device)
@@ -310,55 +310,55 @@ def _only_family(
     empty_t_atoms = torch.empty((0, 4), dtype=torch.long, device=device)
     empty_t_values = torch.empty((0,), dtype=dtype, device=device)
     return restraints.RestraintInputs(
-        lattice_matrix=bundle.lattice_matrix,
+        lattice_matrix=inputs.lattice_matrix,
         active_types=frozenset({kind}),
         distance_atoms=(
-            bundle.distance_atoms
+            inputs.distance_atoms
             if kind is restraints.RestraintType.DISTANCE
             else empty_d_atoms
         ),
         distances=(
-            bundle.distances
+            inputs.distances
             if kind is restraints.RestraintType.DISTANCE
             else empty_d_values
         ),
         distance_weights=(
-            bundle.distance_weights
+            inputs.distance_weights
             if kind is restraints.RestraintType.DISTANCE
             else empty_d_values
         ),
         angle_atoms=(
-            bundle.angle_atoms
+            inputs.angle_atoms
             if kind is restraints.RestraintType.ANGLE
             else empty_a_atoms
         ),
         cos_angles=(
-            bundle.cos_angles
+            inputs.cos_angles
             if kind is restraints.RestraintType.ANGLE
             else empty_a_values
         ),
         angle_weights=(
-            bundle.angle_weights
+            inputs.angle_weights
             if kind is restraints.RestraintType.ANGLE
             else empty_a_values
         ),
         torsion_atoms=(
-            bundle.torsion_atoms
+            inputs.torsion_atoms
             if kind is restraints.RestraintType.TORSION
             else empty_t_atoms
         ),
         sin_torsions=(
-            bundle.sin_torsions
+            inputs.sin_torsions
             if kind is restraints.RestraintType.TORSION
             else empty_t_values
         ),
         cos_torsions=(
-            bundle.cos_torsions
+            inputs.cos_torsions
             if kind is restraints.RestraintType.TORSION
             else empty_t_values
         ),
         torsion_weights=(
-            bundle.torsion_weights
+            inputs.torsion_weights
             if kind is restraints.RestraintType.TORSION
             else empty_t_values
         ),
@@ -447,7 +447,7 @@ def _host_enqueue_ms(
 
 def _measure_penalty(
     coords: torch.Tensor,
-    bundle: restraints.RestraintInputs,
+    inputs: restraints.RestraintInputs,
     *,
     backend: str,
     coords_sample_major: bool = True,
@@ -469,7 +469,7 @@ def _measure_penalty(
         with torch.no_grad():
             return restraints.get_restraint_penalties(
                 leaf_input,
-                bundle,
+                inputs,
                 coords_sample_major=coords_sample_major,
                 backend=backend,
             )
@@ -479,7 +479,7 @@ def _measure_penalty(
         leaf_input.grad = None
         penalty = restraints.get_restraint_penalties(
             leaf_input,
-            bundle,
+            inputs,
             coords_sample_major=coords_sample_major,
             backend=backend,
         )
@@ -523,7 +523,7 @@ def _error_metrics(new: torch.Tensor, reference: torch.Tensor) -> dict[str, floa
 
 
 def _measure_accuracy(
-    coords: torch.Tensor, bundle: restraints.RestraintInputs
+    coords: torch.Tensor, inputs: restraints.RestraintInputs
 ) -> dict[str, Any]:
     """Measure fused-vs-reference forward and weighted-gradient errors on CUDA."""
     n_samples = int(coords.shape[0])
@@ -533,10 +533,10 @@ def _measure_accuracy(
     fused_leaf = coords.detach().clone().requires_grad_(True)
     reference_leaf = coords.detach().clone().requires_grad_(True)
     fused_penalty = restraints.get_restraint_penalties(
-        fused_leaf, bundle, coords_sample_major=True, backend="fused"
+        fused_leaf, inputs, coords_sample_major=True, backend="fused"
     )
     reference_penalty = restraints.get_restraint_penalties(
-        reference_leaf, bundle, coords_sample_major=True, backend="reference"
+        reference_leaf, inputs, coords_sample_major=True, backend="reference"
     )
     fused_grad = torch.autograd.grad(
         (fused_penalty * gradient_output).sum(), fused_leaf
@@ -578,7 +578,7 @@ def _measure_layout_conversion(
 
 def _measure_full_iteration(
     tensors: chisqd_inputs.ChisqdInputs,
-    bundle: restraints.RestraintInputs,
+    inputs: restraints.RestraintInputs,
     device: torch.device,
     *,
     restraint_backend: str | None,
@@ -611,7 +611,7 @@ def _measure_full_iteration(
             return
         penalty = restraints.get_restraint_penalties(
             asymmetric,
-            bundle,
+            inputs,
             coords_sample_major=False,
             backend=restraint_backend,
         )
@@ -623,7 +623,7 @@ def _measure_full_iteration(
 
 def _measure_loop(
     structure: Crystal,
-    bundle: restraints.RestraintInputs,
+    inputs: restraints.RestraintInputs,
     external: np.ndarray,
     internal: np.ndarray,
     device: torch.device,
@@ -667,7 +667,7 @@ def _measure_loop(
         else:
             penalty = restraints.get_restraint_penalties(
                 asymmetric,
-                bundle,
+                inputs,
                 coords_sample_major=False,
                 backend=restraint_backend,
             )
@@ -697,7 +697,7 @@ def _measure_loop(
         else:
             penalty = restraints.get_restraint_penalties(
                 asymmetric,
-                bundle,
+                inputs,
                 coords_sample_major=False,
                 backend=restraint_backend,
             )
@@ -734,9 +734,9 @@ def _profile_device(
             backend="reference" if device.type == "cpu" else "fused",
         )
     coords = asymmetric.permute(2, 0, 1).contiguous().detach()
-    bundle = chisqd_inputs.get_restraint_tensors(structure, dtype, device)
-    empty_bundle = _empty_bundle(bundle)
-    accuracy = _measure_accuracy(coords, bundle) if device.type == "cuda" else None
+    inputs = chisqd_inputs.get_restraint_tensors(structure, dtype, device)
+    empty_inputs = _empty_inputs(inputs)
+    accuracy = _measure_accuracy(coords, inputs) if device.type == "cuda" else None
 
     setup_samples = []
     for _ in range(10):
@@ -748,7 +748,7 @@ def _profile_device(
     empty_leaf = coords.clone().requires_grad_(True)
     empty_ms = _median_ms(
         lambda: restraints.get_restraint_penalties(
-            empty_leaf, empty_bundle, backend="reference"
+            empty_leaf, empty_inputs, backend="reference"
         ),
         device,
         warmup=5,
@@ -756,7 +756,7 @@ def _profile_device(
     )
     reference = _measure_penalty(
         coords,
-        bundle,
+        inputs,
         backend="reference",
         repeats=repeats,
         reps_warmup=5,
@@ -765,11 +765,11 @@ def _profile_device(
     fused_atom_major: dict[str, Any] | None = None
     if device.type == "cuda":
         fused = _measure_penalty(
-            coords, bundle, backend="fused", repeats=repeats, reps_warmup=5
+            coords, inputs, backend="fused", repeats=repeats, reps_warmup=5
         )
         fused_atom_major = _measure_penalty(
             coords,
-            bundle,
+            inputs,
             backend="fused",
             coords_sample_major=False,
             repeats=repeats,
@@ -777,21 +777,21 @@ def _profile_device(
         )
 
     components: dict[str, Any] = {}
-    family_bundles = {
-        "distance": _only_family(bundle, restraints.RestraintType.DISTANCE),
-        "angle": _only_family(bundle, restraints.RestraintType.ANGLE),
-        "torsion": _only_family(bundle, restraints.RestraintType.TORSION),
+    family_inputs = {
+        "distance": _only_family(inputs, restraints.RestraintType.DISTANCE),
+        "angle": _only_family(inputs, restraints.RestraintType.ANGLE),
+        "torsion": _only_family(inputs, restraints.RestraintType.TORSION),
     }
-    for name, family_bundle in family_bundles.items():
+    for name, family_inputs in family_inputs.items():
         components[name] = _measure_penalty(
             coords,
-            family_bundle,
+            family_inputs,
             backend="reference",
             repeats=min(repeats, 20),
             reps_warmup=5,
         )
     cartesian_ms = _median_ms(
-        lambda: coords @ bundle.lattice_matrix,
+        lambda: coords @ inputs.lattice_matrix,
         device,
         warmup=5,
         repeats=min(repeats, 20),
@@ -800,20 +800,20 @@ def _profile_device(
 
     iteration = {
         "no_restraints": _measure_full_iteration(
-            tensors, bundle, device, restraint_backend=None
+            tensors, inputs, device, restraint_backend=None
         ),
         "reference_restraints": _measure_full_iteration(
-            tensors, bundle, device, restraint_backend="reference"
+            tensors, inputs, device, restraint_backend="reference"
         ),
     }
     if device.type == "cuda":
         iteration["fused_restraints"] = _measure_full_iteration(
-            tensors, bundle, device, restraint_backend="fused"
+            tensors, inputs, device, restraint_backend="fused"
         )
     loop_iterations = 3 if device.type == "cpu" else 20
     loop_reference = _measure_loop(
         structure,
-        bundle,
+        inputs,
         external,
         internal,
         device,
@@ -826,7 +826,7 @@ def _profile_device(
     if device.type == "cuda":
         loop_fused = _measure_loop(
             structure,
-            bundle,
+            inputs,
             external,
             internal,
             device,
@@ -836,7 +836,7 @@ def _profile_device(
         )
         loop_no_sync = _measure_loop(
             structure,
-            bundle,
+            inputs,
             external,
             internal,
             device,
@@ -1054,7 +1054,7 @@ def main() -> None:
         "workloads": workloads,
         "decision": decision,
         "notes": (
-            "Restraint inputs are a frozen bundle built once per run, so the "
+            "Restraint inputs are a frozen input container built once per run, so the "
             "per-iteration dictionary/tensor setup cost is zero. The eager "
             "reference path remains the CPU and oracle path; the fused Triton "
             "kernels are selected only when the CUDA float32 capability predicate "

@@ -191,7 +191,7 @@ def _geometry_from_inputs(
     backend: str | None = None,
     triton_block_s: int = 128,
 ) -> Tensor:
-    """Run the geometry stage from a typed chisqd input bundle."""
+    """Run the geometry stage from a typed chisqd input container."""
     return geometry.asymmetric_coords(
         inputs,
         atom_major=atom_major,
@@ -209,7 +209,7 @@ def _intensities_from_inputs(
     allow_compile: bool = True,
     compile_mode: str = "default",
 ) -> Tensor:
-    """Run the intensity stage from a typed chisqd input bundle."""
+    """Run the intensity stage from a typed chisqd input container."""
     return intensities.calculate_intensities(
         inputs,
         asymmetric_frac_coords,
@@ -224,7 +224,7 @@ def _intensity_chisqd_from_inputs(
     inputs: chisqd_inputs.ChisqdInputs,
     calculated_intensities: Tensor,
 ) -> Tensor:
-    """Calculate intensity chi-squared from a typed input bundle."""
+    """Calculate intensity chi-squared from a typed input container."""
     return calc_int_chisqd(
         calculated_intensities,
         inverse_covariance_matrix=inputs.inv_cov,
@@ -243,13 +243,13 @@ def get_chisqd(
     compile_mode: str = "default",
     triton_block_s: int = 128,
 ) -> Tensor:
-    """Calculate chi-squared from a frozen :class:`ChisqdInputs` bundle.
+    """Calculate chi-squared from a frozen :class:`ChisqdInputs` container.
 
     Runs geometry, intensity and chi-squared evaluation in sequence, choosing an
     explicit geometry/intensity backend override when supplied.
 
     Args:
-        inputs: Frozen tensor bundle produced by
+        inputs: Frozen tensor input container produced by
             :func:`gallop.core.chisqd_inputs.build_chisqd_inputs`.
         profile: Optional profile tensors/constants for profile chi-squared;
             when omitted intensity chi-squared is evaluated.

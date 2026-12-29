@@ -154,7 +154,7 @@ def _tensors(
     dev: torch.device,
     requires_grad: bool,
 ) -> Any:
-    """Build the typed input bundle required for the fixture suite."""
+    """Build the typed input container required for the fixture suite."""
     from gallop.core import chisqd_inputs
 
     return chisqd_inputs.build_chisqd_inputs(
@@ -250,7 +250,7 @@ def compute_chain(
     """Suite A: chain forward/grads, chisqd iteration snapshots, identity, N=1/CIF."""
     configure_backend(backend)
     import torch
-    from tool_bundle import (
+    from tool_inputs import (
         chisqd_from_inputs,
         geometry_from_inputs,
         intensities_from_inputs,
@@ -396,7 +396,7 @@ def compute_intensity(
     """Suite B: intensity forward/grads, non-contiguous hkl, CIF intensities."""
     configure_backend(backend)
     import torch
-    from tool_bundle import (
+    from tool_inputs import (
         geometry_from_inputs,
         intensities_from_inputs,
     )
@@ -491,7 +491,7 @@ def compute_minimise(
     """Suite B: short local.minimise run and its final/best outputs."""
     configure_backend(backend)
     import torch
-    from tool_bundle import (
+    from tool_inputs import (
         geometry_from_inputs,
         intensities_from_inputs,
     )

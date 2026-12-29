@@ -64,7 +64,7 @@ adapters are removed rather than aliased. See the migration table in
   with a warning even under an explicit `"compile"` request, while runtime
   failures under an explicit `"fused"` request are re-raised.
 - **Restraints:** restraints are compiled once per run into the frozen
-  `RestraintInputs` bundle (`gallop.core.restraints`) with hydrogen-filtered
+  `RestraintInputs` container (`gallop.core.restraints`) with hydrogen-filtered
   and full index tables, an empty-restraint fast path, and atomic
   index/device/dtype validation. A fused Triton restraint penalty forward and
   backward is available on capable CUDA inputs after a measured threshold
@@ -77,6 +77,9 @@ adapters are removed rather than aliased. See the migration table in
   require Streamlit or Triton.
 - **License:** MIT License replaces GPL-3.0; the only copyright line is in
   `LICENSE`.
+- **Terminology:** the provisional “bundle” wording is removed from code,
+  docstrings, tests, tools and documentation in favour of input-container
+  wording; the public typed contracts remain `ChisqdInputs`/`RestraintInputs`.
 
 ### Performance and numerical improvements
 
@@ -87,7 +90,7 @@ adapters are removed rather than aliased. See the migration table in
   generic `torch.compile` body is available for CUDA and long CPU runs.
 - **Geometry:** fused Triton ZM→Cartesian chain with rigid and flexible paths
   and atom-major handoff; the eager reference remains for fallback.
-- **Restraints:** frozen static input bundle and fused Triton forward/backward
+- **Restraints:** frozen static input container and fused Triton forward/backward
   penalty kernel with tracked profiling evidence and baseline metadata under
   `tests/baselines/`.
 - **Particle swarm:** angles-as-angles representation with quaternion
@@ -116,8 +119,9 @@ adapters are removed rather than aliased. See the migration table in
   historical `tests/tools/repro/` archive is retained as unmaintained reference
   material.
 - **Typing:** `py.typed` ships with the package; mypy runs in strict mode for
-  every package area (`core`, `io`, `config`, `api`, `optim`, `app` and
-  `report`); full annotations and docstrings are enforced across active package
+  every package area (`core`, `io`, `config`, `api`, `optim`, `app`, `report`
+  and the shared result/errors modules), including a UI-dependency type-check
+  gate in CI; full annotations and docstrings are enforced across active package
   code, tests and tools.
 - **Documentation:** README examples updated for the current API and a
   migration table added for 0.1.x users; this changelog added.

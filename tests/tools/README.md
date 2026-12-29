@@ -15,7 +15,7 @@ uv run pytest tests/core/test_backends.py
 uv run python tests/tools/pso_analyse.py
 ```
 
-Shared helper modules `tool_bundle.py` and `tool_data.py` are test-only
+Shared helper modules `tool_inputs.py` and `tool_data.py` are test-only
 utilities for these scripts; they are not part of the `gallop` package.
 
 ## Data requirements
@@ -45,7 +45,7 @@ the fused/GPU checks are marked `triton` and run with `uv run pytest -m triton`.
 
 | Module | Purpose |
 |---|---|
-| `tool_bundle.py` | Typed forwarding wrappers for the core geometry, intensity and chi-squared entry points (`geometry_from_inputs`, `intensities_from_inputs`, `intensity_chisqd`, `chisqd_from_inputs`, `clone_coordinates`). |
+| `tool_inputs.py` | Typed forwarding wrappers for the core geometry, intensity and chi-squared entry points (`geometry_from_inputs`, `intensities_from_inputs`, `intensity_chisqd`, `chisqd_from_inputs`, `clone_coordinates`). |
 | `tool_data.py` | Repository-relative path resolution (`repo_path`) and optional local-dataset availability checks (`case_available`) so tools can skip external data that is not present. |
 
 ## Benchmarks
