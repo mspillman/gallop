@@ -138,6 +138,7 @@ class RunRecord:
     started_monotonic: float | None = None
     iteration_seconds: list[float] = field(default_factory=list)
     last_iteration_at: float | None = None
+    iteration_started_at: float | None = None
     completed_steps: int = 0
     payload: dict[str, Any] = field(default_factory=dict)
     local_progress_seq: int = 0
@@ -777,6 +778,7 @@ class RunManager:
             snapshot["selected_lr"] = selected_lr
             return
         if event_type == "iteration.started":
+            record.iteration_started_at = time.monotonic()
             snapshot["status"] = "running"
             snapshot["phase"] = "running"
             snapshot["run_index"] = int(data.get("run_index", 0)) + 1
@@ -795,8 +797,9 @@ class RunManager:
             index = int(data.get("index", record.completed_steps))
             record.completed_steps = max(record.completed_steps, index + 1)
             now_monotonic = time.monotonic()
-            if record.last_iteration_at is not None:
-                record.iteration_seconds.append(max(0.0, now_monotonic - record.last_iteration_at))
+            if record.iteration_started_at is not None:
+                record.iteration_seconds.append(max(0.0, now_monotonic - record.iteration_started_at))
+                record.iteration_started_at = None
             record.last_iteration_at = now_monotonic
             snapshot["run_index"] = int(data.get("run_index", 0)) + 1
             snapshot["iteration"] = int(data.get("iteration", 1))
@@ -810,9 +813,11 @@ class RunManager:
                 snapshot["elapsed_seconds"] = round(time.monotonic() - record.started_monotonic, 3)
             remaining = max(0, total_steps - record.completed_steps)
             if remaining > 0 and record.iteration_seconds:
-                recent = record.iteration_seconds[-3:]
-                avg = sum(recent) / len(recent)
-                snapshot["eta_seconds"] = round(avg * remaining, 1)
+                # Use the first completed iteration's measured runtime as the
+                # per-iteration baseline. It starts at iteration.started, so
+                # preparation and learning-rate search overhead are excluded.
+                per_iteration = record.iteration_seconds[0]
+                snapshot["eta_seconds"] = round(per_iteration * remaining, 1)
             else:
                 snapshot["eta_seconds"] = None
             best_so_far = data.get("best_so_far")

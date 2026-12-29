@@ -188,8 +188,8 @@ export function ReadinessRail({
             (blocked ? (
               <p className="rail-hint">
                 {blockers.length > 0
-                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — Launch with defaults unlocks once they are fixed.`
-                  : 'Waiting for a ready draft before Launch with defaults unlocks.'}
+                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — Launching the current draft unlocks once they are fixed.`
+                  : 'Waiting for a ready draft before you can launch.'}
               </p>
             ) : (
               <>
@@ -201,10 +201,10 @@ export function ReadinessRail({
                   loading={quickSolving}
                   onClick={handleQuickSolve}
                 >
-                  Launch with defaults
+                  Launch current draft
                 </Button>
                 <p className="rail-hint">
-                  Skips Review and launches the current draft immediately.{' '}
+                  Skips Review and launches the current draft with its current settings.{' '}
                   {changed.length > 0
                     ? `${changed.length} setting${changed.length === 1 ? '' : 's'} differ from packaged defaults.`
                     : 'Matches packaged defaults.'}
@@ -220,7 +220,7 @@ export function ReadinessRail({
       <Modal
         open={confirmQuickSolve}
         onClose={() => setConfirmQuickSolve(false)}
-        title="Launch with defaults?"
+        title="Launch current draft?"
         size="sm"
         footer={
           <>

@@ -463,7 +463,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       );
       if (!result.ready || blocking.length > 0) {
         throw new Error(
-          'This draft is not ready to launch with defaults — resolve the blocking issues in Setup first.',
+          'This draft is not ready to launch — resolve the blocking issues in Setup first.',
         );
       }
       const response = await api.launchRun(ws, false, targetDraft);
