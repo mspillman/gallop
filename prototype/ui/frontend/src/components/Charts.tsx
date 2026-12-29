@@ -406,7 +406,6 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
   handlersRef.current = handlers;
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [zoomBox, setZoomBox] = useState<ZoomBoxRect | null>(null);
 
   useEffect(() => {
     if (!container) return;
@@ -465,6 +464,19 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
   useEffect(() => {
     const chart = chartRef.current;
     if (!container || !ready || !chart) return;
+    const overlay = container.parentElement?.querySelector('.chart-zoom-box') as HTMLElement | null;
+    const hideOverlay = () => {
+      if (!overlay) return;
+      overlay.style.display = 'none';
+    };
+    const showOverlay = (left: number, top: number, width: number, height: number) => {
+      if (!overlay) return;
+      overlay.style.display = 'block';
+      overlay.style.left = `${left}px`;
+      overlay.style.top = `${top}px`;
+      overlay.style.width = `${width}px`;
+      overlay.style.height = `${height}px`;
+    };
     let drag: { startX: number; startY: number; moved: boolean } | null = null;
     let swallowClick: ((event: MouseEvent) => void) | null = null;
 
@@ -490,19 +502,16 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       const width = Math.abs(x - drag.startX);
       const height = Math.abs(y - drag.startY);
       if (width >= MIN_BOX_ZOOM_PX || height >= MIN_BOX_ZOOM_PX) drag.moved = true;
-      setZoomBox({
-        left: Math.min(drag.startX, x),
-        top: Math.min(drag.startY, y),
-        width,
-        height,
-      });
+      // Update the overlay imperatively: per-pixel React state updates on rich
+      // charts are slow and make the zoom selection feel laggy.
+      showOverlay(Math.min(drag.startX, x), Math.min(drag.startY, y), width, height);
     };
 
     const onMouseUp = (event: MouseEvent) => {
       if (!drag) return;
       const { startX, moved } = drag;
       drag = null;
-      setZoomBox(null);
+      hideOverlay();
       if (!moved) return;
       const { x } = localPoint(event);
       if (Math.abs(x - startX) < MIN_BOX_ZOOM_PX) return;
@@ -567,7 +576,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       window.removeEventListener('mouseup', onMouseUp);
       if (swallowClick) container.removeEventListener('click', swallowClick, true);
       drag = null;
-      setZoomBox(null);
+      hideOverlay();
     };
   }, [container, ready]);
 
@@ -581,7 +590,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     }
   }, []);
 
-  return { containerRef: setContainer, chartRef, ready, failed, resetZoom, zoomBox };
+  return { containerRef: setContainer, chartRef, ready, failed, resetZoom, zoomBox: null };
 }
 
 function useChartZoom() {
@@ -634,13 +643,7 @@ function ChartSurface({
         role="img"
         aria-label={ariaLabel}
       />
-      {zoomBox && zoomBox.width > 0 && zoomBox.height > 0 && (
-        <div
-          className="chart-zoom-box"
-          aria-hidden="true"
-          style={{ left: zoomBox.left, top: zoomBox.top, width: zoomBox.width, height: zoomBox.height }}
-        />
-      )}
+      <div className="chart-zoom-box" aria-hidden="true" style={{ display: 'none' }} />
       {failed && (
         <div className="chart-fallback" role="img" aria-label={ariaLabel}>
           {fallback}
@@ -1011,17 +1014,32 @@ export function buildSwarmDensityOption({
     const hue = Math.round((swarmIndex * 137.508) % 360);
     return `hsl(${hue} 62% 48%)`;
   };
-  const series = histogram.per_swarm.map((counts, swarmIndex) => ({
-    name: `S${swarmIndex + 1}`,
-    type: 'line',
-    data: logX.map((x, binIndex) => [x, counts[binIndex] ?? 0]),
-    showSymbol: false,
-    smooth: true,
-    lineStyle: { width: 1.6, color: colorFor(swarmIndex) },
-    itemStyle: { color: colorFor(swarmIndex) },
-    areaStyle: swarmIndex === 0 ? { color: colorFor(swarmIndex), opacity: 0.08 } : undefined,
-    animation: false,
-  }));
+  const aggregate = histogram.per_swarm.length > 8;
+  const series = aggregate
+    ? [
+        {
+          name: 'All swarms',
+          type: 'line',
+          data: logX.map((x, binIndex) => [x, histogram.totals?.[binIndex] ?? 0]),
+          showSymbol: false,
+          smooth: true,
+          lineStyle: { width: 1.8, color: palette.observed },
+          itemStyle: { color: palette.observed },
+          areaStyle: { color: palette.observed, opacity: 0.12 },
+          animation: false,
+        },
+      ]
+    : histogram.per_swarm.map((counts, swarmIndex) => ({
+        name: `S${swarmIndex + 1}`,
+        type: 'line',
+        data: logX.map((x, binIndex) => [x, counts[binIndex] ?? 0]),
+        showSymbol: false,
+        smooth: true,
+        lineStyle: { width: 1.6, color: colorFor(swarmIndex) },
+        itemStyle: { color: colorFor(swarmIndex) },
+        areaStyle: swarmIndex === 0 ? { color: colorFor(swarmIndex), opacity: 0.08 } : undefined,
+        animation: false,
+      }));
   return {
     animation: false,
     grid: { left: 54, right: 22, top: 18, bottom: 46 },
@@ -1173,7 +1191,7 @@ export function SwarmPlot({
     ? `Swarm S${hover.swarm} · particle ${hover.particle + 1} · χ² ${fmtMetric(hover.chisqd, 2)}${hover.best ? ' · global best' : ''}`
     : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom, double-click to reset.`;
   const sampledCountLabel = data.sampled
-    ? `Showing ${finite.length.toLocaleString()} of ${data.total_particles.toLocaleString()} particles (sampled view)`
+    ? `Quantile sample: ${finite.length.toLocaleString()} representative particles of ${data.total_particles.toLocaleString()}`
     : `${data.total_particles.toLocaleString()} particles`;
   const fallbackText = `Swarm distribution: ${sampledCountLabel} across ${nSwarms} swarms. Best χ² ${fmtMetric(data.best_chisqd, 2)}, median ${fmtMetric(data.percentiles?.p50, 2)}.`;
 
@@ -1274,14 +1292,16 @@ export function buildSwarmOption({
   }
   const bestValue = data.best_chisqd;
   const singleSwarm = nSwarms === 1;
+  const compactSwarms = nSwarms > 10;
+  const collapsed = singleSwarm || compactSwarms;
   const scatterData = finite
     .filter((point) => !effectiveLog || point.chisqd > 0)
     .map((point) => {
       const swarmIndex = Math.max(0, Math.min(nSwarms - 1, Math.round(point.swarm) - 1));
       const rawJitter = Math.sin((point.particle + 1) * 12.9898 + point.swarm * 3.17) * 0.26;
-      const baseY = singleSwarm ? 0.5 : swarmIndex;
-      const yMinBound = singleSwarm ? 0.1 : 0;
-      const yMaxBound = singleSwarm ? 0.9 : nSwarms - 1;
+      const baseY = collapsed ? 0.5 : swarmIndex;
+      const yMinBound = collapsed ? 0.15 : 0;
+      const yMaxBound = collapsed ? 0.85 : nSwarms - 1;
       const yPosition = Math.max(yMinBound, Math.min(yMaxBound, baseY + rawJitter));
       const isBest = point.particle === data.best_particle;
       return {
@@ -1346,14 +1366,17 @@ export function buildSwarmOption({
     yAxis: {
       type: 'value',
       min: 0,
-      max: singleSwarm ? 1 : nSwarms - 1,
-      interval: singleSwarm ? 0.5 : 1,
+      max: collapsed ? 1 : nSwarms - 1,
+      interval: collapsed ? 0.5 : 1,
       ...axisLineStyle(palette),
       axisTick: { show: false },
       axisLabel: {
         ...axisLabelStyle(palette),
         formatter: (value: number) => {
-          if (singleSwarm) return Math.abs(value - 0.5) < 1e-6 ? 'S1' : '';
+          if (collapsed) {
+            if (Math.abs(value - 0.5) > 1e-6) return '';
+            return compactSwarms ? 'All swarms' : 'S1';
+          }
           return Number.isInteger(value) && value >= 0 && value < nSwarms ? `S${value + 1}` : '';
         },
       },
@@ -1729,23 +1752,7 @@ export function buildPatternPreviewOption({
   return {
     animation: false,
     grid: { left: 58, right: 22, top: 18, bottom: 46 },
-    tooltip: {
-      ...tooltipBase(palette),
-      trigger: 'axis',
-      axisPointer: { type: 'line', lineStyle: { color: palette.textMuted, width: 1, type: 'dashed' } },
-      formatter: (params: any) => {
-        const items = Array.isArray(params) ? params : [params];
-        const first = items[0];
-        if (!first) return '';
-        const raw = first.value;
-        const xv = Array.isArray(raw) ? Number(raw[0]) : Number(first.axisValue);
-        const yv = Array.isArray(raw) ? Number(raw[1]) : Number(raw);
-        if (!Number.isFinite(xv) || !Number.isFinite(yv)) return '';
-        return tooltipHtml(`${xLabel} ${fmtMetric(xv, 3)}`, [
-          tooltipRow(palette.observed, 'Observed', fmtMetric(yv, 1)),
-        ]);
-      },
-    },
+    tooltip: { show: false },
     xAxis: {
       type: 'value',
       min: xMin,
@@ -1813,7 +1820,6 @@ export function PatternPreviewChart({
 }) {
   const palette = useChartPalette();
   const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
-  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const points = useMemo(() => {
     const count = Math.min(x.length, observed.length);
     const next: { x: number; y: number }[] = [];
@@ -1837,36 +1843,14 @@ export function PatternPreviewChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [x, observed, xLabel, palette, zoomed],
   );
-  const handlers = useMemo<ChartEventHandlers>(
-    () => ({
-      datazoom: onDataZoom,
-      updateAxisPointer: (params: any) => {
-        const axes: any[] = Array.isArray(params?.axesInfo) ? params.axesInfo : [];
-        const info = axes.find((entry) => entry?.axisDim === 'x') ?? axes[0];
-        if (!info) return;
-        const raw = info.value;
-        const xValue = Array.isArray(raw) ? Number(raw[0]) : Number(raw);
-        if (!Number.isFinite(xValue) || points.length === 0) return;
-        let nearest = points[0];
-        for (const point of points) {
-          if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
-        }
-        setCursor(nearest);
-      },
-      globalout: () => setCursor(null),
-    }),
-    [onDataZoom, points],
-  );
+  const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
   const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
   useEffect(() => {
     resetZoomState();
     resetZoom();
-    setCursor(null);
   }, [x, observed, resetZoomState, resetZoom]);
   const hasData = points.length > 0;
-  const readout = cursor
-    ? `Cursor · ${xLabel} ${fmtMetric(cursor.x, 3)} · Observed ${fmtMetric(cursor.y, 1)}`
-    : `Hover across the pattern for values; drag to box-zoom, scroll to zoom, double-click to reset. ${points.length.toLocaleString()} data points.`;
+  const readout = `Drag to box-zoom, scroll to zoom, double-click to reset. ${points.length.toLocaleString()} data points plotted.`;
   return (
     <div className="chart-wrap">
       <div className="chart-toolbar">

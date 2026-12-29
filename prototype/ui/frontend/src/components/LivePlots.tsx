@@ -40,6 +40,7 @@ export interface LivePlotsProps {
   bestChisqd?: number | null;
   theme: 'light' | 'dark';
   isActive: boolean;
+  hideHydrogens?: boolean;
 }
 
 function PanelMeta({
@@ -162,9 +163,8 @@ function SwarmPanel({
       </div>
       {view === 'strip' && data.sampled && (
         <p className="field-hint">
-          {data.points.length.toLocaleString()} of {data.total_particles.toLocaleString()} particles are plotted
-          (sampled view). Best χ² and percentiles are computed from the full swarm; switch to Density for the full
-          distribution.
+          Quantile sample: {data.points.length.toLocaleString()} representative particles of {data.total_particles.toLocaleString()}
+          are plotted. Best χ² and percentiles use the full swarm; switch to Density for the full distribution.
         </p>
       )}
       {view === 'density' && (
@@ -330,6 +330,7 @@ export const LivePlots = memo(function LivePlots({
   bestChisqd,
   theme,
   isActive,
+  hideHydrogens = true,
 }: LivePlotsProps) {
   const [tab, setTab] = useState<LivePlotTab>('live-swarm');
   const [swarmLogScale, setSwarmLogScale] = useState(false);
@@ -420,7 +421,7 @@ export const LivePlots = memo(function LivePlots({
       setStructureState(emptyLoad());
       return;
     }
-    const key = cacheKey(runId, bestIndex);
+    const key = `${cacheKey(runId, bestIndex)}:${hideHydrogens ? 'noh' : 'all'}`;
     const cached = structureCache.current.get(key);
     if (cached) {
       setStructureState({ data: cached, index: bestIndex, loading: false, error: null });
@@ -429,7 +430,7 @@ export const LivePlots = memo(function LivePlots({
     let cancelled = false;
     setStructureState((current) => ({ ...current, loading: true, error: null }));
     api
-      .getStructure(runId, bestIndex, true)
+      .getStructure(runId, bestIndex, hideHydrogens)
       .then((data) => {
         if (cancelled) return;
         structureCache.current.set(key, data);
@@ -446,7 +447,7 @@ export const LivePlots = memo(function LivePlots({
     return () => {
       cancelled = true;
     };
-  }, [runId, bestIndex]);
+  }, [runId, bestIndex, hideHydrogens]);
 
   const tabs = [
     { id: 'live-swarm', label: 'Swarm', icon: 'list' as const },

@@ -28,6 +28,7 @@ import {
   summariseSwarms,
 } from '../components/Charts';
 import { StructureViewer, type ViewerStyle } from '../components/StructureViewer';
+import { IterationsTable } from '../components/IterationsTable';
 import type { ProfileSeries, RunSnapshot, StructureResponse, SwarmSeries } from '../types';
 import {
   formatBytes,
@@ -1198,7 +1199,7 @@ function SwarmsTab({
             </div>
             <Badge tone={chartData?.sampled ? 'warning' : 'neutral'}>
               {chartData?.sampled
-                ? `Showing ${chartData.points.length.toLocaleString()} of ${chartData.total_particles.toLocaleString()} particles (sampled view)`
+                ? `Quantile sample: ${chartData.points.length.toLocaleString()} of ${chartData.total_particles.toLocaleString()} particles`
                 : `All ${data.total_particles.toLocaleString()} particles shown`}
             </Badge>
             {updating && (
@@ -1245,9 +1246,7 @@ function SwarmsTab({
           )}
           {view === 'strip' && data.sampled && (
             <p className="field-hint">
-              Showing {data.points.length.toLocaleString()} of {data.total_particles.toLocaleString()} particles (sampled
-              view) across {data.n_swarms} swarms. Switch to Density or All particles for the full swarm; best χ² and
-              global percentiles always use the full swarm.
+              Quantile sample: {data.points.length.toLocaleString()} representative particles of {data.total_particles.toLocaleString()} across {data.n_swarms} swarms (chosen at evenly spaced quantile ranks, plus each swarm's best). Switch to Density or All particles for the full swarm.
             </p>
           )}
           <details className="chart-details">
@@ -1454,97 +1453,7 @@ function IterationsTab({
   run: RunSnapshot;
   onViewStructure: (index: number) => void;
 }) {
-  const convergenceCsv = (run.artifacts ?? []).find((item) => item.key === 'convergence_csv');
-  return (
-    <Card
-      title="Iterations"
-      subtitle="Completed iteration summaries with per-iteration CIF downloads."
-      actions={
-        convergenceCsv && (
-          <Button
-            size="sm"
-            variant="secondary"
-            icon="download"
-            onClick={() => triggerDownload(api.artifactUrl(run.id, convergenceCsv.key), convergenceCsv.filename)}
-          >
-            Download CSV
-          </Button>
-        )
-      }
-    >
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Global #</th>
-              <th>Run / iteration</th>
-              <th className="numeric">Best χ²</th>
-              <th className="numeric">With H</th>
-              <th className="numeric">Profile χ²</th>
-              <th className="numeric">Ratio</th>
-              <th className="numeric">Elapsed</th>
-              <th>Events</th>
-              <th className="actions-col">Structure / CIF</th>
-            </tr>
-          </thead>
-          <tbody>
-            {run.series.map((point) => {
-              const artifact = (run.artifacts ?? []).find(
-                (item) =>
-                  item.kind === 'cif' &&
-                  item.key !== 'best_cif' &&
-                  item.iteration_index === point.index,
-              );
-              return (
-                <tr key={point.index} className={point.index === run.best_iteration_index ? 'best-row' : ''}>
-                  <td className="mono">
-                    {point.index + 1}
-                    {point.index === run.best_iteration_index && <Badge tone="success">Best</Badge>}
-                  </td>
-                  <td className="mono">
-                    {point.run_index} / {point.iteration}
-                  </td>
-                  <td className="numeric mono">{formatChi(point.best_chisqd)}</td>
-                  <td className="numeric mono">{formatChi(point.best_chisqd_with_h)}</td>
-                  <td className="numeric mono">{point.profile_chisqd != null ? formatNumber(point.profile_chisqd, 2) : '—'}</td>
-                  <td className="numeric mono">{point.profile_ratio != null ? formatNumber(point.profile_ratio, 2) : '—'}</td>
-                  <td className="numeric mono">{formatNumber(point.elapsed_seconds, 2)}s</td>
-                  <td>
-                    {point.markers.length > 0 ? (
-                      <div className="marker-chips">
-                        {point.markers.map((kind) => (
-                          <Badge key={kind} tone="warning">
-                            {markerLabel(kind)}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className="actions-col">
-                    <div className="row-actions">
-                      <Button size="sm" variant="ghost" icon="cube" onClick={() => onViewStructure(point.index)}>
-                        View
-                      </Button>
-                      {artifact && (
-                        <IconButton
-                          icon="download"
-                          label={`Download CIF for iteration ${point.index + 1}`}
-                          size="sm"
-                          onClick={() => triggerDownload(api.artifactUrl(run.id, artifact.key), artifact.filename)}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
+  return <IterationsTable run={run} onViewStructure={onViewStructure} />;
 }
 
 function FilesTab({ run }: { run: RunSnapshot }) {

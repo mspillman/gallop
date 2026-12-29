@@ -450,19 +450,10 @@ export function RestraintEditor({
       />
 
       {rows.length === 0 ? (
-        <EmptyState
-          icon="sliders"
-          compact
-          title="No restraints"
-          action={
-            <Button variant="secondary" icon="plus" onClick={addRow}>
-              Add restraint
-            </Button>
-          }
-        >
-          Click atoms in the viewer in order to start a distance restraint, or use <strong>Add restraint</strong> to
-          configure bond lengths, angles or torsions. Atom labels autocomplete from loaded fragments, and manual label
-          entry remains available when no preview is shown.
+        <EmptyState icon="sliders" compact title="No restraints">
+          Click atoms in the viewer in order to start a distance restraint, or use the <strong>Add restraint</strong>
+          button above to configure bond lengths, angles or torsions. Atom labels autocomplete from loaded fragments,
+          and manual label entry remains available when no preview is shown.
         </EmptyState>
       ) : (
         <div className="restraint-list">

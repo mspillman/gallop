@@ -210,7 +210,7 @@ def _write_swarm_series(
     n_swarms = max(1, int(settings.n_swarms))
     swarm_size = max(1, int(settings.swarm_size))
     max_points = 600
-    per_swarm = max(2, max_points // n_swarms)
+    per_swarm = max(1, min(60, max_points // max(1, n_swarms)))
     points: list[dict[str, Any]] = []
     for swarm in range(n_swarms):
         start = swarm * swarm_size
@@ -221,8 +221,16 @@ def _write_swarm_series(
         if block.shape[0] <= per_swarm:
             indices = list(range(start, end))
         else:
-            positions = np.linspace(0, block.shape[0] - 1, per_swarm)
-            chosen = sorted({int(round(pos)) for pos in positions})
+            # Stratified quantile sample: choose particles at evenly spaced
+            # quantile ranks of the swarm's chi-squared distribution, plus the
+            # swarm's best particle. This is deterministic and representative
+            # rather than an arbitrary linspace slice of particle indices.
+            order = np.argsort(block, kind="stable")
+            ranks = np.floor(
+                (np.arange(per_swarm, dtype=float) + 0.5) * block.shape[0] / per_swarm
+            ).astype(int)
+            ranks = np.clip(ranks, 0, block.shape[0] - 1)
+            chosen = sorted({int(order[rank]) for rank in ranks})
             best_local = int(np.argmin(block))
             if best_local not in chosen:
                 chosen.append(best_local)
@@ -317,6 +325,8 @@ def _write_swarm_series(
             "swarm_size": swarm_size,
             "total_particles": n_total,
             "sampled": len(points) < n_total,
+            "sampling": "quantile",
+            "per_swarm_sample": per_swarm,
             "best_particle": best_index,
             "best_chisqd": round(float(values[best_index]), 6),
             "percentiles": percentiles,

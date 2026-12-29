@@ -452,6 +452,8 @@ export interface SwarmSeries {
   swarm_size: number;
   total_particles: number;
   sampled: boolean;
+  sampling?: string | null;
+  per_swarm_sample?: number | null;
   best_particle: number;
   best_chisqd: number;
   percentiles: Record<string, number>;

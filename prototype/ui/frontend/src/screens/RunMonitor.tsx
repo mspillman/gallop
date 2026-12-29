@@ -13,11 +13,13 @@ import {
   Skeleton,
   StatTile,
   StatusPill,
+  Tabs,
   Toggle,
 } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LineChart } from '../components/Charts';
 import { LivePlots } from '../components/LivePlots';
+import { IterationsTable } from '../components/IterationsTable';
 import type { LocalProgress, ResourceStats, RunSnapshot } from '../types';
 import {
   ACTIVE_STATUSES,
@@ -516,6 +518,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   const [logLines, setLogLines] = useState<LogLine[]>([]);
   const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting' | 'snapshot' | 'done'>('connecting');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [monitorTab, setMonitorTab] = useState<'monitor' | 'iterations'>('monitor');
   const [eventIterationIndex, setEventIterationIndex] = useState<number | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -1106,6 +1109,23 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         <ResourcePanel active={isActive} />
       </Card>
 
+      <Tabs
+        tabs={[
+          { id: 'monitor', label: 'Live monitor', icon: 'chart' },
+          { id: 'iterations', label: 'Iterations', icon: 'list', count: snapshot.series.length },
+        ]}
+        value={monitorTab}
+        onChange={(id) => setMonitorTab(id as 'monitor' | 'iterations')}
+        ariaLabel="Run monitor views"
+      />
+
+      {monitorTab === 'iterations' ? (
+        <IterationsTable
+          run={snapshot}
+          onViewStructure={(index) => navigate(`/results/${snapshot.id}?tab=structure&iteration=${index}`)}
+        />
+      ) : (
+        <>
       <div className="monitor-grid">
         <ConvergenceCard
           series={snapshot.series}
@@ -1173,6 +1193,9 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         bestChisqd={snapshot.best_chisqd ?? null}
         theme={theme}
         isActive={isActive}
+        hideHydrogens={Boolean(
+          (snapshot.provenance?.settings?.structure as Record<string, any> | undefined)?.ignore_H_atoms ?? true,
+        )}
       />
 
       <Card
@@ -1293,6 +1316,9 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           </div>
         </div>
       </Card>
+
+        </>
+      )}
 
       <Modal
         open={cancelOpen}
