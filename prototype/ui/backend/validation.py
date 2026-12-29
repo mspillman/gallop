@@ -503,12 +503,16 @@ def validate_draft(
             path = ".".join(loc)
             if not path:
                 # Cross-section model validators report at root with dotted field names in the message.
-                matches = [
-                    (raw_message.find(candidate), candidate)
-                    for candidate in FIELD_META
-                    if candidate in raw_message
-                ]
-                matches = [item for item in matches if item[0] >= 0]
+                matches = []
+                for candidate in FIELD_META:
+                    tokens = {candidate, candidate.rsplit(".", 1)[-1]}
+                    positions = [
+                        raw_message.find(token)
+                        for token in tokens
+                        if raw_message.find(token) >= 0
+                    ]
+                    if positions:
+                        matches.append((min(positions), candidate))
                 if matches:
                     matches.sort(key=lambda item: item[0])
                     path = matches[0][1]
