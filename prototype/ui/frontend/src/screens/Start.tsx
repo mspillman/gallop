@@ -101,7 +101,8 @@ export function StartScreen() {
   const startNewRun = async () => {
     setStartingNewRun(true);
     try {
-      await resetDraft();
+      const reset = await resetDraft();
+      if (!reset) return;
       setConfirmNewRun(false);
       navigate('/setup/data');
     } finally {

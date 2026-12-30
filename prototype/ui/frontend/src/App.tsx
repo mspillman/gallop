@@ -133,7 +133,7 @@ export function App() {
         <div className="boot-card">
           <BrandHorse height={84} className="boot-brand-horse" />
           <h1>GALLOP</h1>
-          <p>Starting the local workbench…</p>
+          <p>Starting the local app…</p>
           <Spinner size={20} label="Loading application" />
         </div>
       </div>

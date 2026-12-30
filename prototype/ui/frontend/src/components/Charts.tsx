@@ -1515,6 +1515,7 @@ export function SwarmPlot({
     [data.points],
   );
   const hasDensity = Boolean(view === 'density' && data.density && data.density.x?.length && data.density.per_swarm?.length);
+  const densityUnavailable = view === 'density' && !hasDensity;
   const hasData = view === 'density' ? hasDensity : finite.length > 0;
   const toggleLog = () => {
     const next = !logState;
@@ -1594,22 +1595,28 @@ export function SwarmPlot({
           </button>
         </div>
       </div>
-      <div
-        className="swarm-chart-scroll"
-        style={{
-          maxHeight: chartHeight > scrollLimit ? scrollLimit : undefined,
-          overflowY: chartHeight > scrollLimit ? 'auto' : 'visible',
-        }}
-      >
-        <ChartSurface
-          containerRef={containerRef}
-          height={chartHeight}
-          ariaLabel={label}
-          failed={failed}
-          fallback={<p>{fallbackText}</p>}
-          hidden={!hasData}
+      {densityUnavailable ? (
+        <div className="chart-empty" style={{ height: chartHeight }} role="img" aria-label={label}>
+          Density curves are unavailable for this saved run because it predates KDE swarm data. Switch to Strip view.
+        </div>
+      ) : (
+        <div
+          className="swarm-chart-scroll"
+          style={{
+            maxHeight: chartHeight > scrollLimit ? scrollLimit : undefined,
+            overflowY: chartHeight > scrollLimit ? 'auto' : 'visible',
+          }}
+        >
+          <ChartSurface
+            containerRef={containerRef}
+            height={chartHeight}
+            ariaLabel={label}
+            failed={failed}
+            fallback={<p>{fallbackText}</p>}
+            hidden={!hasData}
           />
-      </div>
+        </div>
+      )}
       <div className="chart-readout" aria-live="polite">
         {readout}
       </div>

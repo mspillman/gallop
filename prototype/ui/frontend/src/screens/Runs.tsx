@@ -24,7 +24,6 @@ import {
   formatChi,
   formatDateTime,
   formatDuration,
-  isActiveStatus,
 } from '../utils';
 import { RunMonitorScreen } from './RunMonitor';
 
@@ -95,8 +94,11 @@ function buildRunSearchText(run: RunSnapshot, schema: SettingsSchema | null): st
 function runMatchesSearch(text: string, needle: string): boolean {
   const tokens = needle.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
-  // Keep key/value searches such as "ignore_H_atoms false" on the same flattened setting line.
-  return text.split('\n').some((line) => tokens.every((token) => line.includes(token)));
+  if (tokens.some((token) => token.includes('_'))) {
+    // Keep setting key/value searches such as "ignore_H_atoms false" on one flattened line.
+    return text.split('\n').some((line) => tokens.every((token) => line.includes(token)));
+  }
+  return tokens.every((token) => text.includes(token));
 }
 
 function runInputSignature(run: RunSnapshot): string {
@@ -200,11 +202,13 @@ function RunsIndex() {
     setRuns(null);
     setSelected([]);
     void loadRuns().then((list) => {
-      if (list && tab === null) {
-        setTab(list.some((run) => ACTIVE_STATUSES.includes(run.status)) ? 'active' : 'history');
+      if (list) {
+        setTab((current) =>
+          current ?? (list.some((run) => ACTIVE_STATUSES.includes(run.status)) ? 'active' : 'history'),
+        );
       }
     });
-  }, [loadRuns, tab]);
+  }, [loadRuns]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -267,6 +271,10 @@ function RunsIndex() {
   useEffect(() => {
     setPage(1);
   }, [search, statusFilter, sort.key, sort.direction, pageSize]);
+
+  useEffect(() => {
+    if (page !== currentPage) setPage(currentPage);
+  }, [page, currentPage]);
 
   const toggleSort = (key: SortKey) => {
     setSort((current) =>
@@ -578,7 +586,7 @@ function RunsIndex() {
               {compatibility.allComparable ? (
                 <Banner
                   severity="info"
-                  title={`Comparison eligibility: all ${historyRuns.length} run${historyRuns.length === 1 ? '' : 's'} are fully comparable`}
+                  title={`Comparison eligibility: all ${historyRuns.length} run${historyRuns.length === 1 ? ' is' : 's are'} fully comparable`}
                 >
                   Every run in this view shares the same programme and input files, so any 2–4 selected runs compare on
                   metrics, settings diffs, profile overlays and structure identity. Select 2–4 runs to compare.
@@ -589,7 +597,7 @@ function RunsIndex() {
                   title={`Comparison eligibility: ${historyRuns.length} runs in ${compatibility.groupCount} input/programme groups`}
                 >
                   Runs in the same group share programme and input files and are fully comparable. Across groups only
-                  metrics and settings diffs are available (profile overlays and structure identity are disabled). Group
+                  metrics and settings diffs are available (profile overlays are disabled; structures are shown for inspection only). Group
                   sizes: {compatibility.sizes.join(', ')}. Select 2–4 runs to compare.
                 </Banner>
               )}

@@ -91,8 +91,14 @@ export function ResultsScreen({ runId }: { runId: string }) {
     const raw = params.get('tab') as ResultTab | null;
     return raw && RESULT_TABS.some((item) => item.id === raw) ? raw : 'structure';
   });
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [followLatest, setFollowLatest] = useState(true);
+  const initialIteration = (() => {
+    const raw = params.get('iteration');
+    if (raw == null || raw.trim() === '') return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+  })();
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(initialIteration);
+  const [followLatest, setFollowLatest] = useState(initialIteration == null);
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const swarmCache = useRef(new Map<number, SwarmSeries>());
@@ -113,8 +119,13 @@ export function ResultsScreen({ runId }: { runId: string }) {
 
   useEffect(() => {
     setRun(null);
-    setSelectedIndex(null);
-    setFollowLatest(true);
+    const rawIteration = params.get('iteration');
+    const requested =
+      rawIteration != null && rawIteration.trim() !== '' && Number.isInteger(Number(rawIteration)) && Number(rawIteration) >= 0
+        ? Number(rawIteration)
+        : null;
+    setSelectedIndex(requested);
+    setFollowLatest(requested == null);
     setError(null);
     swarmCache.current.clear();
     profileCache.current.clear();
@@ -175,7 +186,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
         pushToast(`Duplicated into workspace ${result.workspace_id}.`, 'success');
       } else {
         await applyDraft(result.draft);
-        pushToast('Duplicated run into a new editable draft.', 'success');
+        pushToast('Duplicated run into a new editable run draft.', 'success');
       }
       navigate('/setup/settings');
     } catch (err) {
@@ -976,6 +987,7 @@ function ConvergenceTab({
                   <th className="numeric">Best so far</th>
                   <th className="numeric">With H</th>
                   <th className="numeric">Profile χ²</th>
+                  <th className="numeric">Iteration time (s)</th>
                   <th className="numeric">Elapsed (s)</th>
                   <th>Markers</th>
                 </tr>
@@ -991,6 +1003,9 @@ function ConvergenceTab({
                     <td className="numeric mono">{formatChi(point.best_so_far)}</td>
                     <td className="numeric mono">{formatChi(point.best_chisqd_with_h)}</td>
                     <td className="numeric mono">{point.profile_chisqd != null ? formatNumber(point.profile_chisqd, 2) : '—'}</td>
+                    <td className="numeric mono">
+                      {point.iteration_seconds != null ? formatNumber(point.iteration_seconds, 2) : '—'}
+                    </td>
                     <td className="numeric mono">{formatNumber(point.elapsed_seconds, 2)}</td>
                     <td>{point.markers.length ? point.markers.map(markerLabel).join(', ') : '—'}</td>
                   </tr>
@@ -1267,8 +1282,9 @@ function SwarmsTab({
           )}
           {view === 'density' && (
             <p className="field-hint">
-              Density histograms are computed from the full particle swarm in 60 log-spaced χ² bins; one line per
-              sub-swarm. Use box zoom or wheel zoom to inspect the tails.
+              KDE density curves are computed from the full particle swarm on a log-spaced χ² grid, with one line per
+              sub-swarm (aggregated to all swarms above 8). Toggle the χ² axis between log and linear and use box zoom
+              or Ctrl+scroll to inspect the tails.
             </p>
           )}
           {view === 'full' && fullData && (

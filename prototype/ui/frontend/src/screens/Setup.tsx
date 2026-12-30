@@ -142,7 +142,8 @@ export function SetupScreen() {
   const clearDraft = async () => {
     setClearing(true);
     try {
-      await resetDraft();
+      const reset = await resetDraft();
+      if (!reset) return;
       setClearOpen(false);
       navigate('/setup/data');
     } finally {

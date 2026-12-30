@@ -357,6 +357,8 @@ def _infer_ring_closure_pairs(
     torsion_flags = np.asarray(getattr(fragment, "torsion_refinable", ()), dtype=int)
     bond_connections = np.asarray(getattr(fragment, "bond_connection", ()), dtype=int)
     angle_connections = np.asarray(getattr(fragment, "angle_connection", ()), dtype=int)
+    bond_flags = np.asarray(getattr(fragment, "bond_refinable", ()), dtype=int)
+    angle_flags = np.asarray(getattr(fragment, "angle_refinable", ()), dtype=int)
     refinable_axes: set[tuple[int, int]] = set()
     for atom_index in range(min(len(torsion_flags), n_atoms)):
         if int(torsion_flags[atom_index]) != 1:
@@ -367,6 +369,22 @@ def _infer_ring_closure_pairs(
         second = int(angle_connections[atom_index])
         if 0 <= first < n_atoms and 0 <= second < n_atoms and first != second:
             refinable_axes.add((min(first, second), max(first, second)))
+    for atom_index in range(min(len(bond_flags), len(bond_connections), n_atoms)):
+        if int(bond_flags[atom_index]) != 1:
+            continue
+        neighbor = int(bond_connections[atom_index])
+        if 0 <= neighbor < n_atoms and neighbor != atom_index:
+            refinable_axes.add((min(atom_index, neighbor), max(atom_index, neighbor)))
+    for atom_index in range(min(len(angle_flags), len(bond_connections), len(angle_connections), n_atoms)):
+        if int(angle_flags[atom_index]) != 1:
+            continue
+        first = int(bond_connections[atom_index])
+        second = int(angle_connections[atom_index])
+        valid = [index for index in (atom_index, first, second) if 0 <= index < n_atoms]
+        for left in range(len(valid)):
+            for right in range(left + 1, len(valid)):
+                if valid[left] != valid[right]:
+                    refinable_axes.add((min(valid[left], valid[right]), max(valid[left], valid[right])))
 
     coordinates = np.asarray(coords, dtype=float)
     radii = np.asarray(

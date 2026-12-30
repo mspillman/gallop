@@ -97,7 +97,7 @@ function Quickstart() {
           <li>
             <strong>First run in under a minute</strong>
             <p>
-              Start → <em>Try Famotidine example</em> → review Data, Structure, Run settings → choose the{' '}
+              Start → <em>Use the Solve with defaults example</em> → review Data, Structure, Run settings → choose the{' '}
               <em>Quick trial</em> preset (illustrative short run) → Review &amp; launch. Open Results to inspect the
               structure, convergence, swarm plot, profile and downloads.
             </p>
@@ -567,7 +567,7 @@ function DiagnosticsHelp() {
         </div>
         <div className="row-gap-sm">
           <Button variant="secondary" icon="refresh" onClick={() => void refreshValidation()}>
-            Re-validate current draft
+            Re-validate current run draft
           </Button>
         </div>
       </Card>
@@ -579,7 +579,7 @@ function DiagnosticsHelp() {
           <code>gallop.api.Runner</code>; the server is a thin typed adapter around it.
         </p>
         <p className="field-hint">
-          Implemented vertical slice: workspace drafts and uploads, packaged examples, parse-only validation and
+          Implemented vertical slice: workspace run drafts and uploads, packaged examples, parse-only validation and
           structured issues, structured restraints, full settings metadata with Standard/Advanced/Expert disclosure,
           presets and settings import/export, supervised real CPU runs with SSE progress, cancel/queue, history,
           results (structure viewer, convergence, swarm, profile, iterations, files), compare, library, help and

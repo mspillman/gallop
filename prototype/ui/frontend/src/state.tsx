@@ -87,7 +87,7 @@ interface AppStateValue {
   applyDraft: (envelope: DraftEnvelope, options?: { validate?: boolean }) => Promise<void>;
   loadExample: (exampleId: string) => Promise<void>;
   quickSolve: (exampleId?: string | null) => Promise<string>;
-  resetDraft: () => Promise<void>;
+  resetDraft: () => Promise<boolean>;
   refreshValidation: () => Promise<void>;
   flushSave: () => Promise<void>;
 
@@ -429,6 +429,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     async (exampleId: string) => {
       const ws = workspaceIdRef.current;
       if (!ws) return;
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
       const envelope = await api.loadExample(ws, exampleId);
       await applyDraft(envelope);
       const overview = await api.getWorkspace(ws);
@@ -474,9 +482,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [applyDraft, applyValidation, pushToast, refreshActiveRun],
   );
 
-  const resetDraft = useCallback(async () => {
+  const resetDraft = useCallback(async (): Promise<boolean> => {
     const ws = workspaceIdRef.current;
-    if (!ws || !schema) return;
+    if (!ws || !schema) return false;
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    if (validateTimer.current !== null) {
+      window.clearTimeout(validateTimer.current);
+      validateTimer.current = null;
+    }
     const fresh: Draft = {
       source: 'upload',
       example_id: null,
@@ -492,8 +508,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const envelope = await api.putDraft(ws, fresh, versionRef.current);
       await applyDraft(envelope);
       pushToast('Started a fresh run draft with library defaults.', 'info');
+      return true;
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'Could not reset the run draft.', 'error');
+      return false;
     }
   }, [applyDraft, pushToast, schema]);
 
