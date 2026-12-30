@@ -1108,7 +1108,7 @@ export function SwarmPlot({
   data,
   logScale = false,
   onLogScaleChange,
-  sortByBest = false,
+  sortByBest = true,
   onSortByBestChange,
   view = 'strip',
   height = 300,
@@ -1288,7 +1288,7 @@ export function SwarmPlot({
 export function buildSwarmOption({
   data,
   logScale,
-  sortByBest = false,
+  sortByBest = true,
   palette,
   zoom,
 }: {
@@ -1348,7 +1348,9 @@ export function buildSwarmOption({
   }
   const swarmOrder = Array.from({ length: nSwarms }, (_, index) => index);
   if (sortByBest) {
-    swarmOrder.sort((a, b) => (perSwarmBest.get(a) ?? Infinity) - (perSwarmBest.get(b) ?? Infinity));
+    // Highest y is rendered at the top, so order worst-to-best to place the
+    // best sub-swarm at the top of the plot.
+    swarmOrder.sort((a, b) => (perSwarmBest.get(b) ?? -Infinity) - (perSwarmBest.get(a) ?? -Infinity));
   }
   const rowForSwarm = new Map<number, number>(swarmOrder.map((swarmIndex, row) => [swarmIndex, row]));
   const scatterData = finite

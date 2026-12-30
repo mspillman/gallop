@@ -1071,7 +1071,7 @@ function SwarmsTab({
   const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
   const [logScale, setLogScale] = useState(false);
-  const [sortByBest, setSortByBest] = useState(false);
+  const [sortByBest, setSortByBest] = useState(true);
   const [view, setView] = useState<'strip' | 'density' | 'full'>('strip');
   const [fullData, setFullData] = useState<SwarmSeries | null>(null);
   const [fullLoading, setFullLoading] = useState(false);

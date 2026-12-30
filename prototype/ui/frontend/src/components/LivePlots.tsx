@@ -342,7 +342,7 @@ export const LivePlots = memo(function LivePlots({
   const [tab, setTab] = useState<LivePlotTab>('live-swarm');
   const [swarmLogScale, setSwarmLogScale] = useState(false);
   const [swarmView, setSwarmView] = useState<'strip' | 'density'>('strip');
-  const [swarmSort, setSwarmSort] = useState(false);
+  const [swarmSort, setSwarmSort] = useState(true);
   const [swarmState, setSwarmState] = useState<LoadState<SwarmSeries>>(() => emptyLoad());
   const [profileState, setProfileState] = useState<LoadState<ProfileSeries>>(() => emptyLoad());
   const [structureState, setStructureState] = useState<LoadState<StructureResponse>>(() => emptyLoad());
