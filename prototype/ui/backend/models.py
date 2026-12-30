@@ -193,6 +193,7 @@ class StructureSummary(ApiModel):
     space_group_symbol: str | None = None
     space_group_number: int | None = None
     space_group_setting: str | None = None
+    space_group_hermann_mauguin: str | None = None
     cell: dict[str, float] | None = None
     wavelength: float | None = None
     reflections_available: int | None = None

@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Banner, Button, Card, EmptyState, Field, NumberInput, Skeleton, TextInput, Toggle } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import { RestraintEditor } from './RestraintEditor';
@@ -190,10 +191,9 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
               <div className="cell-hero">
                 <div>
                   <span className="cell-label">Space group</span>
-                  <strong className="cell-sg">{structure.space_group_symbol ?? '—'}</strong>
+                  <strong className="cell-sg">{formatSpaceGroupSetting(structure).symbol}</strong>
                   <span className="cell-sub">
-                    {structure.space_group_number ? `No. ${structure.space_group_number}` : '—'}
-                    {structure.space_group_setting ? ` · setting ${structure.space_group_setting}` : ''}
+                    {formatSpaceGroupSetting(structure).detail || '—'}
                   </span>
                 </div>
                 <Badge tone="primary">{structure.programme}</Badge>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../../state';
+import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Button, Card, IssueList, Modal, Spinner } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { Issue, ValidationResult } from '../../types';
@@ -60,7 +61,7 @@ export function ReadinessRail({
               <strong>{structure ? 'Data parsed' : 'Waiting for valid inputs'}</strong>
               <span>
                 {structure
-                  ? `${structure.space_group_symbol ?? 'space group'} · ${structure.programme} · ${structure.reflections_selected ?? '—'}/${structure.reflections_available ?? '—'} reflections`
+                  ? `${formatSpaceGroupSetting(structure).symbol}${formatSpaceGroupSetting(structure).detail ? ` (${formatSpaceGroupSetting(structure).detail})` : ''} · ${structure.programme} · ${structure.reflections_selected ?? '—'}/${structure.reflections_available ?? '—'} reflections`
                   : 'Add the required files or acknowledge the trust notice.'}
               </span>
             </div>

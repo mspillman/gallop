@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, triggerDownload } from '../api';
+import { formatSpaceGroupSetting } from '../utils';
 import { useApp } from '../state';
 import { Link, useRoute } from '../router';
 import {
@@ -804,8 +805,10 @@ function StructureTab({
                   <div>
                     <dt>Space group</dt>
                     <dd>
-                      {structureSummary.space_group_symbol ?? '—'}{' '}
-                      {structureSummary.space_group_number ? <span className="muted">No. {structureSummary.space_group_number}</span> : null}
+                      {formatSpaceGroupSetting(structureSummary).symbol}{' '}
+                      {formatSpaceGroupSetting(structureSummary).detail ? (
+                        <span className="muted">{formatSpaceGroupSetting(structureSummary).detail}</span>
+                      ) : null}
                     </dd>
                   </div>
                   {structureSummary.cell && (

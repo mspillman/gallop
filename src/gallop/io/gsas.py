@@ -92,7 +92,10 @@ class GsasParser:
             hermann_mauguin=space_group_name, lattice=lattice
         )
         sg_number = space_group.int_number
-        profile = extract_gpx_profile(filename)
+        try:
+            profile = extract_gpx_profile(filename)
+        except (OSError, EOFError):
+            profile = None
         profile_array = None
         if profile is not None:
             profile_array = np.column_stack(

@@ -287,3 +287,18 @@ export function markerLabel(kind: string): string {
       return kind.replace(/_/g, ' ');
   }
 }
+
+
+export function formatSpaceGroupSetting(structure: {
+  space_group_symbol?: string | null;
+  space_group_number?: number | null;
+  space_group_setting?: string | null;
+  space_group_hermann_mauguin?: string | null;
+} | null | undefined): { symbol: string; detail: string } {
+  if (!structure) return { symbol: '—', detail: '' };
+  const symbol = structure.space_group_hermann_mauguin || structure.space_group_symbol || '—';
+  const parts: string[] = [];
+  if (structure.space_group_number) parts.push(`No. ${structure.space_group_number}`);
+  if (structure.space_group_setting) parts.push(`setting ${structure.space_group_setting}`);
+  return { symbol, detail: parts.join(' · ') };
+}

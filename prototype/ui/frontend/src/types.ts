@@ -137,6 +137,7 @@ export interface StructureSummary {
   space_group_symbol?: string | null;
   space_group_number?: number | null;
   space_group_setting?: string | null;
+  space_group_hermann_mauguin?: string | null;
   cell?: Record<string, number> | null;
   wavelength?: number | null;
   reflections_available?: number | null;

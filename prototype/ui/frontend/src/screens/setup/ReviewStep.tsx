@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useApp } from '../../state';
+import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Banner, Button, Card, Drawer, IssueList } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { Issue, RunSnapshot } from '../../types';
@@ -245,8 +246,10 @@ export function ReviewStep({
               <div>
                 <dt>Space group</dt>
                 <dd>
-                  {structure.space_group_symbol ?? '—'}{' '}
-                  {structure.space_group_number ? <span className="muted">No. {structure.space_group_number}</span> : null}
+                  {formatSpaceGroupSetting(structure).symbol}{' '}
+                  {formatSpaceGroupSetting(structure).detail ? (
+                    <span className="muted">{formatSpaceGroupSetting(structure).detail}</span>
+                  ) : null}
                 </dd>
               </div>
               {structure.cell && (

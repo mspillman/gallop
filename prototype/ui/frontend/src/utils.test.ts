@@ -3,6 +3,7 @@ import {
   changedSettingsPaths,
   formatBytes,
   formatDuration,
+  formatSpaceGroupSetting,
   getPath,
   issueStepForField,
   mergeSelectedPaths,
@@ -48,6 +49,17 @@ describe('settings path utilities', () => {
 });
 
 describe('formatting and issue routing', () => {
+  it('formats non-standard space-group settings with raw symbols', () => {
+    expect(
+      formatSpaceGroupSetting({
+        space_group_symbol: 'P 1 21/n 1',
+        space_group_number: 14,
+        space_group_setting: 'b2',
+        space_group_hermann_mauguin: 'P 21/n',
+      }),
+    ).toEqual({ symbol: 'P 21/n', detail: 'No. 14 · setting b2' });
+  });
+
   it('formats durations and sizes for scientific summaries', () => {
     expect(formatDuration(0.4)).toBe('0.4s');
     expect(formatDuration(65)).toBe('1m 05s');

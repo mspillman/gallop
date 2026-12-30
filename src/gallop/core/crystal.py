@@ -293,6 +293,7 @@ class Crystal:
         self.twotheta = [] if data.twotheta is None else data.twotheta
         self.dspacing = data.dspacing
         self.sg_setting = data.sg_setting
+        self.sg_hermann_mauguin = getattr(data, "sg_hermann_mauguin", None)
         self.unit_cell = data.unit_cell
         self.single_crystal = bool(data.single_crystal)
         if self.single_crystal:

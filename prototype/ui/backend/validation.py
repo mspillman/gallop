@@ -703,6 +703,11 @@ def _parse_structure(
         space_group_number=int(getattr(space_group, "int_number", 0) or crystal.sg_number or 0)
         or None,
         space_group_setting=getattr(space_group, "choice", None),
+        space_group_hermann_mauguin=(
+            str(crystal.sg_hermann_mauguin)
+            if getattr(crystal, "sg_hermann_mauguin", None)
+            else (str(getattr(space_group, "symbol", "")) or None)
+        ),
         cell={
             "a": float(crystal.lattice.a),
             "b": float(crystal.lattice.b),
