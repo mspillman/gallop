@@ -24,10 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import gemmi
-
-import gallop
-from gallop.config import RunSettings
-
+import job_worker
 from models import (
     ArtifactDescriptor,
     CompareRequest,
@@ -46,7 +43,9 @@ from models import (
 from settings_schema import settings_diff
 from validation import ResolvedFile, RunPlan
 from workspace import WorkspaceStore, utc_now
-import job_worker
+
+import gallop
+from gallop.config import RunSettings
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 TERMINAL_EVENT_TYPES = {
@@ -69,7 +68,9 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
     """Write JSON atomically inside the run directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    tmp.write_text(
+        json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     os.replace(tmp, path)
 
 
@@ -206,7 +207,9 @@ class RunManager:
                             existing.append(json.loads(line))
                         except ValueError:
                             continue
-                next_id = (max((int(evt.get("id", 0)) for evt in existing), default=0) + 1)
+                next_id = (
+                    max((int(evt.get("id", 0)) for evt in existing), default=0) + 1
+                )
                 snapshot["events_revision"] = next_id
                 event = {
                     "id": next_id,
@@ -238,10 +241,7 @@ class RunManager:
         status = snapshot.get("status")
         if status == "queued":
             snapshot["queue_position"] = self._queue_position(record.run_id)
-        if (
-            record.started_monotonic is not None
-            and status not in TERMINAL_STATUSES
-        ):
+        if record.started_monotonic is not None and status not in TERMINAL_STATUSES:
             snapshot["elapsed_seconds"] = round(
                 time.monotonic() - record.started_monotonic, 3
             )
@@ -318,8 +318,13 @@ class RunManager:
         with self._lock:
             record = self._records.get(run_id)
             if record is not None:
-                events = [dict(evt) for evt in record.events if int(evt["id"]) > after_id]
-                terminal = bool(record.terminal_received or record.snapshot.get("status") in TERMINAL_STATUSES)
+                events = [
+                    dict(evt) for evt in record.events if int(evt["id"]) > after_id
+                ]
+                terminal = bool(
+                    record.terminal_received
+                    or record.snapshot.get("status") in TERMINAL_STATUSES
+                )
                 return events, terminal
         _workspace_id, run_dir = self.store.find_run_dir(run_id)
         events_path = run_dir / "events.jsonl"
@@ -402,7 +407,12 @@ class RunManager:
         inputs_dir = run_dir / "inputs"
         outputs_dir = run_dir / "outputs"
         work_dir = run_dir / "work"
-        for directory in (inputs_dir, outputs_dir / "cifs", outputs_dir / "series", work_dir):
+        for directory in (
+            inputs_dir,
+            outputs_dir / "cifs",
+            outputs_dir / "series",
+            work_dir,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
 
         input_entries: list[dict[str, Any]] = []
@@ -422,9 +432,7 @@ class RunManager:
             )
             input_entries.append(entry)
         if plan.hkl is not None:
-            entry, hkl_rel = self._copy_input(
-                plan.hkl, "hkl", inputs_dir, used_names
-            )
+            entry, hkl_rel = self._copy_input(plan.hkl, "hkl", inputs_dir, used_names)
             input_entries.append(entry)
         for zm in plan.zmatrices:
             entry, rel = self._copy_input(zm, "zmatrix", inputs_dir, used_names)
@@ -532,7 +540,9 @@ class RunManager:
             metadata={},
             provenance=provenance,
             settings_summary=settings_summary,
-            input_hashes={item["original_name"]: item["sha256"] for item in input_entries},
+            input_hashes={
+                item["original_name"]: item["sha256"] for item in input_entries
+            },
             program=plan.program,
             resolved_backend=preview.resolved if preview is not None else None,
             device=preview.device if preview is not None else None,
@@ -570,7 +580,9 @@ class RunManager:
             else:
                 self._queue.append(run_id)
                 position = self._queue_position(run_id)
-                self._apply_event_locked(record, "run.queued", {"position": position}, now)
+                self._apply_event_locked(
+                    record, "run.queued", {"position": position}, now
+                )
             current = RunSnapshot.model_validate(self._snapshot_copy(record))
         return RunLaunchResponse(
             run_id=run_id,
@@ -744,7 +756,9 @@ class RunManager:
                 if extra_key in data:
                     metadata[extra_key] = data.get(extra_key)
             snapshot["metadata"] = {**(snapshot.get("metadata") or {}), **metadata}
-            snapshot["resolved_backend"] = metadata.get("resolved_backend") or snapshot.get("resolved_backend")
+            snapshot["resolved_backend"] = metadata.get(
+                "resolved_backend"
+            ) or snapshot.get("resolved_backend")
             snapshot["device"] = metadata.get("device") or snapshot.get("device")
             snapshot["seed"] = metadata.get("seed", snapshot.get("seed"))
             snapshot.setdefault("provenance", {})["metadata"] = snapshot["metadata"]
@@ -757,7 +771,9 @@ class RunManager:
             message = str(data.get("message", "")).strip()
             if message and message not in snapshot.setdefault("warnings", []):
                 snapshot["warnings"].append(message)
-            snapshot.setdefault("provenance", {})["warnings"] = snapshot.get("warnings", [])
+            snapshot.setdefault("provenance", {})["warnings"] = snapshot.get(
+                "warnings", []
+            )
             return
         if event_type == "learning_rate.completed":
             raw = data or {}
@@ -783,22 +799,30 @@ class RunManager:
             snapshot["phase"] = "running"
             snapshot["run_index"] = int(data.get("run_index", 0)) + 1
             snapshot["iteration"] = int(data.get("iteration", 1))
-            snapshot["total_runs"] = int(data.get("total_runs", snapshot.get("total_runs", 1)))
+            snapshot["total_runs"] = int(
+                data.get("total_runs", snapshot.get("total_runs", 1))
+            )
             snapshot["total_iterations"] = int(
                 data.get("total_iterations", snapshot.get("total_iterations", 1))
             )
             total_steps = snapshot["total_runs"] * snapshot["total_iterations"]
             if total_steps:
-                snapshot["progress_fraction"] = round(record.completed_steps / total_steps, 4)
+                snapshot["progress_fraction"] = round(
+                    record.completed_steps / total_steps, 4
+                )
             if record.started_monotonic is not None:
-                snapshot["elapsed_seconds"] = round(time.monotonic() - record.started_monotonic, 3)
+                snapshot["elapsed_seconds"] = round(
+                    time.monotonic() - record.started_monotonic, 3
+                )
             return
         if event_type == "iteration.completed":
             index = int(data.get("index", record.completed_steps))
             record.completed_steps = max(record.completed_steps, index + 1)
             now_monotonic = time.monotonic()
             if record.iteration_started_at is not None:
-                record.iteration_seconds.append(max(0.0, now_monotonic - record.iteration_started_at))
+                record.iteration_seconds.append(
+                    max(0.0, now_monotonic - record.iteration_started_at)
+                )
                 record.iteration_started_at = None
             record.last_iteration_at = now_monotonic
             raw_iteration_seconds = data.get("iteration_seconds")
@@ -813,14 +837,20 @@ class RunManager:
             snapshot["iteration_seconds"] = iteration_seconds
             snapshot["run_index"] = int(data.get("run_index", 0)) + 1
             snapshot["iteration"] = int(data.get("iteration", 1))
-            snapshot["total_runs"] = int(data.get("total_runs", snapshot.get("total_runs", 1)))
+            snapshot["total_runs"] = int(
+                data.get("total_runs", snapshot.get("total_runs", 1))
+            )
             snapshot["total_iterations"] = int(
                 data.get("total_iterations", snapshot.get("total_iterations", 1))
             )
             total_steps = snapshot["total_runs"] * snapshot["total_iterations"]
-            snapshot["progress_fraction"] = round(record.completed_steps / total_steps, 4) if total_steps else 0.0
+            snapshot["progress_fraction"] = (
+                round(record.completed_steps / total_steps, 4) if total_steps else 0.0
+            )
             if record.started_monotonic is not None:
-                snapshot["elapsed_seconds"] = round(time.monotonic() - record.started_monotonic, 3)
+                snapshot["elapsed_seconds"] = round(
+                    time.monotonic() - record.started_monotonic, 3
+                )
             remaining = max(0, total_steps - record.completed_steps)
             if remaining > 0 and record.iteration_seconds:
                 # Use the first completed iteration's measured runtime as the
@@ -930,7 +960,9 @@ class RunManager:
             if metadata:
                 snapshot["metadata"] = {**(snapshot.get("metadata") or {}), **metadata}
                 snapshot["provenance"]["metadata"] = snapshot["metadata"]
-                snapshot["resolved_backend"] = metadata.get("resolved_backend") or snapshot.get("resolved_backend")
+                snapshot["resolved_backend"] = metadata.get(
+                    "resolved_backend"
+                ) or snapshot.get("resolved_backend")
                 snapshot["device"] = metadata.get("device") or snapshot.get("device")
                 snapshot["seed"] = metadata.get("seed", snapshot.get("seed"))
             for message in data.get("warnings") or []:
@@ -956,7 +988,10 @@ class RunManager:
             if data.get("best_chisqd") is not None:
                 snapshot["best_chisqd"] = data["best_chisqd"]
             if data.get("metadata"):
-                snapshot["metadata"] = {**(snapshot.get("metadata") or {}), **data["metadata"]}
+                snapshot["metadata"] = {
+                    **(snapshot.get("metadata") or {}),
+                    **data["metadata"],
+                }
                 snapshot["provenance"]["metadata"] = snapshot["metadata"]
             for message in data.get("warnings") or []:
                 if message not in snapshot.setdefault("warnings", []):
@@ -981,13 +1016,17 @@ class RunManager:
             error_payload = data.get("error") or {}
             snapshot["status"] = "interrupted"
             snapshot["phase"] = "interrupted"
-            snapshot["error"] = RunError.model_validate(error_payload).model_dump(mode="json") if error_payload else {
-                "code": "interrupted",
-                "message": "The server restarted while this run was active.",
-                "phase": "running",
-                "recovery": ["Duplicate the run to try again."],
-                "raw": None,
-            }
+            snapshot["error"] = (
+                RunError.model_validate(error_payload).model_dump(mode="json")
+                if error_payload
+                else {
+                    "code": "interrupted",
+                    "message": "The server restarted while this run was active.",
+                    "phase": "running",
+                    "recovery": ["Duplicate the run to try again."],
+                    "raw": None,
+                }
+            )
             snapshot["eta_seconds"] = None
 
     # ------------------------------------------------------------------
@@ -1031,7 +1070,8 @@ class RunManager:
                     record.cancel_requested
                     and not record.terminated
                     and record.cancel_requested_at is not None
-                    and (time.time() - record.cancel_requested_at) > CANCEL_GRACE_SECONDS
+                    and (time.time() - record.cancel_requested_at)
+                    > CANCEL_GRACE_SECONDS
                 ):
                     record.terminated = True
                     try:
@@ -1121,7 +1161,16 @@ class RunManager:
         artifacts = [
             item
             for item in artifacts
-            if item.get("key") not in {"best_cif", "settings", "request", "log", "manifest", "archive", "convergence_csv"}
+            if item.get("key")
+            not in {
+                "best_cif",
+                "settings",
+                "request",
+                "log",
+                "manifest",
+                "archive",
+                "convergence_csv",
+            }
         ]
         best_index = snapshot.get("best_iteration_index")
         best_cif_source: Path | None = None
@@ -1168,7 +1217,9 @@ class RunManager:
                         str(item.get("profile_chisqd") or ""),
                         str(item.get("profile_ratio") or ""),
                         str(item.get("elapsed_seconds")),
-                        "" if iteration_seconds_value is None else str(iteration_seconds_value),
+                        ""
+                        if iteration_seconds_value is None
+                        else str(iteration_seconds_value),
                         str(item.get("best_so_far") or ""),
                         "|".join(item.get("markers") or []),
                     ]
@@ -1222,7 +1273,9 @@ class RunManager:
             "launch": snapshot.get("provenance", {}).get("launch", {}),
             "metadata": snapshot.get("metadata", {}),
             "warnings": snapshot.get("warnings", []),
-            "h_torsion_override": snapshot.get("provenance", {}).get("h_torsion_override", False),
+            "h_torsion_override": snapshot.get("provenance", {}).get(
+                "h_torsion_override", False
+            ),
             "selected_lr": snapshot.get("selected_lr"),
             "summary": {
                 "best_chisqd": snapshot.get("best_chisqd"),
@@ -1398,7 +1451,9 @@ class RunManager:
                 if not record.terminal_received:
                     raise RuntimeError("Cancel the run before deleting it")
             if time.time() > deadline:
-                raise RuntimeError("The run is still finalising; try deleting again in a moment")
+                raise RuntimeError(
+                    "The run is still finalising; try deleting again in a moment"
+                )
             time.sleep(0.05)
         _workspace_id, run_dir = self.store.find_run_dir(run_id)
         snapshot = get_snapshot_from_disk(run_dir)
@@ -1449,12 +1504,16 @@ class RunManager:
         envelope = self.store.write_draft(workspace_id, draft)
         return workspace_id, envelope
 
-    def rerun_from_snapshot(self, run_id: str, queue_preference: bool = False) -> RunLaunchResponse:
+    def rerun_from_snapshot(
+        self, run_id: str, queue_preference: bool = False
+    ) -> RunLaunchResponse:
         """Start a new run using the exact stored request, settings and inputs."""
         workspace_id, old_run_dir = self.store.find_run_dir(run_id)
         snapshot = get_snapshot_from_disk(old_run_dir)
         request = _read_json(old_run_dir / "request.json") or {}
-        settings_dump = _read_json(old_run_dir / "settings.json") or request.get("settings")
+        settings_dump = _read_json(old_run_dir / "settings.json") or request.get(
+            "settings"
+        )
         if not isinstance(settings_dump, dict):
             raise ValueError("Run snapshot has no settings document")
         settings = RunSettings.model_validate(settings_dump)
@@ -1478,14 +1537,20 @@ class RunManager:
                 kind=str(entry.get("kind") or "snapshot"),
                 source="upload",
             )
-            source_by_role.setdefault(role, []).append(ResolvedFile(ref=ref, path=path, role=role))  # type: ignore[arg-type]
-        primary_items = source_by_role.get("cell" if program == "SHELX" else "primary") or []
+            source_by_role.setdefault(role, []).append(
+                ResolvedFile(ref=ref, path=path, role=role)
+            )  # type: ignore[arg-type]
+        primary_items = (
+            source_by_role.get("cell" if program == "SHELX" else "primary") or []
+        )
         if not primary_items:
             raise ValueError("Stored run snapshot is missing its primary input")
         plan = RunPlan(
             validation=ValidationResult(ready=True),
             effective_settings=settings,
-            display_name=str(snapshot.get("name") or snapshot.get("slug") or "Structure"),
+            display_name=str(
+                snapshot.get("name") or snapshot.get("slug") or "Structure"
+            ),
             slug=str(snapshot.get("slug") or "structure"),
             program=program,  # type: ignore[arg-type]
             source=str(request.get("source") or "DASH"),
@@ -1493,12 +1558,16 @@ class RunManager:
             zmatrices=source_by_role.get("zmatrix", []),
             supporting=source_by_role.get("supporting", []),
             hkl=(source_by_role.get("hkl") or [None])[0],
-            cell=(source_by_role.get("cell") or [None])[0] if program == "SHELX" else None,
+            cell=(source_by_role.get("cell") or [None])[0]
+            if program == "SHELX"
+            else None,
             mdb=(source_by_role.get("mdb") or [None])[0],
             profile=bool(request.get("profile", False)) and program == "DASH",
             step=int(request.get("step", 1) or 1),
             save_trajectories=bool(request.get("save_trajectories", False)),
-            memory_opt=bool(options.get("memory_opt") or launch_data.get("memory_opt") or False),
+            memory_opt=bool(
+                options.get("memory_opt") or launch_data.get("memory_opt") or False
+            ),
             h_torsion_override=bool(provenance.get("h_torsion_override", False)),
         )
         draft = Draft(
@@ -1516,12 +1585,16 @@ class RunManager:
             acknowledgements=list(launch_data.get("acknowledgements") or []),
             h_torsion_choice=launch_data.get("h_torsion_choice"),
         )
-        return self.create_run(workspace_id, draft, plan, queue_preference=queue_preference)
+        return self.create_run(
+            workspace_id, draft, plan, queue_preference=queue_preference
+        )
 
     # ------------------------------------------------------------------
     # Artifacts, series, structure, comparison
     # ------------------------------------------------------------------
-    def get_artifact_path(self, run_id: str, key: str) -> tuple[Path, ArtifactDescriptor]:
+    def get_artifact_path(
+        self, run_id: str, key: str
+    ) -> tuple[Path, ArtifactDescriptor]:
         """Resolve an artifact key from the snapshot allowlist to a file inside the run."""
         _workspace_id, run_dir = self.store.find_run_dir(run_id)
         snapshot = get_snapshot_from_disk(run_dir)
@@ -1652,7 +1725,9 @@ class RunManager:
         input_signatures: list[tuple[Any, ...]] = []
         for snapshot in snapshots:
             workspace_id, run_dir = self.store.find_run_dir(snapshot.id)
-            settings_dump = _read_json(run_dir / "settings.json") or snapshot.provenance.settings
+            settings_dump = (
+                _read_json(run_dir / "settings.json") or snapshot.provenance.settings
+            )
             settings_list.append(settings_dump)
             metrics_rows.append(
                 {
@@ -1680,7 +1755,9 @@ class RunManager:
                     tuple(sorted(snapshot.input_hashes.items())),
                 )
             )
-        compatible = all(signature == input_signatures[0] for signature in input_signatures[1:])
+        compatible = all(
+            signature == input_signatures[0] for signature in input_signatures[1:]
+        )
         notice = None
         if not compatible:
             notice = (

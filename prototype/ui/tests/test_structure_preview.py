@@ -8,12 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import gallop
 import pytest
-
 import validation
-from gallop.io.zmatrix import read_fragment
 from helpers import load_example
+
+import gallop
+from gallop.io.zmatrix import read_fragment
 
 FOGVIG_ZMATRIX = (
     Path(gallop.__file__).resolve().parent / "example_data" / "FOGVIG03_1.zmatrix"
@@ -144,7 +144,13 @@ def test_structure_preview_omitted_when_fragment_parse_fails(client) -> None:
     broken = client.post(
         "/api/v1/workspaces/default/files",
         data={"program": "DASH"},
-        files={"file": ("broken.zmatrix", b"not a valid zmatrix\n", "application/octet-stream")},
+        files={
+            "file": (
+                "broken.zmatrix",
+                b"not a valid zmatrix\n",
+                "application/octet-stream",
+            )
+        },
     )
     assert broken.status_code == 201, broken.text
     broken_ref = broken.json()["file"]

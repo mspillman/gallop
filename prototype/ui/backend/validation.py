@@ -13,20 +13,13 @@ import math
 import os
 import shutil
 import tempfile
-from contextlib import contextmanager
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import ValidationError
-
-from gallop.config import RunSettings
-from gallop.core.crystal import Crystal
-from gallop.core.fragments import Fragment
-from gallop.io.zmatrix import add_zmatrix, read_fragment
-
 from capabilities import backend_issues, preview_backend, probe_devices
 from models import (
     BackendPreview,
@@ -42,8 +35,14 @@ from models import (
     StructureSummary,
     ValidationResult,
 )
+from pydantic import ValidationError
 from settings_schema import FIELD_META, changed_from_default, default_settings_dict
 from workspace import WorkspaceStore, slugify
+
+from gallop.config import RunSettings
+from gallop.core.crystal import Crystal
+from gallop.core.fragments import Fragment
+from gallop.io.zmatrix import add_zmatrix, read_fragment
 
 SOURCE_BY_PROGRAM: dict[Program, str] = {
     "DASH": "DASH",
@@ -101,7 +100,9 @@ class RunPlan:
     h_torsion_override: bool = False
 
 
-def _display_name(draft: Draft, primary: ResolvedFile | None, cell: ResolvedFile | None) -> tuple[str, str]:
+def _display_name(
+    draft: Draft, primary: ResolvedFile | None, cell: ResolvedFile | None
+) -> tuple[str, str]:
     """Derive display name (spaces preserved) and safe slug from the draft."""
     explicit = draft.launch.structure_name.strip()
     if explicit:
@@ -219,7 +220,6 @@ def _event_warnings(settings: RunSettings, issues: list[Issue]) -> None:
     """Add non-blocking warnings for scheduled events that cannot trigger."""
     iters = int(settings.run.n_GALLOP_iters)
     pso = settings.pso
-    optimiser = settings.optimiser
     if pso.global_update and pso.global_update_freq > iters:
         issues.append(
             Issue(
@@ -375,7 +375,9 @@ def _infer_ring_closure_pairs(
         neighbor = int(bond_connections[atom_index])
         if 0 <= neighbor < n_atoms and neighbor != atom_index:
             refinable_axes.add((min(atom_index, neighbor), max(atom_index, neighbor)))
-    for atom_index in range(min(len(angle_flags), len(bond_connections), len(angle_connections), n_atoms)):
+    for atom_index in range(
+        min(len(angle_flags), len(bond_connections), len(angle_connections), n_atoms)
+    ):
         if int(angle_flags[atom_index]) != 1:
             continue
         first = int(bond_connections[atom_index])
@@ -384,7 +386,9 @@ def _infer_ring_closure_pairs(
         for left in range(len(valid)):
             for right in range(left + 1, len(valid)):
                 if valid[left] != valid[right]:
-                    refinable_axes.add((min(valid[left], valid[right]), max(valid[left], valid[right])))
+                    refinable_axes.add(
+                        (min(valid[left], valid[right]), max(valid[left], valid[right]))
+                    )
 
     coordinates = np.asarray(coords, dtype=float)
     radii = np.asarray(
@@ -404,10 +408,7 @@ def _infer_ring_closure_pairs(
         path = _bond_path(adjacency, first, second)
         if path is None or len(path) < 3:
             continue
-        ring_edges = {
-            (min(a, b), max(a, b))
-            for a, b in zip(path, path[1:])
-        }
+        ring_edges = {(min(a, b), max(a, b)) for a, b in zip(path, path[1:])}
         ring_edges.add((first, second))
         if ring_edges & refinable_axes:
             continue
@@ -445,7 +446,8 @@ def _build_structure_preview(
             has_no_h_model = (
                 no_h_coords is not None
                 and getattr(no_h_coords, "ndim", 0) == 2
-                and int(no_h_coords.shape[0]) == len(getattr(fragment, "elements_no_H", ()))
+                and int(no_h_coords.shape[0])
+                == len(getattr(fragment, "elements_no_H", ()))
                 and int(no_h_coords.shape[1]) == 3
             )
             base_serial = next_serial
@@ -473,9 +475,16 @@ def _build_structure_preview(
             explicit_local_bonds: set[tuple[int, int]] = set()
             for index, parent in enumerate(np.asarray(fragment.bond_connection)):
                 parent_index = int(parent)
-                if parent_index < 0 or parent_index >= len(atoms) or parent_index == index:
+                if (
+                    parent_index < 0
+                    or parent_index >= len(atoms)
+                    or parent_index == index
+                ):
                     continue
-                local_pair = (min(parent_index, int(index)), max(parent_index, int(index)))
+                local_pair = (
+                    min(parent_index, int(index)),
+                    max(parent_index, int(index)),
+                )
                 explicit_local_bonds.add(local_pair)
                 pair = (
                     base_serial + local_pair[0],
@@ -700,7 +709,9 @@ def _parse_structure(
         program=program,
         source=str(crystal.source or SOURCE_BY_PROGRAM[program]),
         space_group_symbol=getattr(space_group, "symbol", None),
-        space_group_number=int(getattr(space_group, "int_number", 0) or crystal.sg_number or 0)
+        space_group_number=int(
+            getattr(space_group, "int_number", 0) or crystal.sg_number or 0
+        )
         or None,
         space_group_setting=getattr(space_group, "choice", None),
         space_group_hermann_mauguin=(
@@ -719,7 +730,9 @@ def _parse_structure(
         }
         if crystal.lattice is not None
         else None,
-        wavelength=float(crystal.wavelength) if crystal.wavelength is not None else None,
+        wavelength=float(crystal.wavelength)
+        if crystal.wavelength is not None
+        else None,
         reflections_available=n_available,
         reflections_selected=n_selected,
         resolution=resolution,
@@ -746,7 +759,9 @@ def _parse_structure(
         program=program,
         profile_data=profile_data,
         profile_available=profile_available,
-        wavelength=float(crystal.wavelength) if crystal.wavelength is not None else None,
+        wavelength=float(crystal.wavelength)
+        if crystal.wavelength is not None
+        else None,
         resolution=resolution,
         reflections_available=n_available,
         reflections_selected=n_selected,
@@ -755,9 +770,7 @@ def _parse_structure(
     return summary, fragments, data_preview
 
 
-def validate_draft(
-    store: WorkspaceStore, workspace_id: str, draft: Draft
-) -> RunPlan:
+def validate_draft(store: WorkspaceStore, workspace_id: str, draft: Draft) -> RunPlan:
     """Validate a draft and build the effective run plan.
 
     Returns a ``RunPlan`` containing structured issues, a parse-only structure
@@ -991,7 +1004,11 @@ def validate_draft(
 
     effective_settings = settings
     h_override = False
-    if h_conflict and settings.structure.ignore_H_atoms and draft.h_torsion_choice == "include_h":
+    if (
+        h_conflict
+        and settings.structure.ignore_H_atoms
+        and draft.h_torsion_choice == "include_h"
+    ):
         effective_settings = settings.model_copy(
             update={
                 "structure": settings.structure.model_copy(
@@ -1010,10 +1027,18 @@ def validate_draft(
     structure: StructureSummary | None = None
     fragments: list[dict[str, Any]] = []
     data_preview: DataPreview | None = None
-    if not trust_blocked and (primary is not None or draft.program != "SHELX") and zmatrices:
+    if (
+        not trust_blocked
+        and (primary is not None or draft.program != "SHELX")
+        and zmatrices
+    ):
         with _staged_resolved(store, resolved) as staged:
-            staged_primary = staged.get(primary.ref.file_id) if primary is not None else None
-            staged_zms = [staged[zm.ref.file_id] for zm in zmatrices if zm.ref.file_id in staged]
+            staged_primary = (
+                staged.get(primary.ref.file_id) if primary is not None else None
+            )
+            staged_zms = [
+                staged[zm.ref.file_id] for zm in zmatrices if zm.ref.file_id in staged
+            ]
             staged_hkl = staged.get(hkls[0].ref.file_id) if hkls else None
             staged_cell = (
                 staged.get(cells[0].ref.file_id)
@@ -1032,14 +1057,21 @@ def validate_draft(
                 issues,
             )
         if structure is not None:
-            structure = structure.model_copy(update={"name": display_name, "slug": slug})
+            structure = structure.model_copy(
+                update={"name": display_name, "slug": slug}
+            )
 
     profile_effective = bool(
-        draft.launch.profile and draft.program == "DASH" and structure is not None and structure.profile_available
+        draft.launch.profile
+        and draft.program == "DASH"
+        and structure is not None
+        and structure.profile_available
     )
     n_selected = structure.reflections_selected if structure is not None else None
     n_available = structure.reflections_available if structure is not None else None
-    total_particles = int(effective_settings.pso.n_swarms) * int(effective_settings.pso.swarm_size)
+    total_particles = int(effective_settings.pso.n_swarms) * int(
+        effective_settings.pso.swarm_size
+    )
     total_iterations = int(effective_settings.run.n_GALLOP_runs) * int(
         effective_settings.run.n_GALLOP_iters
     )
@@ -1080,7 +1112,9 @@ def validate_draft(
         "requested_backend": preview.requested,
         "reflections_selected": n_selected,
         "reflections_available": n_available,
-        "reflection_percentage": float(effective_settings.calculation.reflection_percentage),
+        "reflection_percentage": float(
+            effective_settings.calculation.reflection_percentage
+        ),
         "profile": profile_effective,
         "profile_requested": bool(draft.launch.profile),
         "step": int(draft.launch.step),

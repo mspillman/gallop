@@ -9,9 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from gallop.config import RunSettings
 
 Program = Literal["DASH", "GSAS-II", "TOPAS", "SHELX"]
-FileRole = Literal[
-    "primary", "zmatrix", "hkl", "cell", "mdb", "settings", "supporting"
-]
+FileRole = Literal["primary", "zmatrix", "hkl", "cell", "mdb", "settings", "supporting"]
 IssueSeverity = Literal["error", "warning", "info"]
 RunStatus = Literal[
     "queued",

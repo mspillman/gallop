@@ -9,9 +9,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from helpers import apply_tiny_draft, load_example, make_tiny_settings, poll_run
 
 import gallop
-from helpers import apply_tiny_draft, load_example, make_tiny_settings, poll_run
 
 EXAMPLE_DIR = Path(gallop.__file__).resolve().parent / "example_data"
 
@@ -52,7 +52,9 @@ def test_system_metadata_defaults_and_examples(client) -> None:
         "pso",
         "backend",
     ]
-    paths = {field["path"] for section in schema["sections"] for field in section["fields"]}
+    paths = {
+        field["path"] for section in schema["sections"] for field in section["fields"]
+    }
     from gallop.config import RunSettings
 
     hidden_legacy_fields = {
@@ -73,9 +75,9 @@ def test_system_metadata_defaults_and_examples(client) -> None:
             assert field["level"] in {"standard", "advanced", "expert"}
 
     default_doc = json.loads(
-        (Path(gallop.__file__).resolve().parent / "user_settings" / "Default.json").read_text(
-            encoding="utf-8"
-        )
+        (
+            Path(gallop.__file__).resolve().parent / "user_settings" / "Default.json"
+        ).read_text(encoding="utf-8")
     )
     assert schema["defaults"] == default_doc["run_settings"]
 
@@ -102,7 +104,11 @@ def test_example_validation_builds_structure_preview(client) -> None:
     draft = envelope["draft"]
     assert draft["program"] == "DASH"
     assert draft["source"] == "example"
-    assert {file["role"] for file in draft["files"]} == {"primary", "supporting", "zmatrix"}
+    assert {file["role"] for file in draft["files"]} == {
+        "primary",
+        "supporting",
+        "zmatrix",
+    }
 
     response = client.post("/api/v1/workspaces/default/validate")
     assert response.status_code == 200
@@ -186,7 +192,9 @@ def test_empty_draft_blockers_and_invalid_settings(client) -> None:
     invalid_backend = copy.deepcopy(draft)
     invalid_backend["settings"]["run"]["device"] = "cpu"
     invalid_backend["settings"]["backend"]["backend"] = "fused"
-    validation = client.post("/api/v1/workspaces/default/validate", json=invalid_backend).json()
+    validation = client.post(
+        "/api/v1/workspaces/default/validate", json=invalid_backend
+    ).json()
     assert validation["ready"] is False
     assert any(issue["code"] == "backend_unavailable" for issue in validation["issues"])
 
@@ -194,10 +202,13 @@ def test_empty_draft_blockers_and_invalid_settings(client) -> None:
     invalid_multi = copy.deepcopy(draft)
     invalid_multi["settings"]["run"]["device"] = "multi"
     invalid_multi["settings"]["run"]["particle_division"] = [[0, 100]]
-    validation = client.post("/api/v1/workspaces/default/validate", json=invalid_multi).json()
+    validation = client.post(
+        "/api/v1/workspaces/default/validate", json=invalid_multi
+    ).json()
     assert validation["ready"] is False
     assert any(
-        issue["path"] in {"run.device", "run.particle_division"} and issue["severity"] == "error"
+        issue["path"] in {"run.device", "run.particle_division"}
+        and issue["severity"] == "error"
         for issue in validation["issues"]
     )
 
@@ -210,7 +221,9 @@ def test_empty_draft_blockers_and_invalid_settings(client) -> None:
     assert any(issue["code"] == "profile_unavailable" for issue in validation["issues"])
 
 
-def test_uploads_presets_documents_import_and_safety(client, workspace_root: Path) -> None:
+def test_uploads_presets_documents_import_and_safety(
+    client, workspace_root: Path
+) -> None:
     """Uploads, presets, settings docs/import, overwrite guards and path safety behave correctly."""
     load_example(client)
 
@@ -219,7 +232,13 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     response = client.post(
         "/api/v1/workspaces/default/files",
         data={"program": "DASH"},
-        files={"file": ("../../Famotidine.hcv", (EXAMPLE_DIR / "Famotidine.hcv").read_bytes(), "application/octet-stream")},
+        files={
+            "file": (
+                "../../Famotidine.hcv",
+                (EXAMPLE_DIR / "Famotidine.hcv").read_bytes(),
+                "application/octet-stream",
+            )
+        },
     )
     assert response.status_code == 201, response.text
     stored = response.json()["file"]
@@ -243,7 +262,9 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     gpx = client.post(
         "/api/v1/workspaces/default/files",
         data={"program": "GSAS-II"},
-        files={"file": ("project.gpx", b"not a real pickle", "application/octet-stream")},
+        files={
+            "file": ("project.gpx", b"not a real pickle", "application/octet-stream")
+        },
     )
     assert gpx.status_code == 201
     gpx_ref = gpx.json()["file"]
@@ -253,9 +274,14 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     gsas_draft["program"] = "GSAS-II"
     gsas_draft["files"] = [gpx_ref]
     gsas_draft["acknowledgements"] = []
-    validation = client.post("/api/v1/workspaces/default/validate", json=gsas_draft).json()
+    validation = client.post(
+        "/api/v1/workspaces/default/validate", json=gsas_draft
+    ).json()
     assert validation["ready"] is False
-    assert any(issue["code"] == "gsas_pickle" and issue["requires_ack"] for issue in validation["issues"])
+    assert any(
+        issue["code"] == "gsas_pickle" and issue["requires_ack"]
+        for issue in validation["issues"]
+    )
 
     # Presets: built-ins exist, user create, overwrite guard, delete, read-only guard.
     presets = client.get("/api/v1/presets").json()["presets"]
@@ -300,7 +326,12 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     doc_id = doc.json()["id"]
     docs = client.get("/api/v1/settings/documents").json()["documents"]
     assert any(item["id"] == doc_id for item in docs)
-    assert client.get(f"/api/v1/settings/documents/{doc_id}/export").json()["schema_version"] == 2
+    assert (
+        client.get(f"/api/v1/settings/documents/{doc_id}/export").json()[
+            "schema_version"
+        ]
+        == 2
+    )
     assert client.delete("/api/v1/settings/documents/default").status_code == 409
     assert client.delete(f"/api/v1/settings/documents/{doc_id}").status_code == 200
 
@@ -315,7 +346,9 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
             "distance_restraints": {"0": "C1, O2, 1.54, 0.5"},
         },
     }
-    imported = client.post("/api/v1/settings/import", json={"document": legacy_document})
+    imported = client.post(
+        "/api/v1/settings/import", json={"document": legacy_document}
+    )
     assert imported.status_code == 200, imported.text
     result = imported.json()
     assert result["migrated_legacy"] is True
@@ -324,18 +357,24 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     assert result["launch"]["structure_name"] == "Legacy structure"
     assert result["settings"]["optimiser"]["restraints"][0]["type"] == "distance"
     assert result["changed_fields"]
-    assert any(issue["code"] == "legacy_settings_migrated" for issue in result["issues"])
+    assert any(
+        issue["code"] == "legacy_settings_migrated" for issue in result["issues"]
+    )
 
     invalid_legacy = copy.deepcopy(legacy_document)
     invalid_legacy["ui_state"]["distance_restraints"] = {"0": "C1, O2, 1.54"}
-    bad_import = client.post("/api/v1/settings/import", json={"document": invalid_legacy})
+    bad_import = client.post(
+        "/api/v1/settings/import", json={"document": invalid_legacy}
+    )
     assert bad_import.status_code == 422
     assert "requires 4 fields" in bad_import.json()["message"]
 
     # Path traversal-ish ids are rejected.
     assert client.get("/api/v1/runs/..%2F..%2Fetc").status_code in {404, 307}
     assert client.get("/api/v1/workspaces/..%2Fdefault").status_code in {404, 307}
-    assert client.get("/api/v1/workspaces/default/files/zzzzzzzzzzzz").status_code == 404
+    assert (
+        client.get("/api/v1/workspaces/default/files/zzzzzzzzzzzz").status_code == 404
+    )
     assert client.delete("/api/v1/workspaces/default").status_code == 409
     assert sdi
 
@@ -348,7 +387,9 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert validation["ready"] is True, validation["issues"]
     assert validation["planned"]["total_particles"] == 50
 
-    launch = client.post("/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft})
+    launch = client.post(
+        "/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft}
+    )
     assert launch.status_code == 201, launch.text
     run_id = launch.json()["run_id"]
 
@@ -372,7 +413,17 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert snapshot["input_hashes"]["FOGVIG03_1.zmatrix"]
 
     artifact_keys = {item["key"] for item in snapshot["artifacts"]}
-    assert {"cif-0", "cif-1", "best_cif", "archive", "settings", "request", "manifest", "log", "convergence_csv"} <= artifact_keys
+    assert {
+        "cif-0",
+        "cif-1",
+        "best_cif",
+        "archive",
+        "settings",
+        "request",
+        "manifest",
+        "log",
+        "convergence_csv",
+    } <= artifact_keys
 
     # Artifact downloads and archive contents.
     best = client.get(f"/api/v1/runs/{run_id}/artifacts/best_cif")
@@ -407,7 +458,9 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     # Series endpoints.
     convergence = client.get(f"/api/v1/runs/{run_id}/series/convergence").json()
     assert len(convergence["series"]) == 2
-    assert all(point["iteration_seconds"] is not None for point in convergence["series"])
+    assert all(
+        point["iteration_seconds"] is not None for point in convergence["series"]
+    )
     swarm = client.get(f"/api/v1/runs/{run_id}/series/swarm", params={"index": 0})
     assert swarm.status_code == 200
     swarm_data = swarm.json()
@@ -428,12 +481,25 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert profile.status_code == 200
     profile_data = profile.json()
     assert profile_data["program"] == "DASH"
-    assert len(profile_data["x"]) == len(profile_data["observed"]) == len(profile_data["calculated"])
+    assert (
+        len(profile_data["x"])
+        == len(profile_data["observed"])
+        == len(profile_data["calculated"])
+    )
     assert profile_data["stats"]["profile_chisqd"] > 0
-    structure = client.get(f"/api/v1/runs/{run_id}/structure", params={"hide_h": "true"}).json()
+    structure = client.get(
+        f"/api/v1/runs/{run_id}/structure", params={"hide_h": "true"}
+    ).json()
     assert "_atom_site" in structure["cif"]
-    assert " H " not in structure["cif"].split("_atom_site_type_symbol")[-1].split("loop_")[0] if "_atom_site_type_symbol" in structure["cif"] else True
-    structure_with_h = client.get(f"/api/v1/runs/{run_id}/structure", params={"hide_h": "false"}).json()
+    assert (
+        " H "
+        not in structure["cif"].split("_atom_site_type_symbol")[-1].split("loop_")[0]
+        if "_atom_site_type_symbol" in structure["cif"]
+        else True
+    )
+    structure_with_h = client.get(
+        f"/api/v1/runs/{run_id}/structure", params={"hide_h": "false"}
+    ).json()
     assert len(structure_with_h["cif"]) >= len(structure["cif"])
 
     # Event replay includes lifecycle and terminal events in order.
@@ -450,12 +516,23 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert "run.completed" in types
     assert types[-1] == "run.completed"
     assert any(item["type"] == "log" for item in payloads)
-    assert any(item["type"] == "iteration.completed" and item["data"]["artifacts"] for item in payloads)
-    completed_events = [item for item in payloads if item["type"] == "iteration.completed"]
+    assert any(
+        item["type"] == "iteration.completed" and item["data"]["artifacts"]
+        for item in payloads
+    )
+    completed_events = [
+        item for item in payloads if item["type"] == "iteration.completed"
+    ]
     assert len(completed_events) == 2
-    assert all(item["data"]["iteration_seconds"] is not None for item in completed_events)
+    assert all(
+        item["data"]["iteration_seconds"] is not None for item in completed_events
+    )
     assert all(item["data"]["iteration_seconds"] >= 0 for item in completed_events)
-    assert any("iteration " in item["data"].get("message", "") for item in payloads if item["type"] == "log")
+    assert any(
+        "iteration " in item["data"].get("message", "")
+        for item in payloads
+        if item["type"] == "log"
+    )
     # Local-progress samples are transient: forwarded live, never persisted to events.jsonl.
     assert "local.progress" not in types
     assert snapshot["local_progress"] is not None
@@ -465,7 +542,9 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert snapshot["local_progress"]["local_total_iterations"] == 2
     assert snapshot["local_progress"]["min_chisqd"] is not None
     assert snapshot["local_progress"]["updated_at"]
-    assert client.get(f"/api/v1/runs/{run_id}").json()["events_revision"] == len(payloads)
+    assert client.get(f"/api/v1/runs/{run_id}").json()["events_revision"] == len(
+        payloads
+    )
 
     # Compare with a rerun from the same snapshot (same inputs => compatible).
     rerun = client.post(f"/api/v1/runs/{run_id}/rerun", json={"queue": False})
@@ -492,7 +571,9 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert duplicated["draft"]["draft"]["files"]
     assert client.delete(f"/api/v1/runs/{run_id}").status_code == 200
     assert client.get(f"/api/v1/runs/{run_id}").status_code == 404
-    assert any(item["id"] == run2_id for item in client.get("/api/v1/runs").json()["runs"])
+    assert any(
+        item["id"] == run2_id for item in client.get("/api/v1/runs").json()["runs"]
+    )
 
 
 def test_queue_cancel_and_queued_delete_guard(client) -> None:
@@ -533,7 +614,10 @@ def test_queue_cancel_and_queued_delete_guard(client) -> None:
     # Cancel the active run; it either cancels cooperatively or after the grace period.
     cancel = client.post(f"/api/v1/runs/{first_id}/cancel")
     assert cancel.status_code == 200
-    assert cancel.json()["cancel_requested"] is True or cancel.json()["status"] == "cancelled"
+    assert (
+        cancel.json()["cancel_requested"] is True
+        or cancel.json()["status"] == "cancelled"
+    )
     final = poll_run(client, first_id, timeout=20)
     assert final["status"] == "cancelled", final
     assert final["error"] is None
@@ -553,10 +637,17 @@ def test_learning_rate_phase_is_running_and_bounded(client) -> None:
     load_example(client)
     draft = apply_tiny_draft(client, iterations=1)
     draft["settings"]["optimiser"].update(
-        {"find_lr": True, "n_LO_iters": 4, "n_cooldown": 2, "learning_rate_schedule": "1cycle"}
+        {
+            "find_lr": True,
+            "n_LO_iters": 4,
+            "n_cooldown": 2,
+            "learning_rate_schedule": "1cycle",
+        }
     )
     draft["settings"]["pso"].update({"n_swarms": 1, "swarm_size": 40})
-    launch = client.post("/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft})
+    launch = client.post(
+        "/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft}
+    )
     assert launch.status_code == 201, launch.text
     run_id = launch.json()["run_id"]
     snapshot = poll_run(client, run_id, timeout=90)
@@ -597,7 +688,9 @@ def test_local_progress_live_sse_and_snapshot_updates(client) -> None:
         {"n_LO_iters": 30, "n_cooldown": 10, "learning_rate_schedule": "constant"}
     )
     draft["settings"]["pso"].update({"n_swarms": 1, "swarm_size": 120})
-    launch = client.post("/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft})
+    launch = client.post(
+        "/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft}
+    )
     assert launch.status_code == 201, launch.text
     run_id = launch.json()["run_id"]
     response = client.get(f"/api/v1/runs/{run_id}/events", params={"after": 0})
@@ -609,12 +702,17 @@ def test_local_progress_live_sse_and_snapshot_updates(client) -> None:
     ]
     types = [item["type"] for item in payloads]
     assert types[-1] == "run.completed"
-    local_events = [item["data"] for item in payloads if item["type"] == "local.progress"]
+    local_events = [
+        item["data"] for item in payloads if item["type"] == "local.progress"
+    ]
     assert local_events, types
     assert all(item["phase"] == "optimise" for item in local_events)
     assert all(item["run_index"] == 1 for item in local_events)
     assert all(item["local_total_iterations"] == 30 for item in local_events)
-    assert any(item["min_chisqd"] is not None and item["min_chisqd"] > 0 for item in local_events)
+    assert any(
+        item["min_chisqd"] is not None and item["min_chisqd"] > 0
+        for item in local_events
+    )
     iterations = [item["local_iteration"] for item in local_events]
     assert iterations == sorted(iterations)
     assert 1 <= iterations[0] <= 30
@@ -678,45 +776,64 @@ def test_default_workspace_root_precedence_and_platform_defaults(
     env_root = tmp_path / "env-root"
     home = tmp_path / "home"
     home.mkdir()
-    assert workspace.default_workspace_root(
-        explicit,
-        env={"GALLOP_UI_WORKSPACE_ROOT": str(env_root)},
-        home=home,
-        system="Linux",
-    ) == explicit
-    assert workspace.default_workspace_root(
-        None,
-        env={"GALLOP_UI_WORKSPACE_ROOT": str(env_root)},
-        home=home,
-        system="Linux",
-    ) == env_root
+    assert (
+        workspace.default_workspace_root(
+            explicit,
+            env={"GALLOP_UI_WORKSPACE_ROOT": str(env_root)},
+            home=home,
+            system="Linux",
+        )
+        == explicit
+    )
+    assert (
+        workspace.default_workspace_root(
+            None,
+            env={"GALLOP_UI_WORKSPACE_ROOT": str(env_root)},
+            home=home,
+            system="Linux",
+        )
+        == env_root
+    )
 
     win_home = tmp_path / "win-home"
-    assert workspace.default_workspace_root(
-        None, env={"USERPROFILE": str(win_home)}, home=home, system="Windows"
-    ) == win_home / "Documents" / "gallop"
-    assert workspace.default_workspace_root(
-        None, env={}, home=home, system="Windows"
-    ) == home / "Documents" / "gallop"
-    assert workspace.default_workspace_root(
-        None, env={}, home=home, system="Darwin"
-    ) == home / "Documents" / "gallop"
+    assert (
+        workspace.default_workspace_root(
+            None, env={"USERPROFILE": str(win_home)}, home=home, system="Windows"
+        )
+        == win_home / "Documents" / "gallop"
+    )
+    assert (
+        workspace.default_workspace_root(None, env={}, home=home, system="Windows")
+        == home / "Documents" / "gallop"
+    )
+    assert (
+        workspace.default_workspace_root(None, env={}, home=home, system="Darwin")
+        == home / "Documents" / "gallop"
+    )
 
     (home / "Documents").mkdir()
-    assert workspace.default_workspace_root(
-        None, env={}, home=home, system="Linux"
-    ) == home / "Documents" / "gallop"
+    assert (
+        workspace.default_workspace_root(None, env={}, home=home, system="Linux")
+        == home / "Documents" / "gallop"
+    )
     xdg_documents = tmp_path / "xdg-documents"
     xdg_documents.mkdir()
-    assert workspace.default_workspace_root(
-        None, env={"XDG_DOCUMENTS_DIR": str(xdg_documents)}, home=home, system="Linux"
-    ) == xdg_documents / "gallop"
+    assert (
+        workspace.default_workspace_root(
+            None,
+            env={"XDG_DOCUMENTS_DIR": str(xdg_documents)},
+            home=home,
+            system="Linux",
+        )
+        == xdg_documents / "gallop"
+    )
 
     bare_home = tmp_path / "bare-home"
     bare_home.mkdir()
-    assert workspace.default_workspace_root(
-        None, env={}, home=bare_home, system="Linux"
-    ) == bare_home / "gallop"
+    assert (
+        workspace.default_workspace_root(None, env={}, home=bare_home, system="Linux")
+        == bare_home / "gallop"
+    )
 
     # Defaults read platform.system()/Path.home() when not injected.
     monkeypatch.setattr(workspace.platform, "system", lambda: "Darwin")
@@ -754,8 +871,14 @@ def test_legacy_workspace_detection_is_non_destructive(tmp_path: Path) -> None:
     # No notice when the legacy location is the active root and no Streamlit dir exists.
     other_home = tmp_path / "other-home"
     other_home.mkdir()
-    assert workspace.detect_legacy_workspace_data(
-        tmp_path / "legacy-var", var_workspaces=legacy_var, home=other_home, system="Linux"
-    ) == []
+    assert (
+        workspace.detect_legacy_workspace_data(
+            tmp_path / "legacy-var",
+            var_workspaces=legacy_var,
+            home=other_home,
+            system="Linux",
+        )
+        == []
+    )
     store = workspace.WorkspaceStore(tmp_path / "store-root", legacy_notices=notices)
     assert store.legacy_notices == notices

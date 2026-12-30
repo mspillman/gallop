@@ -94,9 +94,7 @@ class _Emitter:
 
     def emit(self, event_type: str, **data: Any) -> None:
         """Send one typed event to the supervisor."""
-        self.event_queue.put(
-            {"type": event_type, "data": data, "timestamp": _now()}
-        )
+        self.event_queue.put({"type": event_type, "data": data, "timestamp": _now()})
 
     def log(self, level: str, message: str) -> None:
         """Emit one live log line."""
@@ -123,24 +121,31 @@ def _markers_for(
     """Compute scheduled PSO event markers for the current iteration."""
     number = iteration_zero_based + 1
     pso = _get_value(settings, "pso", None)
-    optimiser = _get_value(settings, "optimiser", settings)
     pso_dict = pso if isinstance(pso, dict) else {}
     kinds: list[str] = []
     labels: list[str] = []
     global_update = bool(
-        pso_dict.get("global_update") if isinstance(pso, dict) else _get_value(pso, "global_update", False)
+        pso_dict.get("global_update")
+        if isinstance(pso, dict)
+        else _get_value(pso, "global_update", False)
     )
     global_update_freq = int(
-        pso_dict.get("global_update_freq", 0) if isinstance(pso, dict) else _get_value(pso, "global_update_freq", 0)
+        pso_dict.get("global_update_freq", 0)
+        if isinstance(pso, dict)
+        else _get_value(pso, "global_update_freq", 0)
     )
     if global_update and global_update_freq > 0 and number % global_update_freq == 0:
         kinds.append("global_update")
         labels.append(f"Global update after iteration {number}")
     randomise_worst = bool(
-        pso_dict.get("randomise_worst") if isinstance(pso, dict) else _get_value(pso, "randomise_worst", False)
+        pso_dict.get("randomise_worst")
+        if isinstance(pso, dict)
+        else _get_value(pso, "randomise_worst", False)
     )
     randomise_freq = int(
-        pso_dict.get("randomise_freq", 0) if isinstance(pso, dict) else _get_value(pso, "randomise_freq", 0)
+        pso_dict.get("randomise_freq", 0)
+        if isinstance(pso, dict)
+        else _get_value(pso, "randomise_freq", 0)
     )
     if randomise_worst and randomise_freq > 0 and number % randomise_freq == 0:
         percentage = (
@@ -175,11 +180,16 @@ def _move_iteration_cif(
         return None
     cifs_dir.mkdir(parents=True, exist_ok=True)
     source = candidates[0]
-    base_name = f"{slug}_run{run_index + 1}_iter{iteration + 1}_{best_chisqd:.3f}_chisqd.cif"
+    base_name = (
+        f"{slug}_run{run_index + 1}_iter{iteration + 1}_{best_chisqd:.3f}_chisqd.cif"
+    )
     target = cifs_dir / base_name
     counter = 2
     while target.exists():
-        target = cifs_dir / f"{slug}_run{run_index + 1}_iter{iteration + 1}_{best_chisqd:.3f}_chisqd_{counter}.cif"
+        target = (
+            cifs_dir
+            / f"{slug}_run{run_index + 1}_iter{iteration + 1}_{best_chisqd:.3f}_chisqd_{counter}.cif"
+        )
         counter += 1
     shutil.move(str(source), str(target))
     for leftover in candidates[1:]:
@@ -207,7 +217,9 @@ def _silverman_bandwidth(log_values: np.ndarray) -> float:
     std = float(np.std(log_values, ddof=1))
     q25, q75 = np.percentile(log_values, [25, 75])
     iqr_scaled = float(q75 - q25) / 1.34
-    candidates = [value for value in (std, iqr_scaled) if math.isfinite(value) and value > 0]
+    candidates = [
+        value for value in (std, iqr_scaled) if math.isfinite(value) and value > 0
+    ]
     spread = min(candidates) if candidates else 0.1
     data_range = float(log_values.max() - log_values.min())
     if data_range > 0:
@@ -360,12 +372,20 @@ def _write_swarm_series(
     density = _compute_swarm_density(values, n_swarms, swarm_size)
     # Full particle list for on-demand whole-swarm inspection.
     full_particles = [
-        [int(particle), int(particle // swarm_size) + 1, round(float(values[particle]), 6)]
+        [
+            int(particle),
+            int(particle // swarm_size) + 1,
+            round(float(values[particle]), 6),
+        ]
         for particle in range(n_total)
     ]
     _write_json(
         series_dir / f"swarm_full_{index}.json",
-        {"iteration_index": index, "total_particles": n_total, "particles": full_particles},
+        {
+            "iteration_index": index,
+            "total_particles": n_total,
+            "particles": full_particles,
+        },
     )
     filename = f"swarm_{index}.json"
     _write_json(
@@ -387,7 +407,9 @@ def _write_swarm_series(
             "markers": markers.get("kinds", []),
             "elapsed_seconds": round(float(elapsed_seconds), 3),
             "iteration_seconds": (
-                round(float(iteration_seconds), 3) if iteration_seconds is not None else None
+                round(float(iteration_seconds), 3)
+                if iteration_seconds is not None
+                else None
             ),
             "points": points,
         },
@@ -477,7 +499,10 @@ def _warm_memory(runner: Runner, emitter: _Emitter) -> None:
     external, internal = swarm.get_initial_positions()
     ext = np.asarray(external)
     intl = np.asarray(internal)
-    emitter.log("info", "Running memory-friendly warm-up evaluation (one gradient-free particle).")
+    emitter.log(
+        "info",
+        "Running memory-friendly warm-up evaluation (one gradient-free particle).",
+    )
     inputs = chisqd_inputs.build_chisqd_inputs(
         runner.structure,
         external=ext,
@@ -495,8 +520,6 @@ def _warm_memory(runner: Runner, emitter: _Emitter) -> None:
     emitter.log("info", "Memory warm-up evaluation completed.")
 
 
-
-
 def _write_gpx_profile_series(
     run_dir: Path, series_dir: Path, program: str
 ) -> str | None:
@@ -504,6 +527,7 @@ def _write_gpx_profile_series(
     from gpx_profile import write_gpx_profile_series
 
     return write_gpx_profile_series(run_dir, series_dir, program)
+
 
 def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> None:
     """Execute one run in a spawned worker process and emit terminal events."""
@@ -583,7 +607,9 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             payload = {
                 "trial_values": [
                     float(value)
-                    for value in np.asarray(search.trial_values, dtype=float).reshape(-1)
+                    for value in np.asarray(search.trial_values, dtype=float).reshape(
+                        -1
+                    )
                 ],
                 "losses": [
                     float(value)
@@ -613,7 +639,10 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 if phase != "running":
                     set_phase("running")
                 markers = _markers_for(
-                    update.iteration, settings_payload, update.run_index, update.total_runs
+                    update.iteration,
+                    settings_payload,
+                    update.run_index,
+                    update.total_runs,
                 )
                 current_markers[f"{update.run_index}:{update.iteration}"] = markers
                 emitter.emit(
@@ -626,7 +655,9 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                     markers=markers["kinds"],
                     marker_labels=markers["labels"],
                 )
-                suffix = f" ({'; '.join(markers['labels'])})" if markers["labels"] else ""
+                suffix = (
+                    f" ({'; '.join(markers['labels'])})" if markers["labels"] else ""
+                )
                 emitter.log(
                     "info",
                     f"GALLOP run {update.run_index + 1}/{update.total_runs} · iteration {update.iteration + 1}/{update.total_iterations} started{suffix}",
@@ -646,7 +677,10 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             markers = current_markers.pop(
                 f"{update.run_index}:{update.iteration}",
                 _markers_for(
-                    update.iteration, settings_payload, update.run_index, update.total_runs
+                    update.iteration,
+                    settings_payload,
+                    update.run_index,
+                    update.total_runs,
                 ),
             )
             cif = _move_iteration_cif(
@@ -696,7 +730,9 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             best_with_h_iter = _safe_float(result.best_chisqd_with_h)
             profile_iter = _safe_float(result.profile_chisqd)
             md_factor = _safe_float(
-                float(np.mean(result.md_factor)) if result.md_factor is not None else None
+                float(np.mean(result.md_factor))
+                if result.md_factor is not None
+                else None
             )
             if best_chisqd is None or local_best < best_chisqd:
                 best_chisqd = local_best
@@ -761,7 +797,10 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             pass
         os.chdir(work_dir)
         set_phase("preparing")
-        emitter.log("info", f"Preparing structure {payload.get('display_name', slug)} ({program}).")
+        emitter.log(
+            "info",
+            f"Preparing structure {payload.get('display_name', slug)} ({program}).",
+        )
         request = RunRequest.model_validate(payload["request"])
         runner = Runner(request, reporter=Reporter())
         emitter.emit(
@@ -780,12 +819,17 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             try:
                 _warm_memory(runner, emitter)
             except Exception as exc:
-                emitter.warn(f"Memory warm-up evaluation failed: {exc}; continuing with the run.")
+                emitter.warn(
+                    f"Memory warm-up evaluation failed: {exc}; continuing with the run."
+                )
         if cancel_event.is_set():
             raise RunCancelled("Cancelled before optimisation")
         if runner.settings.find_lr:
             set_phase("learning_rate")
-            emitter.log("info", "Learning-rate search started (selected rate is recorded on completion).")
+            emitter.log(
+                "info",
+                "Learning-rate search started (selected rate is recorded on completion).",
+            )
         else:
             set_phase("running")
         result = runner.run()

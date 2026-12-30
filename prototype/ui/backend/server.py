@@ -11,7 +11,6 @@ frontend assets (``frontend/dist``), and never writes to the process CWD.
 from __future__ import annotations
 
 # ruff: noqa: E402 - sys.path bootstrap must run before FastAPI/local imports.
-
 import argparse
 import asyncio
 import json
@@ -42,7 +41,13 @@ if _SRC_DIR.is_dir():
 try:
     from fastapi import Body, FastAPI, File, Form, Query, Request, UploadFile
     from fastapi.exceptions import RequestValidationError
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+    from fastapi.responses import (
+        FileResponse,
+        HTMLResponse,
+        JSONResponse,
+        PlainTextResponse,
+        StreamingResponse,
+    )
 except ModuleNotFoundError as _fastapi_error:  # pragma: no cover - setup guidance
     raise SystemExit(
         "FastAPI dependencies are missing. Install prototype-local packages with:\n"
@@ -50,6 +55,7 @@ except ModuleNotFoundError as _fastapi_error:  # pragma: no cover - setup guidan
         "--python /path/to/shared/.venv/bin/python -r prototype/ui/backend/requirements.txt"
     ) from _fastapi_error
 
+from capabilities import gather_resource_stats, gather_system
 from models import (
     CompareRequest,
     Draft,
@@ -59,10 +65,10 @@ from models import (
     Preset,
     PresetCreate,
     RerunRequest,
+    ResourceStats,
     RunLaunchRequest,
     RunLaunchResponse,
     RunListResponse,
-    ResourceStats,
     RunSnapshot,
     SettingsDocument,
     SettingsDocumentCreate,
@@ -73,7 +79,6 @@ from models import (
     WorkspaceCreate,
     WorkspaceOverview,
 )
-from capabilities import gather_resource_stats, gather_system
 from runs import TERMINAL_EVENT_TYPES, RunManager
 from settings_schema import settings_schema
 from validation import validate_draft
@@ -186,7 +191,9 @@ def create_app(
 
     @app.exception_handler(NotFoundError)
     async def _not_found_handler(_request: Request, exc: NotFoundError) -> JSONResponse:
-        return JSONResponse(status_code=404, content={"message": str(exc), "issues": []})
+        return JSONResponse(
+            status_code=404, content={"message": str(exc), "issues": []}
+        )
 
     @app.exception_handler(ConflictError)
     async def _conflict_handler(_request: Request, exc: ConflictError) -> JSONResponse:
@@ -231,11 +238,15 @@ def create_app(
     async def _too_large_handler(
         _request: Request, exc: PayloadTooLarge
     ) -> JSONResponse:
-        return JSONResponse(status_code=413, content={"message": str(exc), "issues": []})
+        return JSONResponse(
+            status_code=413, content={"message": str(exc), "issues": []}
+        )
 
     @app.exception_handler(StoreError)
     async def _store_error_handler(_request: Request, exc: StoreError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"message": str(exc), "issues": []})
+        return JSONResponse(
+            status_code=422, content={"message": str(exc), "issues": []}
+        )
 
     @app.exception_handler(FileNotFoundError)
     async def _file_not_found_handler(
@@ -292,12 +303,16 @@ def create_app(
     @app.get("/api/v1/examples")
     def examples() -> dict[str, Any]:
         """Return packaged example dataset cards."""
-        return {"examples": [item.model_dump(mode="json") for item in store.list_examples()]}
+        return {
+            "examples": [item.model_dump(mode="json") for item in store.list_examples()]
+        }
 
     @app.get("/api/v1/presets")
     def list_presets() -> dict[str, Any]:
         """Return built-in and saved user presets."""
-        return {"presets": [item.model_dump(mode="json") for item in store.list_presets()]}
+        return {
+            "presets": [item.model_dump(mode="json") for item in store.list_presets()]
+        }
 
     @app.post("/api/v1/presets", status_code=201)
     def create_preset(payload: PresetCreate) -> Preset:
@@ -407,7 +422,10 @@ def create_app(
         store.get_workspace(workspace_id)
         active = manager.list_runs(workspace_id=workspace_id, status="active")
         if active:
-            raise ApiError(409, "Cancel or wait for active runs in this workspace before deleting it.")
+            raise ApiError(
+                409,
+                "Cancel or wait for active runs in this workspace before deleting it.",
+            )
         store.delete_workspace(workspace_id)
         return {"deleted": True}
 
@@ -536,7 +554,11 @@ def create_app(
     def launch_run(workspace_id: str, payload: RunLaunchRequest) -> RunLaunchResponse:
         """Validate the draft, snapshot inputs/settings and launch or queue a run."""
         store.get_workspace(workspace_id)
-        draft = payload.draft if payload.draft is not None else store.read_draft(workspace_id).draft
+        draft = (
+            payload.draft
+            if payload.draft is not None
+            else store.read_draft(workspace_id).draft
+        )
         plan = validate_draft(store, workspace_id, draft)
         if not plan.validation.ready:
             raise ApiError(
@@ -704,7 +726,9 @@ def create_app(
         return manager.read_series(run_id, "convergence")
 
     @app.get("/api/v1/runs/{run_id}/series/swarm")
-    def swarm_series(run_id: str, index: int = Query(ge=0), full: bool = False) -> dict[str, Any]:
+    def swarm_series(
+        run_id: str, index: int = Query(ge=0), full: bool = False
+    ) -> dict[str, Any]:
         """Return the swarm distribution (sampled summary or full particle list)."""
         store.find_run_dir(run_id)
         return manager.read_series(run_id, "swarm_full" if full else "swarm", index)
@@ -777,8 +801,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Run the GALLOP browser UI prototype (loopback by default)."
     )
-    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8765, help="Bind port (default 8765)")
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)"
+    )
+    parser.add_argument(
+        "--port", type=int, default=8765, help="Bind port (default 8765)"
+    )
     parser.add_argument(
         "--workspace-root",
         default=None,
@@ -792,7 +820,9 @@ def main(argv: list[str] | None = None) -> None:
         "--no-browser", action="store_true", help="Do not open a browser window"
     )
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
+    )
     import uvicorn
 
     app = create_app(
@@ -813,6 +843,7 @@ def main(argv: list[str] | None = None) -> None:
     logger.info("GALLOP UI prototype: %s", url)
     logger.info("Workspace root: %s", resolved_root)
     if not args.no_browser and loopback:
+
         def _open() -> None:
             time.sleep(0.8)
             try:

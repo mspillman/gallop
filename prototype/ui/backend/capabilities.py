@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from models import BackendPreview, Issue, ResourceStats
+from settings_schema import default_settings_dict
 
 import gallop
 from gallop.config import RunSettings
@@ -30,10 +32,6 @@ from gallop.core.backends import (
     resolve_chain_backend,
     resolve_intensity_backend,
 )
-
-from models import BackendPreview, Issue, ResourceStats
-from settings_schema import default_settings_dict
-
 
 ENV_PREFIX = "GALLOP_"
 
@@ -121,7 +119,9 @@ def _resolve_preview_device(
         division = settings.run.particle_division or []
         if len(division) < 2:
             return None, "Multiple GPUs requires at least two selected GPU splits"
-        missing = [gpu for gpu, _weight in division if int(gpu) not in available_indices]
+        missing = [
+            gpu for gpu, _weight in division if int(gpu) not in available_indices
+        ]
         if missing:
             missing_text = ", ".join(f"GPU {gpu}" for gpu in missing)
             return None, f"{missing_text} is not available on this host"
@@ -252,7 +252,9 @@ def backend_issues(preview: BackendPreview) -> list[Issue]:
         Issue(
             path="backend.backend" if "backend" in message.lower() else "run.device",
             severity="error",
-            code="backend_unavailable" if "backend" in message.lower() else "device_unavailable",
+            code="backend_unavailable"
+            if "backend" in message.lower()
+            else "device_unavailable",
             message=message,
             action="Use Auto",
         )

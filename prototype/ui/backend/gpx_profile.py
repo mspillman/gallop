@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Any
 
 
-def build_gpx_profile_series(gpx_path: Path, program: str = "GSAS-II") -> dict[str, Any] | None:
+def build_gpx_profile_series(
+    gpx_path: Path, program: str = "GSAS-II"
+) -> dict[str, Any] | None:
     """Return a ProfileSeries payload extracted from a GSAS-II project pickle."""
     try:
         from gallop.io.gsas import extract_gpx_profile

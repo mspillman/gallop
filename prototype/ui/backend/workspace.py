@@ -20,13 +20,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import gallop
-from pydantic import TypeAdapter
-
-from gallop.config import RunSettings
-from gallop.config.restraints import Restraint
-from gallop.io.zmatrix import read_dash_zmatrix, read_fragment, rewrite_dash_zmatrix_atom_labels
-
 from models import (
     Draft,
     DraftEnvelope,
@@ -43,6 +36,7 @@ from models import (
     SettingsImportResult,
     WorkspaceOverview,
 )
+from pydantic import TypeAdapter
 from settings_schema import (
     build_user_preset,
     builtin_presets,
@@ -51,9 +45,20 @@ from settings_schema import (
     load_defaults,
 )
 
+import gallop
+from gallop.config import RunSettings
+from gallop.config.restraints import Restraint
+from gallop.io.zmatrix import (
+    read_dash_zmatrix,
+    read_fragment,
+    rewrite_dash_zmatrix_atom_labels,
+)
+
 DEFAULT_WORKSPACE_ID = "default"
 ENV_WORKSPACE_ROOT = "GALLOP_UI_WORKSPACE_ROOT"
-LEGACY_PROTOTYPE_WORKSPACES = Path(__file__).resolve().parent.parent / "var" / "workspaces"
+LEGACY_PROTOTYPE_WORKSPACES = (
+    Path(__file__).resolve().parent.parent / "var" / "workspaces"
+)
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 logger = logging.getLogger("gallop_ui_workspace")
 _WORKSPACE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -96,7 +101,12 @@ EXAMPLE_CATALOGUE: list[dict[str, Any]] = [
         "description": "Packaged DASH Pawley data (.sdi with .hcv/.pik/.tic/.dsl) and one flexible fragment (35 atoms, 13 displayed DoF). A small, fast example for a first run.",
         "program": "DASH",
         "primary": "Famotidine.sdi",
-        "supporting": ["Famotidine.hcv", "Famotidine.pik", "Famotidine.tic", "Famotidine.dsl"],
+        "supporting": [
+            "Famotidine.hcv",
+            "Famotidine.pik",
+            "Famotidine.tic",
+            "Famotidine.dsl",
+        ],
         "zmatrices": ["FOGVIG03_1.zmatrix"],
         "role": "Fast first run and restraint/plot checks",
     },
@@ -251,12 +261,12 @@ def detect_legacy_workspace_data(
         legacy_settings = legacy_settings.resolve()
     except OSError:
         legacy_settings = legacy_settings.absolute()
-    if legacy_settings.is_dir() and legacy_settings != root and not legacy_settings.is_relative_to(root):
-        documents = [
-            path
-            for path in legacy_settings.glob("*.json")
-            if path.is_file()
-        ]
+    if (
+        legacy_settings.is_dir()
+        and legacy_settings != root
+        and not legacy_settings.is_relative_to(root)
+    ):
+        documents = [path for path in legacy_settings.glob("*.json") if path.is_file()]
         if documents:
             notices.append(
                 {
@@ -331,10 +341,17 @@ class WorkspaceStore:
         self.workspaces_root = self.root / "workspaces"
         self.library_root = self.root / "library"
         self.settings_root = self.library_root / "settings"
-        for directory in (self.root, self.workspaces_root, self.library_root, self.settings_root):
+        for directory in (
+            self.root,
+            self.workspaces_root,
+            self.library_root,
+            self.settings_root,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
         if not (self.workspaces_root / DEFAULT_WORKSPACE_ID / "meta.json").is_file():
-            self._create_workspace_record("default", "Default workspace", is_default=True)
+            self._create_workspace_record(
+                "default", "Default workspace", is_default=True
+            )
         self.legacy_notices = (
             list(legacy_notices)
             if legacy_notices is not None
@@ -460,7 +477,9 @@ class WorkspaceStore:
                     metas.append(json.loads(meta_file.read_text(encoding="utf-8")))
                 except (OSError, ValueError):
                     continue
-        metas.sort(key=lambda item: (not item.get("is_default"), item.get("created_at", "")))
+        metas.sort(
+            key=lambda item: (not item.get("is_default"), item.get("created_at", ""))
+        )
         return [self._overview_from_meta(meta) for meta in metas]
 
     def get_workspace(self, workspace_id: str) -> WorkspaceOverview:
@@ -532,7 +551,9 @@ class WorkspaceStore:
         safe_name = sanitize_filename(filename)
         role, kind = classify_upload(safe_name, program, role_hint)
         digest = hashlib.sha256(data).hexdigest()
-        file_id = hashlib.sha256(f"{safe_name}:{digest}".encode("utf-8")).hexdigest()[:12]
+        file_id = hashlib.sha256(f"{safe_name}:{digest}".encode("utf-8")).hexdigest()[
+            :12
+        ]
         workspace_dir = self._workspace_dir(workspace_id)
         uploads_dir = self._uploads_dir(workspace_dir)
         records = self._read_uploads_index(workspace_dir)
@@ -557,7 +578,9 @@ class WorkspaceStore:
         self._write_uploads_index(workspace_dir, records)
         return record
 
-    def update_file_content(self, workspace_id: str, file_id: str, data: bytes) -> FileRef:
+    def update_file_content(
+        self, workspace_id: str, file_id: str, data: bytes
+    ) -> FileRef:
         """Replace an uploaded file's bytes in place while keeping its file id/name."""
         record = self.get_file_record(workspace_id, file_id)
         path = self.file_path(workspace_id, file_id)
@@ -613,11 +636,14 @@ class WorkspaceStore:
 
     def duplicate_zmatrix(self, workspace_id: str, file_id: str) -> DraftEnvelope:
         """Duplicate a Z-matrix with unique _1/_2 atom labels and update the draft."""
-        workspace_dir = self._workspace_dir(workspace_id)
         envelope = self.read_draft(workspace_id)
         draft = envelope.draft.model_copy(deep=True)
         source_ref = next(
-            (ref for ref in draft.files if ref.file_id == file_id and ref.role == "zmatrix"),
+            (
+                ref
+                for ref in draft.files
+                if ref.file_id == file_id and ref.role == "zmatrix"
+            ),
             None,
         )
         if source_ref is None:
@@ -627,14 +653,20 @@ class WorkspaceStore:
         try:
             source_data = read_dash_zmatrix(str(source_path))
         except Exception as exc:
-            raise ValueError(f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}") from exc
+            raise ValueError(
+                f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}"
+            ) from exc
         source_labels = list(dict.fromkeys(source_data.atom_names))
         other_labels: set[str] = set()
         for ref in draft.files:
             if ref.role != "zmatrix" or ref.file_id == file_id:
                 continue
             try:
-                other_labels.update(read_dash_zmatrix(str(self.file_path(workspace_id, ref.file_id))).atom_names)
+                other_labels.update(
+                    read_dash_zmatrix(
+                        str(self.file_path(workspace_id, ref.file_id))
+                    ).atom_names
+                )
             except Exception:
                 continue
         suffix_one, suffix_two = 1, 2
@@ -681,9 +713,7 @@ class WorkspaceStore:
                     value = restraint.get(key)
                     if isinstance(value, str) and value in original_map:
                         restraint[key] = original_map[value]
-        return self.write_draft(
-            workspace_id, draft, expected_version=envelope.version
-        )
+        return self.write_draft(workspace_id, draft, expected_version=envelope.version)
 
     # ------------------------------------------------------------------
     # Drafts
@@ -719,9 +749,7 @@ class WorkspaceStore:
         self, workspace_dir: Path, draft: Draft, *, version: int
     ) -> DraftEnvelope:
         validated = Draft.model_validate(draft.model_dump(mode="json"))
-        envelope = DraftEnvelope(
-            draft=validated, version=version, updated_at=utc_now()
-        )
+        envelope = DraftEnvelope(draft=validated, version=version, updated_at=utc_now())
         path = self._draft_path(workspace_dir)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(envelope.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -746,7 +774,9 @@ class WorkspaceStore:
             workspace_dir, draft, version=current.version + 1
         )
 
-    def set_draft_from_example(self, workspace_id: str, example_id: str) -> DraftEnvelope:
+    def set_draft_from_example(
+        self, workspace_id: str, example_id: str
+    ) -> DraftEnvelope:
         """Copy a packaged example into uploads and set it as the workspace draft."""
         entry = next(
             (item for item in EXAMPLE_CATALOGUE if item["id"] == example_id), None
@@ -926,7 +956,11 @@ class WorkspaceStore:
             raise StoreError("Preset name must not be blank")
         existing = self._read_user_presets()
         match = next(
-            (item for item in existing if str(item.get("name", "")).lower() == name.lower()),
+            (
+                item
+                for item in existing
+                if str(item.get("name", "")).lower() == name.lower()
+            ),
             None,
         )
         if match is not None and not payload.overwrite:
@@ -1013,8 +1047,12 @@ class WorkspaceStore:
             raise StoreError("Settings document name must not be blank")
         if not name.endswith(".json"):
             name = f"{name}.json"
-        document_id = f"doc-{slugify(name[:-5], fallback='settings')}-{uuid.uuid4().hex[:4]}"
-        existing = [doc for doc in self.list_settings_documents() if doc.source == "user"]
+        document_id = (
+            f"doc-{slugify(name[:-5], fallback='settings')}-{uuid.uuid4().hex[:4]}"
+        )
+        existing = [
+            doc for doc in self.list_settings_documents() if doc.source == "user"
+        ]
         match = next(
             (doc for doc in existing if doc.name.lower() == name.lower()), None
         )
@@ -1030,7 +1068,9 @@ class WorkspaceStore:
             name=name,
             source="user",
             schema_version=2,
-            settings=RunSettings.model_validate(payload.settings.model_dump(mode="json")),
+            settings=RunSettings.model_validate(
+                payload.settings.model_dump(mode="json")
+            ),
             launch=payload.launch,
             legacy=False,
             saved_at=now,
@@ -1089,9 +1129,21 @@ class WorkspaceStore:
                 )
                 legacy_restraints: list[Restraint] = []
                 groups = (
-                    ("distance", ui_state.get("use_distance_restraints"), ui_state.get("distance_restraints")),
-                    ("angle", ui_state.get("use_angle_restraints"), ui_state.get("angle_restraints")),
-                    ("torsion", ui_state.get("use_torsion_restraints"), ui_state.get("torsion_restraints")),
+                    (
+                        "distance",
+                        ui_state.get("use_distance_restraints"),
+                        ui_state.get("distance_restraints"),
+                    ),
+                    (
+                        "angle",
+                        ui_state.get("use_angle_restraints"),
+                        ui_state.get("angle_restraints"),
+                    ),
+                    (
+                        "torsion",
+                        ui_state.get("use_torsion_restraints"),
+                        ui_state.get("torsion_restraints"),
+                    ),
                 )
                 counts = {"distance": 4, "angle": 6, "torsion": 6}
                 for restraint_type, enabled, rows in groups:
@@ -1099,7 +1151,9 @@ class WorkspaceStore:
                         continue
                     for key in sorted(rows):
                         raw_row = str(rows[key])
-                        fields = [part.strip() for part in raw_row.replace(" ", "").split(",")]
+                        fields = [
+                            part.strip() for part in raw_row.replace(" ", "").split(",")
+                        ]
                         if not fields or fields == [""]:
                             continue
                         expected = counts[restraint_type]
@@ -1117,7 +1171,9 @@ class WorkspaceStore:
                             }
                             for index in range(expected - 2):
                                 spec[f"atom{index + 1}"] = fields[index]
-                            legacy_restraints.append(_RESTRAINT_ADAPTER.validate_python(spec))
+                            legacy_restraints.append(
+                                _RESTRAINT_ADAPTER.validate_python(spec)
+                            )
                         except ValueError as exc:
                             raise StoreError(
                                 f"Legacy {restraint_type} restraint row {key} is invalid: {exc}"
@@ -1146,10 +1202,15 @@ class WorkspaceStore:
                 "Settings document must contain 'run_settings' (new or legacy format)."
             )
         baseline = (
-            current.settings if current is not None and current.settings else default_settings_dict()
+            current.settings
+            if current is not None and current.settings
+            else default_settings_dict()
         )
         new_flat = settings.model_dump(mode="json")
-        from settings_schema import flatten_settings, values_equal  # local import avoids cycle
+        from settings_schema import (  # local import avoids cycle
+            flatten_settings,
+            values_equal,
+        )
 
         old_flat = flatten_settings(baseline)
         fresh_flat = flatten_settings(new_flat)

@@ -267,7 +267,11 @@ def extract_gpx_profile(filename: str) -> dict[str, np.ndarray] | None:
                                     min(float(candidate[0]), float(candidate[1])),
                                     max(float(candidate[0]), float(candidate[1])),
                                 )
-                        if isinstance(limits, (list, tuple)) and len(limits) >= 1 and fit_range is None:
+                        if (
+                            isinstance(limits, (list, tuple))
+                            and len(limits) >= 1
+                            and fit_range is None
+                        ):
                             candidate = limits[0]
                             if (
                                 isinstance(candidate, (list, tuple))

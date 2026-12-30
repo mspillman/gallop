@@ -290,10 +290,7 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
 
 
-
-def rewrite_dash_zmatrix_atom_labels(
-    text: str, mapping: dict[str, str]
-) -> str:
+def rewrite_dash_zmatrix_atom_labels(text: str, mapping: dict[str, str]) -> str:
     """Rewrite atom labels in DASH Z-matrix text while preserving all numeric fields."""
     if not mapping:
         return text

@@ -30,6 +30,8 @@ def workspace_root(tmp_path: Path) -> Path:
 @pytest.fixture
 def client(workspace_root: Path) -> Iterator[TestClient]:
     """FastAPI TestClient bound to an isolated workspace root."""
-    app = server.create_app(workspace_root=workspace_root, static_dir=_FRONTEND_DIR / "dist")
+    app = server.create_app(
+        workspace_root=workspace_root, static_dir=_FRONTEND_DIR / "dist"
+    )
     with TestClient(app) as test_client:
         yield test_client

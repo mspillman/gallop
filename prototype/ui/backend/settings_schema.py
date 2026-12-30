@@ -13,10 +13,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from models import LaunchOptions, Preset, PresetCreate
+
 import gallop
 from gallop.config import RunSettings
-
-from models import LaunchOptions, Preset, PresetCreate
 
 SECTION_META: dict[str, dict[str, str]] = {
     "run": {
@@ -491,7 +491,9 @@ def compose_settings(base: dict[str, Any], updates: dict[str, Any]) -> dict[str,
         if "." in key:
             section, field = key.split(".", 1)
             result.setdefault(section, {})[field] = copy.deepcopy(value)
-        elif key in result and isinstance(result[key], dict) and isinstance(value, dict):
+        elif (
+            key in result and isinstance(result[key], dict) and isinstance(value, dict)
+        ):
             result[key].update(copy.deepcopy(value))
         else:
             result[key] = copy.deepcopy(value)

@@ -9,7 +9,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 
-def load_example(client: TestClient, example_id: str = "famotidine-form-b") -> dict[str, Any]:
+def load_example(
+    client: TestClient, example_id: str = "famotidine-form-b"
+) -> dict[str, Any]:
     """Load a packaged example into the default workspace and return the draft envelope."""
     response = client.post(f"/api/v1/workspaces/default/examples/{example_id}")
     assert response.status_code == 200, response.text
@@ -19,7 +21,9 @@ def load_example(client: TestClient, example_id: str = "famotidine-form-b") -> d
 def make_tiny_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of settings configured for a fast, deterministic CPU reference run."""
     tiny = copy.deepcopy(settings)
-    tiny["run"].update({"n_GALLOP_runs": 1, "n_GALLOP_iters": 2, "device": "cpu", "seed": 123})
+    tiny["run"].update(
+        {"n_GALLOP_runs": 1, "n_GALLOP_iters": 2, "device": "cpu", "seed": 123}
+    )
     tiny["optimiser"].update(
         {
             "find_lr": False,
@@ -60,4 +64,6 @@ def poll_run(client: TestClient, run_id: str, timeout: float = 60.0) -> dict[str
         if snapshot["status"] in terminal:
             return snapshot
         time.sleep(0.2)
-    raise AssertionError(f"Run {run_id} did not finish within {timeout}s: {snapshot.get('status')}")
+    raise AssertionError(
+        f"Run {run_id} did not finish within {timeout}s: {snapshot.get('status')}"
+    )
