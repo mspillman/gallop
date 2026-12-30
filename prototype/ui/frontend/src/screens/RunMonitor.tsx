@@ -502,52 +502,6 @@ function phaseText(status: string, phase: string): string {
   }
 }
 
-function LearningRateInlay({
-  result,
-  selectedLr,
-  status,
-  findLr,
-}: {
-  result: RunSnapshot['learning_rate'];
-  selectedLr: number | null;
-  status: RunSnapshot['status'];
-  findLr: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const hasSweep = Boolean(result && result.trial_values.length > 0 && result.losses.length > 0);
-  return (
-    <Card
-      title="Learning rate finder"
-      subtitle="Sweep curve and selected learning rate recorded during the pre-run search."
-      actions={selectedLr != null ? <Badge tone="primary">selected {formatNumber(selectedLr, 5)}</Badge> : null}
-    >
-      {hasSweep ? (
-        <details
-          className="monitor-lr-inlay"
-          onToggle={(event) => setOpen(event.currentTarget.open)}
-        >
-          <summary>Show learning-rate sweep ({result!.trial_values.length} trials)</summary>
-          {open && (
-            <LearningRateChart
-              data={result!}
-              selectedLr={selectedLr ?? result!.learning_rate ?? null}
-              height={240}
-            />
-          )}
-        </details>
-      ) : (
-        <p className="muted">
-          {status === 'learning_rate'
-            ? 'Learning-rate search is running; the sweep curve will appear here when it completes.'
-            : findLr
-              ? 'No learning-rate sweep was recorded for this run.'
-              : 'Learning-rate search was disabled; the manual learning rate is used.'}
-        </p>
-      )}
-    </Card>
-  );
-}
-
 export function RunMonitorScreen({ runId }: { runId: string }) {
   const {
     workspaceId,
@@ -564,7 +518,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   const [logLines, setLogLines] = useState<LogLine[]>([]);
   const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting' | 'snapshot' | 'done'>('connecting');
   const [autoScroll, setAutoScroll] = useState(true);
-  const [monitorTab, setMonitorTab] = useState<'monitor' | 'iterations'>('monitor');
+  const [monitorTab, setMonitorTab] = useState<'monitor' | 'iterations' | 'learning-rate'>('monitor');
   const [eventIterationIndex, setEventIterationIndex] = useState<number | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -1169,9 +1123,10 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         tabs={[
           { id: 'monitor', label: 'Live monitor', icon: 'chart' },
           { id: 'iterations', label: 'Iterations', icon: 'list', count: snapshot.series.length },
+          { id: 'learning-rate', label: 'Learning rate', icon: 'sparkle' },
         ]}
         value={monitorTab}
-        onChange={(id) => setMonitorTab(id as 'monitor' | 'iterations')}
+        onChange={(id) => setMonitorTab(id as 'monitor' | 'iterations' | 'learning-rate')}
         ariaLabel="Run monitor views"
       />
 
@@ -1180,6 +1135,34 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           run={snapshot}
           onViewStructure={(index) => navigate(`/results/${snapshot.id}?tab=structure&iteration=${index}`)}
         />
+      ) : monitorTab === 'learning-rate' ? (
+        <Card
+          title="Learning rate finder"
+          subtitle="Sweep curve and selected learning rate recorded during the pre-run search."
+          actions={
+            snapshot.selected_lr != null ? (
+              <Badge tone="primary">selected {formatNumber(snapshot.selected_lr, 5)}</Badge>
+            ) : null
+          }
+        >
+          {snapshot.learning_rate &&
+          snapshot.learning_rate.trial_values.length > 0 &&
+          snapshot.learning_rate.losses.length > 0 ? (
+            <LearningRateChart
+              data={snapshot.learning_rate}
+              selectedLr={snapshot.selected_lr ?? snapshot.learning_rate.learning_rate ?? null}
+              height={320}
+            />
+          ) : (
+            <EmptyState icon="chart" compact title="No learning-rate sweep recorded">
+              {snapshot.status === 'learning_rate'
+                ? 'Learning-rate search is running; the sweep curve will appear here when it completes.'
+                : snapshot.provenance?.settings?.optimiser?.find_lr
+                  ? 'No learning-rate sweep was recorded for this run.'
+                  : 'Learning-rate search was disabled; the manual learning rate is used.'}
+            </EmptyState>
+          )}
+        </Card>
       ) : (
         <>
       <div className="monitor-grid">
@@ -1239,13 +1222,6 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           </div>
         </Card>
       </div>
-
-      <LearningRateInlay
-        result={snapshot.learning_rate ?? null}
-        selectedLr={snapshot.selected_lr ?? snapshot.learning_rate?.learning_rate ?? null}
-        status={snapshot.status}
-        findLr={Boolean(snapshot.provenance?.settings?.optimiser?.find_lr)}
-      />
 
       <LivePlots
         key={snapshot.id}
