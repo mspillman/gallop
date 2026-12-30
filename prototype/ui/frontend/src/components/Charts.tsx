@@ -1699,9 +1699,9 @@ export function buildSwarmOption({
       const row = rowForSwarm.get(swarmIndex) ?? swarmIndex;
       const rawJitter = Math.sin((point.particle + 1) * 12.9898 + point.swarm * 3.17) * 0.26;
       const baseY = collapsed ? 0.5 : row;
-      const yMinBound = collapsed ? 0.15 : 0;
-      const yMaxBound = collapsed ? 0.85 : nSwarms - 1;
-      const yPosition = Math.max(yMinBound, Math.min(yMaxBound, baseY + rawJitter));
+      // Leave room above the top and below the bottom swarm so jitter is not
+      // clamped onto the plot boundary.
+      const yPosition = baseY + rawJitter;
       const isBest = point.particle === data.best_particle;
       return {
         value: [xPosition(point.chisqd), yPosition],
@@ -1765,13 +1765,14 @@ export function buildSwarmOption({
     },
     yAxis: {
       type: 'value',
-      min: 0,
-      max: collapsed ? 1 : nSwarms - 1,
+      min: collapsed ? 0 : -0.4,
+      max: collapsed ? 1 : nSwarms - 0.6,
       interval: collapsed ? 0.5 : 1,
       ...axisLineStyle(palette),
-      axisTick: { show: false },
+      axisTick: { show: false, customValues: collapsed ? [0.5] : swarmTicks },
       axisLabel: {
         ...axisLabelStyle(palette),
+        customValues: collapsed ? [0.5] : swarmTicks,
         formatter: (value: number) => {
           if (collapsed) {
             if (Math.abs(value - 0.5) > 1e-6) return '';

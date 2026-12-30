@@ -831,7 +831,12 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   const summary = snapshot.settings_summary ?? {};
   const progress = snapshot.progress_fraction;
   const indeterminate = ['preparing', 'learning_rate', 'finalising'].includes(snapshot.status);
-  const artifacts = snapshot.artifacts ?? [];
+  const artifacts = [...(snapshot.artifacts ?? [])].sort((left, right) => {
+    const leftIndex = left.iteration_index ?? -1;
+    const rightIndex = right.iteration_index ?? -1;
+    if (leftIndex !== rightIndex) return rightIndex - leftIndex;
+    return (right.label ?? '').localeCompare(left.label ?? '');
+  });
   const bestArtifact = artifacts.find((item) => item.key === 'best_cif');
   const archiveArtifact = artifacts.find((item) => item.key === 'archive');
   const logArtifact = artifacts.find((item) => item.key === 'log');

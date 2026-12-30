@@ -308,7 +308,7 @@ describe('chart components', () => {
     expect(best).toBeTruthy();
     expect(best.label).toMatchObject({ show: true, position: 'top' });
     expect(best.value[1]).toBeGreaterThan(0.5);
-    expect(best.value[1]).toBeLessThanOrEqual(1);
+    expect(best.value[1]).toBeLessThanOrEqual(option.yAxis.max);
   });
 
   it('renders a linked profile chart with series toggles, tooltip values and cursor readout', () => {
