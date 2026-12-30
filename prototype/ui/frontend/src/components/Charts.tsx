@@ -1763,6 +1763,7 @@ export function buildSwarmOption({
       nameGap: 28,
       nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
       ...axisLineStyle(palette),
+      axisLine: { lineStyle: { color: palette.axis, type: 'dashed' } },
       axisTick: { show: true, customValues: tickValues },
       axisLabel: {
         ...axisLabelStyle(palette),
