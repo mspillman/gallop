@@ -2,15 +2,18 @@
 
 .chart-canvas {
   user-select: none;
+  touch-action: none;
+  cursor: crosshair;
 }
 
 .chart-zoom-box {
   position: absolute;
+  display: none;
   pointer-events: none;
   border: 1px dashed var(--primary, #1d4ed8);
   background: color-mix(in srgb, var(--primary, #1d4ed8) 12%, transparent);
   border-radius: 2px;
-  z-index: 3;
+  z-index: 10;
 }
 
 .breadcrumb-row.breadcrumb-trail {

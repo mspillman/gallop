@@ -42,6 +42,21 @@ export function CompareScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [logY, setLogY] = useState(false);
+  const compareSeries = useMemo(
+    () =>
+      compare
+        ? compare.runs.map((run, index) => ({
+            name: `Run ${String.fromCharCode(65 + index)} · ${run.name}`,
+            color: RUN_COLORS[index],
+            points: run.series.map((point) => ({
+              x: point.index + 1,
+              y: Number(point.best_so_far ?? point.best_chisqd),
+            })),
+            dashed: index === 1 || index === 3,
+          }))
+        : [],
+    [compare],
+  );
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -369,12 +384,7 @@ export function CompareScreen() {
               </EmptyState>
             ) : (
               <LineChart
-                series={compare.runs.map((run, index) => ({
-                  name: `Run ${String.fromCharCode(65 + index)} · ${run.name}`,
-                  color: RUN_COLORS[index],
-                  points: run.series.map((point) => ({ x: point.index + 1, y: Number(point.best_so_far ?? point.best_chisqd) })),
-                  dashed: index === 1 || index === 3,
-                }))}
+                series={compareSeries}
                 height={320}
                 xLabel="Global iteration"
                 yLabel="Best χ² so far"

@@ -198,8 +198,8 @@ function fmtLr(value: number): string {
 export function buildLogAxis(min: number, max: number, count = 5): LogAxis {
   const positive = [min, max].filter((value) => Number.isFinite(value) && value > 0);
   if (positive.length === 0) return { low: 0, high: 1, ticks: [] };
-  const lowValue = Math.max(Math.min(...positive), 1e-12);
-  const highValue = Math.max(Math.max(...positive), lowValue * 1.000001);
+  const lowValue = Math.max(minOf(positive), 1e-12);
+  const highValue = Math.max(maxOf(positive), lowValue * 1.000001);
   const lo = Math.log10(lowValue);
   const hi = Math.log10(highValue);
   const span = hi - lo;
@@ -305,7 +305,7 @@ export function normaliseLrSweep(
   if (pairs.length === 0) {
     return { points: [], minLoss: null, selectedLr: null, selected: null };
   }
-  const minLoss = Math.min(...pairs.map((pair) => pair.loss));
+  const minLoss = minOf(pairs.map((pair) => pair.loss));
   const scale = Math.abs(minLoss) > Number.EPSILON ? minLoss : 1;
   const target = selectedLr ?? data.learning_rate ?? null;
   let selectedIndex = -1;
@@ -387,14 +387,34 @@ function axisLineStyle(palette: ChartPalette) {
   };
 }
 
-type ChartEventHandlers = Record<string, (params: any) => void>;
-
-interface ZoomBoxRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
+function minOf(values: Iterable<number>): number {
+  let result = Infinity;
+  for (const value of values) if (value < result) result = value;
+  return result;
 }
+
+function maxOf(values: Iterable<number>): number {
+  let result = -Infinity;
+  for (const value of values) if (value > result) result = value;
+  return result;
+}
+
+function nearestProfilePoint<T extends { x: number }>(points: T[], xValue: number): T {
+  let low = 0;
+  let high = points.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (points[mid].x < xValue) low = mid + 1;
+    else high = mid;
+  }
+  let best = points[low];
+  if (low > 0 && Math.abs(points[low - 1].x - xValue) <= Math.abs(best.x - xValue)) {
+    best = points[low - 1];
+  }
+  return best;
+}
+
+type ChartEventHandlers = Record<string, (params: any) => void>;
 
 const CHART_EVENTS = ['click', 'mouseover', 'globalout', 'datazoom', 'updateAxisPointer'];
 const MIN_BOX_ZOOM_PX = 8;
@@ -420,14 +440,52 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     setFailed(false);
     setReady(true);
     for (const name of CHART_EVENTS) {
-      chart.on(name, (params: any) => handlersRef.current[name]?.(params));
+      chart.on(name, (params: any) => {
+        let payload = params;
+        if (name === 'datazoom') {
+          // A dataZoom action dispatched with startValue/endValue emits an
+          // event without percentages. Read the resulting window from the
+          // chart so React zoom state stays in sync with ECharts.
+          try {
+            const optionZoom = chart.getOption()?.dataZoom;
+            const state = Array.isArray(optionZoom) ? optionZoom[0] : null;
+            if (state && typeof state.start === 'number' && typeof state.end === 'number') {
+              const patch = (item: any) => ({
+                ...item,
+                start: typeof item?.start === 'number' ? item.start : state.start,
+                end: typeof item?.end === 'number' ? item.end : state.end,
+              });
+              payload = Array.isArray(params?.batch)
+                ? { ...params, batch: params.batch.map(patch) }
+                : patch(params ?? {});
+            }
+          } catch {
+            /* keep original payload */
+          }
+        }
+        handlersRef.current[name]?.(payload);
+      });
     }
+    let frame = 0;
+    let lastWidth = -1;
+    let lastHeight = -1;
     const resize = () => {
-      try {
-        chart.resize();
-      } catch {
-        /* ignore resize before layout settles */
-      }
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (frame || (width === lastWidth && height === lastHeight)) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        const nextWidth = container.clientWidth;
+        const nextHeight = container.clientHeight;
+        if (nextWidth === lastWidth && nextHeight === lastHeight) return;
+        lastWidth = nextWidth;
+        lastHeight = nextHeight;
+        try {
+          chart.resize();
+        } catch {
+          /* ignore resize before layout settles */
+        }
+      });
     };
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -437,6 +495,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       window.addEventListener('resize', resize);
     }
     return () => {
+      if (frame) window.cancelAnimationFrame(frame);
       observer?.disconnect();
       if (typeof window !== 'undefined') window.removeEventListener('resize', resize);
       try {
@@ -459,77 +518,145 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     }
   }, [option, ready]);
 
-  // Rectangular drag-to-zoom: wheel zoom stays with ECharts' inside dataZoom,
-  // while drag draws a selection box and dispatches a dataZoom range on release.
+  // Rectangular drag-to-zoom using Pointer Events with capture, so dragging
+  // stays responsive and cannot leave an orphaned overlay if the pointer is
+  // released outside the browser window.
   useEffect(() => {
     const chart = chartRef.current;
     if (!container || !ready || !chart) return;
-    const overlay = container.parentElement?.querySelector('.chart-zoom-box') as HTMLElement | null;
+    const surface = container.parentElement;
+    const overlay = surface?.querySelector('.chart-zoom-box') as HTMLElement | null;
     const hideOverlay = () => {
-      if (!overlay) return;
-      overlay.style.display = 'none';
+      if (overlay) overlay.style.display = 'none';
     };
     const showOverlay = (left: number, top: number, width: number, height: number) => {
       if (!overlay) return;
+      const maxWidth = container.clientWidth;
+      const maxHeight = container.clientHeight;
+      const x = Math.max(0, Math.min(left, maxWidth));
+      const y = Math.max(0, Math.min(top, maxHeight));
+      const w = Math.max(0, Math.min(width, maxWidth - x));
+      const h = Math.max(0, Math.min(height, maxHeight - y));
       overlay.style.display = 'block';
-      overlay.style.left = `${left}px`;
-      overlay.style.top = `${top}px`;
-      overlay.style.width = `${width}px`;
-      overlay.style.height = `${height}px`;
+      overlay.style.left = `${x}px`;
+      overlay.style.top = `${y}px`;
+      overlay.style.width = `${w}px`;
+      overlay.style.height = `${h}px`;
     };
-    let drag: { startX: number; startY: number; moved: boolean } | null = null;
-    let swallowClick: ((event: MouseEvent) => void) | null = null;
 
-    const localPoint = (event: MouseEvent) => {
+    type GridBounds = { left: number; right: number; top: number; bottom: number };
+    const gridBounds = (): GridBounds | null => {
+      try {
+        const model: any = (chart as any).getModel?.();
+        if (!model) return null;
+        let left = Infinity;
+        let right = -Infinity;
+        let top = Infinity;
+        let bottom = -Infinity;
+        for (const index of [0, 1]) {
+          const grid = model.getComponent?.('grid', index);
+          const rect = grid?.coordinateSystem?.getRect?.();
+          if (
+            rect &&
+            Number.isFinite(rect.x) &&
+            Number.isFinite(rect.y) &&
+            Number.isFinite(rect.width) &&
+            Number.isFinite(rect.height)
+          ) {
+            left = Math.min(left, rect.x);
+            right = Math.max(right, rect.x + rect.width);
+            top = Math.min(top, rect.y);
+            bottom = Math.max(bottom, rect.y + rect.height);
+          }
+        }
+        return Number.isFinite(left) && Number.isFinite(right) ? { left, right, top, bottom } : null;
+      } catch {
+        return null;
+      }
+    };
+    const insideGrid = (x: number, y: number): number => {
+      if (typeof (chart as any).containPixel === 'function') {
+        for (const index of [0, 1]) {
+          try {
+            if ((chart as any).containPixel({ gridIndex: index }, [x, y])) return index;
+          } catch {
+            /* try next grid */
+          }
+        }
+        return -1;
+      }
+      return 0;
+    };
+    const localPoint = (event: { clientX: number; clientY: number }) => {
       const rect = container.getBoundingClientRect();
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
-
-    const onMouseDown = (event: MouseEvent) => {
-      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const { x, y } = localPoint(event);
-      if (x < 0 || y < 0) return;
-      if (container.clientWidth > 0 && x > container.clientWidth) return;
-      if (container.clientHeight > 0 && y > container.clientHeight) return;
-      event.preventDefault();
-      drag = { startX: x, startY: y, moved: false };
+    const clampPoint = (x: number, y: number, bounds: GridBounds | null) => {
+      if (!bounds) return { x, y };
+      return {
+        x: Math.max(bounds.left, Math.min(x, bounds.right)),
+        y: Math.max(bounds.top, Math.min(y, bounds.bottom)),
+      };
     };
 
-    const onMouseMove = (event: MouseEvent) => {
-      if (!drag) return;
-      event.preventDefault();
-      const { x, y } = localPoint(event);
-      const width = Math.abs(x - drag.startX);
-      const height = Math.abs(y - drag.startY);
-      if (width >= MIN_BOX_ZOOM_PX || height >= MIN_BOX_ZOOM_PX) drag.moved = true;
-      // Update the overlay imperatively: per-pixel React state updates on rich
-      // charts are slow and make the zoom selection feel laggy.
-      showOverlay(Math.min(drag.startX, x), Math.min(drag.startY, y), width, height);
+    let drag: {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      moved: boolean;
+      gridIndex: number;
+      bounds: GridBounds | null;
+    } | null = null;
+    let swallowClick: ((event: MouseEvent) => void) | null = null;
+    let swallowTimer: number | null = null;
+
+    const releasePointer = (pointerId: number) => {
+      try {
+        if (typeof container.releasePointerCapture === 'function') {
+          container.releasePointerCapture(pointerId);
+        }
+      } catch {
+        /* ignore */
+      }
     };
 
-    const onMouseUp = (event: MouseEvent) => {
-      if (!drag) return;
-      const { startX, moved } = drag;
+    const endDrag = (pointerId: number, commit: boolean) => {
+      if (!drag || drag.pointerId !== pointerId) return;
+      const current = drag;
       drag = null;
       hideOverlay();
-      if (!moved) return;
-      const { x } = localPoint(event);
-      if (Math.abs(x - startX) < MIN_BOX_ZOOM_PX) return;
+      releasePointer(pointerId);
+      if (!commit || !current.moved) return;
+      if (Math.abs(current.lastX - current.startX) < MIN_BOX_ZOOM_PX) return;
+      const startX = Math.min(current.startX, current.lastX);
+      const endX = Math.max(current.startX, current.lastX);
       const convert = (pixel: number): number => {
         try {
-          const converted = chart.convertFromPixel({ xAxisIndex: 0 }, pixel);
-          if (typeof converted === 'number') return converted;
+          const converted = chart.convertFromPixel({ xAxisIndex: current.gridIndex }, pixel);
+          if (typeof converted === 'number' && Number.isFinite(converted)) return converted;
           if (Array.isArray(converted) && Number.isFinite(Number(converted[0]))) return Number(converted[0]);
         } catch {
           /* ignore conversions outside the grid */
         }
         return Number.NaN;
       };
-      const startValue = convert(Math.min(startX, x));
-      const endValue = convert(Math.max(startX, x));
+      let startValue = convert(startX);
+      let endValue = convert(endX);
+      if (!Number.isFinite(startValue) || !Number.isFinite(endValue)) {
+        try {
+          const fallbackStart = chart.convertFromPixel({ xAxisIndex: 0 }, startX);
+          const fallbackEnd = chart.convertFromPixel({ xAxisIndex: 0 }, endX);
+          if (typeof fallbackStart === 'number') startValue = fallbackStart;
+          else if (Array.isArray(fallbackStart)) startValue = Number(fallbackStart[0]);
+          if (typeof fallbackEnd === 'number') endValue = fallbackEnd;
+          else if (Array.isArray(fallbackEnd)) endValue = Number(fallbackEnd[0]);
+        } catch {
+          /* ignore */
+        }
+      }
       if (!Number.isFinite(startValue) || !Number.isFinite(endValue) || startValue === endValue) return;
-      // Use value-based dataZoom directly: this works for value axes (including
-      // log-transformed swarm axes) and avoids relying on option min/max metadata.
       try {
         chart.dispatchAction({
           type: 'dataZoom',
@@ -540,14 +667,15 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       } catch {
         return;
       }
-      // The drag also emits a click; swallow it so click-to-select does not fire.
       if (swallowClick) container.removeEventListener('click', swallowClick, true);
       swallowClick = (clickEvent: MouseEvent) => {
         clickEvent.stopPropagation();
         clickEvent.preventDefault();
       };
       container.addEventListener('click', swallowClick, true);
-      window.setTimeout(() => {
+      if (swallowTimer != null) window.clearTimeout(swallowTimer);
+      swallowTimer = window.setTimeout(() => {
+        swallowTimer = null;
         if (swallowClick) {
           container.removeEventListener('click', swallowClick, true);
           swallowClick = null;
@@ -555,9 +683,89 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       }, 0);
     };
 
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || event.isPrimary === false || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      const { x, y } = localPoint(event);
+      if (x < 0 || y < 0) return;
+      if (container.clientWidth > 0 && x > container.clientWidth) return;
+      if (container.clientHeight > 0 && y > container.clientHeight) return;
+      const gridIndex = insideGrid(x, y);
+      if (gridIndex < 0) return;
+      event.stopPropagation();
+      try {
+        chart.dispatchAction({ type: 'hideTip' });
+      } catch {
+        /* ignore */
+      }
+      const bounds = gridBounds();
+      const start = clampPoint(x, y, bounds);
+      drag = {
+        pointerId: event.pointerId,
+        startX: start.x,
+        startY: start.y,
+        lastX: start.x,
+        lastY: start.y,
+        moved: false,
+        gridIndex,
+        bounds,
+      };
+      try {
+        if (typeof container.setPointerCapture === 'function') container.setPointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const raw = localPoint(event);
+      const point = clampPoint(raw.x, raw.y, drag.bounds);
+      drag.lastX = point.x;
+      drag.lastY = point.y;
+      const width = Math.abs(point.x - drag.startX);
+      const height = Math.abs(point.y - drag.startY);
+      if (width >= MIN_BOX_ZOOM_PX || height >= MIN_BOX_ZOOM_PX) drag.moved = true;
+      showOverlay(Math.min(drag.startX, point.x), Math.min(drag.startY, point.y), width, height);
+    };
+
+    const onPointerUp = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const raw = localPoint(event);
+      const point = clampPoint(raw.x, raw.y, drag.bounds);
+      drag.lastX = point.x;
+      drag.lastY = point.y;
+      const moved = drag.moved;
+      if (moved) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      endDrag(event.pointerId, true);
+    };
+
+    const onPointerCancel = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      endDrag(event.pointerId, false);
+    };
+    const cancelDrag = () => {
+      if (!drag) return;
+      endDrag(drag.pointerId, false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancelDrag();
+    };
+    const swallowMouseDuringDrag = (event: MouseEvent) => {
+      if (!drag) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
     const onDoubleClick = (event: MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
+      cancelDrag();
       try {
         chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 });
       } catch {
@@ -565,16 +773,30 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       }
     };
 
-    container.addEventListener('mousedown', onMouseDown, true);
+    container.addEventListener('pointerdown', onPointerDown, true);
+    container.addEventListener('pointermove', onPointerMove, true);
+    container.addEventListener('pointerup', onPointerUp, true);
+    container.addEventListener('pointercancel', onPointerCancel, true);
+    container.addEventListener('lostpointercapture', onPointerCancel as EventListener);
     container.addEventListener('dblclick', onDoubleClick, true);
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    container.addEventListener('mousedown', swallowMouseDuringDrag, true);
+    container.addEventListener('mousemove', swallowMouseDuringDrag, true);
+    window.addEventListener('blur', cancelDrag);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
-      container.removeEventListener('mousedown', onMouseDown, true);
+      container.removeEventListener('pointerdown', onPointerDown, true);
+      container.removeEventListener('pointermove', onPointerMove, true);
+      container.removeEventListener('pointerup', onPointerUp, true);
+      container.removeEventListener('pointercancel', onPointerCancel, true);
+      container.removeEventListener('lostpointercapture', onPointerCancel as EventListener);
       container.removeEventListener('dblclick', onDoubleClick, true);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      container.removeEventListener('mousedown', swallowMouseDuringDrag, true);
+      container.removeEventListener('mousemove', swallowMouseDuringDrag, true);
+      window.removeEventListener('blur', cancelDrag);
+      window.removeEventListener('keydown', onKeyDown);
+      if (swallowTimer != null) window.clearTimeout(swallowTimer);
       if (swallowClick) container.removeEventListener('click', swallowClick, true);
+      if (drag) releasePointer(drag.pointerId);
       drag = null;
       hideOverlay();
     };
@@ -584,13 +806,13 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     const chart = chartRef.current;
     if (!chart) return;
     try {
-      chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+      chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 });
     } catch {
       /* ignore */
     }
   }, []);
 
-  return { containerRef: setContainer, chartRef, ready, failed, resetZoom, zoomBox: null };
+  return { containerRef: setContainer, chartRef, ready, failed, resetZoom };
 }
 
 function useChartZoom() {
@@ -598,6 +820,10 @@ function useChartZoom() {
   const [zoomed, setZoomed] = useState(false);
   const onDataZoom = useCallback((params: any) => {
     const payload = Array.isArray(params?.batch) ? params.batch[0] : params;
+    if (typeof payload?.start !== 'number' && typeof payload?.end !== 'number') {
+      if (payload?.startValue != null || payload?.endValue != null) setZoomed(true);
+      return;
+    }
     const start = typeof payload?.start === 'number' ? payload.start : zoomRef.current.start;
     const end = typeof payload?.end === 'number' ? payload.end : zoomRef.current.end;
     zoomRef.current = { start, end };
@@ -617,7 +843,6 @@ function ChartSurface({
   failed,
   fallback,
   hidden = false,
-  zoomBox = null,
 }: {
   containerRef: (node: HTMLDivElement | null) => void;
   height: number;
@@ -625,7 +850,6 @@ function ChartSurface({
   failed: boolean;
   fallback: ReactNode;
   hidden?: boolean;
-  zoomBox?: ZoomBoxRect | null;
 }) {
   if (hidden) {
     return (
@@ -643,7 +867,7 @@ function ChartSurface({
         role="img"
         aria-label={ariaLabel}
       />
-      <div className="chart-zoom-box" aria-hidden="true" style={{ display: 'none' }} />
+      <div className="chart-zoom-box" aria-hidden="true" />
       {failed && (
         <div className="chart-fallback" role="img" aria-label={ariaLabel}>
           {fallback}
@@ -678,8 +902,8 @@ export function buildLineOption({
   }));
   const allPoints = finiteSeries.flatMap((item) => item.points);
   if (allPoints.length === 0) return {};
-  let xMin = Math.min(...allPoints.map((point) => point.x));
-  let xMax = Math.max(...allPoints.map((point) => point.x));
+  let xMin = minOf(allPoints.map((point) => point.x));
+  let xMax = maxOf(allPoints.map((point) => point.x));
   if (xMin === xMax) {
     xMin -= 0.5;
     xMax += 0.5;
@@ -725,6 +949,8 @@ export function buildLineOption({
       symbol: 'circle',
       symbolSize: 5,
       lineStyle: { color: item.color, width: 2.2, type: item.dashed ? 'dashed' : 'solid' },
+      sampling: 'lttb',
+      samplingThreshold: 500,
       itemStyle: { color: item.color },
       emphasis: { focus: 'series' },
       animation: false,
@@ -792,8 +1018,8 @@ export function buildLineOption({
         start: zoom.start,
         end: zoom.end,
         filterMode: 'none',
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: false,
+        zoomOnMouseWheel: 'ctrl',
+        moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
     ],
@@ -851,11 +1077,12 @@ export function LineChart({
       }),
     // `zoomed` changes when reset restores the zoom window; datazoom itself updates the ref only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [resolvedSeries, resolvedMarkers, xLabel, yLabel, logY, selectedX, palette, zoomed],
+    [resolvedSeries, resolvedMarkers, xLabel, yLabel, logY, selectedX, palette],
   );
   const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
-  const { containerRef, chartRef, ready, failed, resetZoom, zoomBox } = useEChart(option, handlers);
+  const { containerRef, chartRef, ready, failed, resetZoom } = useEChart(option, handlers);
 
+  const selectTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (!ready || !onSelectX) return;
     const chart = chartRef.current;
@@ -865,7 +1092,18 @@ export function LineChart({
     const points = primary.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
     if (points.length === 0) return;
     const zr = chart.getZr();
+    const cancelSelect = () => {
+      if (selectTimerRef.current != null) {
+        window.clearTimeout(selectTimerRef.current);
+        selectTimerRef.current = null;
+      }
+    };
     const handleClick = (event: any) => {
+      const detail = Number(event?.event?.detail ?? event?.detail ?? 1);
+      if (detail > 1) {
+        cancelSelect();
+        return;
+      }
       let xValue: number | null = null;
       try {
         if (!chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
@@ -876,16 +1114,23 @@ export function LineChart({
         return;
       }
       if (xValue == null) return;
-      let nearest = points[0];
-      for (const point of points) {
-        if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
-      }
-      onSelectX(nearest.x);
+      const nearest = nearestProfilePoint(points, xValue);
+      // Defer selection so a double-click can cancel it before it switches
+      // iteration views.
+      cancelSelect();
+      selectTimerRef.current = window.setTimeout(() => {
+        selectTimerRef.current = null;
+        onSelectX(nearest.x);
+      }, 220);
     };
+    const handleDblClick = () => cancelSelect();
     zr.on('click', handleClick);
+    zr.on('dblclick', handleDblClick);
     return () => {
+      cancelSelect();
       try {
         zr.off('click', handleClick);
+        zr.off('dblclick', handleDblClick);
       } catch {
         /* ignore */
       }
@@ -946,7 +1191,6 @@ export function LineChart({
         failed={failed}
         fallback={<p>{fallbackSummary}</p>}
         hidden={!hasData}
-        zoomBox={zoomBox}
       />
     </div>
   );
@@ -964,8 +1208,8 @@ export function Sparkline({
   ariaLabel?: string;
 }) {
   if (!values.length) return <div style={{ height }} aria-hidden="true" />;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  const min = minOf(values);
+  const max = maxOf(values);
   const range = max - min || 1;
   const points = values
     .map((value, index) => {
@@ -1063,8 +1307,8 @@ export function buildSwarmDensityOption({
     },
     xAxis: {
       type: 'value',
-      min: Math.min(...logX),
-      max: Math.max(...logX),
+      min: minOf(logX),
+      max: maxOf(logX),
       name: 'Particle χ² (log-spaced bins)',
       nameLocation: 'middle',
       nameGap: 28,
@@ -1095,8 +1339,8 @@ export function buildSwarmDensityOption({
         start: zoom.start,
         end: zoom.end,
         filterMode: 'none',
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: false,
+        zoomOnMouseWheel: 'ctrl',
+        moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
     ],
@@ -1132,7 +1376,7 @@ export function SwarmPlot({
     null,
   );
   const { zoom, zoomed, onDataZoom, resetZoomState } = useChartZoom();
-  const { containerRef, ready, failed, resetZoom, zoomBox } = useEChart(
+  const { containerRef, ready, failed, resetZoom } = useEChart(
     useMemo(
       () =>
         view === 'density'
@@ -1149,7 +1393,7 @@ export function SwarmPlot({
               zoom: { start: zoom.start, end: zoom.end },
             }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [data, logState, palette, zoomed, view, sortState],
+      [data, logState, palette, view, sortState],
     ),
     useMemo<ChartEventHandlers>(
       () => ({
@@ -1157,12 +1401,21 @@ export function SwarmPlot({
         mouseover: (params: any) => {
           const datum = params?.data;
           if (datum && typeof datum.chisqd === 'number') {
-            setHover({
+            const next = {
               particle: datum.particle,
               swarm: datum.swarm,
               chisqd: datum.chisqd,
               best: Boolean(datum.isBest),
-            });
+            };
+            setHover((current) =>
+              current &&
+              current.particle === next.particle &&
+              current.swarm === next.swarm &&
+              current.chisqd === next.chisqd &&
+              current.best === next.best
+                ? current
+                : next,
+            );
           }
         },
         globalout: () => setHover(null),
@@ -1180,19 +1433,19 @@ export function SwarmPlot({
   }, [sortByBest]);
 
   useEffect(() => {
-    resetZoomState();
-    resetZoom();
     setHover(null);
-  }, [data, resetZoomState, resetZoom]);
+  }, [data]);
 
   const nSwarms = Math.max(1, data.n_swarms);
   const chartHeight = view === 'strip' ? Math.max(height, nSwarms * 24 + 80) : height;
   const scrollLimit = Math.max(height, maxHeight);
   const label = ariaLabel ?? `Swarm χ² distribution across ${nSwarms} swarms`;
-  const finite = data.points.filter((point) => Number.isFinite(point.chisqd));
+  const finite = useMemo(
+    () => data.points.filter((point) => Number.isFinite(point.chisqd)),
+    [data.points],
+  );
   const hasDensity = Boolean(view === 'density' && data.histogram && data.histogram.centers?.length);
   const hasData = view === 'density' ? hasDensity : finite.length > 0;
-  const best = data.points.find((point) => point.particle === data.best_particle);
   const toggleLog = () => {
     const next = !logState;
     setLogState(next);
@@ -1203,7 +1456,7 @@ export function SwarmPlot({
   };
   const readout = hover
     ? `Swarm S${hover.swarm} · particle ${hover.particle + 1} · χ² ${fmtMetric(hover.chisqd, 2)}${hover.best ? ' · global best' : ''}`
-    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom, double-click to reset.`;
+    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom, Ctrl+scroll to zoom, Shift+drag to pan, double-click to reset.`;
   const sampledCountLabel = data.sampled
     ? `Quantile sample: ${finite.length.toLocaleString()} representative particles of ${data.total_particles.toLocaleString()}`
     : `${data.total_particles.toLocaleString()} particles`;
@@ -1275,8 +1528,7 @@ export function SwarmPlot({
           failed={failed}
           fallback={<p>{fallbackText}</p>}
           hidden={!hasData}
-          zoomBox={zoomBox}
-        />
+          />
       </div>
       <div className="chart-readout" aria-live="polite">
         {readout}
@@ -1310,8 +1562,8 @@ export function buildSwarmOption({
   let tickValues: number[];
   if (effectiveLog) {
     const logAxis = buildLogAxis(
-      Math.min(...positive.map((point) => point.chisqd)),
-      Math.max(...positive.map((point) => point.chisqd)),
+      minOf(positive.map((point) => point.chisqd)),
+      maxOf(positive.map((point) => point.chisqd)),
       5,
     );
     xMin = logAxis.low;
@@ -1320,8 +1572,8 @@ export function buildSwarmOption({
     xFormatter = (value) => fmtTick(Math.pow(10, value));
     tickValues = logAxis.ticks.map((tick) => tick.position);
   } else {
-    const min = Math.min(...finite.map((point) => point.chisqd));
-    const max = Math.max(...finite.map((point) => point.chisqd));
+    const min = minOf(finite.map((point) => point.chisqd));
+    const max = maxOf(finite.map((point) => point.chisqd));
     const pad = min === max ? Math.max(Math.abs(min) * 0.1, 1) : (max - min) * 0.08;
     xMin = min - pad;
     xMax = max + pad;
@@ -1451,8 +1703,8 @@ export function buildSwarmOption({
         start: zoom.start,
         end: zoom.end,
         filterMode: 'none',
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: false,
+        zoomOnMouseWheel: 'ctrl',
+        moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
     ],
@@ -1463,6 +1715,8 @@ export function buildSwarmOption({
         data: scatterData,
         symbol: 'circle',
         emphasis: { scale: 1.6 },
+        progressive: 400,
+        progressiveThreshold: 3000,
         animation: false,
       },
     ],
@@ -1485,15 +1739,15 @@ export function buildProfileOption({
   const points = alignProfileSeries(data);
   if (points.length === 0) return {};
   const xs = points.map((point) => point.x);
-  const xMin = Math.min(...xs);
-  const xMax = Math.max(...xs);
+  const xMin = minOf(xs);
+  const xMax = maxOf(xs);
   const topValues = points.flatMap((point) => [point.observed, point.calculated]);
-  let yMin = Math.min(...topValues);
-  let yMax = Math.max(...topValues);
+  let yMin = minOf(topValues);
+  let yMax = maxOf(topValues);
   const yPad = yMax === yMin ? Math.max(Math.abs(yMin) * 0.05, 1) : (yMax - yMin) * 0.08;
   yMin -= yPad;
   yMax += yPad;
-  const maxResidual = Math.max(...points.map((point) => Math.abs(point.residual)), 1e-6);
+  const maxResidual = Math.max(maxOf(points.map((point) => Math.abs(point.residual))), 1e-6);
   const residualLimit = maxResidual * 1.1;
   const marginTop = 18;
   const marginBottom = 38;
@@ -1503,13 +1757,7 @@ export function buildProfileOption({
   const bottomHeight = Math.max(50, plotTotal - gap - topHeight);
   const bottomTop = marginTop + topHeight + gap;
   const axisName = data.x_label || '2θ (°)';
-  const nearestPoint = (xValue: number) => {
-    let nearest = points[0];
-    for (const point of points) {
-      if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
-    }
-    return nearest;
-  };
+  const nearestPoint = (xValue: number) => nearestProfilePoint(points, xValue);
   const series: any[] = [
     {
       name: 'Observed',
@@ -1520,6 +1768,8 @@ export function buildProfileOption({
       showSymbol: false,
       lineStyle: { color: palette.observed, width: 1.6 },
       itemStyle: { color: palette.observed },
+      sampling: 'lttb',
+      samplingThreshold: 500,
       animation: false,
       z: 3,
     },
@@ -1532,6 +1782,8 @@ export function buildProfileOption({
       showSymbol: false,
       lineStyle: { color: palette.calculated, width: 1.4, type: 'dashed' },
       itemStyle: { color: palette.calculated },
+      sampling: 'lttb',
+      samplingThreshold: 500,
       animation: false,
       z: 2,
     },
@@ -1545,6 +1797,8 @@ export function buildProfileOption({
       lineStyle: { color: palette.residual, width: 1.2 },
       itemStyle: { color: palette.residual },
       areaStyle: { color: palette.residual, opacity: 0.1 },
+      sampling: 'lttb',
+      samplingThreshold: 500,
       animation: false,
       z: 2,
     },
@@ -1637,8 +1891,8 @@ export function buildProfileOption({
         start: zoom.start,
         end: zoom.end,
         filterMode: 'none',
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: false,
+        zoomOnMouseWheel: 'ctrl',
+        moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
     ],
@@ -1675,7 +1929,7 @@ export function ProfileChart({
         zoom: { start: zoom.start, end: zoom.end },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, palette, visibility, height, zoomed],
+    [data, palette, visibility, height],
   );
 
   const handlers = useMemo<ChartEventHandlers>(
@@ -1688,33 +1942,34 @@ export function ProfileChart({
         const raw = info.value;
         const xValue = Array.isArray(raw) ? Number(raw[0]) : Number(raw);
         if (!Number.isFinite(xValue) || points.length === 0) return;
-        let nearest = points[0];
-        for (const point of points) {
-          if (Math.abs(point.x - xValue) < Math.abs(nearest.x - xValue)) nearest = point;
-        }
-        setCursor(nearest);
+        const nearest = nearestProfilePoint(points, xValue);
+        setCursor((current) =>
+          current && current.x === nearest.x && current.observed === nearest.observed ? current : nearest,
+        );
       },
       globalout: () => setCursor(null),
     }),
     [onDataZoom, points],
   );
 
-  const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
+  const { containerRef, failed, resetZoom } = useEChart(option, handlers);
   useEffect(() => {
-    resetZoomState();
-    resetZoom();
     setCursor(null);
-  }, [data, resetZoomState, resetZoom]);
+  }, [data]);
   const hasData = points.length > 0;
   const toggleSeries = (key: keyof typeof visibility) =>
     setVisibility((current) => ({ ...current, [key]: !current[key] }));
   const readout = cursor
     ? `Cursor · ${axisName} ${fmtMetric(cursor.x, 3)} · Observed ${fmtMetric(cursor.observed, 2)} · Calculated ${fmtMetric(cursor.calculated, 2)} · Residual ${fmtMetric(cursor.residual, 2)}`
-    : `Hover across the profile to read ${axisName}, observed, calculated and residual values; drag to box-zoom, scroll to zoom, double-click to reset.`;
-  const fallbackText = `Profile series: ${points.length.toLocaleString()} points (${axisName}). ΔI/σ max ${fmtMetric(
-    Math.max(...points.map((point) => Math.abs(point.residual)), 0),
-    2,
-  )}.`;
+    : `Hover across the profile to read ${axisName}, observed, calculated and residual values; drag to box-zoom, Ctrl+scroll to zoom, Shift+drag to pan, double-click to reset.`;
+  const fallbackText = useMemo(
+    () =>
+      `Profile series: ${points.length.toLocaleString()} points (${axisName}). ΔI/σ max ${fmtMetric(
+        Math.max(maxOf(points.map((point) => Math.abs(point.residual))), 0),
+        2,
+      )}.`,
+    [points, axisName],
+  );
 
   return (
     <div className="chart-wrap">
@@ -1766,7 +2021,6 @@ export function ProfileChart({
         failed={failed}
         fallback={<p>{fallbackText}</p>}
         hidden={!hasData}
-        zoomBox={zoomBox}
       />
       {showReadout && (
         <div className="chart-readout" aria-live="polite">
@@ -1800,14 +2054,14 @@ export function buildPatternPreviewOption({
   if (!points.length) return {};
   const xs = points.map((point) => point[0]);
   const ys = points.map((point) => point[1]);
-  let xMin = Math.min(...xs);
-  let xMax = Math.max(...xs);
+  let xMin = minOf(xs);
+  let xMax = maxOf(xs);
   if (xMin === xMax) {
     xMin -= 0.5;
     xMax += 0.5;
   }
-  let yMin = Math.min(...ys);
-  let yMax = Math.max(...ys);
+  let yMin = minOf(ys);
+  let yMax = maxOf(ys);
   const yPad = yMax === yMin ? Math.max(Math.abs(yMin) * 0.05, 1) : (yMax - yMin) * 0.05;
   yMin -= yPad;
   yMax += yPad;
@@ -1847,8 +2101,8 @@ export function buildPatternPreviewOption({
         start: zoom.start,
         end: zoom.end,
         filterMode: 'none',
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: false,
+        zoomOnMouseWheel: 'ctrl',
+        moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
     ],
@@ -1860,6 +2114,8 @@ export function buildPatternPreviewOption({
         showSymbol: false,
         lineStyle: { color: palette.observed, width: 1.3 },
         itemStyle: { color: palette.observed },
+        sampling: 'lttb',
+        samplingThreshold: 500,
         animation: false,
       },
     ],
@@ -1903,14 +2159,13 @@ export function PatternPreviewChart({
         zoom: { start: zoom.start, end: zoom.end },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [x, observed, xLabel, palette, zoomed],
+    [x, observed, xLabel, palette],
   );
   const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
-  const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
+  const { containerRef, failed, resetZoom } = useEChart(option, handlers);
   useEffect(() => {
-    resetZoomState();
-    resetZoom();
-  }, [x, observed, resetZoomState, resetZoom]);
+    /* keep the current zoom window while live data refreshes */
+  }, [x, observed]);
   const hasData = points.length > 0;
   const readout = `Drag to box-zoom, scroll to zoom, double-click to reset. ${points.length.toLocaleString()} data points plotted.`;
   return (
@@ -1943,7 +2198,6 @@ export function PatternPreviewChart({
         failed={failed}
         fallback={<p>Observed pattern preview unavailable.</p>}
         hidden={!hasData}
-        zoomBox={zoomBox}
       />
       <div className="chart-readout" aria-live="polite">
         {readout}
@@ -1963,18 +2217,18 @@ export function buildLrSweepOption({
 }): EChartsCoreOption {
   if (sweep.points.length === 0) return {};
   const lrs = sweep.points.map((point) => point.learningRate);
-  const logAxis = buildLogAxis(Math.min(...lrs), Math.max(...lrs), 5);
+  const logAxis = buildLogAxis(minOf(lrs), maxOf(lrs), 5);
   const xPosition = (learningRate: number) => Math.log10(Math.max(learningRate, 1e-12));
   const tickPositions = logAxis.ticks.map((tick) => tick.position);
   const losses = sweep.points.map((point) => point.loss);
   const normalised = sweep.points.map((point) => point.normalised);
-  let lossMin = Math.min(...losses);
-  let lossMax = Math.max(...losses);
+  let lossMin = minOf(losses);
+  let lossMax = maxOf(losses);
   const lossPad = lossMax === lossMin ? Math.max(Math.abs(lossMin) * 0.05, 1) : (lossMax - lossMin) * 0.1;
   lossMin -= lossPad;
   lossMax += lossPad;
-  let normMin = Math.min(...normalised);
-  let normMax = Math.max(...normalised);
+  let normMin = minOf(normalised);
+  let normMax = maxOf(normalised);
   const normPad = normMax === normMin ? Math.max(Math.abs(normMin) * 0.05, 0.1) : (normMax - normMin) * 0.1;
   normMin -= normPad;
   normMax += normPad;
@@ -2005,6 +2259,8 @@ export function buildLrSweepOption({
       symbolSize: 7,
       lineStyle: { color: palette.observed, width: 2 },
       itemStyle: { color: palette.observed },
+      sampling: 'lttb',
+      samplingThreshold: 500,
       animation: false,
       markLine: { silent: true, symbol: 'none', data: markLineData },
     },
@@ -2017,6 +2273,8 @@ export function buildLrSweepOption({
       symbolSize: 6,
       lineStyle: { color: palette.calculated, width: 1.8, type: 'dashed' },
       itemStyle: { color: palette.calculated },
+      sampling: 'lttb',
+      samplingThreshold: 500,
       animation: false,
     },
   ];
@@ -2123,8 +2381,8 @@ export function buildLrSweepOption({
         start: zoom.start,
         end: zoom.end,
         filterMode: 'none',
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: false,
+        zoomOnMouseWheel: 'ctrl',
+        moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
     ],
@@ -2154,10 +2412,10 @@ export function LearningRateChart({
         zoom: { start: zoom.start, end: zoom.end },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sweep, palette, zoomed],
+    [sweep, palette],
   );
   const handlers = useMemo<ChartEventHandlers>(() => ({ datazoom: onDataZoom }), [onDataZoom]);
-  const { containerRef, failed, resetZoom, zoomBox } = useEChart(option, handlers);
+  const { containerRef, failed, resetZoom } = useEChart(option, handlers);
   const hasData = sweep.points.length > 0;
   const selectedLabel = sweep.selected
     ? `Selected lr ${fmtLr(sweep.selected.learningRate)} · raw loss ${fmtMetric(sweep.selected.loss, 2)} · loss / min ${fmtMetric(sweep.selected.normalised, 3)}`
@@ -2199,7 +2457,6 @@ export function LearningRateChart({
         failed={failed}
         fallback={<p>{selectedLabel}</p>}
         hidden={!hasData}
-        zoomBox={zoomBox}
       />
       <div className="chart-readout" aria-live="polite">
         {hasData ? selectedLabel : 'No per-trial sweep samples recorded.'}

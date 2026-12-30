@@ -4166,6 +4166,12 @@ kbd {
   position: relative;
   width: 100%;
   min-width: 0;
+  overflow: hidden;
+}
+
+.swarm-chart-scroll {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .chart-canvas {

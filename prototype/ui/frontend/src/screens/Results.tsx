@@ -849,31 +849,58 @@ function ConvergenceTab({
   const [xMode, setXMode] = useState<'iteration' | 'elapsed'>('iteration');
   const [showTable, setShowTable] = useState(false);
   const series = run.series;
-  const xFor = (point: (typeof series)[number]) => (xMode === 'iteration' ? point.index + 1 : point.elapsed_seconds);
-  const chartSeries = [
-    {
-      name: 'Best χ² so far',
-      color: 'var(--chart-observed)',
-      points: series.map((point) => ({ x: xFor(point), y: Number(point.best_so_far ?? point.best_chisqd) })),
-      area: true,
+  const seriesKey = series
+    .map((point) => `${point.index}:${point.elapsed_seconds}:${point.best_chisqd}:${point.best_so_far ?? ''}`)
+    .join('|');
+  const markersKey = run.markers
+    .map((marker) => `${marker.iteration_index}:${marker.kinds.join(',')}`)
+    .join('|');
+  const xFor = useCallback(
+    (point: (typeof series)[number]) => (xMode === 'iteration' ? point.index + 1 : point.elapsed_seconds),
+    [xMode],
+  );
+  const chartSeries = useMemo(
+    () => [
+      {
+        name: 'Best χ² so far',
+        color: 'var(--chart-observed)',
+        points: series.map((point) => ({ x: xFor(point), y: Number(point.best_so_far ?? point.best_chisqd) })),
+        area: true,
+      },
+      {
+        name: 'Iteration best',
+        color: 'var(--chart-calculated)',
+        points: series.map((point) => ({ x: xFor(point), y: Number(point.best_chisqd) })),
+        dashed: true,
+      },
+    ],
+    // seriesKey captures the plotted values; poll snapshots replace the array identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seriesKey, xFor],
+  );
+  const markers = useMemo(
+    () =>
+      run.markers.flatMap((marker) => {
+        const point = series.find((item) => item.index === marker.iteration_index);
+        if (!point) return [];
+        return marker.kinds.map((kind) => ({
+          x: xFor(point),
+          label: markerLabel(kind),
+          color: 'var(--chart-marker)',
+          dashed: true,
+        }));
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [markersKey, seriesKey, xFor],
+  );
+  const onSelectX = useCallback(
+    (value: number) => {
+      const point = series.find((item) => item.index + 1 === Math.round(value));
+      if (point) onSelectIndex(point.index);
     },
-    {
-      name: 'Iteration best',
-      color: 'var(--chart-calculated)',
-      points: series.map((point) => ({ x: xFor(point), y: Number(point.best_chisqd) })),
-      dashed: true,
-    },
-  ];
-  const markers = run.markers.flatMap((marker) => {
-    const point = series.find((item) => item.index === marker.iteration_index);
-    if (!point) return [];
-    return marker.kinds.map((kind) => ({
-      x: xFor(point),
-      label: markerLabel(kind),
-      color: 'var(--chart-marker)',
-      dashed: true,
-    }));
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seriesKey, onSelectIndex],
+  );
   const selectedPoint = series.find((point) => point.index === selectedIndex);
   const settings = run.provenance?.settings ?? {};
   const findLr = Boolean(settings.optimiser?.find_lr);
@@ -922,14 +949,7 @@ function ConvergenceTab({
           yLabel="χ²"
           logY={logY}
           selectedX={selectedPoint ? xFor(selectedPoint) : null}
-          onSelectX={
-            xMode === 'iteration'
-              ? (value) => {
-                  const point = series.find((item) => item.index + 1 === Math.round(value));
-                  if (point) onSelectIndex(point.index);
-                }
-              : undefined
-          }
+          onSelectX={xMode === 'iteration' ? onSelectX : undefined}
           ariaLabel="Convergence chart of best chi-squared per iteration"
         />
         <p className="field-hint">

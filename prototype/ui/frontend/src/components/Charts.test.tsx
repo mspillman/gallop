@@ -3,6 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { LearningRateResult, ProfileSeries, SwarmSeries } from '../types';
 
+if (typeof globalThis.PointerEvent === 'undefined') {
+  class PointerEventPolyfill extends MouseEvent {
+    pointerId: number;
+    isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  }
+  (globalThis as any).PointerEvent = PointerEventPolyfill;
+}
+
 const chartMocks = vi.hoisted(() => {
   const handlers = new Map<string, (params: any) => void>();
   const zrHandlers = new Map<string, (event: any) => void>();
@@ -20,7 +33,13 @@ const chartMocks = vi.hoisted(() => {
       off: vi.fn((name: string) => zrHandlers.delete(name)),
     })),
     containPixel: vi.fn(() => true),
-    convertFromPixel: vi.fn(() => 1.5),
+    convertFromPixel: vi.fn((_axis: any, pixel: number) => pixel / 10),
+    getOption: vi.fn(() => ({ dataZoom: [{ start: 0, end: 100 }] })),
+    getModel: vi.fn(() => ({
+      getComponent: () => ({
+        coordinateSystem: { getRect: () => ({ x: 0, y: 0, width: 300, height: 200 }) },
+      }),
+    })),
   };
   return {
     chart,
@@ -109,6 +128,8 @@ beforeEach(() => {
   chartMocks.chart.dispose.mockClear();
   chartMocks.handlers.clear();
   chartMocks.zrHandlers.clear();
+  chartMocks.chart.getOption.mockImplementation(() => ({ dataZoom: [{ start: 0, end: 100 }] }));
+  chartMocks.chart.convertFromPixel.mockImplementation((_axis: any, pixel: number) => pixel / 10);
 });
 
 afterEach(() => {
@@ -210,7 +231,12 @@ describe('chart components', () => {
     });
     const resetButton = screen.getByRole('button', { name: /Reset zoom/ });
     fireEvent.click(resetButton);
-    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({ type: 'dataZoom', start: 0, end: 100 });
+    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
+      type: 'dataZoom',
+      dataZoomIndex: 0,
+      start: 0,
+      end: 100,
+    });
   });
 
   it('renders a linked profile chart with series toggles, tooltip values and cursor readout', () => {
@@ -263,10 +289,74 @@ describe('chart components', () => {
     expect(option.yAxis.type).toBe('log');
     expect(screen.getByText('Best χ² so far')).toBeTruthy();
     expect(screen.getByText('Event')).toBeTruthy();
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        chartMocks.zrHandlers.get('click')?.({ offsetX: 200, offsetY: 120 });
+      });
+      expect(onSelectX).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(onSelectX).toHaveBeenCalledWith(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('enables Reset zoom when a box-zoom datazoom event only carries startValue/endValue', () => {
+    chartMocks.chart.getOption.mockImplementation(() => ({ dataZoom: [{ start: 25, end: 75 }] }));
+    render(<SwarmPlot data={swarmData} height={200} />);
+    const resetButton = screen.getByRole('button', { name: /Reset zoom/ });
+    expect((resetButton as HTMLButtonElement).disabled).toBe(true);
     act(() => {
-      chartMocks.zrHandlers.get('click')?.({ offsetX: 200, offsetY: 120 });
+      chartMocks.handlers.get('datazoom')?.({ startValue: 40, endValue: 60 });
     });
-    expect(onSelectX).toHaveBeenCalledWith(1);
+    expect((resetButton as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('dispatches a value-based box zoom from pointer drag and suppresses click selection', () => {
+    const { container } = render(<SwarmPlot data={swarmData} height={200} />);
+    const canvas = container.querySelector('.chart-canvas') as HTMLDivElement;
+    expect(canvas).toBeTruthy();
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 40, clientY: 20 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 40, clientY: 20 });
+    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
+      type: 'dataZoom',
+      dataZoomIndex: 0,
+      startValue: 1,
+      endValue: 4,
+    });
+    const option = lastOption();
+    expect(option.dataZoom[0].zoomOnMouseWheel).toBe('ctrl');
+    expect(option.dataZoom[0].moveOnMouseMove).toBe('shift');
+  });
+
+  it('does not fire click-to-select when a double click resets zoom', () => {
+    vi.useFakeTimers();
+    const onSelectX = vi.fn();
+    try {
+      render(
+        <LineChart
+          series={[{ name: 'Run', color: '#0072b2', points: [{ x: 1, y: 10 }, { x: 2, y: 5 }] }]}
+          markers={[]}
+          height={200}
+          xLabel="Iteration"
+          yLabel="χ²"
+          onSelectX={onSelectX}
+          ariaLabel="Double click test chart"
+        />,
+      );
+      act(() => {
+        chartMocks.zrHandlers.get('click')?.({ offsetX: 200, offsetY: 120 });
+        chartMocks.zrHandlers.get('dblclick')?.({ offsetX: 200, offsetY: 120 });
+        vi.advanceTimersByTime(300);
+      });
+      expect(onSelectX).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('renders a learning-rate sweep chart with raw, normalised and selected series', () => {
