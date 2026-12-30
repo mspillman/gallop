@@ -5083,3 +5083,13 @@ th[aria-sort='descending'] .sort-indicator {
     transform: none;
   }
 }
+
+.monitor-lr-inlay summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.monitor-lr-inlay[open] summary {
+  margin-bottom: 12px;
+}

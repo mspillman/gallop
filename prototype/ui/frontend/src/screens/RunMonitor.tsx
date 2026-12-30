@@ -17,7 +17,7 @@ import {
   Toggle,
 } from '../components/ui';
 import { Icon } from '../components/Icon';
-import { LineChart } from '../components/Charts';
+import { LearningRateChart, LineChart } from '../components/Charts';
 import { LivePlots } from '../components/LivePlots';
 import { IterationsTable } from '../components/IterationsTable';
 import type { LocalProgress, ResourceStats, RunSnapshot } from '../types';
@@ -500,6 +500,52 @@ function phaseText(status: string, phase: string): string {
     default:
       return phase || status;
   }
+}
+
+function LearningRateInlay({
+  result,
+  selectedLr,
+  status,
+  findLr,
+}: {
+  result: RunSnapshot['learning_rate'];
+  selectedLr: number | null;
+  status: RunSnapshot['status'];
+  findLr: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const hasSweep = Boolean(result && result.trial_values.length > 0 && result.losses.length > 0);
+  return (
+    <Card
+      title="Learning rate finder"
+      subtitle="Sweep curve and selected learning rate recorded during the pre-run search."
+      actions={selectedLr != null ? <Badge tone="primary">selected {formatNumber(selectedLr, 5)}</Badge> : null}
+    >
+      {hasSweep ? (
+        <details
+          className="monitor-lr-inlay"
+          onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
+          <summary>Show learning-rate sweep ({result!.trial_values.length} trials)</summary>
+          {open && (
+            <LearningRateChart
+              data={result!}
+              selectedLr={selectedLr ?? result!.learning_rate ?? null}
+              height={240}
+            />
+          )}
+        </details>
+      ) : (
+        <p className="muted">
+          {status === 'learning_rate'
+            ? 'Learning-rate search is running; the sweep curve will appear here when it completes.'
+            : findLr
+              ? 'No learning-rate sweep was recorded for this run.'
+              : 'Learning-rate search was disabled; the manual learning rate is used.'}
+        </p>
+      )}
+    </Card>
+  );
 }
 
 export function RunMonitorScreen({ runId }: { runId: string }) {
@@ -1193,6 +1239,13 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           </div>
         </Card>
       </div>
+
+      <LearningRateInlay
+        result={snapshot.learning_rate ?? null}
+        selectedLr={snapshot.selected_lr ?? snapshot.learning_rate?.learning_rate ?? null}
+        status={snapshot.status}
+        findLr={Boolean(snapshot.provenance?.settings?.optimiser?.find_lr)}
+      />
 
       <LivePlots
         key={snapshot.id}
