@@ -220,6 +220,22 @@ def test_get_loss_string_and_callable_variants() -> None:
         local.get_loss(chisqd, penalty, "xlogx", "constant"),
         ((torch.log(chisqd) * chisqd) + penalty).sum(),
     )
+    total = chisqd + penalty
+    assert torch.allclose(
+        local.get_loss(chisqd, penalty, "log_sum", "constant"),
+        torch.log(total.sum()),
+    )
+    assert torch.allclose(
+        local.get_loss(chisqd, penalty, "log_mean", "constant"),
+        torch.log(total.mean()),
+    )
+    for loss_name in ("log_sum", "log_mean"):
+        grad_input = chisqd.detach().clone().requires_grad_(True)
+        result = local.get_loss(grad_input, penalty, loss_name, "constant")
+        result.backward()
+        assert torch.isfinite(result)
+        assert grad_input.grad is not None
+        assert torch.isfinite(grad_input.grad).all()
     assert torch.allclose(
         local.get_loss(chisqd, penalty, None, "constant"), (chisqd + penalty).sum()
     )

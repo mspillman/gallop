@@ -439,7 +439,18 @@ class DashParser:
                 lattice=lattice,
             )
         except ValueError as exc:
-            raise ValueError(f"{filename}: {exc}") from exc
+            # DASH files may use short H-M aliases (e.g. "P 21/n") while
+            # supplying the unambiguous IT number and setting token separately.
+            if metadata.sg_setting is None:
+                raise ValueError(f"{filename}: {exc}") from exc
+            try:
+                space_group = resolve_space_group(
+                    it_number=metadata.sg_number,
+                    setting=metadata.sg_setting,
+                    lattice=lattice,
+                )
+            except ValueError:
+                raise ValueError(f"{filename}: {exc}") from exc
         return PxrdData(
             hkl=hkl,
             intensities=intensities,

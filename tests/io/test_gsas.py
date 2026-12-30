@@ -73,3 +73,43 @@ def test_gsas_parser_rejects_malformed_project(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(gsas, "index_gpx", lambda _filename: ({}, []))
     with pytest.raises(ValueError, match="synthetic.gpx"):
         gsas.GsasParser().parse("synthetic.gpx")
+
+
+def test_gsas_gpx_loader_preserves_non_standard_space_group_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-standard monoclinic setting is resolved and retained from the GPX phase."""
+    instrument = [{"Lam": ("Lam", 1.54056)}]
+    phase = {
+        "General": {
+            "SGData": {"SpGrp": "P 1 21/n 1"},
+            "Cell": ["Cell", 5.0, 6.0, 7.0, 90.0, 90.0, 90.0, 0],
+        },
+        "Pawley ref": [
+            [1, 0, 0, 1, 4.0, 22.0, 0.0, 100.0, 2.0],
+            [0, 1, 0, 1, 3.0, 30.0, 0.0, 80.0, 4.0],
+        ],
+    }
+    data = {
+        "Instrument": {"data": instrument},
+        "Phases": {"Famotidine": phase},
+        "Covariance": {
+            "data": {
+                "varyList": ["PWLref1", "PWLref2"],
+                "varyListStart": ["PWLref1", "PWLref2"],
+                "covMatrix": np.diag([4.0, 16.0]),
+            }
+        },
+    }
+    names = [
+        ["Covariance"],
+        ["Instrument", "a", "b", "c", "data"],
+        ["Phases", "Famotidine"],
+    ]
+    monkeypatch.setattr(gsas, "index_gpx", lambda _filename: (data, names))
+    parsed = gsas.GsasParser().parse("synthetic.gpx")
+    assert parsed.sg_number == 14
+    assert parsed.sg_setting == "b2"
+    assert parsed.sg_hermann_mauguin == "P 1 21/n 1"
+    assert parsed.space_group.choice == "b2"
+    assert parsed.space_group.is_standard is False

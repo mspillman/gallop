@@ -290,6 +290,32 @@ def read_gaussian_zmatrix(filename: str) -> ZMatrixData:
     )
 
 
+
+def rewrite_dash_zmatrix_atom_labels(
+    text: str, mapping: dict[str, str]
+) -> str:
+    """Rewrite atom labels in DASH Z-matrix text while preserving all numeric fields."""
+    if not mapping:
+        return text
+    output: list[str] = []
+    for line_no, line in enumerate(text.splitlines(keepends=True)):
+        if line_no < 3 or not line.strip():
+            output.append(line)
+            continue
+        fields = line.split()
+        if len(fields) >= 14:
+            indent = line[: len(line) - len(line.lstrip())]
+            newline = "\n" if line.endswith("\n") else ""
+            for index in range(13, len(fields)):
+                token = fields[index]
+                if token in mapping:
+                    fields[index] = mapping[token]
+            output.append(indent + "  ".join(fields) + newline)
+        else:
+            output.append(line)
+    return "".join(output)
+
+
 def load_zmatrix_data(filename: str, zmformat: str = "DASH") -> ZMatrixData:
     """Read a Z-matrix file in the requested format into a validated data record."""
     folded = zmformat.lower()

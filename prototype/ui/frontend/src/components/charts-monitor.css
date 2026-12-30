@@ -1,0 +1,120 @@
+/* Chart interactions, monitor resource panel and monitor/results navigation helpers. */
+
+.chart-canvas {
+  user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.chart-zoom-box {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+  border: 1px dashed var(--primary, #1d4ed8);
+  background: color-mix(in srgb, var(--primary, #1d4ed8) 12%, transparent);
+  border-radius: 2px;
+  z-index: 10;
+}
+
+.breadcrumb-row.breadcrumb-trail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.breadcrumb-sep {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.breadcrumb-current {
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.monitor-artifacts .artifact-list {
+  max-height: 200px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.resource-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resource-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.resource-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px 14px;
+}
+
+.resource-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.resource-metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.resource-metric-head strong {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resource-gpu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resource-gpu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.resource-gpu-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.resource-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}

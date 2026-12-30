@@ -92,6 +92,15 @@ class GsasParser:
             hermann_mauguin=space_group_name, lattice=lattice
         )
         sg_number = space_group.int_number
+        try:
+            profile = extract_gpx_profile(filename)
+        except (OSError, EOFError):
+            profile = None
+        profile_array = None
+        if profile is not None:
+            profile_array = np.column_stack(
+                [profile["x"], profile["observed"], profile["sigma"]]
+            )
         return PxrdData(
             hkl=hkl,
             intensities=intensities_mod,
@@ -104,6 +113,7 @@ class GsasParser:
             twotheta=None,
             dspacing=dspacing_array,
             sigma=None,
+            profile=profile_array,
             sg_setting=space_group.choice or None,
             sg_hermann_mauguin=space_group_name,
             original_sg_number=sg_number,
@@ -216,3 +226,102 @@ def get_gsas_inv_cov_matrix(
         np.diag(inv_sigma_mod) @ inv_cor_matrix @ np.diag(inv_sigma_mod)
     )
     return intensities_mod, inverse_covariance_matrix
+
+
+def extract_gpx_profile(filename: str) -> dict[str, np.ndarray] | None:
+    """Extract the observed/calculated powder profile stored in a trusted GSAS-II .gpx.
+
+    GSAS-II stores histogram arrays as a 2-D array with columns for 2θ,
+    observed intensity, weight/ESD helper, calculated intensity, background and
+    observed-minus-calculated difference. Returns ``None`` when the project has
+    no usable histogram profile.
+    """
+    with open(filename, "rb") as handle:
+        while True:
+            try:
+                data = pickle.load(handle)
+            except EOFError:
+                return None
+            head = data[0][0] if data and data[0] else None
+            if isinstance(head, str) and head.startswith("PWDR "):
+                entry = data[0][1] if len(data[0]) > 1 else None
+                if not isinstance(entry, (list, tuple)):
+                    return None
+                fit_range = None
+                for section in data[1:]:
+                    if (
+                        isinstance(section, (list, tuple))
+                        and len(section) >= 2
+                        and section[0] == "Limits"
+                    ):
+                        limits = section[1]
+                        if isinstance(limits, (list, tuple)) and len(limits) >= 2:
+                            candidate = limits[1]
+                            if (
+                                isinstance(candidate, (list, tuple))
+                                and len(candidate) >= 2
+                                and np.isfinite(float(candidate[0]))
+                                and np.isfinite(float(candidate[1]))
+                            ):
+                                fit_range = (
+                                    min(float(candidate[0]), float(candidate[1])),
+                                    max(float(candidate[0]), float(candidate[1])),
+                                )
+                        if isinstance(limits, (list, tuple)) and len(limits) >= 1 and fit_range is None:
+                            candidate = limits[0]
+                            if (
+                                isinstance(candidate, (list, tuple))
+                                and len(candidate) >= 2
+                                and np.isfinite(float(candidate[0]))
+                                and np.isfinite(float(candidate[1]))
+                            ):
+                                fit_range = (
+                                    min(float(candidate[0]), float(candidate[1])),
+                                    max(float(candidate[0]), float(candidate[1])),
+                                )
+                        break
+                raw = next(
+                    (
+                        item
+                        for item in entry
+                        if getattr(item, "ndim", None) == 2
+                        and getattr(item, "shape", (0, 0))[1] >= 2
+                    ),
+                    None,
+                )
+                if raw is None:
+                    return None
+                arr = np.ma.filled(np.asarray(raw, dtype=float), np.nan)
+                if arr.shape[0] > arr.shape[1]:
+                    arr = arr.T
+                if arr.shape[0] < 2 or arr.shape[1] < 2:
+                    return None
+                x = arr[0]
+                observed = arr[1]
+                valid = np.isfinite(x) & np.isfinite(observed)
+                if fit_range is not None:
+                    valid &= (x >= fit_range[0]) & (x <= fit_range[1])
+                if not np.any(valid):
+                    return None
+                x = x[valid]
+                order = np.argsort(x)
+                x = x[order]
+                observed = observed[order]
+                calculated = arr[3][valid][order] if arr.shape[0] >= 4 else None
+                background = arr[4][valid][order] if arr.shape[0] >= 5 else None
+                sigma = np.sqrt(np.maximum(observed, 1.0))
+                residual = None
+                if calculated is not None:
+                    residual = (observed - calculated) / sigma
+                result: dict[str, np.ndarray] = {
+                    "x": x,
+                    "observed": observed,
+                    "sigma": sigma,
+                }
+                if calculated is not None:
+                    result["calculated"] = calculated
+                if background is not None:
+                    result["background"] = background
+                if residual is not None:
+                    result["residual"] = residual
+                return result

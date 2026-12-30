@@ -1,0 +1,720 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { api, ApiError } from './api';
+import type {
+  Draft,
+  DraftEnvelope,
+  ExampleSummary,
+  Issue,
+  Preset,
+  RunSnapshot,
+  SettingsSchema,
+  SystemInfo,
+  ValidationResult,
+  WorkspaceOverview,
+} from './types';
+import { changedSettingsPaths, deepClone, valuesEqual } from './utils';
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  tone: 'success' | 'error' | 'info' | 'warning';
+  action?: { label: string; onClick: () => void };
+  persistent?: boolean;
+}
+
+/**
+ * True when the draft holds anything a user would lose by loading an example or resetting it:
+ * files, an example/preset selection, acknowledgements, or settings/launch values that differ
+ * from the packaged defaults.
+ */
+export function draftHasContent(draft: Draft | null, schema: SettingsSchema | null): boolean {
+  if (!draft) return false;
+  if (draft.files.length > 0) return true;
+  if (draft.example_id) return true;
+  if (draft.preset_id) return true;
+  if (draft.acknowledgements.length > 0) return true;
+  if (draft.h_torsion_choice) return true;
+  if (!schema) return false;
+  if (changedSettingsPaths(schema, draft.settings, schema.defaults).length > 0) return true;
+  const launchDefaults = schema.launch_defaults as unknown as Record<string, any>;
+  const launch = draft.launch as unknown as Record<string, any>;
+  return Object.keys(launchDefaults).some((key) => !valuesEqual(launch[key], launchDefaults[key]));
+}
+
+interface AppStateValue {
+  bootstrapping: boolean;
+  bootstrapError: string | null;
+  retryBootstrap: () => void;
+  system: SystemInfo | null;
+  schema: SettingsSchema | null;
+  examples: ExampleSummary[];
+  presets: Preset[];
+  reloadPresets: () => Promise<void>;
+  theme: 'light' | 'dark';
+  toggleTheme: () => void;
+  toasts: ToastItem[];
+  pushToast: (message: string, tone?: ToastItem['tone'], options?: { action?: ToastItem['action']; persistent?: boolean }) => void;
+  dismissToast: (id: number) => void;
+
+  workspaces: WorkspaceOverview[];
+  workspaceId: string | null;
+  workspace: WorkspaceOverview | null;
+  setWorkspaceId: (id: string) => void;
+  reloadWorkspaces: () => Promise<void>;
+  createWorkspace: (name: string) => Promise<WorkspaceOverview>;
+
+  draft: Draft | null;
+  version: number | null;
+  validation: ValidationResult | null;
+  validating: boolean;
+  savingState: 'idle' | 'saving' | 'saved' | 'error';
+  saveError: string | null;
+  saveIssues: Issue[];
+  conflict: DraftEnvelope | null;
+  reloadWorkspace: () => Promise<void>;
+  resolveConflictReload: () => void;
+  resolveConflictKeepLocal: () => Promise<void>;
+  updateDraft: (mutator: (draft: Draft) => void) => void;
+  applyDraft: (envelope: DraftEnvelope, options?: { validate?: boolean }) => Promise<void>;
+  loadExample: (exampleId: string) => Promise<void>;
+  quickSolve: (exampleId?: string | null) => Promise<string>;
+  resetDraft: () => Promise<boolean>;
+  refreshValidation: () => Promise<void>;
+  flushSave: () => Promise<void>;
+
+  activeRun: RunSnapshot | null;
+  refreshActiveRun: () => Promise<void>;
+}
+
+const AppStateContext = createContext<AppStateValue | null>(null);
+
+function readTheme(): 'light' | 'dark' {
+  const attr = document.documentElement.getAttribute('data-theme');
+  return attr === 'dark' ? 'dark' : 'light';
+}
+
+export function AppStateProvider({ children }: { children: ReactNode }) {
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [bootstrapNonce, setBootstrapNonce] = useState(0);
+  const [system, setSystem] = useState<SystemInfo | null>(null);
+  const [schema, setSchema] = useState<SettingsSchema | null>(null);
+  const [examples, setExamples] = useState<ExampleSummary[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceOverview[]>([]);
+  const [workspaceId, setWorkspaceIdState] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceOverview | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [version, setVersion] = useState<number | null>(null);
+  const [validation, setValidation] = useState<ValidationResult | null>(null);
+  const [validating, setValidating] = useState(false);
+  const [savingState, setSavingState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveIssues, setSaveIssues] = useState<Issue[]>([]);
+  const [conflict, setConflict] = useState<DraftEnvelope | null>(null);
+  const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [activeRun, setActiveRun] = useState<RunSnapshot | null>(null);
+
+  const draftRef = useRef<Draft | null>(null);
+  const versionRef = useRef<number | null>(null);
+  const workspaceIdRef = useRef<string | null>(null);
+  const saveTimer = useRef<number | null>(null);
+  const validateTimer = useRef<number | null>(null);
+  const toastCounter = useRef(1);
+  const validationSeq = useRef(0);
+  const validatedDraftRef = useRef<Draft | null>(null);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback<AppStateValue['pushToast']>(
+    (message, tone = 'info', options) => {
+      const id = toastCounter.current;
+      toastCounter.current += 1;
+      setToasts((current) => [...current.slice(-2), { id, message, tone, ...options }]);
+      if (!options?.persistent) {
+        window.setTimeout(() => {
+          setToasts((current) => current.filter((item) => item.id !== id));
+        }, tone === 'error' ? 9000 : 6000);
+      }
+    },
+    [],
+  );
+
+  const toggleTheme = useCallback(() => {
+    setTheme((current) => {
+      const next = current === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try {
+        localStorage.setItem('gallop-theme', next);
+      } catch {
+        /* ignore storage failures */
+      }
+      return next;
+    });
+  }, []);
+
+  const setDraftBoth = useCallback((next: Draft | null) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  const setVersionBoth = useCallback((next: number | null) => {
+    versionRef.current = next;
+    setVersion(next);
+  }, []);
+
+  const applyValidation = useCallback((result: ValidationResult) => {
+    setValidation(result);
+  }, []);
+
+  const validateDraft = useCallback(
+    async (ws: string, current: Draft) => {
+      const seq = validationSeq.current + 1;
+      validationSeq.current = seq;
+      setValidating(true);
+      try {
+        const result = await api.validate(ws, current);
+        if (validationSeq.current === seq) {
+          validatedDraftRef.current = current;
+          applyValidation(result);
+        }
+      } catch (error) {
+        if (validationSeq.current === seq) {
+          const message = error instanceof Error ? error.message : 'Validation failed';
+          applyValidation({
+            ready: false,
+            issues: [
+              {
+                path: 'files',
+                severity: 'error',
+                code: 'validation_request_failed',
+                message,
+                action: 'Check that the local server is running, then retry.',
+              },
+            ],
+            structure: null,
+            derived_name: current.launch.structure_name || '',
+            slug: '',
+            backend_preview: null,
+            planned: {},
+            changed_fields: [],
+          });
+        }
+      } finally {
+        if (validationSeq.current === seq) setValidating(false);
+      }
+    },
+    [applyValidation],
+  );
+
+  const reloadWorkspaces = useCallback(async () => {
+    const list = await api.listWorkspaces();
+    setWorkspaces(list);
+  }, []);
+
+  const loadWorkspace = useCallback(
+    async (id: string) => {
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
+      validatedDraftRef.current = null;
+      setSavingState('idle');
+      setSaveError(null);
+      setSaveIssues([]);
+      setConflict(null);
+      const [overview, envelope] = await Promise.all([api.getWorkspace(id), api.getDraft(id)]);
+      setWorkspace(overview);
+      setDraftBoth(envelope.draft);
+      setVersionBoth(envelope.version);
+      setSavingState('saved');
+      await validateDraft(id, envelope.draft);
+    },
+    [setDraftBoth, setVersionBoth, validateDraft],
+  );
+
+  // Bootstrap system/schema/examples/presets/workspaces.
+  useEffect(() => {
+    let cancelled = false;
+    setBootstrapping(true);
+    setBootstrapError(null);
+    (async () => {
+      try {
+        const [systemData, schemaData, exampleData, presetData, workspaceList] = await Promise.all([
+          api.getSystem(),
+          api.getSettingsSchema(),
+          api.getExamples(),
+          api.listPresets(),
+          api.listWorkspaces(),
+        ]);
+        if (cancelled) return;
+        setSystem(systemData);
+        setSchema(schemaData);
+        setExamples(exampleData);
+        setPresets(presetData);
+        setWorkspaces(workspaceList);
+        let stored: string | null = null;
+        try {
+          stored = localStorage.getItem('gallop-workspace');
+        } catch {
+          stored = null;
+        }
+        const chosen = workspaceList.find((item) => item.id === stored) ?? workspaceList[0];
+        const id = chosen?.id ?? workspaceList[0]?.id ?? null;
+        workspaceIdRef.current = id;
+        setWorkspaceIdState(id);
+        if (id) {
+          await loadWorkspace(id);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setBootstrapError(error instanceof Error ? error.message : 'Could not initialise the app.');
+        }
+      } finally {
+        if (!cancelled) setBootstrapping(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapNonce, loadWorkspace]);
+
+  const retryBootstrap = useCallback(() => setBootstrapNonce((n) => n + 1), []);
+
+  const refreshActiveRun = useCallback(async () => {
+    const id = workspaceIdRef.current;
+    if (!id) return;
+    try {
+      const runs = await api.listRuns({ workspace: id, status: 'active' });
+      const running = runs.find((run) => run.status !== 'queued');
+      setActiveRun(running ?? runs[0] ?? null);
+    } catch {
+      /* keep previous active pill on transient errors */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    let cancelled = false;
+    refreshActiveRun();
+    const timer = window.setInterval(() => {
+      if (!cancelled) refreshActiveRun();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [workspaceId, refreshActiveRun]);
+
+  useEffect(() => {
+    document.title = activeRun
+      ? `GALLOP — ${activeRun.status} ${Math.round((activeRun.progress_fraction ?? 0) * 100)}%`
+      : 'GALLOP';
+  }, [activeRun]);
+
+  const flushSave = useCallback(async () => {
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    const currentDraft = draftRef.current;
+    const ws = workspaceIdRef.current;
+    if (!currentDraft || !ws) return;
+    setSavingState('saving');
+    try {
+      const envelope = await api.putDraft(ws, currentDraft, versionRef.current);
+      if (workspaceIdRef.current !== ws) return;
+      setVersionBoth(envelope.version);
+      setConflict(null);
+      setSaveError(null);
+      setSaveIssues([]);
+      setSavingState('saved');
+      if (draftRef.current === currentDraft && validatedDraftRef.current !== currentDraft) {
+        await validateDraft(ws, currentDraft);
+      }
+    } catch (error) {
+      if (workspaceIdRef.current !== ws) return;
+      setSavingState('error');
+      if (error instanceof ApiError && error.status === 409 && error.extra?.current) {
+        setConflict(error.extra.current as DraftEnvelope);
+      } else if (error instanceof ApiError) {
+        setSaveError(error.message);
+        setSaveIssues(error.issues);
+      } else {
+        setSaveError(error instanceof Error ? error.message : 'Could not save the draft run.');
+      }
+    }
+  }, [setVersionBoth, validateDraft]);
+
+  const scheduleSave = useCallback(() => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null;
+      void flushSave();
+    }, 450);
+  }, [flushSave]);
+
+  const scheduleValidation = useCallback(
+    (ws: string, current: Draft) => {
+      if (validateTimer.current !== null) window.clearTimeout(validateTimer.current);
+      validateTimer.current = window.setTimeout(() => {
+        validateTimer.current = null;
+        if (workspaceIdRef.current === ws && draftRef.current === current) {
+          void validateDraft(ws, current);
+        }
+      }, 300);
+    },
+    [validateDraft],
+  );
+
+  const updateDraft = useCallback(
+    (mutator: (draft: Draft) => void) => {
+      const current = draftRef.current;
+      if (!current) return;
+      const next = deepClone(current);
+      mutator(next);
+      draftRef.current = next;
+      setDraft(next);
+      validatedDraftRef.current = null;
+      setSavingState('saving');
+      scheduleSave();
+      const ws = workspaceIdRef.current;
+      if (ws) scheduleValidation(ws, next);
+    },
+    [scheduleSave, scheduleValidation],
+  );
+
+  const applyDraft = useCallback(
+    async (envelope: DraftEnvelope, options?: { validate?: boolean }) => {
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
+      validatedDraftRef.current = null;
+      setConflict(null);
+      setSaveError(null);
+      setSaveIssues([]);
+      setDraftBoth(envelope.draft);
+      setVersionBoth(envelope.version);
+      setSavingState('saved');
+      const ws = workspaceIdRef.current;
+      if (ws && options?.validate !== false) {
+        await validateDraft(ws, envelope.draft);
+      }
+    },
+    [setDraftBoth, setVersionBoth, validateDraft],
+  );
+
+  const loadExample = useCallback(
+    async (exampleId: string) => {
+      const ws = workspaceIdRef.current;
+      if (!ws) return;
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
+      const envelope = await api.loadExample(ws, exampleId);
+      await applyDraft(envelope);
+      const overview = await api.getWorkspace(ws);
+      setWorkspace(overview);
+      const name = examples.find((item) => item.id === exampleId)?.name ?? 'Example';
+      pushToast(`Loaded ${name} into the workspace draft run.`, 'success');
+    },
+    [applyDraft, examples, pushToast],
+  );
+
+  /**
+   * Load (optionally) a packaged example, then launch the draft with the server-side defaults,
+   * skipping the Review step. Returns the new run id so callers can navigate to the monitor.
+   */
+  const quickSolve = useCallback(
+    async (exampleId?: string | null): Promise<string> => {
+      const ws = workspaceIdRef.current;
+      if (!ws) throw new Error('No workspace is selected.');
+      let targetDraft = draftRef.current;
+      if (exampleId) {
+        const envelope = await api.loadExample(ws, exampleId);
+        targetDraft = envelope.draft;
+        await applyDraft(envelope, { validate: false });
+        const overview = await api.getWorkspace(ws);
+        setWorkspace(overview);
+      }
+      if (!targetDraft) throw new Error('There is no draft run to launch yet.');
+      const result = await api.validate(ws, targetDraft);
+      applyValidation(result);
+      const blocking = result.issues.filter(
+        (issue) => issue.severity === 'error' || issue.requires_ack,
+      );
+      if (!result.ready || blocking.length > 0) {
+        throw new Error(
+          'This draft run is not ready to launch — resolve the blocking issues in Setup first.',
+        );
+      }
+      const response = await api.launchRun(ws, false, targetDraft);
+      await refreshActiveRun();
+      pushToast('Run launched with default settings.', 'success');
+      return response.run_id;
+    },
+    [applyDraft, applyValidation, pushToast, refreshActiveRun],
+  );
+
+  const resetDraft = useCallback(async (): Promise<boolean> => {
+    const ws = workspaceIdRef.current;
+    if (!ws || !schema) return false;
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    if (validateTimer.current !== null) {
+      window.clearTimeout(validateTimer.current);
+      validateTimer.current = null;
+    }
+    const fresh: Draft = {
+      source: 'upload',
+      example_id: null,
+      program: 'DASH',
+      files: [],
+      settings: deepClone(schema.defaults),
+      launch: deepClone(schema.launch_defaults),
+      h_torsion_choice: null,
+      acknowledgements: [],
+      preset_id: null,
+    };
+    try {
+      const envelope = await api.putDraft(ws, fresh, versionRef.current);
+      await applyDraft(envelope);
+      pushToast('Started a fresh draft run with library defaults.', 'info');
+      return true;
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Could not reset the draft run.', 'error');
+      return false;
+    }
+  }, [applyDraft, pushToast, schema]);
+
+  const refreshValidation = useCallback(async () => {
+    const ws = workspaceIdRef.current;
+    const current = draftRef.current;
+    if (ws && current) await validateDraft(ws, current);
+  }, [validateDraft]);
+
+  const setWorkspaceId = useCallback(
+    (id: string) => {
+      if (id === workspaceIdRef.current) return;
+      void (async () => {
+        try {
+          await flushSave();
+        } catch {
+          /* flushSave handles its own errors */
+        }
+        if (id === workspaceIdRef.current) return;
+        if (saveTimer.current !== null) {
+          window.clearTimeout(saveTimer.current);
+          saveTimer.current = null;
+        }
+        if (validateTimer.current !== null) {
+          window.clearTimeout(validateTimer.current);
+          validateTimer.current = null;
+        }
+        workspaceIdRef.current = id;
+        setWorkspaceIdState(id);
+        try {
+          localStorage.setItem('gallop-workspace', id);
+        } catch {
+          /* ignore */
+        }
+        void loadWorkspace(id).catch((error) => {
+          pushToast(error instanceof Error ? error.message : 'Could not load workspace.', 'error');
+        });
+      })();
+    },
+    [flushSave, loadWorkspace, pushToast],
+  );
+
+  const createWorkspace = useCallback(
+    async (name: string) => {
+      const created = await api.createWorkspace(name);
+      try {
+        await flushSave();
+      } catch {
+        /* flushSave handles its own errors */
+      }
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (validateTimer.current !== null) {
+        window.clearTimeout(validateTimer.current);
+        validateTimer.current = null;
+      }
+      await reloadWorkspaces();
+      workspaceIdRef.current = created.id;
+      setWorkspaceIdState(created.id);
+      try {
+        localStorage.setItem('gallop-workspace', created.id);
+      } catch {
+        /* ignore */
+      }
+      await loadWorkspace(created.id);
+      pushToast(`Workspace “${created.name}” created.`, 'success');
+      return created;
+    },
+    [flushSave, loadWorkspace, pushToast, reloadWorkspaces],
+  );
+
+  const reloadPresets = useCallback(async () => {
+    const list = await api.listPresets();
+    setPresets(list);
+  }, []);
+
+  const reloadWorkspace = useCallback(async () => {
+    const ws = workspaceIdRef.current;
+    if (!ws) return;
+    await loadWorkspace(ws);
+  }, [loadWorkspace]);
+
+  const resolveConflictReload = useCallback(() => {
+    const ws = workspaceIdRef.current;
+    const current = conflict;
+    setConflict(null);
+    if (current) {
+      setDraftBoth(current.draft);
+      setVersionBoth(current.version);
+      setSavingState('saved');
+    } else if (ws) {
+      void loadWorkspace(ws);
+    }
+  }, [conflict, loadWorkspace, setDraftBoth, setVersionBoth]);
+
+  const resolveConflictKeepLocal = useCallback(async () => {
+    setConflict(null);
+    const ws = workspaceIdRef.current;
+    const current = draftRef.current;
+    if (!ws || !current) return;
+    try {
+      const latest = await api.getDraft(ws);
+      const envelope = await api.putDraft(ws, current, latest.version);
+      setVersionBoth(envelope.version);
+      setSavingState('saved');
+      pushToast('Kept local changes and saved over the remote draft run.', 'success');
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Could not save local changes.', 'error');
+    }
+  }, [pushToast, setVersionBoth]);
+
+  const value = useMemo<AppStateValue>(
+    () => ({
+      bootstrapping,
+      bootstrapError,
+      retryBootstrap,
+      system,
+      schema,
+      examples,
+      presets,
+      reloadPresets,
+      theme,
+      toggleTheme,
+      toasts,
+      pushToast,
+      dismissToast,
+      workspaces,
+      workspaceId,
+      workspace,
+      setWorkspaceId,
+      reloadWorkspaces,
+      createWorkspace,
+      draft,
+      version,
+      validation,
+      validating,
+      savingState,
+      saveError,
+      saveIssues,
+      conflict,
+      reloadWorkspace,
+      resolveConflictReload,
+      resolveConflictKeepLocal,
+      updateDraft,
+      applyDraft,
+      loadExample,
+      quickSolve,
+      resetDraft,
+      refreshValidation,
+      flushSave,
+      activeRun,
+      refreshActiveRun,
+    }),
+    [
+      bootstrapping,
+      bootstrapError,
+      retryBootstrap,
+      system,
+      schema,
+      examples,
+      presets,
+      reloadPresets,
+      theme,
+      toggleTheme,
+      toasts,
+      pushToast,
+      dismissToast,
+      workspaces,
+      workspaceId,
+      workspace,
+      setWorkspaceId,
+      reloadWorkspaces,
+      createWorkspace,
+      draft,
+      version,
+      validation,
+      validating,
+      savingState,
+      saveError,
+      saveIssues,
+      conflict,
+      reloadWorkspace,
+      resolveConflictReload,
+      resolveConflictKeepLocal,
+      updateDraft,
+      applyDraft,
+      loadExample,
+      quickSolve,
+      resetDraft,
+      refreshValidation,
+      flushSave,
+      activeRun,
+      refreshActiveRun,
+    ],
+  );
+
+  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+}
+
+export function useApp(): AppStateValue {
+  const value = useContext(AppStateContext);
+  if (!value) throw new Error('useApp must be used inside AppStateProvider');
+  return value;
+}

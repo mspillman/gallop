@@ -1,0 +1,314 @@
+/* Restraint atom picking: 3D viewer fallback atom list and picker controls. */
+
+.viewer-with-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.viewer-pick-fallback {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.viewer-pick-fallback-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.viewer-pick-fallback-head strong {
+  font-size: 12.5px;
+}
+
+.viewer-pick-fallback-head span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.viewer-pick-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.viewer-pick-group-name {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.viewer-pick-atoms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.viewer-pick-atom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.viewer-pick-atom:hover:not(:disabled),
+.viewer-pick-atom:focus-visible {
+  border-color: var(--primary-border);
+  background: var(--primary-subtle);
+  color: var(--text);
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+}
+
+.viewer-pick-atom:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.viewer-pick-atom.is-picked {
+  border-color: var(--primary-fill);
+  background: var(--primary-subtle);
+  color: var(--text);
+  font-weight: 650;
+}
+
+.viewer-pick-atom.is-disabled,
+.viewer-pick-atom:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.viewer-pick-atom-el {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.restraint-picker {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.restraint-picker-empty {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.restraint-picker-empty-title {
+  font-weight: 650;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.restraint-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.restraint-picker-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12.5px;
+}
+
+.restraint-picker-title .muted {
+  font-size: 11.5px;
+}
+
+.restraint-picker-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.restraint-picker-tools .toggle-row {
+  align-items: center;
+}
+
+.picker-slots {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.picker-slot-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.picker-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 8px 2px 3px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-inset);
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.picker-slot.is-filled {
+  border-style: solid;
+  border-color: var(--primary-border);
+  background: var(--primary-subtle);
+  color: var(--text);
+}
+
+.picker-slot-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.picker-slot.is-filled .picker-slot-index {
+  background: var(--primary-fill);
+  color: var(--on-primary);
+}
+
+.picker-slot-value {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.picker-slot-zm {
+  font-size: 10px;
+  color: var(--text-muted);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.restraint-pick-button {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.restraint-head-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@media (max-width: 760px) {
+  .restraint-picker-head {
+    align-items: flex-start;
+  }
+
+  .restraint-picker-tools {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+/* Always-active restraint picking: row activation and active target styling. */
+
+.restraint-row.is-active {
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 1px var(--primary-subtle);
+}
+
+.restraint-index-button {
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 1px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.restraint-index-button:hover {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+
+.restraint-index-button.is-active {
+  border-color: var(--primary);
+  background: var(--primary-subtle);
+  color: var(--text);
+}
+
+.restraint-index-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.restraint-row[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.viewer-pick-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 6px 10px;
+}
+
+.viewer-pick-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 2px 0;
+}
+
+.viewer-pick-details[open] > summary {
+  margin-bottom: 6px;
+}
+
+.viewer-pick-details .viewer-pick-fallback {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  max-height: 210px;
+}

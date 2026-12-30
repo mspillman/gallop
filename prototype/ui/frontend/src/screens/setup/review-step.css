@@ -1,0 +1,38 @@
+/* Review & launch step: consistent card hierarchy and equal-height grid cards. */
+
+.review-step .review-status-card .card-body {
+  gap: 12px;
+}
+
+.review-step .review-grid {
+  align-items: stretch;
+}
+
+.review-step .review-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.review-step .review-card > .card-body {
+  flex: 1;
+  gap: 12px;
+}
+
+.review-step .review-card .card-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.review-step .review-card .card-body > .field-hint:first-child {
+  margin-top: 0;
+}
+
+.review-step .review-hardware-card .banner {
+  margin-top: 2px;
+}
+
+.review-step .review-actions {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
