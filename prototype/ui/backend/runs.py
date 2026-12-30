@@ -257,7 +257,7 @@ class RunManager:
         raw = _read_json(run_dir / "snapshot.json")
         if raw is None:
             raise FileNotFoundError(f"Run {run_id!r} snapshot is unreadable")
-        return RunSnapshot.model_validate(raw)
+        return RunSnapshot.model_validate(_normalise_program_key(raw))
 
     def list_runs(
         self,
@@ -287,7 +287,7 @@ class RunManager:
                         raw = _read_json(run_dir / "snapshot.json")
                     if raw is None:
                         continue
-                    snapshots.append(RunSnapshot.model_validate(raw))
+                    snapshots.append(RunSnapshot.model_validate(_normalise_program_key(raw)))
         if status:
             wanted = {part.strip() for part in status.split(",") if part.strip()}
             filtered: list[RunSnapshot] = []
@@ -1697,9 +1697,21 @@ class RunManager:
         )
 
 
+
+def _normalise_program_key(value: Any) -> Any:
+    """Migrate legacy ``programme`` keys in old saved snapshots to ``program``."""
+    if isinstance(value, dict):
+        if "programme" in value and "program" not in value:
+            value = dict(value)
+            value["program"] = value.pop("programme")
+        return {key: _normalise_program_key(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_normalise_program_key(item) for item in value]
+    return value
+
 def get_snapshot_from_disk(run_dir: Path) -> dict[str, Any]:
     """Read a snapshot JSON from a run directory."""
     raw = _read_json(run_dir / "snapshot.json")
     if raw is None:
         raise FileNotFoundError(f"Run snapshot missing in {run_dir.name}")
-    return raw
+    return _normalise_program_key(raw)
