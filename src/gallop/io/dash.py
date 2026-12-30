@@ -441,7 +441,12 @@ class DashParser:
         except ValueError as exc:
             # DASH files may use short H-M aliases (e.g. "P 21/n") while
             # supplying the unambiguous IT number and setting token separately.
-            if metadata.sg_setting is None:
+            # Only fall back for an unknown H-M spelling; inconsistent metadata
+            # must still fail rather than being silently coerced.
+            is_unknown_symbol = str(exc).startswith(
+                "unknown Hermann-Mauguin space-group symbol"
+            )
+            if metadata.sg_setting is None or not is_unknown_symbol:
                 raise ValueError(f"{filename}: {exc}") from exc
             try:
                 space_group = resolve_space_group(
