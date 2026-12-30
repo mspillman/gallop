@@ -57,21 +57,6 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
             </div>
           </Field>
         </div>
-        <div className="identity-toggle">
-          <Toggle
-            checked={ignoreH}
-            changed={ignoreHChanged}
-            onChange={(checked) =>
-              updateDraft((next) => {
-                next.settings.structure.ignore_H_atoms = checked;
-                if (!checked) next.h_torsion_choice = null;
-              })
-            }
-            label="Remove H atoms for speed"
-            description="Exclude hydrogens from refinement where Z-matrix torsions allow. Torsions defined through H require an explicit choice below."
-            help="Hydrogen removal reduces degrees of freedom. If a Z-matrix defines refinable torsions via H atoms, GALLOP will ask before overriding your choice."
-          />
-        </div>
         <div className="identity-summary">
           <span>
             <Icon name="file" size={14} /> Display name <strong>{derivedName}</strong>
@@ -226,6 +211,21 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
         title="Fragments & degrees of freedom"
         subtitle="Displayed DoF follows the existing app convention (one redundant rotation removed when four rotation DoF apply)."
       >
+        <div className="identity-toggle fragment-hydrogen-toggle">
+          <Toggle
+            checked={ignoreH}
+            changed={ignoreHChanged}
+            onChange={(checked) =>
+              updateDraft((next) => {
+                next.settings.structure.ignore_H_atoms = checked;
+                if (!checked) next.h_torsion_choice = null;
+              })
+            }
+            label="Remove H atoms for speed"
+            description="Exclude hydrogens from refinement where Z-matrix torsions allow. Torsions defined through H require an explicit choice below."
+            help="Hydrogen removal reduces degrees of freedom. If a Z-matrix defines refinable torsions via H atoms, GALLOP will ask before overriding your choice."
+          />
+        </div>
         {!structure || structure.fragments.length === 0 ? (
           <EmptyState icon="sliders" compact title="No parsed fragments yet">
             Add at least one <code>.zmatrix</code> file in Data.

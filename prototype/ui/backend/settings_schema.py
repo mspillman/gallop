@@ -57,7 +57,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "run.n_GALLOP_iters": {
         "label": "Iterations per GALLOP run",
-        "description": "Local-optimisation iterations performed within each GALLOP run.",
+        "description": "Outer-loop iterations performed in each GALLOP run. Each outer iteration updates the particle swarms; this is separate from the local-optimiser (LO) steps executed per iteration.",
         "level": "standard",
         "kind": "int",
         "min": 1,
@@ -101,13 +101,13 @@ FIELD_META: dict[str, dict[str, Any]] = {
     "calculation.include_PO": {
         "label": "Include preferred orientation correction",
         "description": "Refine a preferred-orientation correction along a Miller axis.",
-        "level": "advanced",
+        "level": "standard",
         "kind": "bool",
     },
     "calculation.PO_axis": {
         "label": "PO axis (h, k, l)",
         "description": "Three integer Miller indices for the preferred-orientation axis, for example 0, 0, 1.",
-        "level": "advanced",
+        "level": "standard",
         "kind": "int_tuple",
         "unit": "h k l",
     },
@@ -124,13 +124,13 @@ FIELD_META: dict[str, dict[str, Any]] = {
     "calculation.include_dw_factors": {
         "label": "Include Debye-Waller factors",
         "description": "Include Debye-Waller factors in χ² calculations.",
-        "level": "advanced",
+        "level": "standard",
         "kind": "bool",
     },
     "calculation.percentage_cutoff": {
         "label": "Correlation cutoff",
         "description": "Ignore reflection correlations below this percentage in the inverse covariance matrix.",
-        "level": "advanced",
+        "level": "standard",
         "kind": "float",
         "unit": "%",
         "min": 0,

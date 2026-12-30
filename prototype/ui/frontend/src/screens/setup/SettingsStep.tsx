@@ -77,7 +77,6 @@ export function SettingsStep({
 }) {
   const { draft, updateDraft, validation, schema, system, presets, pushToast } = useApp();
   const [level, setLevelState] = useState<DetailLevel>(readDetailLevel);
-  const [showOnlyChanged, setShowOnlyChanged] = useState(false);
   const [previewPreset, setPreviewPreset] = useState<Preset | null>(null);
   const fieldMap = useMemo(() => {
     const map = new Map<string, SettingsFieldMeta>();
@@ -142,9 +141,7 @@ export function SettingsStep({
   };
 
   const visible = (path: string, meta?: SettingsFieldMeta): boolean => {
-    if (meta && LEVEL_ORDER[meta.level] > LEVEL_ORDER[level]) return false;
-    if (showOnlyChanged && !changedSet.has(path)) return false;
-    return true;
+    return !meta || LEVEL_ORDER[meta.level] <= LEVEL_ORDER[level];
   };
 
   const renderField = (path: string, options?: { label?: string; hint?: string }) => {
@@ -404,45 +401,14 @@ export function SettingsStep({
   return (
     <div className="step-content">
       <Card
-        title="Presets"
-        subtitle="Presets fill the draft run with a named bundle of settings and launch options. A diff preview is shown before applying."
+        title="Settings"
+        subtitle="Choose the detail level and optionally apply a saved preset."
         actions={
           <Button variant="secondary" size="sm" icon="plus" onClick={onSavePreset}>
             Save as preset
           </Button>
         }
       >
-        <div className="preset-list">
-          {presets.map((preset) => {
-            const active = draft.preset_id === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                className={`preset-card ${active ? 'is-active' : ''}`}
-                onClick={() => setPreviewPreset(preset)}
-              >
-                <div className="preset-head">
-                  <strong>{preset.name}</strong>
-                  {preset.source === 'builtin' ? (
-                    <Badge tone={active ? 'primary' : 'neutral'}>{active ? 'Applied' : 'Built-in'}</Badge>
-                  ) : (
-                    <Badge tone="teal">User</Badge>
-                  )}
-                  {preset.illustrative && <Badge tone="warning">Illustrative</Badge>}
-                </div>
-                <p>{preset.description}</p>
-                <div className="preset-meta">
-                  <span>{preset.changed_count} changed from default</span>
-                  <span>
-                    {preset.settings.run?.n_GALLOP_runs} × {preset.settings.run?.n_GALLOP_iters} iters ·{' '}
-                    {formatCompact((preset.settings.pso?.n_swarms ?? 0) * (preset.settings.pso?.swarm_size ?? 0))} particles
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
         <div className="settings-toolbar">
           <div className="row-gap-md wrap">
             <div className="level-control">
@@ -459,12 +425,6 @@ export function SettingsStep({
                 ]}
               />
             </div>
-            <Toggle
-              checked={showOnlyChanged}
-              onChange={setShowOnlyChanged}
-              label="Show only changed"
-              description="Hide fields that still match library defaults."
-            />
           </div>
           <div className="changed-summary">
             <Badge tone={changedList.length ? 'primary' : 'neutral'}>
@@ -472,6 +432,35 @@ export function SettingsStep({
             </Badge>
             {level === 'expert' && <Badge tone="violet">Expert settings visible</Badge>}
           </div>
+        </div>
+        <div className="form-grid two-col">
+          <Field
+            label="Preset"
+            htmlFor="preset-select"
+            hint="Selecting a preset opens a diff preview before applying."
+          >
+            <SelectInput
+              id="preset-select"
+              aria-label="Preset"
+              value=""
+              onChange={(value) => {
+                const preset = presets.find((item) => item.id === value);
+                if (preset) setPreviewPreset(preset);
+              }}
+              options={[
+                {
+                  value: '',
+                  label: draft.preset_id
+                    ? `Applied: ${presets.find((item) => item.id === draft.preset_id)?.name ?? draft.preset_id}`
+                    : 'Choose a preset…',
+                },
+                ...presets.map((preset) => ({
+                  value: preset.id,
+                  label: `${preset.name} — ${preset.changed_count} changed${preset.illustrative ? ' · illustrative' : ''}`,
+                })),
+              ]}
+            />
+          </Field>
         </div>
       </Card>
 
@@ -854,21 +843,19 @@ export function SettingsStep({
             {renderField('calculation.reflection_percentage', {
               hint: `${planned.reflections_selected ?? '—'} of ${planned.reflections_available ?? '—'} reflections selected with the current dataset.`,
             })}
-            {level !== 'standard' && renderField('calculation.percentage_cutoff')}
-            {level !== 'standard' && renderField('calculation.include_dw_factors')}
+            {renderField('calculation.percentage_cutoff')}
+            {renderField('calculation.include_dw_factors')}
           </div>
-          {level !== 'standard' && (
-            <div className="advanced-group">
-              <Toggle
-                checked={includePo}
-                onChange={(checked) => updateSetting('calculation.include_PO', checked)}
-                label="Include preferred orientation correction"
-                description="Refine a preferred-orientation correction along a Miller axis."
-                changed={changedSet.has('calculation.include_PO')}
-              />
-              {includePo && <div className="form-grid two-col">{renderField('calculation.PO_axis')}</div>}
-            </div>
-          )}
+          <div className="advanced-group">
+            <Toggle
+              checked={includePo}
+              onChange={(checked) => updateSetting('calculation.include_PO', checked)}
+              label="Include preferred orientation correction"
+              description="Refine a preferred-orientation correction along a Miller axis."
+              changed={changedSet.has('calculation.include_PO')}
+            />
+            {includePo && <div className="form-grid two-col">{renderField('calculation.PO_axis')}</div>}
+          </div>
         </Card>
 
         <Card
