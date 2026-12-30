@@ -72,6 +72,7 @@ import {
   LearningRateChart,
   LineChart,
   normaliseLrSweep,
+  PatternPreviewChart,
   ProfileChart,
   summariseSwarms,
   SwarmPlot,
@@ -331,6 +332,34 @@ describe('chart components', () => {
     const option = lastOption();
     expect(option.dataZoom[0].zoomOnMouseWheel).toBe('ctrl');
     expect(option.dataZoom[0].moveOnMouseMove).toBe('shift');
+  });
+
+  it('zooms both x and y for box zoom on observed PXRD patterns', () => {
+    chartMocks.chart.getOption.mockImplementation(() => ({
+      dataZoom: [
+        { xAxisIndex: 0, start: 0, end: 100 },
+        { yAxisIndex: 0, start: 0, end: 100 },
+      ],
+    }));
+    const { container } = render(
+      <PatternPreviewChart x={[10, 11, 12]} observed={[100, 110, 90]} xLabel="2θ (°)" />,
+    );
+    const canvas = container.querySelector('.chart-canvas') as HTMLDivElement;
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 40, clientY: 40 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 40, clientY: 40 });
+    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
+      type: 'dataZoom',
+      dataZoomIndex: 0,
+      startValue: 1,
+      endValue: 4,
+    });
+    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
+      type: 'dataZoom',
+      dataZoomIndex: 1,
+      startValue: 2,
+      endValue: 4,
+    });
   });
 
   it('does not fire click-to-select when a double click resets zoom', () => {

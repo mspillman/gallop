@@ -667,6 +667,40 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       } catch {
         return;
       }
+      // If the chart exposes a y-axis dataZoom for this grid, zoom y too.
+      try {
+        const rawZoom = (chart as any).getOption?.()?.dataZoom;
+        const zoomList: any[] = Array.isArray(rawZoom) ? rawZoom : [];
+        const yAxisIndex = current.gridIndex;
+        const yZoomIndex = zoomList.findIndex((item) => {
+          const yAxes = item?.yAxisIndex;
+          return Array.isArray(yAxes) ? yAxes.includes(yAxisIndex) : yAxes === yAxisIndex;
+        });
+        if (yZoomIndex >= 0) {
+          const convertY = (pixel: number): number => {
+            try {
+              const value = chart.convertFromPixel({ yAxisIndex }, pixel);
+              if (typeof value === 'number' && Number.isFinite(value)) return value;
+              if (Array.isArray(value) && Number.isFinite(Number(value[0]))) return Number(value[0]);
+            } catch {
+              /* ignore */
+            }
+            return Number.NaN;
+          };
+          const yStart = convertY(Math.min(current.startY, current.lastY));
+          const yEnd = convertY(Math.max(current.startY, current.lastY));
+          if (Number.isFinite(yStart) && Number.isFinite(yEnd) && yStart !== yEnd) {
+            chart.dispatchAction({
+              type: 'dataZoom',
+              dataZoomIndex: yZoomIndex,
+              startValue: Math.min(yStart, yEnd),
+              endValue: Math.max(yStart, yEnd),
+            });
+          }
+        }
+      } catch {
+        /* ignore y zoom failures */
+      }
       if (swallowClick) container.removeEventListener('click', swallowClick, true);
       swallowClick = (clickEvent: MouseEvent) => {
         clickEvent.stopPropagation();
@@ -767,7 +801,11 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       event.stopPropagation();
       cancelDrag();
       try {
-        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 });
+        const rawZoom = (chart as any).getOption?.()?.dataZoom;
+        const count = Array.isArray(rawZoom) && rawZoom.length > 0 ? rawZoom.length : 1;
+        for (let index = 0; index < count; index += 1) {
+          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: index, start: 0, end: 100 });
+        }
       } catch {
         /* ignore */
       }
@@ -806,7 +844,11 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
     const chart = chartRef.current;
     if (!chart) return;
     try {
-      chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 });
+      const rawZoom = (chart as any).getOption?.()?.dataZoom;
+      const count = Array.isArray(rawZoom) && rawZoom.length > 0 ? rawZoom.length : 1;
+      for (let index = 0; index < count; index += 1) {
+        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: index, start: 0, end: 100 });
+      }
     } catch {
       /* ignore */
     }
@@ -1707,6 +1749,15 @@ export function buildSwarmOption({
         moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
+      {
+        type: 'inside',
+        yAxisIndex: 0,
+        start: 0,
+        end: 100,
+        filterMode: 'none',
+        zoomOnMouseWheel: false,
+        moveOnMouseMove: false,
+      },
     ],
     series: [
       {
@@ -1894,6 +1945,24 @@ export function buildProfileOption({
         zoomOnMouseWheel: 'ctrl',
         moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
+      },
+      {
+        type: 'inside',
+        yAxisIndex: 0,
+        start: 0,
+        end: 100,
+        filterMode: 'none',
+        zoomOnMouseWheel: false,
+        moveOnMouseMove: false,
+      },
+      {
+        type: 'inside',
+        yAxisIndex: 1,
+        start: 0,
+        end: 100,
+        filterMode: 'none',
+        zoomOnMouseWheel: false,
+        moveOnMouseMove: false,
       },
     ],
     series,
