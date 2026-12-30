@@ -58,16 +58,19 @@ function sanitizeCifToken(value: string): string {
   return trimmed.replace(/\s+/g, '_').replace(/['"]/g, '');
 }
 
-function buildPreviewModel(preview: StructurePreview): PreviewModel | null {
+function buildPreviewModel(preview: StructurePreview, hideHydrogens = false): PreviewModel | null {
   const atoms: PreviewModelAtom[] = [];
   const bonds: Array<[number, number]> = [];
   let cursorX: number | null = null;
   for (const fragment of preview.fragments) {
+    const visibleAtoms = hideHydrogens
+      ? fragment.atoms.filter((atom) => !atom.is_hydrogen)
+      : fragment.atoms;
     let offsetX = 0;
-    if (fragment.atoms.length > 0) {
+    if (visibleAtoms.length > 0) {
       let minX = Infinity;
       let maxX = -Infinity;
-      for (const atom of fragment.atoms) {
+      for (const atom of visibleAtoms) {
         if (atom.x < minX) minX = atom.x;
         if (atom.x > maxX) maxX = atom.x;
       }
@@ -75,13 +78,16 @@ function buildPreviewModel(preview: StructurePreview): PreviewModel | null {
       const shiftedMax = maxX + offsetX;
       cursorX = cursorX == null ? shiftedMax : Math.max(cursorX, shiftedMax);
     }
-    for (const atom of fragment.atoms) atoms.push({ atom, fragment, offsetX });
+    const visibleSerials = new Set(visibleAtoms.map((atom) => atom.serial));
+    for (const atom of visibleAtoms) atoms.push({ atom, fragment, offsetX });
     for (const pair of fragment.bonds) {
       if (
         Array.isArray(pair) &&
         pair.length === 2 &&
         Number.isFinite(pair[0]) &&
-        Number.isFinite(pair[1])
+        Number.isFinite(pair[1]) &&
+        visibleSerials.has(pair[0]) &&
+        visibleSerials.has(pair[1])
       ) {
         bonds.push([pair[0], pair[1]]);
       }
@@ -225,15 +231,15 @@ export function StructureViewer({
 
   // Key preview model construction off content so validation responses that only
   // change draft settings do not rebuild models or reset labels unnecessarily.
-  const previewSignature = useMemo(() => (preview ? JSON.stringify(preview) : ''), [preview]);
-  const previewModel = useMemo(
-    () => (preview ? buildPreviewModel(preview) : null),
-    [previewSignature],
-  );
   const previewIgnoreH =
     ignoreHydrogens !== undefined ? ignoreHydrogens : Boolean(preview?.ignore_h);
+  const previewSignature = useMemo(() => (preview ? JSON.stringify(preview) : ''), [preview]);
+  const previewModel = useMemo(
+    () => (preview ? buildPreviewModel(preview, previewIgnoreH) : null),
+    [previewSignature, previewIgnoreH],
+  );
   const modelSignature = previewModel
-    ? `preview:${previewSignature}`
+    ? `preview:${previewSignature}:${previewIgnoreH ? 'noh' : 'all'}`
     : cif
       ? `cif:${pickMode ? 'pick' : 'assembly'}:${cif}`
       : '';
@@ -676,7 +682,14 @@ export function StructureViewer({
       {pickMode && preview && previewModel && (
         <details className="viewer-pick-details">
           <summary>
-            Atom list ({preview.fragments.reduce((sum, fragment) => sum + fragment.atoms.length, 0)} atoms)
+            Atom list (
+            {preview.fragments.reduce(
+              (sum, fragment) =>
+                sum +
+                fragment.atoms.filter((atom) => !(previewIgnoreH && atom.is_hydrogen)).length,
+              0,
+            )}{' '}
+            atoms)
           </summary>
           <div className="viewer-pick-fallback" role="group" aria-label="Accessible atom list for picking">
             <div className="viewer-pick-fallback-head">
@@ -690,7 +703,9 @@ export function StructureViewer({
             >
               <div className="viewer-pick-group-name mono">{fragment.filename}</div>
               <div className="viewer-pick-atoms">
-                {fragment.atoms.map((atom) => {
+                {fragment.atoms
+                  .filter((atom) => !(previewIgnoreH && atom.is_hydrogen))
+                  .map((atom) => {
                   const disabled = Boolean(previewIgnoreH && atom.is_hydrogen);
                   const picked = Boolean(pickedSerials?.includes(atom.serial));
                   return (

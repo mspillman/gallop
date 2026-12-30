@@ -183,8 +183,8 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    const hydrogen = screen.getByRole('button', { name: /H1/ });
-    expect((hydrogen as HTMLButtonElement).disabled).toBe(true);
+    // Hydrogens removed for the run are hidden from the viewer/atom list.
+    expect(screen.queryByRole('button', { name: /H1/ })).toBeNull();
 
     await waitFor(() =>
       expect(
