@@ -404,7 +404,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
               <EmptyState icon="chart" compact title="Profile data unavailable for this program">
                 {draft.programme === 'DASH'
                   ? 'The primary data file did not expose an observed profile. Check the .sdi and its companion files above.'
-                  : `Observed profile plotting is available for DASH data only; this run uses ${draft.programme}.`}
+                  : `Observed profile plotting is available for DASH data and GSAS-II projects; this run uses ${draft.programme}.`}
               </EmptyState>
             )}
           </>

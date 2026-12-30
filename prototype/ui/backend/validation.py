@@ -395,7 +395,7 @@ def _build_data_preview(
     """Build the observed-data preview from the parsed crystal."""
     xs: list[float] = []
     observed: list[float] = []
-    if programme == "DASH" and profile_data is not None:
+    if profile_data is not None:
         profile_array = np.asarray(profile_data, dtype=float)
         if (
             profile_array.ndim == 2
@@ -555,10 +555,9 @@ def _parse_structure(
     pawley_value = float(pawley) if isinstance(pawley, (int, float)) else None
     profile_data = getattr(crystal, "profile", None)
     profile_available = (
-        programme == "DASH"
-        and profile_data is not None
+        profile_data is not None
         and len(profile_data) > 0
-        and pawley_value is not None
+        and (programme != "DASH" or pawley_value is not None)
     )
     space_group = crystal.space_group
     preview_payload = None

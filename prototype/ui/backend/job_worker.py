@@ -441,6 +441,16 @@ def _warm_memory(runner: Runner, emitter: _Emitter) -> None:
     emitter.log("info", "Memory warm-up evaluation completed.")
 
 
+
+
+def _write_gpx_profile_series(
+    run_dir: Path, series_dir: Path, programme: str
+) -> str | None:
+    """Write the static observed/calculated profile stored in a GSAS-II .gpx input."""
+    from gpx_profile import write_gpx_profile_series
+
+    return write_gpx_profile_series(run_dir, series_dir, programme)
+
 def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> None:
     """Execute one run in a spawned worker process and emit terminal events."""
     emitter = _Emitter(event_queue, cancel_event)
@@ -449,8 +459,10 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
     outputs_dir = Path(payload["outputs_dir"])
     cifs_dir = outputs_dir / "cifs"
     series_dir = outputs_dir / "series"
+    series_dir.mkdir(parents=True, exist_ok=True)
     slug = str(payload["slug"])
     programme = str(payload.get("programme", "DASH"))
+    gpx_profile_file = _write_gpx_profile_series(run_dir, series_dir, programme)
     launch = payload.get("launch", {})
     settings_payload = payload["request"]["settings"]
     pso_payload = settings_payload.get("pso", {})
@@ -605,8 +617,12 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 markers,
                 update.elapsed_seconds,
             )
-            profile_file = _write_profile_series(
-                runner.structure, result, series_dir, global_index, programme
+            profile_file = (
+                gpx_profile_file
+                if programme == "GSAS-II"
+                else _write_profile_series(
+                    runner.structure, result, series_dir, global_index, programme
+                )
             )
             if pawley is None:
                 pawley = _safe_float(getattr(runner.structure, "pawley_chisq", None))

@@ -235,7 +235,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
   const manifest = artifacts.find((item) => item.key === 'manifest');
   const active = isActiveStatus(run.status);
   const hasResults = run.series.length > 0;
-  const profileAvailable = run.programme === 'DASH';
+  const profileAvailable = run.programme === 'DASH' || run.programme === 'GSAS-II';
   const settings = run.provenance?.settings ?? {};
   const bestIterationEntry =
     run.series.find((point) => point.index === run.best_iteration_index) ?? run.series[run.series.length - 1];
@@ -1350,12 +1350,12 @@ function ProfileTab({
     };
   }, [run.id, run.programme, selectedIndex, cache]);
 
-  if (run.programme !== 'DASH') {
+  if (run.programme !== 'DASH' && run.programme !== 'GSAS-II') {
     return (
       <Card title="Profile">
-        <EmptyState icon="chart" title="Profile χ² and plots are DASH-only">
-          This run used {run.programme}. Profile χ² and observed/calculated profile plots are available for DASH data
-          only; intensity-based χ² results remain in Convergence and Iterations.
+        <EmptyState icon="chart" title="Profile plots are unavailable for this program">
+          This run used {run.programme}. Observed/calculated profile plots are available for DASH data and GSAS-II
+          projects; intensity-based χ² results remain in Convergence and Iterations.
         </EmptyState>
       </Card>
     );
@@ -1366,8 +1366,12 @@ function ProfileTab({
 
   return (
     <Card
-      title="Profile χ²"
-      subtitle="Observed vs calculated DASH profile with normalised residual (ΔI/σ)."
+      title={run.programme === 'GSAS-II' ? 'Profile' : 'Profile χ²'}
+      subtitle={
+        run.programme === 'GSAS-II'
+          ? 'Observed vs calculated profile stored in the input GSAS-II project (.gpx), with normalised residual (ΔI/σ).'
+          : 'Observed vs calculated DASH profile with normalised residual (ΔI/σ).'
+      }
       actions={
         <div className="row-gap-sm wrap">
           <IterationSelector run={run} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} />
@@ -1403,10 +1407,20 @@ function ProfileTab({
         <Skeleton height={380} />
       ) : !data ? (
         <EmptyState icon="chart" title="Profile data unavailable for this iteration">
-          {error ?? 'This run state did not retain profile series data. Profile plots are generated for completed DASH iterations.'}
+          {error ??
+            (run.programme === 'GSAS-II'
+              ? 'No profile could be extracted from the GSAS-II project file for this run.'
+              : 'This run state did not retain profile series data. Profile plots are generated for completed DASH iterations.')}
         </EmptyState>
       ) : (
         <>
+          {run.programme === 'GSAS-II' && (
+            <Banner severity="info" title="Profile extracted from the input .gpx">
+              GSAS-II runs optimise integrated intensities, so this chart shows the observed and calculated profile stored
+              in the project file rather than a per-iteration profile. It does not change when you select another
+              iteration.
+            </Banner>
+          )}
           {updating && (
             <p className="chart-updating" role="status">
               Loading iteration #{selectedIndex != null ? selectedIndex + 1 : '…'}… currently showing #

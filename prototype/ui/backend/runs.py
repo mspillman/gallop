@@ -1549,6 +1549,25 @@ class RunManager:
         else:
             filename = f"{'swarm' if kind == 'swarm' else 'profile'}_{index}.json"
         path = run_dir / "outputs" / "series" / filename
+        if not path.is_file() and kind == "profile":
+            fallback = run_dir / "outputs" / "series" / "profile_gpx.json"
+            if fallback.is_file():
+                path = fallback
+            elif snapshot.get("programme") == "GSAS-II":
+                from gpx_profile import build_gpx_profile_series
+
+                inputs_dir = run_dir / "inputs"
+                gpx_path = (
+                    next(iter(sorted(inputs_dir.glob("*.gpx"))), None)
+                    if inputs_dir.is_dir()
+                    else None
+                )
+                if gpx_path is not None:
+                    payload = build_gpx_profile_series(gpx_path)
+                    if payload is not None:
+                        fallback.parent.mkdir(parents=True, exist_ok=True)
+                        fallback.write_text(json.dumps(payload), encoding="utf-8")
+                        path = fallback
         if not path.is_file():
             raise FileNotFoundError(
                 f"No {kind} series is available for iteration {index + 1}."
