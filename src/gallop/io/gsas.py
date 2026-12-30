@@ -244,6 +244,39 @@ def extract_gpx_profile(filename: str) -> dict[str, np.ndarray] | None:
                 entry = data[0][1] if len(data[0]) > 1 else None
                 if not isinstance(entry, (list, tuple)):
                     return None
+                fit_range = None
+                for section in data[1:]:
+                    if (
+                        isinstance(section, (list, tuple))
+                        and len(section) >= 2
+                        and section[0] == "Limits"
+                    ):
+                        limits = section[1]
+                        if isinstance(limits, (list, tuple)) and len(limits) >= 2:
+                            candidate = limits[1]
+                            if (
+                                isinstance(candidate, (list, tuple))
+                                and len(candidate) >= 2
+                                and np.isfinite(float(candidate[0]))
+                                and np.isfinite(float(candidate[1]))
+                            ):
+                                fit_range = (
+                                    min(float(candidate[0]), float(candidate[1])),
+                                    max(float(candidate[0]), float(candidate[1])),
+                                )
+                        if isinstance(limits, (list, tuple)) and len(limits) >= 1 and fit_range is None:
+                            candidate = limits[0]
+                            if (
+                                isinstance(candidate, (list, tuple))
+                                and len(candidate) >= 2
+                                and np.isfinite(float(candidate[0]))
+                                and np.isfinite(float(candidate[1]))
+                            ):
+                                fit_range = (
+                                    min(float(candidate[0]), float(candidate[1])),
+                                    max(float(candidate[0]), float(candidate[1])),
+                                )
+                        break
                 raw = next(
                     (
                         item
@@ -263,6 +296,8 @@ def extract_gpx_profile(filename: str) -> dict[str, np.ndarray] | None:
                 x = arr[0]
                 observed = arr[1]
                 valid = np.isfinite(x) & np.isfinite(observed)
+                if fit_range is not None:
+                    valid &= (x >= fit_range[0]) & (x <= fit_range[1])
                 if not np.any(valid):
                     return None
                 x = x[valid]
