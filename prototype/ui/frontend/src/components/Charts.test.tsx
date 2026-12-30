@@ -359,6 +359,7 @@ describe('chart components', () => {
     expect(option.series[0].areaStyle.opacity).toBe(0.08);
     expect(option.series[0].markLine.data).toHaveLength(2);
     expect(option.yAxis.type).toBe('log');
+    expect(option.dataZoom.some((entry: any) => entry.yAxisIndex === 0)).toBe(true);
     expect(screen.getByText('Best χ² so far')).toBeTruthy();
     expect(screen.getByText('Event')).toBeTruthy();
     vi.useFakeTimers();

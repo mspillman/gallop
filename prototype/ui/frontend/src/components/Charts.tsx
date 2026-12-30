@@ -1064,6 +1064,15 @@ export function buildLineOption({
         moveOnMouseMove: 'shift',
         moveOnMouseWheel: false,
       },
+      {
+        type: 'inside',
+        yAxisIndex: 0,
+        start: 0,
+        end: 100,
+        filterMode: 'none',
+        zoomOnMouseWheel: false,
+        moveOnMouseMove: false,
+      },
     ],
     series: chartSeries,
   };
