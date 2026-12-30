@@ -79,7 +79,7 @@ from settings_schema import settings_schema
 from validation import validate_draft
 from workspace import (
     DEFAULT_WORKSPACE_ID,
-    PROGRAMME_EXTENSIONS,
+    PROGRAM_EXTENSIONS,
     ConflictError,
     NotFoundError,
     OverwriteRequired,
@@ -427,20 +427,20 @@ def create_app(
     async def upload_file(
         workspace_id: str,
         file: UploadFile = File(...),
-        programme: str = Form("DASH"),
+        program: str = Form("DASH"),
         role: str | None = Form(None),
     ) -> UploadResult:
         """Store an uploaded input file under the workspace uploads directory."""
-        if programme not in PROGRAMME_EXTENSIONS:
+        if program not in PROGRAM_EXTENSIONS:
             raise ApiError(
                 422,
-                f"Unknown programme {programme!r}",
+                f"Unknown program {program!r}",
                 issues=[
                     Issue(
-                        path="programme",
+                        path="program",
                         severity="error",
-                        code="unknown_programme",
-                        message=f"Programme must be one of {', '.join(PROGRAMME_EXTENSIONS)}.",
+                        code="unknown_program",
+                        message=f"Program must be one of {', '.join(PROGRAM_EXTENSIONS)}.",
                     )
                 ],
             )
@@ -452,7 +452,7 @@ def create_app(
                 workspace_id,
                 file.filename or "upload",
                 data,
-                programme,  # type: ignore[arg-type]
+                program,  # type: ignore[arg-type]
                 role_hint=role_value,  # type: ignore[arg-type]
                 source="upload",
             )
@@ -466,7 +466,7 @@ def create_app(
                         severity="error",
                         code="unsupported_file",
                         message=str(exc),
-                        action=f"Use a supported input for {programme}.",
+                        action=f"Use a supported input for {program}.",
                     )
                 ],
             ) from exc

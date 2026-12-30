@@ -44,7 +44,7 @@ const example: ExampleSummary = {
   id: 'famotidine-form-b',
   name: 'Famotidine form B',
   description: 'Fast DASH benchmark.',
-  programme: 'DASH',
+  program: 'DASH',
   files: [{ filename: 'famotidine.sdi', role: 'primary', size: 1024, sha256: 'abc' }],
   zmatrices: ['famotidine.zmatrix'],
   fragments: [],
@@ -55,7 +55,7 @@ const example: ExampleSummary = {
 const draftWithFiles: Draft = {
   source: 'example',
   example_id: 'famotidine-form-b',
-  programme: 'DASH',
+  program: 'DASH',
   files: [
     {
       file_id: 'f1',
@@ -155,7 +155,7 @@ describe('Start example actions', () => {
     await renderStart({
       source: 'upload',
       example_id: null,
-      programme: 'DASH',
+      program: 'DASH',
       files: [],
       settings: { run: { n_GALLOP_runs: 5 } },
       launch: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },

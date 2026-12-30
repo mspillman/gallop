@@ -220,7 +220,7 @@ export function ReviewStep({
             </ul>
           )}
           <p className="field-hint">
-            Program <strong>{draft.programme}</strong>. Launch copies these exact files into <code>runs/&lt;id&gt;/inputs</code>{' '}
+            Program <strong>{draft.program}</strong>. Launch copies these exact files into <code>runs/&lt;id&gt;/inputs</code>{' '}
             with hashes in the manifest; later edits never change what ran.
           </p>
         </Card>

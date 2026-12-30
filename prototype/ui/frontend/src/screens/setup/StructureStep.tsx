@@ -16,7 +16,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
   const issues = validation?.issues ?? [];
   const defaults = schema?.defaults ?? {};
   const rawName = draft.launch.structure_name ?? '';
-  const primary = draft.files.find((file) => file.role === 'primary' || (draft.programme === 'SHELX' && file.role === 'cell'));
+  const primary = draft.files.find((file) => file.role === 'primary' || (draft.program === 'SHELX' && file.role === 'cell'));
   const fallbackName = primary ? primary.original_name.replace(/\.[^.]+$/, '').replace(/_/g, ' ') : 'Untitled structure';
   const derivedName = validation?.derived_name || rawName || fallbackName;
   const slug = validation?.slug || derivedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'structure';
@@ -201,7 +201,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                     {formatSpaceGroupSetting(structure).detail || '—'}
                   </span>
                 </div>
-                <Badge tone="primary">{structure.programme}</Badge>
+                <Badge tone="primary">{structure.program}</Badge>
               </div>
               {structure.cell && (
                 <div className="cell-grid">

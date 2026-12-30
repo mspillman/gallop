@@ -501,7 +501,7 @@ function ExamplesSection() {
           <article key={example.id} className="library-card">
             <div className="library-card-head">
               <h3>{example.name}</h3>
-              <Badge tone="primary">{example.programme}</Badge>
+              <Badge tone="primary">{example.program}</Badge>
             </div>
             <p className="library-desc">{example.description}</p>
             <div className="example-meta">

@@ -248,7 +248,7 @@ export function StartScreen() {
           <div className="draft-summary">
             <div className="title-row">
               <strong>Draft run: {draftSummary(draft)}</strong>
-              <Badge tone="primary">{draft.programme}</Badge>
+              <Badge tone="primary">{draft.program}</Badge>
               {validation ? (
                 <Badge tone={draftReady ? 'success' : 'warning'}>
                   {draftReady
@@ -377,7 +377,7 @@ export function StartScreen() {
                     </div>
                   </div>
                   <div className="example-meta">
-                    <Badge tone="primary">{example.programme}</Badge>
+                    <Badge tone="primary">{example.program}</Badge>
                     <Badge>
                       {example.zmatrices.length} Z-matrix{example.zmatrices.length === 1 ? '' : 'es'}
                     </Badge>

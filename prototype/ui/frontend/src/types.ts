@@ -1,6 +1,6 @@
 /** TypeScript contracts mirroring prototype/ui/backend/models.py and metadata endpoints. */
 
-export type Programme = 'DASH' | 'GSAS-II' | 'TOPAS' | 'SHELX';
+export type Program = 'DASH' | 'GSAS-II' | 'TOPAS' | 'SHELX';
 export type FileRole =
   | 'primary'
   | 'zmatrix'
@@ -44,7 +44,7 @@ export interface LaunchOptions {
 export interface Draft {
   source: 'upload' | 'example';
   example_id?: string | null;
-  programme: Programme;
+  program: Program;
   files: FileRef[];
   settings: Record<string, any>;
   launch: LaunchOptions;
@@ -114,7 +114,7 @@ export interface LearningRateResult {
 }
 
 export interface DataPreview {
-  programme: string;
+  program: string;
   x_label: string;
   x: number[];
   observed: number[];
@@ -132,7 +132,7 @@ export interface DataPreview {
 export interface StructureSummary {
   name: string;
   slug: string;
-  programme: Programme;
+  program: Program;
   source: string;
   space_group_symbol?: string | null;
   space_group_number?: number | null;
@@ -183,7 +183,7 @@ export interface ExampleSummary {
   id: string;
   name: string;
   description: string;
-  programme: Programme;
+  program: Program;
   files: { filename: string; role: string; size: number; sha256: string }[];
   zmatrices: string[];
   fragments: FragmentSummary[];
@@ -338,7 +338,7 @@ export interface RunError {
 }
 
 export interface RunProvenance {
-  programme?: string | null;
+  program?: string | null;
   structure_name?: string | null;
   structure?: Record<string, any> | null;
   slug?: string | null;
@@ -423,7 +423,7 @@ export interface RunSnapshot {
   learning_rate?: LearningRateResult | null;
   settings_summary: Record<string, any>;
   input_hashes: Record<string, string>;
-  programme?: string | null;
+  program?: string | null;
   resolved_backend?: string | null;
   device?: string | null;
   seed?: number | null;
@@ -479,7 +479,7 @@ export interface SwarmFullSeries {
 
 export interface ProfileSeries {
   iteration_index: number;
-  programme: string;
+  program: string;
   x: number[];
   observed: number[];
   calculated: number[];

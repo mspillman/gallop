@@ -28,7 +28,7 @@ import {
 import { RunMonitorScreen } from './RunMonitor';
 
 
-type SortKey = 'created' | 'name' | 'status' | 'chi' | 'elapsed' | 'programme' | 'backend';
+type SortKey = 'created' | 'name' | 'status' | 'chi' | 'elapsed' | 'program' | 'backend';
 type SortDirection = 'asc' | 'desc';
 type PageSize = '10' | '25' | '50' | 'all';
 
@@ -55,12 +55,12 @@ function buildRunSearchText(run: RunSnapshot, schema: SettingsSchema | null): st
     run.name,
     run.id,
     run.slug,
-    run.programme ?? '',
+    run.program ?? '',
     run.resolved_backend ?? '',
     run.device ?? '',
     run.status,
     run.phase,
-    run.provenance?.programme ?? '',
+    run.provenance?.program ?? '',
     run.provenance?.structure_name ?? '',
     run.provenance?.source ?? '',
     run.provenance?.slug ?? '',
@@ -121,7 +121,7 @@ function sortRuns(list: RunSnapshot[], key: SortKey, direction: SortDirection): 
     if (key === 'elapsed') return compareNumbers(left.elapsed_seconds, right.elapsed_seconds, factor);
     if (key === 'name') return text(left.name).localeCompare(text(right.name)) * factor;
     if (key === 'status') return text(left.status).localeCompare(text(right.status)) * factor;
-    if (key === 'programme') return text(left.programme).localeCompare(text(right.programme)) * factor;
+    if (key === 'program') return text(left.program).localeCompare(text(right.program)) * factor;
     return text(left.resolved_backend).localeCompare(text(right.resolved_backend)) * factor;
   });
 }
@@ -628,7 +628,7 @@ function RunsIndex() {
                       {sortHeader('status', 'Status')}
                       {sortHeader('chi', 'Best χ²', true)}
                       {sortHeader('elapsed', 'Elapsed', true)}
-                      {sortHeader('programme', 'Program')}
+                      {sortHeader('program', 'Program')}
                       {sortHeader('backend', 'Backend')}
                       {sortHeader('created', 'Created')}
                       <th className="actions-col">Actions</th>
@@ -657,7 +657,7 @@ function RunsIndex() {
                           </td>
                           <td className="numeric mono">{formatChi(run.best_chisqd)}</td>
                           <td className="numeric mono">{formatDuration(run.elapsed_seconds)}</td>
-                          <td>{run.programme ?? '—'}</td>
+                          <td>{run.program ?? '—'}</td>
                           <td className="mono">{run.resolved_backend ?? '—'}</td>
                           <td>{formatDateTime(run.created_at)}</td>
                           <td className="actions-col">

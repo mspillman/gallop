@@ -60,7 +60,7 @@ const schema = {
 const draft: Draft = {
   source: 'upload',
   example_id: null,
-  programme: 'DASH',
+  program: 'DASH',
   files: [],
   settings: { structure: { ignore_H_atoms: true } },
   launch: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },
@@ -104,7 +104,7 @@ function makeRun(overrides: Partial<RunSnapshot> & { settings?: Record<string, a
     events_revision: 0,
     cancel_requested: false,
     provenance: {
-      programme: 'DASH',
+      program: 'DASH',
       structure_name: rest.name ?? 'Run one',
       input_files: [],
       request: {},
@@ -117,7 +117,7 @@ function makeRun(overrides: Partial<RunSnapshot> & { settings?: Record<string, a
     series: [],
     settings_summary: {},
     input_hashes: hashes ?? { 'famotidine.sdi': 'abc' },
-    programme: 'DASH',
+    program: 'DASH',
     resolved_backend: 'cpu',
     device: 'cpu',
     seed: 1,

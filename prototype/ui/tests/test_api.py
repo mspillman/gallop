@@ -83,7 +83,7 @@ def test_system_metadata_defaults_and_examples(client) -> None:
     names = {item["id"]: item for item in examples}
     assert set(names) == {"famotidine-form-b", "verapamil-hcl"}
     fam = names["famotidine-form-b"]
-    assert fam["programme"] == "DASH"
+    assert fam["program"] == "DASH"
     assert fam["total_dof"] == 13
     assert {file["filename"] for file in fam["files"]} >= {
         "Famotidine.sdi",
@@ -100,7 +100,7 @@ def test_example_validation_builds_structure_preview(client) -> None:
     """Loading the Famotidine example yields a ready draft with parsed structure facts."""
     envelope = load_example(client)
     draft = envelope["draft"]
-    assert draft["programme"] == "DASH"
+    assert draft["program"] == "DASH"
     assert draft["source"] == "example"
     assert {file["role"] for file in draft["files"]} == {"primary", "supporting", "zmatrix"}
 
@@ -203,7 +203,7 @@ def test_empty_draft_blockers_and_invalid_settings(client) -> None:
 
     # Non-DASH profile request is a non-blocking warning.
     topas = copy.deepcopy(draft)
-    topas["programme"] = "TOPAS"
+    topas["program"] = "TOPAS"
     topas["launch"]["profile"] = True
     topas["files"] = []
     validation = client.post("/api/v1/workspaces/default/validate", json=topas).json()
@@ -218,7 +218,7 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     sdi = (EXAMPLE_DIR / "Famotidine.sdi").read_bytes()
     response = client.post(
         "/api/v1/workspaces/default/files",
-        data={"programme": "DASH"},
+        data={"program": "DASH"},
         files={"file": ("../../Famotidine.hcv", (EXAMPLE_DIR / "Famotidine.hcv").read_bytes(), "application/octet-stream")},
     )
     assert response.status_code == 201, response.text
@@ -233,7 +233,7 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     # Unsupported extension is rejected with structured issue.
     bad = client.post(
         "/api/v1/workspaces/default/files",
-        data={"programme": "DASH"},
+        data={"program": "DASH"},
         files={"file": ("notes.txt", b"hello", "text/plain")},
     )
     assert bad.status_code == 422
@@ -242,7 +242,7 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     # GSAS trust notice blocks validation/launch until acknowledged.
     gpx = client.post(
         "/api/v1/workspaces/default/files",
-        data={"programme": "GSAS-II"},
+        data={"program": "GSAS-II"},
         files={"file": ("project.gpx", b"not a real pickle", "application/octet-stream")},
     )
     assert gpx.status_code == 201
@@ -250,7 +250,7 @@ def test_uploads_presets_documents_import_and_safety(client, workspace_root: Pat
     assert gpx_ref["kind"] == "gsas_gpx_pickle"
     draft_env = client.get("/api/v1/workspaces/default/draft").json()
     gsas_draft = copy.deepcopy(draft_env["draft"])
-    gsas_draft["programme"] = "GSAS-II"
+    gsas_draft["program"] = "GSAS-II"
     gsas_draft["files"] = [gpx_ref]
     gsas_draft["acknowledgements"] = []
     validation = client.post("/api/v1/workspaces/default/validate", json=gsas_draft).json()
@@ -427,7 +427,7 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     profile = client.get(f"/api/v1/runs/{run_id}/series/profile", params={"index": 0})
     assert profile.status_code == 200
     profile_data = profile.json()
-    assert profile_data["programme"] == "DASH"
+    assert profile_data["program"] == "DASH"
     assert len(profile_data["x"]) == len(profile_data["observed"]) == len(profile_data["calculated"])
     assert profile_data["stats"]["profile_chisqd"] > 0
     structure = client.get(f"/api/v1/runs/{run_id}/structure", params={"hide_h": "true"}).json()

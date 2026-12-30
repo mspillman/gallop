@@ -5,24 +5,24 @@ import { Link } from '../../router';
 import { Badge, Banner, Button, Card, EmptyState, IconButton, StatTile } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import { PatternPreviewChart } from '../../components/Charts';
-import type { DataPreview, FileRef, Issue, Programme } from '../../types';
+import type { DataPreview, FileRef, Issue, Program } from '../../types';
 import {
   formatBytes,
   formatCompact,
   formatNumber,
-  programmeExtensions,
-  programmeRequiredFiles,
+  programExtensions,
+  programRequiredFiles,
   roleLabel,
 } from '../../utils';
 
-const PROGRAMMES: { id: Programme; tag?: string; description: string }[] = [
+const PROGRAMS: { id: Program; tag?: string; description: string }[] = [
   { id: 'DASH', description: 'Pawley refinement from DASH (.sdi with .hcv, .pik, .tic and .dsl).' },
   { id: 'GSAS-II', description: 'GSAS-II project file (.gpx). Python pickle — trusted sources only.' },
   { id: 'TOPAS', tag: 'Experimental', description: 'TOPAS Pawley output (.out).' },
   { id: 'SHELX', tag: 'Experimental', description: 'Single-crystal HKLF 4 reflections (.hkl) with .cif or .ins cell/space group.' },
 ];
 
-const KIND_BY_PROGRAMME: Record<Programme, Set<string>> = {
+const KIND_BY_PROGRAM: Record<Program, Set<string>> = {
   DASH: new Set(['dash_sdi', 'zmatrix', 'dash_hcv', 'dash_pik', 'dash_tic', 'dash_dsl', 'dbf_mdb', 'settings_json']),
   'GSAS-II': new Set(['gsas_gpx_pickle', 'zmatrix', 'dbf_mdb', 'settings_json']),
   TOPAS: new Set(['topas_out', 'zmatrix', 'dbf_mdb', 'settings_json']),
@@ -37,8 +37,8 @@ export function DataStep({ onNext }: { onNext: () => void }) {
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
 
   if (!draft) return null;
-  const required = programmeRequiredFiles(draft.programme);
-  const extensions = programmeExtensions(draft.programme);
+  const required = programRequiredFiles(draft.program);
+  const extensions = programExtensions(draft.program);
   const issues: Issue[] = validation?.issues ?? [];
   const dataPreview: DataPreview | null = validation?.data_preview ?? null;
   const previewX = dataPreview?.x ?? [];
@@ -67,7 +67,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
   const pawleyChiSq = dataPreview?.pawley_chi_sq ?? validation?.structure?.pawley_chi_sq ?? null;
   const gsasAcknowledged = draft.acknowledgements.includes('gsas_pickle');
   const hasGpx = draft.files.some((file) => file.kind === 'gsas_gpx_pickle');
-  const showTrust = draft.programme === 'GSAS-II' || hasGpx;
+  const showTrust = draft.program === 'GSAS-II' || hasGpx;
 
   const handleFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
@@ -76,7 +76,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     for (const file of files) {
       setUploading((current) => [...current, file.name]);
       try {
-        const { file: stored } = await api.uploadFile(workspaceId, draft.programme, file);
+        const { file: stored } = await api.uploadFile(workspaceId, draft.program, file);
         const singleRoles = ['primary', 'hkl', 'cell', 'mdb', 'settings'];
         updateDraft((next) => {
           if (singleRoles.includes(stored.role)) {
@@ -97,20 +97,20 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     }
   };
 
-  const handleProgrammeChange = (programme: Programme) => {
-    if (!draft || programme === draft.programme) return;
-    const allowed = KIND_BY_PROGRAMME[programme];
+  const handleProgramChange = (program: Program) => {
+    if (!draft || program === draft.program) return;
+    const allowed = KIND_BY_PROGRAM[program];
     const removed = draft.files.filter((file) => !allowed.has(file.kind)).length;
     updateDraft((next) => {
-      next.programme = programme;
-      next.files = next.files.filter((file) => KIND_BY_PROGRAMME[programme].has(file.kind));
+      next.program = program;
+      next.files = next.files.filter((file) => KIND_BY_PROGRAM[program].has(file.kind));
       next.h_torsion_choice = null;
       next.acknowledgements = next.acknowledgements.filter((code) => code !== 'gsas_pickle');
-      if (programme !== 'DASH') next.launch.profile = false;
+      if (program !== 'DASH') next.launch.profile = false;
     });
     if (removed > 0) {
       pushToast(
-        `Switched to ${programme}; removed ${removed} file${removed === 1 ? '' : 's'} that do not apply to this program.`,
+        `Switched to ${program}; removed ${removed} file${removed === 1 ? '' : 's'} that do not apply to this program.`,
         'info',
       );
     }
@@ -145,26 +145,26 @@ export function DataStep({ onNext }: { onNext: () => void }) {
         title="Pawley refinement program"
         subtitle="Choose the source of the Pawley refinement or single-crystal data. Required files and accepted formats adapt to the selection."
       >
-        <div className="programme-grid" role="radiogroup" aria-label="Pawley refinement program">
-          {PROGRAMMES.map((programme) => {
-            const active = draft.programme === programme.id;
-            const info = programmeRequiredFiles(programme.id);
+        <div className="program-grid" role="radiogroup" aria-label="Pawley refinement program">
+          {PROGRAMS.map((program) => {
+            const active = draft.program === program.id;
+            const info = programRequiredFiles(program.id);
             return (
               <button
-                key={programme.id}
+                key={program.id}
                 type="button"
                 role="radio"
                 aria-checked={active}
-                className={`programme-card ${active ? 'is-active' : ''}`}
-                onClick={() => handleProgrammeChange(programme.id)}
+                className={`program-card ${active ? 'is-active' : ''}`}
+                onClick={() => handleProgramChange(program.id)}
               >
-                <div className="programme-head">
-                  <span className="programme-radio" aria-hidden="true" />
-                  <strong>{programme.id}</strong>
-                  {programme.tag && <Badge tone="warning">{programme.tag}</Badge>}
+                <div className="program-head">
+                  <span className="program-radio" aria-hidden="true" />
+                  <strong>{program.id}</strong>
+                  {program.tag && <Badge tone="warning">{program.tag}</Badge>}
                 </div>
-                <p>{programme.description}</p>
-                <div className="programme-required">
+                <p>{program.description}</p>
+                <div className="program-required">
                   {info.required.slice(0, 2).map((item) => (
                     <span key={item}>
                       <Icon name="check" size={12} /> {item}
@@ -207,7 +207,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
 
       <Card
         title="Input files"
-        subtitle={`Accepted for ${draft.programme}: ${extensions.join(', ')}`}
+        subtitle={`Accepted for ${draft.program}: ${extensions.join(', ')}`}
         actions={
           <Button
             variant="secondary"
@@ -284,7 +284,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
               </Button>
             }
           >
-            Drop a {draft.programme} dataset and at least one <code>.zmatrix</code> fragment, or pick a packaged
+            Drop a {draft.program} dataset and at least one <code>.zmatrix</code> fragment, or pick a packaged
             example from <Link to="/" className="text-link">Start</Link>. DASH datasets need the <code>.sdi</code> plus
             its <code>.hcv</code>, <code>.pik</code>, <code>.tic</code> and <code>.dsl</code> companions.
           </EmptyState>
@@ -361,7 +361,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
       <Card
         title="Data preview"
         subtitle="Observed PXRD pattern and dataset statistics parsed from the primary input. Inspect data quality here before refinement."
-        actions={dataPreview?.programme ? <Badge tone="neutral">{dataPreview.programme}</Badge> : undefined}
+        actions={dataPreview?.program ? <Badge tone="neutral">{dataPreview.program}</Badge> : undefined}
       >
         {!dataPreview ? (
           <EmptyState icon="chart" compact title="Data preview pending">
@@ -402,9 +402,9 @@ export function DataStep({ onNext }: { onNext: () => void }) {
               />
             ) : (
               <EmptyState icon="chart" compact title="Profile data unavailable for this program">
-                {draft.programme === 'DASH'
+                {draft.program === 'DASH'
                   ? 'The primary data file did not expose an observed profile. Check the .sdi and its companion files above.'
-                  : `Observed profile plotting is available for DASH data and GSAS-II projects; this run uses ${draft.programme}.`}
+                  : `Observed profile plotting is available for DASH data and GSAS-II projects; this run uses ${draft.program}.`}
               </EmptyState>
             )}
           </>

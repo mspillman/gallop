@@ -496,7 +496,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const fresh: Draft = {
       source: 'upload',
       example_id: null,
-      programme: 'DASH',
+      program: 'DASH',
       files: [],
       settings: deepClone(schema.defaults),
       launch: deepClone(schema.launch_defaults),

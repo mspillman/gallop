@@ -51,7 +51,7 @@ const swarm: SwarmSeries = {
 
 const profile: ProfileSeries = {
   iteration_index: 0,
-  programme: 'DASH',
+  program: 'DASH',
   x: [10, 10.5, 11, 11.5],
   observed: [100, 105, 95, 90],
   calculated: [98, 102, 97, 91],

@@ -265,7 +265,7 @@ export function CompareScreen() {
                     { key: 'elapsed_seconds', label: 'Elapsed', numeric: true, format: (v: any) => formatDuration(v) },
                     { key: 'iterations_completed', label: 'Iterations completed', numeric: true, format: (v: any) => String(v ?? '—') },
                     { key: 'total_particles', label: 'Total particles', numeric: true, format: (v: any) => formatCompact(v) },
-                    { key: 'programme', label: 'Program', format: (v: any) => v ?? '—' },
+                    { key: 'program', label: 'Program', format: (v: any) => v ?? '—' },
                     { key: 'resolved_backend', label: 'Resolved backend', format: (v: any) => <span className="mono">{v ?? '—'}</span> },
                     { key: 'device', label: 'Device', format: (v: any) => <span className="mono">{v ?? '—'}</span> },
                     { key: 'seed', label: 'Seed', format: (v: any) => <span className="mono">{v ?? '—'}</span> },
@@ -418,7 +418,7 @@ export function CompareScreen() {
                 Runs used different datasets or programs. Open each run's Results › Profile for its own observed vs
                 calculated profile.
               </Banner>
-            ) : compare.runs.every((run) => run.programme === 'DASH') ? (
+            ) : compare.runs.every((run) => run.program === 'DASH') ? (
               <Banner severity="info" title="Profile overlay deferred in this prototype">
                 The metrics table compares χ² profile and ratio to Pawley for each run. A synced multi-run profile
                 overlay is deferred; open each run's Results › Profile for its full observed/calculated profile.
@@ -490,7 +490,7 @@ function CompareStructure({
       />
       <div className="compare-structure-meta">
         <span className="mono">
-          {run.programme} · {run.resolved_backend ?? '—'} · {run.device ?? '—'}
+          {run.program} · {run.resolved_backend ?? '—'} · {run.device ?? '—'}
         </span>
         <Link to={`/results/${run.id}`} className="text-link">
           Open results <Icon name="arrow-right" size={13} />

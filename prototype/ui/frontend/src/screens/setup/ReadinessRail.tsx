@@ -61,7 +61,7 @@ export function ReadinessRail({
               <strong>{structure ? 'Data parsed' : 'Waiting for valid inputs'}</strong>
               <span>
                 {structure
-                  ? `${formatSpaceGroupSetting(structure).symbol}${formatSpaceGroupSetting(structure).detail ? ` (${formatSpaceGroupSetting(structure).detail})` : ''} · ${structure.programme} · ${structure.reflections_selected ?? '—'}/${structure.reflections_available ?? '—'} reflections`
+                  ? `${formatSpaceGroupSetting(structure).symbol}${formatSpaceGroupSetting(structure).detail ? ` (${formatSpaceGroupSetting(structure).detail})` : ''} · ${structure.program} · ${structure.reflections_selected ?? '—'}/${structure.reflections_available ?? '—'} reflections`
                   : 'Add the required files or acknowledge the trust notice.'}
               </span>
             </div>
@@ -168,7 +168,7 @@ export function ReadinessRail({
               </div>
               <div>
                 <dt>Profile χ²</dt>
-                <dd>{planned.profile ? `on · step ${planned.step ?? 1}` : planned.profile_requested ? 'unavailable for this programme' : 'off'}</dd>
+                <dd>{planned.profile ? `on · step ${planned.step ?? 1}` : planned.profile_requested ? 'unavailable for this program' : 'off'}</dd>
               </div>
             </dl>
             {backendNotes.length > 0 && (

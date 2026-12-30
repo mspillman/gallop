@@ -306,7 +306,7 @@ class RunManager:
                 if needle in snapshot.name.lower()
                 or needle in snapshot.id.lower()
                 or needle in snapshot.slug.lower()
-                or needle in (snapshot.programme or "").lower()
+                or needle in (snapshot.program or "").lower()
             ]
         snapshots.sort(key=lambda item: item.created_at, reverse=True)
         return snapshots
@@ -502,7 +502,7 @@ class RunManager:
             else {}
         )
         provenance = RunProvenance(
-            programme=plan.programme,
+            program=plan.program,
             structure_name=plan.display_name,
             structure=structure_snapshot,
             slug=plan.slug,
@@ -533,7 +533,7 @@ class RunManager:
             provenance=provenance,
             settings_summary=settings_summary,
             input_hashes={item["original_name"]: item["sha256"] for item in input_entries},
-            programme=plan.programme,
+            program=plan.program,
             resolved_backend=preview.resolved if preview is not None else None,
             device=preview.device if preview is not None else None,
             seed=int(plan.effective_settings.run.seed),
@@ -545,7 +545,7 @@ class RunManager:
             "outputs_dir": str(outputs_dir),
             "slug": plan.slug,
             "display_name": plan.display_name,
-            "programme": plan.programme,
+            "program": plan.program,
             "launch": {
                 "memory_opt": bool(plan.memory_opt),
                 "save_cif": True,
@@ -1208,7 +1208,7 @@ class RunManager:
             "workspace_id": record.workspace_id,
             "name": snapshot.get("name"),
             "slug": slug,
-            "programme": snapshot.get("programme"),
+            "program": snapshot.get("program"),
             "status": status,
             "error": snapshot.get("error"),
             "timeline": {
@@ -1418,7 +1418,7 @@ class RunManager:
         provenance = snapshot.get("provenance") or {}
         launch_data = provenance.get("launch") or {}
         launch_options = LaunchOptions.model_validate(launch_data.get("options") or {})
-        programme = snapshot.get("programme") or "DASH"
+        program = snapshot.get("program") or "DASH"
         files: list[FileRef] = []
         for entry in provenance.get("input_files") or []:
             snapshot_name = str(entry.get("snapshot_name", ""))
@@ -1430,7 +1430,7 @@ class RunManager:
                 workspace_id,
                 str(entry.get("original_name", snapshot_name)),
                 source_path.read_bytes(),
-                programme,
+                program,
                 role_hint=role,  # type: ignore[arg-type]
                 source="upload",
             )
@@ -1438,7 +1438,7 @@ class RunManager:
         draft = Draft(
             source="upload",
             example_id=None,
-            programme=programme,
+            program=program,
             files=files,
             settings=settings.model_dump(mode="json"),
             launch=launch_options,
@@ -1461,7 +1461,7 @@ class RunManager:
         provenance = snapshot.get("provenance") or {}
         launch_data = provenance.get("launch") or {}
         options = launch_data.get("options") or {}
-        programme = snapshot.get("programme") or "DASH"
+        program = snapshot.get("program") or "DASH"
         inputs = provenance.get("input_files") or []
         source_by_role: dict[str, list[ResolvedFile]] = {}
         for entry in inputs:
@@ -1479,7 +1479,7 @@ class RunManager:
                 source="upload",
             )
             source_by_role.setdefault(role, []).append(ResolvedFile(ref=ref, path=path, role=role))  # type: ignore[arg-type]
-        primary_items = source_by_role.get("cell" if programme == "SHELX" else "primary") or []
+        primary_items = source_by_role.get("cell" if program == "SHELX" else "primary") or []
         if not primary_items:
             raise ValueError("Stored run snapshot is missing its primary input")
         plan = RunPlan(
@@ -1487,15 +1487,15 @@ class RunManager:
             effective_settings=settings,
             display_name=str(snapshot.get("name") or snapshot.get("slug") or "Structure"),
             slug=str(snapshot.get("slug") or "structure"),
-            programme=programme,  # type: ignore[arg-type]
+            program=program,  # type: ignore[arg-type]
             source=str(request.get("source") or "DASH"),
             primary=primary_items[0],
             zmatrices=source_by_role.get("zmatrix", []),
             supporting=source_by_role.get("supporting", []),
             hkl=(source_by_role.get("hkl") or [None])[0],
-            cell=(source_by_role.get("cell") or [None])[0] if programme == "SHELX" else None,
+            cell=(source_by_role.get("cell") or [None])[0] if program == "SHELX" else None,
             mdb=(source_by_role.get("mdb") or [None])[0],
-            profile=bool(request.get("profile", False)) and programme == "DASH",
+            profile=bool(request.get("profile", False)) and program == "DASH",
             step=int(request.get("step", 1) or 1),
             save_trajectories=bool(request.get("save_trajectories", False)),
             memory_opt=bool(options.get("memory_opt") or launch_data.get("memory_opt") or False),
@@ -1503,7 +1503,7 @@ class RunManager:
         )
         draft = Draft(
             source="upload",
-            programme=programme,  # type: ignore[arg-type]
+            program=program,  # type: ignore[arg-type]
             files=[],
             settings=settings.model_dump(mode="json"),
             launch=LaunchOptions(
@@ -1566,7 +1566,7 @@ class RunManager:
             fallback = run_dir / "outputs" / "series" / "profile_gpx.json"
             if fallback.is_file():
                 path = fallback
-            elif snapshot.get("programme") == "GSAS-II":
+            elif snapshot.get("program") == "GSAS-II":
                 from gpx_profile import build_gpx_profile_series
 
                 inputs_dir = run_dir / "inputs"
@@ -1669,14 +1669,14 @@ class RunManager:
                     "resolved_backend": snapshot.resolved_backend,
                     "device": snapshot.device,
                     "seed": snapshot.seed,
-                    "programme": snapshot.programme,
+                    "program": snapshot.program,
                     "selected_lr": snapshot.selected_lr,
                     "created_at": snapshot.created_at,
                 }
             )
             input_signatures.append(
                 (
-                    snapshot.programme,
+                    snapshot.program,
                     tuple(sorted(snapshot.input_hashes.items())),
                 )
             )
@@ -1684,7 +1684,7 @@ class RunManager:
         notice = None
         if not compatible:
             notice = (
-                "These runs used different inputs or data programmes. Settings and performance "
+                "These runs used different inputs or data programs. Settings and performance "
                 "comparison is available, but profile overlays and structure identity comparisons are disabled."
             )
         diff_rows = settings_diff(settings_list)

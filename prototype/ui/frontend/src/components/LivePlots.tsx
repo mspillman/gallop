@@ -34,7 +34,7 @@ const MemoStructureViewer = memo(StructureViewer);
 
 export interface LivePlotsProps {
   runId: string;
-  programme?: string | null;
+  program?: string | null;
   latestIndex: number | null;
   bestIndex: number | null;
   bestChisqd?: number | null;
@@ -333,7 +333,7 @@ function StructurePanel({
 
 export const LivePlots = memo(function LivePlots({
   runId,
-  programme,
+  program,
   latestIndex,
   bestIndex,
   bestChisqd,
@@ -351,7 +351,7 @@ export const LivePlots = memo(function LivePlots({
   const swarmCache = useRef(new Map<string, SwarmSeries>());
   const profileCache = useRef(new Map<string, ProfileSeries>());
   const structureCache = useRef(new Map<string, StructureResponse>());
-  const profileAvailable = programme === 'DASH';
+  const profileAvailable = program === 'DASH';
 
   useEffect(() => {
     if (!profileAvailable && tab === 'live-profile') setTab('live-swarm');

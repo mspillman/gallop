@@ -400,10 +400,10 @@ def _write_profile_series(
     result: Any,
     series_dir: Path,
     index: int,
-    programme: str,
+    program: str,
 ) -> str | None:
     """Write observed/calculated/residual profile series for DASH data."""
-    if programme != "DASH":
+    if program != "DASH":
         return None
     profile = getattr(structure, "profile", None)
     calculated = getattr(result, "calculated_profile", None)
@@ -440,7 +440,7 @@ def _write_profile_series(
         series_dir / filename,
         {
             "iteration_index": index,
-            "programme": programme,
+            "program": program,
             "x": xs,
             "observed": obs,
             "calculated": calc_vals,
@@ -498,12 +498,12 @@ def _warm_memory(runner: Runner, emitter: _Emitter) -> None:
 
 
 def _write_gpx_profile_series(
-    run_dir: Path, series_dir: Path, programme: str
+    run_dir: Path, series_dir: Path, program: str
 ) -> str | None:
     """Write the static observed/calculated profile stored in a GSAS-II .gpx input."""
     from gpx_profile import write_gpx_profile_series
 
-    return write_gpx_profile_series(run_dir, series_dir, programme)
+    return write_gpx_profile_series(run_dir, series_dir, program)
 
 def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> None:
     """Execute one run in a spawned worker process and emit terminal events."""
@@ -515,8 +515,8 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
     series_dir = outputs_dir / "series"
     series_dir.mkdir(parents=True, exist_ok=True)
     slug = str(payload["slug"])
-    programme = str(payload.get("programme", "DASH"))
-    gpx_profile_file = _write_gpx_profile_series(run_dir, series_dir, programme)
+    program = str(payload.get("program", "DASH"))
+    gpx_profile_file = _write_gpx_profile_series(run_dir, series_dir, program)
     launch = payload.get("launch", {})
     settings_payload = payload["request"]["settings"]
     pso_payload = settings_payload.get("pso", {})
@@ -683,9 +683,9 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             )
             profile_file = (
                 gpx_profile_file
-                if programme == "GSAS-II"
+                if program == "GSAS-II"
                 else _write_profile_series(
-                    runner.structure, result, series_dir, global_index, programme
+                    runner.structure, result, series_dir, global_index, program
                 )
             )
             if pawley is None:
@@ -761,7 +761,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             pass
         os.chdir(work_dir)
         set_phase("preparing")
-        emitter.log("info", f"Preparing structure {payload.get('display_name', slug)} ({programme}).")
+        emitter.log("info", f"Preparing structure {payload.get('display_name', slug)} ({program}).")
         request = RunRequest.model_validate(payload["request"])
         runner = Runner(request, reporter=Reporter())
         emitter.emit(

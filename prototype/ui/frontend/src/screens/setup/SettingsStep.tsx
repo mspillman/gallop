@@ -561,7 +561,7 @@ export function SettingsStep({
                   className={`device-card ${active ? 'is-active' : ''}`}
                   onClick={() => setDevice(option.value)}
                 >
-                  <span className="programme-radio" aria-hidden="true" />
+                  <span className="program-radio" aria-hidden="true" />
                   <span className="device-card-text">
                     <strong>{option.label}</strong>
                     <span>{option.sub}</span>
@@ -786,22 +786,22 @@ export function SettingsStep({
           )}
           <div className="profile-options">
             <Toggle
-              checked={draft.launch.profile && draft.programme === 'DASH'}
+              checked={draft.launch.profile && draft.program === 'DASH'}
               onChange={(checked) => {
-                if (draft.programme !== 'DASH') return;
+                if (draft.program !== 'DASH') return;
                 updateDraft((next) => {
                   next.launch.profile = checked;
                 });
               }}
-              disabled={draft.programme !== 'DASH'}
+              disabled={draft.program !== 'DASH'}
               label="Optimise using profile χ²"
               description={
-                draft.programme === 'DASH'
+                draft.program === 'DASH'
                   ? 'Adds profile χ² (observed vs calculated profile and ΔI/σ residual) to the run and Results.'
-                  : `Profile χ² optimisation is available for DASH data only. This run uses ${draft.programme}.`
+                  : `Profile χ² optimisation is available for DASH data only. This run uses ${draft.program}.`
               }
             />
-            {draft.programme === 'DASH' && draft.launch.profile && (
+            {draft.program === 'DASH' && draft.launch.profile && (
               <Field
                 label="Profile step size"
                 htmlFor="profile-step"

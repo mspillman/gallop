@@ -934,7 +934,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             {snapshot.cancel_requested && isActive && <Badge tone="warning">Cancellation requested</Badge>}
           </div>
           <p className="screen-sub">
-            <span className="mono">{snapshot.id}</span> · {snapshot.programme} · created {formatDateTime(snapshot.created_at)}
+            <span className="mono">{snapshot.id}</span> · {snapshot.program} · created {formatDateTime(snapshot.created_at)}
             {snapshot.started_at && <> · started {formatDateTime(snapshot.started_at)}</>}
           </p>
         </div>
@@ -1250,7 +1250,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
       <LivePlots
         key={snapshot.id}
         runId={snapshot.id}
-        programme={snapshot.programme}
+        program={snapshot.program}
         latestIndex={latestIterationIndex}
         bestIndex={bestIterationIndex}
         bestChisqd={snapshot.best_chisqd ?? null}

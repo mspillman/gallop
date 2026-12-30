@@ -102,7 +102,7 @@ def test_data_preview_returns_full_famotidine_profile(client) -> None:
     result = client.post("/api/v1/workspaces/default/validate").json()
     preview = result["data_preview"]
     assert preview is not None
-    assert preview["programme"] == "DASH"
+    assert preview["program"] == "DASH"
     assert preview["x_label"] == "2θ (°)"
     assert preview["profile_available"] is True
     assert preview["wavelength"] == pytest.approx(1.54056)
@@ -143,7 +143,7 @@ def test_structure_preview_omitted_when_fragment_parse_fails(client) -> None:
     draft = envelope["draft"]
     broken = client.post(
         "/api/v1/workspaces/default/files",
-        data={"programme": "DASH"},
+        data={"program": "DASH"},
         files={"file": ("broken.zmatrix", b"not a valid zmatrix\n", "application/octet-stream")},
     )
     assert broken.status_code == 201, broken.text

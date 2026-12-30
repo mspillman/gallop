@@ -247,7 +247,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
   const manifest = artifacts.find((item) => item.key === 'manifest');
   const active = isActiveStatus(run.status);
   const hasResults = run.series.length > 0;
-  const profileAvailable = run.programme === 'DASH' || run.programme === 'GSAS-II';
+  const profileAvailable = run.program === 'DASH' || run.program === 'GSAS-II';
   const settings = run.provenance?.settings ?? {};
   const bestIterationEntry =
     run.series.find((point) => point.index === run.best_iteration_index) ?? run.series[run.series.length - 1];
@@ -279,7 +279,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
             {run.provenance?.h_torsion_override && <Badge tone="warning">H override recorded</Badge>}
           </div>
           <p className="screen-sub">
-            <span className="mono">{run.id}</span> · {run.programme} program ·{' '}
+            <span className="mono">{run.id}</span> · {run.program} program ·{' '}
             {run.finished_at ? 'finished' : 'created'} {formatDateTime(run.finished_at ?? run.created_at)} ·{' '}
             {run.series.length} iteration{run.series.length === 1 ? '' : 's'}
           </p>
@@ -437,7 +437,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
           ...item,
           title:
             item.id === 'profile' && !profileAvailable
-              ? `Profile plots are available for DASH data only (this run used ${run.programme}).`
+              ? `Profile plots are available for DASH data only (this run used ${run.program}).`
               : undefined,
         }))}
       />
@@ -1360,14 +1360,14 @@ function ProfileTab({
   cache: Map<number, ProfileSeries>;
 }) {
   const initialCached =
-    run.programme === 'DASH' && selectedIndex != null ? cache.get(selectedIndex) ?? null : null;
+    run.program === 'DASH' && selectedIndex != null ? cache.get(selectedIndex) ?? null : null;
   const [data, setData] = useState<ProfileSeries | null>(initialCached);
   const [dataIndex, setDataIndex] = useState<number | null>(initialCached ? selectedIndex : null);
   const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (run.programme !== 'DASH' || selectedIndex == null) return;
+    if (run.program !== 'DASH' || selectedIndex == null) return;
     const cached = cache.get(selectedIndex);
     if (cached) {
       setData(cached);
@@ -1396,13 +1396,13 @@ function ProfileTab({
     return () => {
       cancelled = true;
     };
-  }, [run.id, run.programme, selectedIndex, cache]);
+  }, [run.id, run.program, selectedIndex, cache]);
 
-  if (run.programme !== 'DASH' && run.programme !== 'GSAS-II') {
+  if (run.program !== 'DASH' && run.program !== 'GSAS-II') {
     return (
       <Card title="Profile">
         <EmptyState icon="chart" title="Profile plots are unavailable for this program">
-          This run used {run.programme}. Observed/calculated profile plots are available for DASH data and GSAS-II
+          This run used {run.program}. Observed/calculated profile plots are available for DASH data and GSAS-II
           projects; intensity-based χ² results remain in Convergence and Iterations.
         </EmptyState>
       </Card>
@@ -1414,9 +1414,9 @@ function ProfileTab({
 
   return (
     <Card
-      title={run.programme === 'GSAS-II' ? 'Profile' : 'Profile χ²'}
+      title={run.program === 'GSAS-II' ? 'Profile' : 'Profile χ²'}
       subtitle={
-        run.programme === 'GSAS-II'
+        run.program === 'GSAS-II'
           ? 'Observed vs calculated profile stored in the input GSAS-II project (.gpx), with normalised residual (ΔI/σ).'
           : 'Observed vs calculated DASH profile with normalised residual (ΔI/σ).'
       }
@@ -1456,13 +1456,13 @@ function ProfileTab({
       ) : !data ? (
         <EmptyState icon="chart" title="Profile data unavailable for this iteration">
           {error ??
-            (run.programme === 'GSAS-II'
+            (run.program === 'GSAS-II'
               ? 'No profile could be extracted from the GSAS-II project file for this run.'
               : 'This run state did not retain profile series data. Profile plots are generated for completed DASH iterations.')}
         </EmptyState>
       ) : (
         <>
-          {run.programme === 'GSAS-II' && (
+          {run.program === 'GSAS-II' && (
             <Banner severity="info" title="Profile extracted from the input .gpx">
               GSAS-II runs optimise integrated intensities, so this chart shows the observed and calculated profile stored
               in the project file rather than a per-iteration profile. It does not change when you select another
@@ -1627,7 +1627,7 @@ function ProvenanceContent({ run }: { run: RunSnapshot }) {
             <tr>
               <th>Program / source</th>
               <td>
-                {provenance.programme ?? run.programme} · {provenance.source ?? '—'}
+                {provenance.program ?? run.program} · {provenance.source ?? '—'}
               </td>
             </tr>
             <tr>

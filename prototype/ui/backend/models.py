@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from gallop.config import RunSettings
 
-Programme = Literal["DASH", "GSAS-II", "TOPAS", "SHELX"]
+Program = Literal["DASH", "GSAS-II", "TOPAS", "SHELX"]
 FileRole = Literal[
     "primary", "zmatrix", "hkl", "cell", "mdb", "settings", "supporting"
 ]
@@ -72,7 +72,7 @@ class Draft(ApiModel):
 
     source: Literal["upload", "example"] = "upload"
     example_id: str | None = None
-    programme: Programme = "DASH"
+    program: Program = "DASH"
     files: list[FileRef] = Field(default_factory=list)
     settings: dict[str, Any] = Field(default_factory=dict)
     launch: LaunchOptions = Field(default_factory=LaunchOptions)
@@ -136,7 +136,7 @@ class StructurePreview(ApiModel):
 class DataPreview(ApiModel):
     """Observed diffraction data preview available from the validated input."""
 
-    programme: str
+    program: str
     x_label: str = "2θ (°)"
     x: list[float] = Field(default_factory=list)
     observed: list[float] = Field(default_factory=list)
@@ -188,7 +188,7 @@ class StructureSummary(ApiModel):
 
     name: str
     slug: str
-    programme: Programme
+    program: Program
     source: str
     space_group_symbol: str | None = None
     space_group_number: int | None = None
@@ -245,7 +245,7 @@ class ExampleSummary(ApiModel):
     id: str
     name: str
     description: str
-    programme: Programme
+    program: Program
     files: list[dict[str, Any]] = Field(default_factory=list)
     zmatrices: list[str] = Field(default_factory=list)
     fragments: list[dict[str, Any]] = Field(default_factory=list)
@@ -389,7 +389,7 @@ class RunError(ApiModel):
 class RunProvenance(ApiModel):
     """Provenance summary recorded for a run."""
 
-    programme: str | None = None
+    program: str | None = None
     structure_name: str | None = None
     structure: dict[str, Any] = Field(default_factory=dict)
     slug: str | None = None
@@ -467,7 +467,7 @@ class RunSnapshot(ApiModel):
     learning_rate: LearningRateResult | None = None
     settings_summary: dict[str, Any] = Field(default_factory=dict)
     input_hashes: dict[str, str] = Field(default_factory=dict)
-    programme: str | None = None
+    program: str | None = None
     resolved_backend: str | None = None
     device: str | None = None
     seed: int | None = None

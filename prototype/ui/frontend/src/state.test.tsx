@@ -48,7 +48,7 @@ const schema = {
 const defaultDraft = (): Draft => ({
   source: 'upload',
   example_id: null,
-  programme: 'DASH',
+  program: 'DASH',
   files: [],
   settings: { run: { n_GALLOP_runs: 5 }, pso: { n_swarms: 10 } },
   launch: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-def build_gpx_profile_series(gpx_path: Path, programme: str = "GSAS-II") -> dict[str, Any] | None:
+def build_gpx_profile_series(gpx_path: Path, program: str = "GSAS-II") -> dict[str, Any] | None:
     """Return a ProfileSeries payload extracted from a GSAS-II project pickle."""
     try:
         from gallop.io.gsas import extract_gpx_profile
@@ -30,7 +30,7 @@ def build_gpx_profile_series(gpx_path: Path, programme: str = "GSAS-II") -> dict
     )
     return {
         "iteration_index": 0,
-        "programme": programme,
+        "program": program,
         "source": "gpx",
         "x": xs,
         "observed": observed,
@@ -49,10 +49,10 @@ def build_gpx_profile_series(gpx_path: Path, programme: str = "GSAS-II") -> dict
 
 
 def write_gpx_profile_series(
-    run_dir: Path, series_dir: Path, programme: str
+    run_dir: Path, series_dir: Path, program: str
 ) -> str | None:
     """Write ``profile_gpx.json`` for a GSAS-II run and return its filename."""
-    if programme != "GSAS-II":
+    if program != "GSAS-II":
         return None
     inputs_dir = run_dir / "inputs"
     if not inputs_dir.is_dir():
@@ -60,7 +60,7 @@ def write_gpx_profile_series(
     gpx_path = next(iter(sorted(inputs_dir.glob("*.gpx"))), None)
     if gpx_path is None:
         return None
-    payload = build_gpx_profile_series(gpx_path, programme)
+    payload = build_gpx_profile_series(gpx_path, program)
     if payload is None:
         return None
     series_dir.mkdir(parents=True, exist_ok=True)

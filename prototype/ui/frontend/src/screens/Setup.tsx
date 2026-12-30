@@ -183,7 +183,7 @@ export function SetupScreen() {
         <div>
           <h1>Setup · {draftSummary(draft)}</h1>
           <p className="screen-sub">
-            Workspace <strong>{workspace?.name ?? workspaceId}</strong> · {draft.programme} ·{' '}
+            Workspace <strong>{workspace?.name ?? workspaceId}</strong> · {draft.program} ·{' '}
             {pluralize(draft.files.length, 'file')} ·{' '}
             <span className={`save-state save-${savingState}`}>
               {savingState === 'saving'

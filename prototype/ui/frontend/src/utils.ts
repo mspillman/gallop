@@ -1,4 +1,4 @@
-import type { Draft, Issue, Programme, RunStatus, SettingsFieldMeta } from './types';
+import type { Draft, Issue, Program, RunStatus, SettingsFieldMeta } from './types';
 
 export function deepClone<T>(value: T): T {
   return structuredClone(value);
@@ -148,7 +148,7 @@ export function isActiveStatus(status: RunStatus | string): boolean {
 
 export function issueStep(issue: Issue): 'data' | 'structure' | 'settings' | 'review' {
   const path = issue.path || '';
-  if (path.startsWith('files') || path === 'programme' || issue.file_id) return 'data';
+  if (path.startsWith('files') || path === 'program' || issue.file_id) return 'data';
   if (path === 'ack.gsas_pickle') return 'data';
   if (path.startsWith('structure') || path.startsWith('optimiser.restraints') || path === 'launch.profile') {
     return 'structure';
@@ -175,14 +175,14 @@ export function issueStepForField(issue: Issue): 'data' | 'structure' | 'setting
   if (path === 'launch.profile' || path === 'launch.save_trajectories' || path === 'launch.memory_opt') {
     return 'review';
   }
-  if (path === 'programme') return 'data';
+  if (path === 'program') return 'data';
   if (first === 'structure') return 'structure';
   if (path === 'settings') return 'settings';
   return FIELD_SECTION_STEP[first] ?? issueStep(issue);
 }
 
-export function programmeRequiredFiles(programme: Programme): { required: string[]; optional: string[]; extensions: string[] } {
-  switch (programme) {
+export function programRequiredFiles(program: Program): { required: string[]; optional: string[]; extensions: string[] } {
+  switch (program) {
     case 'DASH':
       return {
         required: ['.sdi Pawley data', '.hcv, .pik, .tic and .dsl companion files', '.zmatrix fragment files'],
@@ -210,8 +210,8 @@ export function programmeRequiredFiles(programme: Programme): { required: string
   }
 }
 
-export function programmeExtensions(programme: Programme): string[] {
-  return programmeRequiredFiles(programme).extensions;
+export function programExtensions(program: Program): string[] {
+  return programRequiredFiles(program).extensions;
 }
 
 export const ROLE_LABELS: Record<string, string> = {
@@ -256,7 +256,7 @@ export function mergeSelectedPaths(
 
 export function draftSummary(draft: Draft | null): string {
   if (!draft) return 'No draft run';
-  const name = draft.launch.structure_name || draft.files.find((f) => f.role === 'primary' || (draft.programme === 'SHELX' && f.role === 'cell'))?.original_name.replace(/\.[^.]+$/, '') || 'Untitled';
+  const name = draft.launch.structure_name || draft.files.find((f) => f.role === 'primary' || (draft.program === 'SHELX' && f.role === 'cell'))?.original_name.replace(/\.[^.]+$/, '') || 'Untitled';
   return name.replace(/_/g, ' ');
 }
 

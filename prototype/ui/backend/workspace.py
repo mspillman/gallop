@@ -37,7 +37,7 @@ from models import (
     LaunchOptions,
     Preset,
     PresetCreate,
-    Programme,
+    Program,
     SettingsDocument,
     SettingsDocumentCreate,
     SettingsImportResult,
@@ -60,7 +60,7 @@ _WORKSPACE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 _FILE_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 
-PROGRAMME_EXTENSIONS: dict[Programme, dict[str, tuple[FileRole, str]]] = {
+PROGRAM_EXTENSIONS: dict[Program, dict[str, tuple[FileRole, str]]] = {
     "DASH": {
         ".sdi": ("primary", "dash_sdi"),
         ".zmatrix": ("zmatrix", "zmatrix"),
@@ -94,7 +94,7 @@ EXAMPLE_CATALOGUE: list[dict[str, Any]] = [
         "id": "famotidine-form-b",
         "name": "Famotidine form B",
         "description": "Packaged DASH Pawley data (.sdi with .hcv/.pik/.tic/.dsl) and one flexible fragment (35 atoms, 13 displayed DoF). A small, fast example for a first run.",
-        "programme": "DASH",
+        "program": "DASH",
         "primary": "Famotidine.sdi",
         "supporting": ["Famotidine.hcv", "Famotidine.pik", "Famotidine.tic", "Famotidine.dsl"],
         "zmatrices": ["FOGVIG03_1.zmatrix"],
@@ -104,7 +104,7 @@ EXAMPLE_CATALOGUE: list[dict[str, Any]] = [
         "id": "verapamil-hcl",
         "name": "Verapamil hydrochloride",
         "description": "Packaged DASH Pawley data (.sdi with .hcv/.pik/.tic/.dsl) with a chloride ion and a flexible verapamil fragment (two Z-matrices, 22 displayed DoF).",
-        "programme": "DASH",
+        "program": "DASH",
         "primary": "Verap.sdi",
         "supporting": ["Verap.hcv", "Verap.pik", "Verap.tic", "Verap.dsl"],
         "zmatrices": ["CURHOM_1.zmatrix", "CURHOM_2_13_tors.zmatrix"],
@@ -142,7 +142,7 @@ class PayloadTooLarge(StoreError):
 
 
 class UnsupportedFile(StoreError):
-    """Uploaded extension or role is not supported for the selected programme."""
+    """Uploaded extension or role is not supported for the selected program."""
 
 
 def utc_now() -> str:
@@ -297,15 +297,15 @@ def sanitize_filename(value: str) -> str:
 
 
 def classify_upload(
-    filename: str, programme: Programme, role_hint: FileRole | None = None
+    filename: str, program: Program, role_hint: FileRole | None = None
 ) -> tuple[FileRole, str]:
-    """Validate extension against the programme and return (role, kind)."""
+    """Validate extension against the program and return (role, kind)."""
     ext = Path(filename).suffix.lower()
-    table = PROGRAMME_EXTENSIONS[programme]
+    table = PROGRAM_EXTENSIONS[program]
     supported = ", ".join(sorted(table))
     if ext not in table:
         raise UnsupportedFile(
-            f"`{ext or filename}` is not a supported input for {programme}; supported extensions: {supported}."
+            f"`{ext or filename}` is not a supported input for {program}; supported extensions: {supported}."
         )
     default_role, kind = table[ext]
     if role_hint is None:
@@ -519,7 +519,7 @@ class WorkspaceStore:
         workspace_id: str,
         filename: str,
         data: bytes,
-        programme: Programme,
+        program: Program,
         *,
         role_hint: FileRole | None = None,
         source: str = "upload",
@@ -530,7 +530,7 @@ class WorkspaceStore:
                 f"`{filename}` is larger than the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB prototype upload limit."
             )
         safe_name = sanitize_filename(filename)
-        role, kind = classify_upload(safe_name, programme, role_hint)
+        role, kind = classify_upload(safe_name, program, role_hint)
         digest = hashlib.sha256(data).hexdigest()
         file_id = hashlib.sha256(f"{safe_name}:{digest}".encode("utf-8")).hexdigest()[:12]
         workspace_dir = self._workspace_dir(workspace_id)
@@ -663,7 +663,7 @@ class WorkspaceStore:
             workspace_id,
             candidate,
             renamed_duplicate.encode("utf-8"),
-            draft.programme,
+            draft.program,
             role_hint="zmatrix",
         )
         new_files: list[FileRef] = []
@@ -761,7 +761,7 @@ class WorkspaceStore:
                 workspace_id,
                 entry["primary"],
                 primary_path.read_bytes(),
-                entry["programme"],
+                entry["program"],
                 role_hint="primary",
                 source="example",
             )
@@ -773,7 +773,7 @@ class WorkspaceStore:
                     workspace_id,
                     support_name,
                     support_path.read_bytes(),
-                    entry["programme"],
+                    entry["program"],
                     role_hint="supporting",
                     source="example",
                 )
@@ -785,7 +785,7 @@ class WorkspaceStore:
                     workspace_id,
                     zm_name,
                     zm_path.read_bytes(),
-                    entry["programme"],
+                    entry["program"],
                     role_hint="zmatrix",
                     source="example",
                 )
@@ -794,7 +794,7 @@ class WorkspaceStore:
         draft = Draft(
             source="example",
             example_id=example_id,
-            programme=entry["programme"],
+            program=entry["program"],
             files=files,
             settings=default_settings_dict(),
             launch=launch,
@@ -869,7 +869,7 @@ class WorkspaceStore:
                     id=entry["id"],
                     name=entry["name"],
                     description=entry["description"],
-                    programme=entry["programme"],
+                    program=entry["program"],
                     files=files,
                     zmatrices=entry["zmatrices"],
                     fragments=fragments,

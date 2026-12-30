@@ -99,10 +99,10 @@ export const api = {
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/examples/${encodeURIComponent(exampleId)}`,
     ),
-  uploadFile: async (workspaceId: string, programme: string, file: File): Promise<{ file: Draft['files'][number] }> => {
+  uploadFile: async (workspaceId: string, program: string, file: File): Promise<{ file: Draft['files'][number] }> => {
     const form = new FormData();
     form.append('file', file, file.name);
-    form.append('programme', programme);
+    form.append('program', program);
     let response: Response;
     try {
       response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files`, {

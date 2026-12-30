@@ -37,7 +37,7 @@ from models import (
     Issue,
     PreviewAtom,
     PreviewFragment,
-    Programme,
+    Program,
     StructurePreview,
     StructureSummary,
     ValidationResult,
@@ -45,7 +45,7 @@ from models import (
 from settings_schema import FIELD_META, changed_from_default, default_settings_dict
 from workspace import WorkspaceStore, slugify
 
-SOURCE_BY_PROGRAMME: dict[Programme, str] = {
+SOURCE_BY_PROGRAM: dict[Program, str] = {
     "DASH": "DASH",
     "GSAS-II": "GSAS",
     "TOPAS": "TOPAS",
@@ -86,7 +86,7 @@ class RunPlan:
     effective_settings: RunSettings
     display_name: str
     slug: str
-    programme: Programme
+    program: Program
     source: str
     primary: ResolvedFile | None = None
     zmatrices: list[ResolvedFile] = field(default_factory=list)
@@ -106,7 +106,7 @@ def _display_name(draft: Draft, primary: ResolvedFile | None, cell: ResolvedFile
     explicit = draft.launch.structure_name.strip()
     if explicit:
         display = explicit
-    elif draft.programme == "SHELX" and cell is not None:
+    elif draft.program == "SHELX" and cell is not None:
         display = Path(cell.ref.original_name).stem
     elif primary is not None:
         display = Path(primary.ref.original_name).stem
@@ -243,13 +243,13 @@ def _event_warnings(settings: RunSettings, issues: list[Issue]) -> None:
 def _aggregate_checks(
     settings: RunSettings,
     draft: Draft,
-    programme: Programme,
+    program: Program,
     preview: BackendPreview,
     issues: list[Issue],
 ) -> None:
     """Collect non-structure validation issues and settings warnings."""
     issues.extend(backend_issues(preview))
-    if draft.launch.profile and programme != "DASH":
+    if draft.launch.profile and program != "DASH":
         issues.append(
             Issue(
                 path="launch.profile",
@@ -514,7 +514,7 @@ def _build_structure_preview(
 
 
 def _build_data_preview(
-    programme: Programme,
+    program: Program,
     profile_data: Any,
     profile_available: bool,
     wavelength: float | None,
@@ -536,7 +536,7 @@ def _build_data_preview(
             xs = [round(float(value), 5) for value in profile_array[:, 0]]
             observed = [round(float(value), 6) for value in profile_array[:, 1]]
     return DataPreview(
-        programme=programme,
+        program=program,
         x=xs,
         observed=observed,
         x_min=min(xs) if xs else None,
@@ -559,7 +559,7 @@ def _parse_structure(
     zmatrices: list[ResolvedFile],
     hkl: ResolvedFile | None,
     cell: ResolvedFile | None,
-    programme: Programme,
+    program: Program,
     issues: list[Issue],
 ) -> tuple[StructureSummary | None, list[dict[str, Any]], DataPreview | None]:
     """Build a preview Crystal from parsed inputs and collect fragment facts."""
@@ -609,9 +609,9 @@ def _parse_structure(
             }
         )
 
-    if primary is None and programme != "SHELX":
+    if primary is None and program != "SHELX":
         return None, fragments, None
-    data_file = cell if programme == "SHELX" and cell is not None else primary
+    data_file = cell if program == "SHELX" and cell is not None else primary
     if data_file is None:
         return None, fragments, None
     preview_ignore_h = parse_ignore_h
@@ -624,7 +624,7 @@ def _parse_structure(
         crystal.add_data(
             str(data_file.path),
             hklfile=str(hkl.path) if hkl is not None else None,
-            source=SOURCE_BY_PROGRAMME[programme],
+            source=SOURCE_BY_PROGRAM[program],
             percentage_cutoff=effective_settings.calculation.percentage_cutoff,
         )
     except Exception as exc:
@@ -635,7 +635,7 @@ def _parse_structure(
                 code="data_parse_error",
                 message=f"Could not read `{data_file.ref.original_name}`: {exc}",
                 file_id=data_file.ref.file_id,
-                action="Check the data programme, required files and file contents.",
+                action="Check the data program, required files and file contents.",
             )
         )
         return None, fragments, None
@@ -688,7 +688,7 @@ def _parse_structure(
     profile_available = (
         profile_data is not None
         and len(profile_data) > 0
-        and (programme != "DASH" or pawley_value is not None)
+        and (program != "DASH" or pawley_value is not None)
     )
     space_group = crystal.space_group
     preview_payload = None
@@ -697,8 +697,8 @@ def _parse_structure(
     summary = StructureSummary(
         name=_display_name(draft, primary, cell)[0],
         slug=slug,
-        programme=programme,
-        source=str(crystal.source or SOURCE_BY_PROGRAMME[programme]),
+        program=program,
+        source=str(crystal.source or SOURCE_BY_PROGRAM[program]),
         space_group_symbol=getattr(space_group, "symbol", None),
         space_group_number=int(getattr(space_group, "int_number", 0) or crystal.sg_number or 0)
         or None,
@@ -743,7 +743,7 @@ def _parse_structure(
         preview=preview_payload,
     )
     data_preview = _build_data_preview(
-        programme=programme,
+        program=program,
         profile_data=profile_data,
         profile_available=profile_available,
         wavelength=float(crystal.wavelength) if crystal.wavelength is not None else None,
@@ -823,13 +823,13 @@ def validate_draft(
             effective_settings=fallback,
             display_name=display_name,
             slug=slug,
-            programme=draft.programme,
-            source=SOURCE_BY_PROGRAMME[draft.programme],
+            program=draft.program,
+            source=SOURCE_BY_PROGRAM[draft.program],
         )
     resolved, resolve_issues = _resolve_files(store, workspace_id, draft)
     issues.extend(resolve_issues)
 
-    primary_role = "primary" if draft.programme != "SHELX" else "hkl"
+    primary_role = "primary" if draft.program != "SHELX" else "hkl"
     primaries = [item for item in resolved if item.role == primary_role]
     cells = [item for item in resolved if item.role == "cell"]
     zmatrices = sorted(
@@ -839,13 +839,13 @@ def validate_draft(
     hkls = [item for item in resolved if item.role == "hkl"]
     mdbs = [item for item in resolved if item.role == "mdb"]
     gsas_files = [item for item in resolved if item.ref.kind == "gsas_gpx_pickle"]
-    if draft.programme == "SHELX" and cells:
+    if draft.program == "SHELX" and cells:
         primary = cells[0]
     elif primaries:
         primary = primaries[0]
     else:
         primary = None
-    if draft.programme == "SHELX":
+    if draft.program == "SHELX":
         if not hkls:
             issues.append(
                 Issue(
@@ -871,17 +871,17 @@ def validate_draft(
             "DASH": ".sdi",
             "GSAS-II": ".gpx",
             "TOPAS": ".out",
-        }[draft.programme]
+        }[draft.program]
         issues.append(
             Issue(
                 path="files",
                 severity="error",
                 code="missing_primary",
-                message=f"Choose a {draft.programme} `{ext_hint}` data file to continue.",
-                action=f"Upload a {ext_hint} file or switch programme.",
+                message=f"Choose a {draft.program} `{ext_hint}` data file to continue.",
+                action=f"Upload a {ext_hint} file or switch program.",
             )
         )
-    if len(primaries) > 1 or (draft.programme == "SHELX" and len(hkls) > 1):
+    if len(primaries) > 1 or (draft.program == "SHELX" and len(hkls) > 1):
         issues.append(
             Issue(
                 path="files",
@@ -891,7 +891,7 @@ def validate_draft(
                 action="Remove the extra data file.",
             )
         )
-    if len(cells) > 1 and draft.programme == "SHELX":
+    if len(cells) > 1 and draft.program == "SHELX":
         issues.append(
             Issue(
                 path="files",
@@ -1002,22 +1002,22 @@ def validate_draft(
         h_override = True
 
     display_name, slug = _display_name(
-        draft, primary, cells[0] if draft.programme == "SHELX" and cells else None
+        draft, primary, cells[0] if draft.program == "SHELX" and cells else None
     )
     preview = preview_backend(effective_settings, probe_devices())
-    _aggregate_checks(effective_settings, draft, draft.programme, preview, issues)
+    _aggregate_checks(effective_settings, draft, draft.program, preview, issues)
 
     structure: StructureSummary | None = None
     fragments: list[dict[str, Any]] = []
     data_preview: DataPreview | None = None
-    if not trust_blocked and (primary is not None or draft.programme != "SHELX") and zmatrices:
+    if not trust_blocked and (primary is not None or draft.program != "SHELX") and zmatrices:
         with _staged_resolved(store, resolved) as staged:
             staged_primary = staged.get(primary.ref.file_id) if primary is not None else None
             staged_zms = [staged[zm.ref.file_id] for zm in zmatrices if zm.ref.file_id in staged]
             staged_hkl = staged.get(hkls[0].ref.file_id) if hkls else None
             staged_cell = (
                 staged.get(cells[0].ref.file_id)
-                if draft.programme == "SHELX" and cells
+                if draft.program == "SHELX" and cells
                 else None
             )
             structure, fragments, data_preview = _parse_structure(
@@ -1028,14 +1028,14 @@ def validate_draft(
                 staged_zms,
                 staged_hkl,
                 staged_cell,
-                draft.programme,
+                draft.program,
                 issues,
             )
         if structure is not None:
             structure = structure.model_copy(update={"name": display_name, "slug": slug})
 
     profile_effective = bool(
-        draft.launch.profile and draft.programme == "DASH" and structure is not None and structure.profile_available
+        draft.launch.profile and draft.program == "DASH" and structure is not None and structure.profile_available
     )
     n_selected = structure.reflections_selected if structure is not None else None
     n_available = structure.reflections_available if structure is not None else None
@@ -1109,8 +1109,8 @@ def validate_draft(
         effective_settings=effective_settings,
         display_name=display_name,
         slug=slug,
-        programme=draft.programme,
-        source=SOURCE_BY_PROGRAMME[draft.programme],
+        program=draft.program,
+        source=SOURCE_BY_PROGRAM[draft.program],
         primary=primary,
         zmatrices=zmatrices,
         supporting=[item for item in resolved if item.role == "supporting"],
