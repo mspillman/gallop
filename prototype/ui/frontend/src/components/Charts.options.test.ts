@@ -6,6 +6,7 @@ import {
   buildLineOption,
   buildLrSweepOption,
   buildProfileOption,
+  buildSwarmDensityOption,
   buildSwarmOption,
   normaliseLrSweep,
   readChartPalette,
@@ -91,6 +92,25 @@ describe('real ECharts option rendering (SSR)', () => {
     expect(swarmSvg).toContain('<svg');
     expect(swarmSvg).toContain('S1');
     expect(swarmSvg).toContain('S2');
+
+    const density = {
+      method: 'kde' as const,
+      space: 'log10' as const,
+      bandwidth: 0.2,
+      x: [40, 50, 100, 150],
+      per_swarm: [[0.005, 0.02, 0.004, 0], [0, 0.01, 0.03, 0.002]],
+      totals: [0.005, 0.03, 0.034, 0.002],
+    };
+    const densityLinearSvg = renderOption(
+      buildSwarmDensityOption({ data: { ...swarm, density }, logScale: false, palette, zoom }),
+    );
+    expect(densityLinearSvg).toContain('<svg');
+    expect(densityLinearSvg).toContain('Density');
+    const densityLogSvg = renderOption(
+      buildSwarmDensityOption({ data: { ...swarm, density }, logScale: true, palette, zoom }),
+    );
+    expect(densityLogSvg).toContain('<svg');
+    expect(densityLogSvg).toContain('log scale');
 
     const profileSvg = renderOption(
       buildProfileOption({

@@ -847,6 +847,11 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         : Math.max(seriesLatestIndex, eventIterationIndex);
   const bestIterationIndex = snapshot.best_iteration_index ?? latestIterationIndex;
   const runSettings = (snapshot.provenance?.settings?.run ?? {}) as Record<string, any>;
+  const structureSettings = snapshot.provenance?.settings?.structure as Record<string, any> | undefined;
+  const structureSummary = snapshot.provenance?.structure as Record<string, any> | undefined;
+  const hydrogensRemoved = Boolean(
+    structureSettings?.ignore_H_atoms ?? structureSummary?.effective_ignore_h_atoms ?? true,
+  );
   const division = runSettings.particle_division;
   const hasDivision = Array.isArray(division)
     ? division.length > 1
@@ -1193,9 +1198,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         bestChisqd={snapshot.best_chisqd ?? null}
         theme={theme}
         isActive={isActive}
-        hideHydrogens={Boolean(
-          (snapshot.provenance?.settings?.structure as Record<string, any> | undefined)?.ignore_H_atoms ?? true,
-        )}
+        hideHydrogens={hydrogensRemoved}
       />
 
       <Card

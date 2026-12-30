@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import copy
 import math
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
+import gallop
 import pytest
 
+import validation
+from gallop.io.zmatrix import read_fragment
 from helpers import load_example
+
+FOGVIG_ZMATRIX = (
+    Path(gallop.__file__).resolve().parent / "example_data" / "FOGVIG03_1.zmatrix"
+)
 
 
 def test_structure_preview_matches_packaged_famotidine_example(client) -> None:
@@ -46,9 +56,44 @@ def test_structure_preview_matches_packaged_famotidine_example(client) -> None:
     assert [1, 2] in bonds
     assert all(len(pair) == 2 and pair[0] < pair[1] for pair in bonds)
     assert all(1 <= serial <= len(atoms) for pair in bonds for serial in pair)
-    # Bonds come only from the Z-matrix's explicit bond connections (the
-    # spanning tree); ring-closing bonds are not inferred.
-    assert len(bonds) == len(atoms) - 1
+    # Explicit Z-matrix bond-parent connections form a spanning tree (n - 1
+    # bonds); the rigid thiazole ring closure (local indices 16-17) is inferred.
+    assert [17, 18] in bonds
+    assert len(bonds) == len(atoms)
+
+
+def _preview_for_fragment(fragment: Any) -> Any:
+    zm = SimpleNamespace(ref=SimpleNamespace(original_name=FOGVIG_ZMATRIX.name))
+    preview = validation._build_structure_preview([(zm, fragment)], True)
+    assert preview is not None
+    return preview.fragments[0]
+
+
+def test_structure_preview_infers_frozen_ring_closure() -> None:
+    """An uncut ring (no refinable torsion in the cycle) gets its missing bond inferred."""
+    fragment = read_fragment(str(FOGVIG_ZMATRIX))
+    preview_fragment = _preview_for_fragment(fragment)
+    bonds = [tuple(pair) for pair in preview_fragment.bonds]
+
+    assert (17, 18) in bonds
+    assert (1, 2) in bonds
+    assert len(bonds) == len(fragment.elements)
+
+
+def test_structure_preview_does_not_close_ring_with_refinable_torsion() -> None:
+    """A ring whose torsion axis is refinable is deliberately cut and stays open."""
+    fragment = read_fragment(str(FOGVIG_ZMATRIX))
+    # Atom index 16 has torsion axis (bond 6, angle 12), which is a thiazole
+    # ring bond. Marking it refinable deliberately cuts the ring.
+    assert int(fragment.torsion_refinable[16]) == 0
+    fragment.torsion_refinable[16] = 1
+
+    preview_fragment = _preview_for_fragment(fragment)
+    bonds = [tuple(pair) for pair in preview_fragment.bonds]
+
+    assert (17, 18) not in bonds
+    assert (1, 2) in bonds
+    assert len(bonds) == len(fragment.elements) - 1
 
 
 def test_data_preview_returns_full_famotidine_profile(client) -> None:

@@ -18,16 +18,123 @@ import {
   TextInput,
 } from '../components/ui';
 import { Icon } from '../components/Icon';
-import type { RunSnapshot } from '../types';
+import type { RunSnapshot, SettingsSchema } from '../types';
 import {
   ACTIVE_STATUSES,
   formatChi,
-  formatCompact,
   formatDateTime,
   formatDuration,
   isActiveStatus,
 } from '../utils';
 import { RunMonitorScreen } from './RunMonitor';
+
+
+type SortKey = 'created' | 'name' | 'status' | 'chi' | 'elapsed' | 'programme' | 'backend';
+type SortDirection = 'asc' | 'desc';
+type PageSize = '10' | '25' | '50' | 'all';
+
+function flattenForSearch(value: any, prefix: string, out: string[]): void {
+  if (value == null) {
+    out.push(`${prefix} ${String(value)}`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => flattenForSearch(item, prefix ? `${prefix}.${index}` : String(index), out));
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      flattenForSearch(item, prefix ? `${prefix}.${key}` : key, out);
+    }
+    return;
+  }
+  out.push(`${prefix} ${String(value)}`);
+}
+
+function buildRunSearchText(run: RunSnapshot, schema: SettingsSchema | null): string {
+  const parts: string[] = [
+    run.name,
+    run.id,
+    run.slug,
+    run.programme ?? '',
+    run.resolved_backend ?? '',
+    run.device ?? '',
+    run.status,
+    run.phase,
+    run.provenance?.programme ?? '',
+    run.provenance?.structure_name ?? '',
+    run.provenance?.source ?? '',
+    run.provenance?.slug ?? '',
+    run.provenance?.h_torsion_override != null ? `h_torsion_override ${run.provenance.h_torsion_override}` : '',
+    ...(run.warnings ?? []),
+    ...(run.provenance?.warnings ?? []),
+    ...Object.keys(run.input_hashes ?? {}),
+  ];
+  for (const entry of run.provenance?.input_files ?? []) {
+    parts.push(entry.original_name ?? '', entry.snapshot_name ?? '', entry.role ?? '', entry.sha256 ?? '');
+  }
+  const settingsParts: string[] = [];
+  flattenForSearch(run.settings_summary, 'summary', parts);
+  flattenForSearch(run.provenance?.settings, 'settings', settingsParts);
+  flattenForSearch(run.provenance?.launch, 'launch', parts);
+  flattenForSearch(run.provenance?.request, 'request', parts);
+  flattenForSearch(run.provenance?.structure, 'structure', parts);
+  flattenForSearch(run.metadata, 'metadata', parts);
+  parts.push(...settingsParts);
+  const settingsText = settingsParts.join('\n');
+  for (const section of schema?.sections ?? []) {
+    for (const field of section.fields) {
+      if (settingsText.includes(`${field.path} `)) {
+        parts.push(`${field.path} ${field.label} ${field.description}`);
+      }
+    }
+  }
+  return parts.join('\n').toLowerCase();
+}
+
+function runMatchesSearch(text: string, needle: string): boolean {
+  const tokens = needle.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  // Keep key/value searches such as "ignore_H_atoms false" on the same flattened setting line.
+  return text.split('\n').some((line) => tokens.every((token) => line.includes(token)));
+}
+
+function runInputSignature(run: RunSnapshot): string {
+  const hashes = Object.entries(run.input_hashes ?? {})
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, hash]) => `${name}:${hash}`)
+    .join('|');
+  return `${run.programme ?? ''}::${hashes}`;
+}
+
+function compareNumbers(left: number | null | undefined, right: number | null | undefined, factor: number): number {
+  if (left == null && right == null) return 0;
+  if (left == null) return 1;
+  if (right == null) return -1;
+  return (left - right) * factor;
+}
+
+function sortRuns(list: RunSnapshot[], key: SortKey, direction: SortDirection): RunSnapshot[] {
+  const factor = direction === 'asc' ? 1 : -1;
+  const text = (value: string | null | undefined) => (value ?? '').toLowerCase();
+  const time = (iso: string | null | undefined) => {
+    const parsed = iso ? Date.parse(iso) : NaN;
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+  return [...list].sort((left, right) => {
+    if (key === 'created') return compareNumbers(time(left.created_at), time(right.created_at), factor);
+    if (key === 'chi') return compareNumbers(left.best_chisqd, right.best_chisqd, factor);
+    if (key === 'elapsed') return compareNumbers(left.elapsed_seconds, right.elapsed_seconds, factor);
+    if (key === 'name') return text(left.name).localeCompare(text(right.name)) * factor;
+    if (key === 'status') return text(left.status).localeCompare(text(right.status)) * factor;
+    if (key === 'programme') return text(left.programme).localeCompare(text(right.programme)) * factor;
+    return text(left.resolved_backend).localeCompare(text(right.resolved_backend)) * factor;
+  });
+}
+
+function defaultSortDirection(key: SortKey): SortDirection {
+  return key === 'created' || key === 'status' ? 'desc' : 'asc';
+}
 
 export function RunsScreen() {
   const { segments } = useRoute();
@@ -39,6 +146,7 @@ function RunsIndex() {
   const {
     workspaceId,
     workspace,
+    schema,
     applyDraft,
     setWorkspaceId,
     pushToast,
@@ -53,6 +161,12 @@ function RunsIndex() {
   });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection }>({
+    key: 'created',
+    direction: 'desc',
+  });
+  const [pageSize, setPageSize] = useState<PageSize>('25');
+  const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [cancelTarget, setCancelTarget] = useState<RunSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RunSnapshot | null>(null);
@@ -107,24 +221,79 @@ function RunsIndex() {
     }),
     [runs],
   );
+  const searchTextByRun = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const run of runs ?? []) map.set(run.id, buildRunSearchText(run, schema));
+    return map;
+  }, [runs, schema]);
+
   const historyRuns = useMemo(() => {
-    const needle = search.trim().toLowerCase();
     return (runs ?? [])
       .filter((run) => !ACTIVE_STATUSES.includes(run.status))
-      .filter((run) => {
-        if (statusFilter === 'all') return true;
-        return run.status === statusFilter;
-      })
-      .filter((run) => {
-        if (!needle) return true;
-        return (
-          run.name.toLowerCase().includes(needle) ||
-          run.id.toLowerCase().includes(needle) ||
-          (run.programme ?? '').toLowerCase().includes(needle) ||
-          (run.resolved_backend ?? '').toLowerCase().includes(needle)
-        );
-      });
-  }, [runs, search, statusFilter]);
+      .filter((run) => (statusFilter === 'all' ? true : run.status === statusFilter))
+      .filter((run) => runMatchesSearch(searchTextByRun.get(run.id) ?? '', search));
+  }, [runs, search, statusFilter, searchTextByRun]);
+
+  const sortedHistoryRuns = useMemo(
+    () => sortRuns(historyRuns, sort.key, sort.direction),
+    [historyRuns, sort],
+  );
+
+  const compatibility = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const run of historyRuns) {
+      const signature = runInputSignature(run);
+      counts.set(signature, (counts.get(signature) ?? 0) + 1);
+    }
+    const sizes = Array.from(counts.values()).sort((left, right) => right - left);
+    return { counts, sizes, groupCount: counts.size, allComparable: counts.size <= 1 };
+  }, [historyRuns]);
+
+  const selectedCompatibility = useMemo(() => {
+    if (selected.length < 2) return { applicable: false, compatible: true };
+    const selectedRuns = (runs ?? []).filter((run) => selected.includes(run.id));
+    const signatures = new Set(selectedRuns.map(runInputSignature));
+    return { applicable: selectedRuns.length >= 2, compatible: signatures.size <= 1 };
+  }, [selected, runs]);
+
+  const pageSizeNumber = pageSize === 'all' ? sortedHistoryRuns.length : Number(pageSize);
+  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(sortedHistoryRuns.length / pageSizeNumber));
+  const currentPage = Math.min(page, totalPages);
+  const visibleHistoryRuns =
+    pageSize === 'all'
+      ? sortedHistoryRuns
+      : sortedHistoryRuns.slice((currentPage - 1) * pageSizeNumber, currentPage * pageSizeNumber);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, sort.key, sort.direction, pageSize]);
+
+  const toggleSort = (key: SortKey) => {
+    setSort((current) =>
+      current.key === key
+        ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: defaultSortDirection(key) },
+    );
+  };
+
+  const ariaSort = (key: SortKey): 'ascending' | 'descending' | 'none' =>
+    sort.key === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none';
+
+  const sortHeader = (key: SortKey, label: string, numeric = false) => (
+    <th aria-sort={ariaSort(key)} className={numeric ? 'numeric' : undefined}>
+      <button
+        type="button"
+        className="sort-btn"
+        onClick={() => toggleSort(key)}
+        title={`Sort by ${label} (${ariaSort(key) === 'none' ? defaultSortDirection(key) : ariaSort(key) === 'ascending' ? 'ascending' : 'descending'})`}
+      >
+        {label}
+        <span className="sort-indicator" aria-hidden="true">
+          {sort.key === key ? (sort.direction === 'asc' ? '↑' : '↓') : '↕'}
+        </span>
+      </button>
+    </th>
+  );
 
   const toggleSelected = (runId: string) => {
     setSelected((current) => {
@@ -195,7 +364,7 @@ function RunsIndex() {
         pushToast(`Duplicated into workspace ${result.workspace_id}.`, 'success');
       } else {
         await applyDraft(result.draft);
-        pushToast('Duplicated run into a new editable draft.', 'success');
+        pushToast('Duplicated run into a new editable run draft.', 'success');
       }
       navigate('/setup/settings');
     } catch (err) {
@@ -350,7 +519,7 @@ function RunsIndex() {
                   <TextInput
                     value={search}
                     onChange={setSearch}
-                    placeholder="Search name, id, program, backend…"
+                    placeholder="Search name, id, settings, inputs (e.g. ignore_H_atoms false)"
                     aria-label="Search run history"
                   />
                 </div>
@@ -406,6 +575,30 @@ function RunsIndex() {
             </EmptyState>
           ) : (
             <>
+              {compatibility.allComparable ? (
+                <Banner
+                  severity="info"
+                  title={`Comparison eligibility: all ${historyRuns.length} run${historyRuns.length === 1 ? '' : 's'} are fully comparable`}
+                >
+                  Every run in this view shares the same programme and input files, so any 2–4 selected runs compare on
+                  metrics, settings diffs, profile overlays and structure identity. Select 2–4 runs to compare.
+                </Banner>
+              ) : (
+                <Banner
+                  severity="warning"
+                  title={`Comparison eligibility: ${historyRuns.length} runs in ${compatibility.groupCount} input/programme groups`}
+                >
+                  Runs in the same group share programme and input files and are fully comparable. Across groups only
+                  metrics and settings diffs are available (profile overlays and structure identity are disabled). Group
+                  sizes: {compatibility.sizes.join(', ')}. Select 2–4 runs to compare.
+                </Banner>
+              )}
+              {selectedCompatibility.applicable && !selectedCompatibility.compatible && (
+                <Banner severity="warning" title="Selected runs are not fully comparable">
+                  The selected runs use different programmes or input files. Compare still shows metrics and settings
+                  diffs, but profile overlays and structure identity comparisons are disabled.
+                </Banner>
+              )}
               <div className="table-scroll">
                 <table className="data-table history-table">
                   <thead>
@@ -413,86 +606,147 @@ function RunsIndex() {
                       <th className="select-col">
                         <span className="sr-only">Compare selection</span>
                       </th>
-                      <th>Structure / run</th>
-                      <th>Status</th>
-                      <th className="numeric">Best χ²</th>
-                      <th className="numeric">Elapsed</th>
-                      <th>Program</th>
-                      <th>Backend</th>
-                      <th>Created</th>
+                      {sortHeader('name', 'Structure / run')}
+                      {sortHeader('status', 'Status')}
+                      <th>Compare</th>
+                      {sortHeader('chi', 'Best χ²', true)}
+                      {sortHeader('elapsed', 'Elapsed', true)}
+                      {sortHeader('programme', 'Program')}
+                      {sortHeader('backend', 'Backend')}
+                      {sortHeader('created', 'Created')}
                       <th className="actions-col">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {historyRuns.map((run) => (
-                      <tr key={run.id}>
-                        <td className="select-col">
-                          <input
-                            type="checkbox"
-                            checked={selected.includes(run.id)}
-                            onChange={() => toggleSelected(run.id)}
-                            aria-label={`Select ${run.name} ${run.id} for comparison`}
-                          />
-                        </td>
-                        <td>
-                          <Link to={`/results/${run.id}`} className="cell-title cell-title-link">
-                            {run.name}
-                          </Link>
-                          <div className="cell-sub mono">{run.id}</div>
-                        </td>
-                        <td>
-                          <StatusPill status={run.status} />
-                        </td>
-                        <td className="numeric mono">{formatChi(run.best_chisqd)}</td>
-                        <td className="numeric mono">{formatDuration(run.elapsed_seconds)}</td>
-                        <td>{run.programme ?? '—'}</td>
-                        <td className="mono">{run.resolved_backend ?? '—'}</td>
-                        <td>{formatDateTime(run.created_at)}</td>
-                        <td className="actions-col">
-                          <div className="row-actions">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              icon="chart"
-                              onClick={() => navigate(`/results/${run.id}`)}
-                            >
-                              View results
-                            </Button>
-                            <IconButton
-                              icon="terminal"
-                              label={`Open monitor for ${run.name}`}
-                              size="sm"
-                              onClick={() => navigate(`/runs/${run.id}`)}
+                    {visibleHistoryRuns.map((run) => {
+                      const groupSize = compatibility.counts.get(runInputSignature(run)) ?? 1;
+                      const fullyComparable = groupSize > 1;
+                      const compareTitle = fullyComparable
+                        ? `Shares programme and input files with ${groupSize - 1} other run${groupSize - 1 === 1 ? '' : 's'} — full comparison available.`
+                        : 'No other run in this view shares this programme and input files — metrics and settings comparison only.';
+                      return (
+                        <tr key={run.id}>
+                          <td className="select-col">
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(run.id)}
+                              onChange={() => toggleSelected(run.id)}
+                              aria-label={`Select ${run.name} ${run.id} for comparison`}
                             />
-                            <IconButton
-                              icon="copy"
-                              label={`Duplicate ${run.name} into a draft`}
-                              size="sm"
-                              onClick={() => void handleDuplicate(run)}
-                            />
-                            <IconButton
-                              icon="refresh"
-                              label={`Rerun ${run.name} from snapshot`}
-                              size="sm"
-                              onClick={() => void handleRerun(run)}
-                            />
-                            <IconButton
-                              icon="trash"
-                              label={`Delete run ${run.id}`}
-                              size="sm"
-                              onClick={() => setDeleteTarget(run)}
-                            />
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td>
+                            <Link to={`/results/${run.id}`} className="cell-title cell-title-link">
+                              {run.name}
+                            </Link>
+                            <div className="cell-sub mono">{run.id}</div>
+                          </td>
+                          <td>
+                            <StatusPill status={run.status} />
+                          </td>
+                          <td>
+                            <Badge tone={fullyComparable ? 'success' : 'neutral'} title={compareTitle}>
+                              {fullyComparable ? 'Fully comparable' : 'Metrics only'}
+                            </Badge>
+                          </td>
+                          <td className="numeric mono">{formatChi(run.best_chisqd)}</td>
+                          <td className="numeric mono">{formatDuration(run.elapsed_seconds)}</td>
+                          <td>{run.programme ?? '—'}</td>
+                          <td className="mono">{run.resolved_backend ?? '—'}</td>
+                          <td>{formatDateTime(run.created_at)}</td>
+                          <td className="actions-col">
+                            <div className="row-actions">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                icon="chart"
+                                onClick={() => navigate(`/results/${run.id}`)}
+                              >
+                                View results
+                              </Button>
+                              <IconButton
+                                icon="terminal"
+                                label={`Open monitor for ${run.name}`}
+                                size="sm"
+                                onClick={() => navigate(`/runs/${run.id}`)}
+                              />
+                              <IconButton
+                                icon="copy"
+                                label={`Duplicate ${run.name} into a run draft`}
+                                size="sm"
+                                onClick={() => void handleDuplicate(run)}
+                              />
+                              <IconButton
+                                icon="refresh"
+                                label={`Rerun ${run.name} from snapshot`}
+                                size="sm"
+                                onClick={() => void handleRerun(run)}
+                              />
+                              <IconButton
+                                icon="trash"
+                                label={`Delete run ${run.id}`}
+                                size="sm"
+                                onClick={() => setDeleteTarget(run)}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
-              <p className="field-hint">
-                Select 2–4 runs to compare metrics, settings diffs and convergence. {formatCompact(historyRuns.length)}{' '}
-                run{historyRuns.length === 1 ? '' : 's'} shown.
-              </p>
+              <div className="runs-table-footer">
+                <span className="runs-count">
+                  {pageSize === 'all'
+                    ? `Showing all ${sortedHistoryRuns.length} run${sortedHistoryRuns.length === 1 ? '' : 's'}`
+                    : `Showing ${sortedHistoryRuns.length === 0 ? 0 : (currentPage - 1) * pageSizeNumber + 1}–${Math.min(
+                        currentPage * pageSizeNumber,
+                        sortedHistoryRuns.length,
+                      )} of ${sortedHistoryRuns.length} run${sortedHistoryRuns.length === 1 ? '' : 's'}`}
+                </span>
+                <div className="runs-pagination">
+                  <label className="page-size-control" htmlFor="runs-page-size">
+                    <span>Rows per page</span>
+                    <SelectInput
+                      id="runs-page-size"
+                      aria-label="Rows per page"
+                      value={pageSize}
+                      onChange={(value) => setPageSize(value as PageSize)}
+                      options={[
+                        { value: '10', label: '10' },
+                        { value: '25', label: '25' },
+                        { value: '50', label: '50' },
+                        { value: 'all', label: 'All runs' },
+                      ]}
+                    />
+                  </label>
+                  {pageSize !== 'all' && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon="chevron-left"
+                        disabled={currentPage <= 1}
+                        onClick={() => setPage((current) => Math.max(1, current - 1))}
+                      >
+                        Previous
+                      </Button>
+                      <span className="page-status">
+                        Page {currentPage} of {totalPages}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        iconAfter="chevron-right"
+                        disabled={currentPage >= totalPages}
+                        onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                      >
+                        Next
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
             </>
           )}
         </Card>
@@ -519,7 +773,7 @@ function RunsIndex() {
         ) : (
           <p>
             Completed iterations and their CIFs will be kept. The current iteration may be lost, and the compute worker
-            stops cleanly within a few seconds. The draft and inputs are untouched.
+            stops cleanly within a few seconds. The run draft and inputs are untouched.
           </p>
         )}
       </Modal>

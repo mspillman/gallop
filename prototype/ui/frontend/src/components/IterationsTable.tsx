@@ -48,6 +48,7 @@ export function IterationsTable({
                 <th className="numeric">Profile χ²</th>
                 <th className="numeric">Ratio</th>
                 <th className="numeric">Elapsed</th>
+                <th className="numeric">Iteration time</th>
                 <th>Events</th>
                 <th className="actions-col">Structure / CIF</th>
               </tr>
@@ -78,6 +79,11 @@ export function IterationsTable({
                       {point.profile_ratio != null ? formatNumber(point.profile_ratio, 2) : '—'}
                     </td>
                     <td className="numeric mono">{formatNumber(point.elapsed_seconds, 2)}s</td>
+                    <td className="numeric mono">
+                      {point.iteration_seconds != null
+                        ? `${formatNumber(point.iteration_seconds, 2)}s`
+                        : '—'}
+                    </td>
                     <td>
                       {point.markers.length > 0 ? (
                         <div className="marker-chips">

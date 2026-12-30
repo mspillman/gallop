@@ -801,6 +801,16 @@ class RunManager:
                 record.iteration_seconds.append(max(0.0, now_monotonic - record.iteration_started_at))
                 record.iteration_started_at = None
             record.last_iteration_at = now_monotonic
+            raw_iteration_seconds = data.get("iteration_seconds")
+            iteration_seconds: float | None = None
+            if raw_iteration_seconds is not None:
+                try:
+                    iteration_seconds = round(max(0.0, float(raw_iteration_seconds)), 3)
+                except (TypeError, ValueError):
+                    iteration_seconds = None
+            if iteration_seconds is None and record.iteration_seconds:
+                iteration_seconds = round(record.iteration_seconds[-1], 3)
+            snapshot["iteration_seconds"] = iteration_seconds
             snapshot["run_index"] = int(data.get("run_index", 0)) + 1
             snapshot["iteration"] = int(data.get("iteration", 1))
             snapshot["total_runs"] = int(data.get("total_runs", snapshot.get("total_runs", 1)))
@@ -878,6 +888,7 @@ class RunManager:
                     "profile_chisqd": data.get("profile_chisqd"),
                     "profile_ratio": data.get("profile_ratio"),
                     "elapsed_seconds": data.get("elapsed_seconds"),
+                    "iteration_seconds": iteration_seconds,
                     "markers": markers,
                     "marker_labels": labels,
                     "best_so_far": best_so_far,
@@ -1141,9 +1152,10 @@ class RunManager:
             )
         # Convergence CSV for export and table fallback.
         csv_lines = [
-            "index,run,iteration,best_chisqd,mean_chisqd,best_chisqd_with_h,profile_chisqd,profile_ratio,elapsed_seconds,best_so_far,markers"
+            "index,run,iteration,best_chisqd,mean_chisqd,best_chisqd_with_h,profile_chisqd,profile_ratio,elapsed_seconds,iteration_seconds,best_so_far,markers"
         ]
         for item in snapshot.get("series", []):
+            iteration_seconds_value = item.get("iteration_seconds")
             csv_lines.append(
                 ",".join(
                     [
@@ -1156,6 +1168,7 @@ class RunManager:
                         str(item.get("profile_chisqd") or ""),
                         str(item.get("profile_ratio") or ""),
                         str(item.get("elapsed_seconds")),
+                        "" if iteration_seconds_value is None else str(iteration_seconds_value),
                         str(item.get("best_so_far") or ""),
                         "|".join(item.get("markers") or []),
                     ]

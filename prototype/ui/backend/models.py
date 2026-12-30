@@ -405,6 +405,27 @@ class RunProvenance(ApiModel):
     finished_at: str | None = None
 
 
+class IterationSeriesPoint(ApiModel):
+    """One completed iteration in the convergence series."""
+
+    index: int
+    run_index: int
+    iteration: int
+    best_chisqd: float | None = None
+    mean_chisqd: float | None = None
+    best_chisqd_with_h: float | None = None
+    profile_chisqd: float | None = None
+    profile_ratio: float | None = None
+    elapsed_seconds: float | None = None
+    iteration_seconds: float | None = None
+    markers: list[str] = Field(default_factory=list)
+    marker_labels: list[str] = Field(default_factory=list)
+    best_so_far: float | None = None
+    best_iteration_index: int | None = None
+    cif_key: str | None = None
+    series: dict[str, Any] = Field(default_factory=dict)
+
+
 class RunSnapshot(ApiModel):
     """Full run state snapshot used by monitor, history and Results."""
 
@@ -428,6 +449,7 @@ class RunSnapshot(ApiModel):
     profile_ratio: float | None = None
     best_iteration_index: int | None = None
     elapsed_seconds: float = 0.0
+    iteration_seconds: float | None = None
     eta_seconds: float | None = None
     progress_fraction: float | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -438,7 +460,7 @@ class RunSnapshot(ApiModel):
     events_revision: int = 0
     cancel_requested: bool = False
     provenance: RunProvenance = Field(default_factory=RunProvenance)
-    series: list[dict[str, Any]] = Field(default_factory=list)
+    series: list[IterationSeriesPoint] = Field(default_factory=list)
     selected_lr: float | None = None
     local_progress: LocalProgress | None = None
     learning_rate: LearningRateResult | None = None

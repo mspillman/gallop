@@ -538,10 +538,16 @@ function StructureTab({
   const [showCell, setShowCell] = useState(true);
   const [styleMode, setStyleMode] = useState<ViewerStyle>('sphere-stick');
   const [resetSignal, setResetSignal] = useState(0);
+  const structureSummary = run.provenance?.structure ?? {};
+  const structureSettings = run.provenance?.settings?.structure as Record<string, any> | undefined;
+  const hydrogensRemoved = Boolean(
+    structureSettings?.ignore_H_atoms ?? structureSummary?.effective_ignore_h_atoms ?? true,
+  );
+  const effectiveHideH = hydrogensRemoved || hideH;
+  const structureCacheKey = (index: number) =>
+    `${run.id}:${index}:${hydrogensRemoved ? 'noh' : 'all'}`;
   const initialStructure =
-    selectedIndex != null
-      ? structureCache.get(`${run.id}:${selectedIndex}:${hideH ? 'noh' : 'all'}`) ?? null
-      : null;
+    selectedIndex != null ? structureCache.get(structureCacheKey(selectedIndex)) ?? null : null;
   const [structure, setStructure] = useState<StructureResponse | null>(initialStructure);
   const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialStructure));
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -549,7 +555,6 @@ function StructureTab({
   const viewerStageRef = useRef<HTMLDivElement | null>(null);
   const bestIndex = run.best_iteration_index ?? null;
   const entry = run.series.find((point) => point.index === selectedIndex) ?? null;
-  const structureSummary = run.provenance?.structure ?? {};
 
   useEffect(() => {
     try {
@@ -569,7 +574,7 @@ function StructureTab({
 
   useEffect(() => {
     if (selectedIndex == null) return;
-    const cacheKey = `${run.id}:${selectedIndex}:${hideH ? 'noh' : 'all'}`;
+    const cacheKey = structureCacheKey(selectedIndex);
     const cached = structureCache.get(cacheKey);
     if (cached) {
       setStructure(cached);
@@ -581,7 +586,7 @@ function StructureTab({
     setLoading(true);
     setLoadError(null);
     api
-      .getStructure(run.id, selectedIndex, hideH)
+      .getStructure(run.id, selectedIndex, hydrogensRemoved)
       .then((response) => {
         structureCache.set(cacheKey, response);
         if (!cancelled) setStructure(response);
@@ -598,7 +603,7 @@ function StructureTab({
     return () => {
       cancelled = true;
     };
-  }, [run.id, selectedIndex, hideH, structureCache]);
+  }, [run.id, selectedIndex, hydrogensRemoved, structureCache]);
 
   const toggleFullscreen = async () => {
     const node = viewerStageRef.current;
@@ -631,7 +636,7 @@ function StructureTab({
       if (!dataUrl || dataUrl === 'data:,') throw new Error('empty canvas');
       const link = document.createElement('a');
       link.href = dataUrl;
-      link.download = `${run.slug || run.id}_iteration_${(selectedIndex ?? 0) + 1}${hideH ? '_noH' : ''}.png`;
+      link.download = `${run.slug || run.id}_iteration_${(selectedIndex ?? 0) + 1}${effectiveHideH ? '_noH' : ''}.png`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -680,7 +685,6 @@ function StructureTab({
         >
           <div className="viewer-toolbar">
             <div className="row-gap-sm wrap">
-              <Toggle checked={hideH} onChange={setHideH} label="Hide hydrogens" />
               <Toggle checked={showCell} onChange={setShowCell} label="Unit cell" />
               <SelectInput
                 aria-label="Atom style"
@@ -742,13 +746,18 @@ function StructureTab({
             height={viewerHeight}
             theme={theme}
             resetSignal={resetSignal}
+            ignoreHydrogens={hydrogensRemoved}
+            hideHydrogens={effectiveHideH}
+            onHideHydrogensChange={setHideH}
             ariaLabel={`3D structure for ${run.name}, iteration ${(selectedIndex ?? 0) + 1}`}
             emptyMessage="Iteration CIF is not available for this run state."
           />
           <p className="field-hint">
-            {hideH
-              ? 'Hydrogens are hidden for clarity (matching the existing app default). Toggle Hide hydrogens to show them.'
-              : 'All atoms including hydrogens are shown.'}{' '}
+            {hydrogensRemoved
+              ? 'Hydrogens are removed for this run, so they are hidden in the viewer.'
+              : effectiveHideH
+                ? 'Hydrogens are hidden for clarity. Use the viewer button to show them.'
+                : 'All atoms including hydrogens are shown. Use the viewer button to hide them.'}{' '}
             Canvas is not keyboard-trapped; all controls are regular accessible buttons and toggles.
           </p>
         </div>

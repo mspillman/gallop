@@ -298,6 +298,105 @@ def _aggregate_checks(
     _event_warnings(settings, issues)
 
 
+COVALENT_RADII: dict[str, float] = {
+    "H": 0.31,
+    "B": 0.84,
+    "C": 0.76,
+    "N": 0.71,
+    "O": 0.66,
+    "F": 0.57,
+    "P": 1.07,
+    "S": 1.05,
+    "Cl": 1.02,
+    "Br": 1.20,
+    "I": 1.39,
+}
+
+
+def _bond_path(
+    adjacency: dict[int, set[int]], start: int, goal: int
+) -> list[int] | None:
+    """Return one path between two atoms in the explicit Z-matrix bond graph."""
+    stack: list[tuple[int, list[int]]] = [(start, [start])]
+    seen = {start}
+    while stack:
+        node, path = stack.pop()
+        if node == goal:
+            return path
+        for neighbor in sorted(adjacency.get(node, ())):
+            if neighbor in seen:
+                continue
+            seen.add(neighbor)
+            stack.append((neighbor, [*path, neighbor]))
+    return None
+
+
+def _infer_ring_closure_pairs(
+    fragment: Fragment,
+    elements: list[str],
+    coords: np.ndarray,
+    explicit_bonds: set[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Infer distance-compatible ring-closing bonds for frozen Z-matrix rings.
+
+    A Z-matrix ``bond_connection`` table is a spanning tree, so ring-closing
+    bonds are absent from it. A deliberately cut ring has a refinable torsion
+    around one of its ring bonds; closing such a ring in the preview would hide
+    the flexible joint. Only missing covalent bonds whose cycle contains no
+    refinable torsion axis are inferred; cut/flexible rings remain visible as
+    gaps.
+    """
+    n_atoms = len(elements)
+    if n_atoms < 2:
+        return []
+    adjacency: dict[int, set[int]] = {index: set() for index in range(n_atoms)}
+    for first, second in explicit_bonds:
+        adjacency[first].add(second)
+        adjacency[second].add(first)
+
+    torsion_flags = np.asarray(getattr(fragment, "torsion_refinable", ()), dtype=int)
+    bond_connections = np.asarray(getattr(fragment, "bond_connection", ()), dtype=int)
+    angle_connections = np.asarray(getattr(fragment, "angle_connection", ()), dtype=int)
+    refinable_axes: set[tuple[int, int]] = set()
+    for atom_index in range(min(len(torsion_flags), n_atoms)):
+        if int(torsion_flags[atom_index]) != 1:
+            continue
+        if atom_index >= len(bond_connections) or atom_index >= len(angle_connections):
+            continue
+        first = int(bond_connections[atom_index])
+        second = int(angle_connections[atom_index])
+        if 0 <= first < n_atoms and 0 <= second < n_atoms and first != second:
+            refinable_axes.add((min(first, second), max(first, second)))
+
+    coordinates = np.asarray(coords, dtype=float)
+    radii = np.asarray(
+        [COVALENT_RADII.get(element.strip().capitalize(), 0.8) for element in elements],
+        dtype=float,
+    )
+    deltas = coordinates[:, None, :] - coordinates[None, :, :]
+    distances = np.sqrt((deltas * deltas).sum(axis=2))
+    limits = (radii[:, None] + radii[None, :]) * 1.18
+    candidates = (distances >= 0.4) & (distances <= limits)
+    upper = np.triu(np.ones((n_atoms, n_atoms), dtype=bool), k=1)
+    inferred: list[tuple[int, int]] = []
+    for first_index, second_index in np.argwhere(candidates & upper):
+        first, second = int(first_index), int(second_index)
+        if (first, second) in explicit_bonds:
+            continue
+        path = _bond_path(adjacency, first, second)
+        if path is None or len(path) < 3:
+            continue
+        ring_edges = {
+            (min(a, b), max(a, b))
+            for a, b in zip(path, path[1:])
+        }
+        ring_edges.add((first, second))
+        if ring_edges & refinable_axes:
+            continue
+        inferred.append((first, second))
+    return inferred
+
+
 def _build_structure_preview(
     parsed_fragments: list[tuple[ResolvedFile, Fragment]],
     ignore_h: bool,
@@ -307,10 +406,10 @@ def _build_structure_preview(
     Coordinates come from the full model so every atom has a position; H atoms
     are flagged via ``is_hydrogen``/``in_no_h_model`` and the frontend disables
     them when ``ignore_h`` is effective. Bonds are the Z-matrix bond-parent
-    connections expressed as global serial pairs; bonds not present in the
-    Z-matrix are intentionally not inferred (so cut ring bonds remain visible
-    as gaps). Any unexpected shape or missing coordinate array omits the
-    preview rather than failing validation.
+    connections expressed as global serial pairs, plus ring-closing bonds
+    inferred from covalent distances only for rings with no refinable torsion
+    angles (cut/flexible rings remain open gaps). Any unexpected shape or
+    missing coordinate array omits the preview rather than failing validation.
     """
     preview_fragments: list[PreviewFragment] = []
     all_labels: list[str] = []
@@ -353,13 +452,27 @@ def _build_structure_preview(
             next_serial = base_serial + len(atoms)
             bonds: list[list[int]] = []
             seen_bonds: set[tuple[int, int]] = set()
+            explicit_local_bonds: set[tuple[int, int]] = set()
             for index, parent in enumerate(np.asarray(fragment.bond_connection)):
                 parent_index = int(parent)
                 if parent_index < 0 or parent_index >= len(atoms) or parent_index == index:
                     continue
-                pair = tuple(
-                    sorted((base_serial + parent_index, base_serial + int(index)))
+                local_pair = (min(parent_index, int(index)), max(parent_index, int(index)))
+                explicit_local_bonds.add(local_pair)
+                pair = (
+                    base_serial + local_pair[0],
+                    base_serial + local_pair[1],
                 )
+                if pair not in seen_bonds:
+                    seen_bonds.add(pair)
+                    bonds.append([pair[0], pair[1]])
+            for first, second in _infer_ring_closure_pairs(
+                fragment,
+                elements,
+                np.asarray(coords, dtype=float),
+                explicit_local_bonds,
+            ):
+                pair = (base_serial + first, base_serial + second)
                 if pair not in seen_bonds:
                     seen_bonds.add(pair)
                     bonds.append([pair[0], pair[1]])

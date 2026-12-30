@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PreviewAtom, PreviewFragment, StructurePreview } from '../types';
-import { Spinner } from './ui';
+import { Button, Spinner } from './ui';
 import './restraint-picker.css';
 
 declare global {
@@ -56,6 +56,140 @@ function sanitizeCifToken(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return 'X';
   return trimmed.replace(/\s+/g, '_').replace(/['"]/g, '');
+}
+
+function tokenizeCifLine(line: string): string[] {
+  const tokens: string[] = [];
+  const pattern = /'[^']*'|"[^"]*"|[^\s]+/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(line)) !== null) {
+    const raw = match[0];
+    const quoted =
+      raw.length >= 2 &&
+      ((raw.startsWith("'") && raw.endsWith("'")) ||
+        (raw.startsWith('"') && raw.endsWith('"')));
+    tokens.push(quoted ? raw.slice(1, -1) : raw);
+  }
+  return tokens;
+}
+
+/** Whether a CIF atom-site loop contains any hydrogen rows. */
+function cifContainsHydrogens(cif: string | null): boolean {
+  if (!cif) return false;
+  let collectingLoopHeaders = false;
+  let inAtomLoop = false;
+  let atomLoopHeaders: string[] = [];
+  let symbolColumn = -1;
+  for (const rawLine of cif.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line === 'loop_') {
+      collectingLoopHeaders = true;
+      inAtomLoop = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      continue;
+    }
+    if (line.startsWith('_')) {
+      if (collectingLoopHeaders) {
+        const tag = line.split(/\s+/)[0].toLowerCase();
+        atomLoopHeaders.push(tag);
+        if (tag === '_atom_site_type_symbol') symbolColumn = atomLoopHeaders.length - 1;
+        continue;
+      }
+      inAtomLoop = false;
+      collectingLoopHeaders = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      continue;
+    }
+    if (line.startsWith('data_') || line.startsWith('save_') || line.startsWith('global_')) {
+      inAtomLoop = false;
+      collectingLoopHeaders = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      continue;
+    }
+    if (collectingLoopHeaders && atomLoopHeaders.length > 0) {
+      inAtomLoop = true;
+      collectingLoopHeaders = false;
+    }
+    if (!inAtomLoop || symbolColumn < 0) continue;
+    const tokens = tokenizeCifLine(line);
+    if (tokens[symbolColumn]?.trim().toUpperCase() === 'H') return true;
+    if (tokens.length < atomLoopHeaders.length) {
+      inAtomLoop = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+    }
+  }
+  return false;
+}
+
+/** Remove hydrogen atom-site rows from a CIF atom-site loop for rendering. */
+function filterCifHydrogens(cif: string | null): string | null {
+  if (!cif || !cifContainsHydrogens(cif)) return cif;
+  const output: string[] = [];
+  let collectingLoopHeaders = false;
+  let inAtomLoop = false;
+  let atomLoopHeaders: string[] = [];
+  let symbolColumn = -1;
+  for (const rawLine of cif.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) {
+      output.push(rawLine);
+      continue;
+    }
+    if (line === 'loop_') {
+      collectingLoopHeaders = true;
+      inAtomLoop = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      output.push(rawLine);
+      continue;
+    }
+    if (line.startsWith('_')) {
+      if (collectingLoopHeaders) {
+        const tag = line.split(/\s+/)[0].toLowerCase();
+        atomLoopHeaders.push(tag);
+        if (tag === '_atom_site_type_symbol') symbolColumn = atomLoopHeaders.length - 1;
+        output.push(rawLine);
+        continue;
+      }
+      inAtomLoop = false;
+      collectingLoopHeaders = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      output.push(rawLine);
+      continue;
+    }
+    if (line.startsWith('data_') || line.startsWith('save_') || line.startsWith('global_')) {
+      inAtomLoop = false;
+      collectingLoopHeaders = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      output.push(rawLine);
+      continue;
+    }
+    if (collectingLoopHeaders && atomLoopHeaders.length > 0) {
+      inAtomLoop = true;
+      collectingLoopHeaders = false;
+    }
+    if (!inAtomLoop || symbolColumn < 0) {
+      output.push(rawLine);
+      continue;
+    }
+    const tokens = tokenizeCifLine(line);
+    if (tokens.length < atomLoopHeaders.length) {
+      inAtomLoop = false;
+      atomLoopHeaders = [];
+      symbolColumn = -1;
+      output.push(rawLine);
+      continue;
+    }
+    if (tokens[symbolColumn]?.trim().toUpperCase() !== 'H') output.push(rawLine);
+  }
+  return output.join('\n');
 }
 
 function buildPreviewModel(preview: StructurePreview, hideHydrogens = false): PreviewModel | null {
@@ -133,13 +267,10 @@ function baseStyleSpec(styleMode: ViewerStyle) {
   return { line: { linewidth: 2 } };
 }
 
-function tintedStyleSpec(styleMode: ViewerStyle, color: string, opacity?: number) {
-  const alpha = opacity === undefined ? {} : { opacity };
-  if (styleMode === 'sphere-stick') {
-    return { sphere: { scale: 0.15, color, ...alpha }, stick: { radius: 0.25, color, ...alpha } };
-  }
-  if (styleMode === 'stick') return { stick: { radius: 0.18, color, ...alpha } };
-  return { line: { linewidth: 2, color, ...alpha } };
+function hiddenStyleSpec(styleMode: ViewerStyle) {
+  if (styleMode === 'sphere-stick') return { sphere: { hidden: true }, stick: { hidden: true } };
+  if (styleMode === 'stick') return { stick: { hidden: true } };
+  return { line: { hidden: true } };
 }
 
 function highlightStyleSpec(styleMode: ViewerStyle, color: string, scale = 0.27) {
@@ -191,6 +322,8 @@ export function StructureViewer({
   showLabels = false,
   hoveredSerial,
   ignoreHydrogens,
+  hideHydrogens,
+  onHideHydrogensChange,
 }: {
   cif: string | null;
   loading?: boolean;
@@ -208,7 +341,11 @@ export function StructureViewer({
   onAtomPick?: (atom: PreviewAtom, fragment: PreviewFragment) => void;
   showLabels?: boolean;
   hoveredSerial?: number | null;
+  /** True when H removal is active for the run; hydrogens are always hidden. */
   ignoreHydrogens?: boolean;
+  /** Optional controlled display state for H when hydrogens are included. */
+  hideHydrogens?: boolean;
+  onHideHydrogensChange?: (hidden: boolean) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<any>(null);
@@ -228,22 +365,46 @@ export function StructureViewer({
   const [modelVersion, setModelVersion] = useState(0);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [internalHovered, setInternalHovered] = useState<number | null>(null);
+  const [internalHideHydrogens, setInternalHideHydrogens] = useState(false);
 
   // Key preview model construction off content so validation responses that only
   // change draft settings do not rebuild models or reset labels unnecessarily.
-  const previewIgnoreH =
+  const hydrogensRemoved =
     ignoreHydrogens !== undefined ? ignoreHydrogens : Boolean(preview?.ignore_h);
+  const hydrogensHidden =
+    hydrogensRemoved || (hideHydrogens !== undefined ? hideHydrogens : internalHideHydrogens);
   const previewSignature = useMemo(() => (preview ? JSON.stringify(preview) : ''), [preview]);
+  const previewHasHydrogens = useMemo(
+    () =>
+      Boolean(
+        preview?.fragments.some((fragment) =>
+          fragment.atoms.some((atom) => atom.is_hydrogen),
+        ),
+      ),
+    [previewSignature],
+  );
+  const cifHasHydrogens = useMemo(() => cifContainsHydrogens(cif), [cif]);
+  const visibleCif = useMemo(
+    () => (hydrogensHidden ? filterCifHydrogens(cif) : cif),
+    [cif, hydrogensHidden],
+  );
   const previewModel = useMemo(
-    () => (preview ? buildPreviewModel(preview, previewIgnoreH) : null),
-    [previewSignature, previewIgnoreH],
+    () => (preview ? buildPreviewModel(preview, hydrogensHidden) : null),
+    [previewSignature, hydrogensHidden],
   );
   const modelSignature = previewModel
-    ? `preview:${previewSignature}:${previewIgnoreH ? 'noh' : 'all'}`
-    : cif
-      ? `cif:${pickMode ? 'pick' : 'assembly'}:${cif}`
+    ? `preview:${previewSignature}:${hydrogensHidden ? 'noh' : 'all'}`
+    : visibleCif
+      ? `cif:${pickMode ? 'pick' : 'assembly'}:${visibleCif}`
       : '';
   const hasContent = modelSignature.length > 0;
+  const hasHydrogens = preview ? previewHasHydrogens : cifHasHydrogens;
+  const showHydrogenToggle = hasContent && hasHydrogens && !hydrogensRemoved;
+  const toggleHydrogens = () => {
+    const nextHidden = !hydrogensHidden;
+    setInternalHideHydrogens(nextHidden);
+    onHideHydrogensChange?.(nextHidden);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -348,7 +509,7 @@ export function StructureViewer({
     setRenderError(null);
 
     const usePreview = Boolean(previewModel);
-    const modelData = usePreview ? previewModel!.data : cif;
+    const modelData = usePreview ? previewModel!.data : visibleCif;
     try {
       if (!modelData) return;
       const options = usePreview
@@ -420,7 +581,7 @@ export function StructureViewer({
       );
     }
     setModelVersion((version) => version + 1);
-  }, [viewerReady, modelSignature, previewModel, cif, pickMode]);
+  }, [viewerReady, modelSignature, previewModel, visibleCif, pickMode]);
 
   // Apply style, highlight, labels and pick callbacks without touching the camera.
   useEffect(() => {
@@ -428,10 +589,10 @@ export function StructureViewer({
     if (!viewerReady || !viewer || !modelRef.current) return;
     try {
       viewer.setStyle({}, baseStyleSpec(styleMode));
-      if (previewIgnoreH && previewModel) {
+      if (hydrogensHidden) {
         viewer.setStyle(
-          { properties: { hydrogen: true } },
-          tintedStyleSpec(styleMode, '#94a3b8', 0.25),
+          previewModel ? { properties: { hydrogen: true } } : { elem: 'H' },
+          hiddenStyleSpec(styleMode),
         );
       }
       const entryBySerial = new Map<number, PreviewModelAtom>();
@@ -440,7 +601,8 @@ export function StructureViewer({
       }
       const pickedList = pickedSerials ?? [];
       pickedList.forEach((serial, index) => {
-        if (!entryBySerial.has(serial)) return;
+        const entry = entryBySerial.get(serial);
+        if (!entry || (hydrogensHidden && entry.atom.is_hydrogen)) return;
         viewer.setStyle(
           { serial },
           highlightStyleSpec(styleMode, PICK_COLORS[index % PICK_COLORS.length]),
@@ -449,7 +611,7 @@ export function StructureViewer({
       const effectiveHover = hoveredSerial !== undefined ? hoveredSerial : internalHovered;
       if (effectiveHover != null) {
         const entry = entryBySerial.get(effectiveHover);
-        if (entry && !(previewIgnoreH && entry.atom.is_hydrogen)) {
+        if (entry && !(hydrogensHidden && entry.atom.is_hydrogen)) {
           viewer.setStyle({ serial: effectiveHover }, highlightStyleSpec(styleMode, '#facc15', 0.24));
         }
       }
@@ -462,7 +624,7 @@ export function StructureViewer({
         previewModel!.atoms.length <= MAX_ALL_ATOM_LABELS;
       if (previewModel && showAllAtomLabels) {
         for (const entry of previewModel.atoms) {
-          if (previewIgnoreH && entry.atom.is_hydrogen) continue;
+          if (hydrogensHidden && entry.atom.is_hydrogen) continue;
           if (pickedList.includes(entry.atom.serial)) continue;
           const label = viewer.addLabel?.(entry.atom.label, {
             position: previewAtomPosition(entry),
@@ -478,7 +640,7 @@ export function StructureViewer({
       if (previewModel && pickedList.length) {
         pickedList.forEach((serial, index) => {
           const entry = entryBySerial.get(serial);
-          if (!entry) return;
+          if (!entry || (hydrogensHidden && entry.atom.is_hydrogen)) return;
           const label = viewer.addLabel?.(`${index + 1} · ${entry.atom.label}`, {
             position: previewAtomPosition(entry),
             fontSize: 12,
@@ -495,7 +657,7 @@ export function StructureViewer({
         const entry = entryBySerial.get(effectiveHover);
         if (
           entry &&
-          !(previewIgnoreH && entry.atom.is_hydrogen) &&
+          !(hydrogensHidden && entry.atom.is_hydrogen) &&
           !showAllAtomLabels &&
           !pickedList.includes(effectiveHover)
         ) {
@@ -521,7 +683,7 @@ export function StructureViewer({
     viewerReady,
     modelVersion,
     styleMode,
-    previewIgnoreH,
+    hydrogensHidden,
     previewModel,
     pickedSerials,
     hoveredSerial,
@@ -544,7 +706,7 @@ export function StructureViewer({
       );
       if (pickMode && previewModel) {
         const pickable = previewModel.atoms.filter(
-          (entry) => !(previewIgnoreH && entry.atom.is_hydrogen),
+          (entry) => !(hydrogensRemoved && entry.atom.is_hydrogen),
         );
         const serials = pickable.map((entry) => entry.atom.serial);
         const lookup = new Map(pickable.map((entry) => [entry.atom.serial, entry]));
@@ -572,7 +734,7 @@ export function StructureViewer({
     } catch {
       /* ignore interaction setup failures */
     }
-  }, [viewerReady, modelVersion, pickMode, previewIgnoreH, previewModel]);
+  }, [viewerReady, modelVersion, pickMode, hydrogensRemoved, previewModel]);
 
   // Unit cell display toggles independently of the camera.
   useEffect(() => {
@@ -637,6 +799,18 @@ export function StructureViewer({
 
   return (
     <div className="viewer-with-fallback">
+      {showHydrogenToggle && (
+        <div className="viewer-toolbar" style={{ justifyContent: 'flex-end' }}>
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-pressed={hydrogensHidden}
+            onClick={toggleHydrogens}
+          >
+            {hydrogensHidden ? 'Show hydrogens' : 'Hide hydrogens'}
+          </Button>
+        </div>
+      )}
       <div className="viewer-shell" style={{ minHeight: height }}>
         {loading && (
           <div className="viewer-overlay">
@@ -686,7 +860,7 @@ export function StructureViewer({
             {preview.fragments.reduce(
               (sum, fragment) =>
                 sum +
-                fragment.atoms.filter((atom) => !(previewIgnoreH && atom.is_hydrogen)).length,
+                fragment.atoms.filter((atom) => !(hydrogensRemoved && atom.is_hydrogen)).length,
               0,
             )}{' '}
             atoms)
@@ -704,9 +878,9 @@ export function StructureViewer({
               <div className="viewer-pick-group-name mono">{fragment.filename}</div>
               <div className="viewer-pick-atoms">
                 {fragment.atoms
-                  .filter((atom) => !(previewIgnoreH && atom.is_hydrogen))
+                  .filter((atom) => !(hydrogensRemoved && atom.is_hydrogen))
                   .map((atom) => {
-                  const disabled = Boolean(previewIgnoreH && atom.is_hydrogen);
+                  const disabled = Boolean(hydrogensRemoved && atom.is_hydrogen);
                   const picked = Boolean(pickedSerials?.includes(atom.serial));
                   return (
                     <button

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useApp } from '../state';
 import { useRoute } from '../router';
-import { Banner, Button, Field, IssueList, Modal, Skeleton, TextInput, Toggle } from '../components/ui';
+import { Banner, Button, IssueList, Modal, Skeleton } from '../components/ui';
 import { Icon, type IconName } from '../components/Icon';
 import { DataStep } from './setup/DataStep';
 import { StructureStep } from './setup/StructureStep';
@@ -10,6 +10,7 @@ import { SettingsStep } from './setup/SettingsStep';
 import { ReviewStep } from './setup/ReviewStep';
 import { ReadinessRail } from './setup/ReadinessRail';
 import { ImportDrawer } from './setup/ImportDrawer';
+import { SavePresetModal } from '../components/SavePresetModal';
 import type { Issue } from '../types';
 import { draftSummary, issueStepForField, pluralize } from '../utils';
 
@@ -29,7 +30,6 @@ export function SetupScreen() {
     validating,
     workspace,
     workspaceId,
-    updateDraft,
     savingState,
     saveError,
     saveIssues,
@@ -37,9 +37,9 @@ export function SetupScreen() {
     resolveConflictReload,
     resolveConflictKeepLocal,
     pushToast,
-    reloadPresets,
     refreshActiveRun,
     quickSolve,
+    resetDraft,
   } = useApp();
   const { segments, navigate } = useRoute();
   const stepSegment = segments[1] as StepId | undefined;
@@ -50,12 +50,8 @@ export function SetupScreen() {
   const [launchIssues, setLaunchIssues] = useState<Issue[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
-  const [presetName, setPresetName] = useState('');
-  const [presetDescription, setPresetDescription] = useState('');
-  const [presetOverwrite, setPresetOverwrite] = useState(false);
-  const [presetSaving, setPresetSaving] = useState(false);
-  const [presetError, setPresetError] = useState<string | null>(null);
-  const [presetIssues, setPresetIssues] = useState<Issue[]>([]);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const go = (next: StepId) => {
     if (next !== step) navigate(`/setup/${next}`);
@@ -73,7 +69,7 @@ export function SetupScreen() {
       const response = await api.launchRun(workspaceId, queue, draft);
       pushToast(
         response.queued
-          ? 'Run added to the queue with a snapshot of this draft.'
+          ? 'Run added to the queue with a snapshot of this run draft.'
           : 'Run launched with an immutable snapshot.',
         'success',
         {
@@ -140,47 +136,17 @@ export function SetupScreen() {
   });
 
   const openSavePreset = () => {
-    setPresetError(null);
-    setPresetIssues([]);
-    setPresetOverwrite(false);
-    setPresetName('');
-    setPresetDescription('');
     setPresetModalOpen(true);
   };
 
-  const savePreset = async () => {
-    if (!draft) return;
-    if (!presetName.trim()) {
-      setPresetError('Enter a preset name.');
-      return;
-    }
-    setPresetSaving(true);
-    setPresetError(null);
-    setPresetIssues([]);
+  const clearDraft = async () => {
+    setClearing(true);
     try {
-      const preset = await api.createPreset({
-        name: presetName.trim(),
-        description: presetDescription.trim(),
-        settings: draft.settings,
-        launch: draft.launch,
-        overwrite: presetOverwrite,
-      });
-      await reloadPresets();
-      updateDraft((next) => {
-        next.preset_id = preset.id;
-      });
-      setPresetModalOpen(false);
-      pushToast(`Preset “${preset.name}” saved (${preset.changed_count} changed from default).`, 'success');
-    } catch (error) {
-      if (error instanceof ApiError) {
-        setPresetError(error.message);
-        setPresetIssues(error.issues);
-        if (error.extra?.code === 'overwrite_required') setPresetOverwrite(true);
-      } else {
-        setPresetError(error instanceof Error ? error.message : 'Could not save preset.');
-      }
+      await resetDraft();
+      setClearOpen(false);
+      navigate('/setup/data');
     } finally {
-      setPresetSaving(false);
+      setClearing(false);
     }
   };
 
@@ -220,12 +186,12 @@ export function SetupScreen() {
             {pluralize(draft.files.length, 'file')} ·{' '}
             <span className={`save-state save-${savingState}`}>
               {savingState === 'saving'
-                ? 'Saving draft…'
+                ? 'Saving run draft…'
                 : savingState === 'saved'
-                  ? 'Draft saved'
+                  ? 'Run draft saved'
                   : savingState === 'error'
-                    ? 'Draft not saved'
-                    : 'Draft ready'}
+                    ? 'Run draft not saved'
+                    : 'Run draft ready'}
             </span>
           </p>
         </div>
@@ -235,6 +201,14 @@ export function SetupScreen() {
           </Button>
           <Button variant="secondary" icon="plus" onClick={openSavePreset}>
             Save preset
+          </Button>
+          <Button
+            variant="danger-ghost"
+            icon="trash"
+            disabled={!draft}
+            onClick={() => setClearOpen(true)}
+          >
+            Clear run draft
           </Button>
         </div>
       </header>
@@ -273,11 +247,11 @@ export function SetupScreen() {
       {conflict && (
         <Banner
           severity="warning"
-          title="This draft changed in another tab or request"
+          title="This run draft changed in another tab or request"
           action={
             <div className="row-gap-sm">
               <Button size="sm" variant="secondary" onClick={resolveConflictReload}>
-                Reload remote draft
+                Reload remote run draft
               </Button>
               <Button size="sm" variant="primary" onClick={() => void resolveConflictKeepLocal()}>
                 Keep local copy
@@ -285,12 +259,12 @@ export function SetupScreen() {
             </div>
           }
         >
-          Your local edits are kept visible. Reload to take the newer saved draft, or keep this local copy and overwrite
-          the remote version.
+          Your local edits are kept visible. Reload to take the newer saved run draft, or keep this local copy and
+          overwrite the remote version.
         </Banner>
       )}
       {saveError && (
-        <Banner severity="danger" title="Could not save the draft">
+        <Banner severity="danger" title="Could not save the run draft">
           <div className="stack-sm">
             <span>{saveError}</span>
             {saveIssues.length > 0 && <IssueList issues={saveIssues} compact />}
@@ -329,61 +303,28 @@ export function SetupScreen() {
 
       <ImportDrawer open={importOpen} onClose={() => setImportOpen(false)} />
 
+      <SavePresetModal open={presetModalOpen} onClose={() => setPresetModalOpen(false)} />
+
       <Modal
-        open={presetModalOpen}
-        onClose={() => setPresetModalOpen(false)}
-        title="Save as preset"
-        size="md"
+        open={clearOpen}
+        onClose={() => setClearOpen(false)}
+        title="Clear run draft?"
+        size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setPresetModalOpen(false)}>
+            <Button variant="secondary" onClick={() => setClearOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" icon="check" loading={presetSaving} onClick={() => void savePreset()}>
-              Save preset
+            <Button variant="danger" icon="trash" loading={clearing} onClick={() => void clearDraft()}>
+              Clear run draft
             </Button>
           </>
         }
       >
-        <div className="stack-md">
-          <p className="muted">
-            Saves the current effective settings and launch options as a reusable preset in the library.
-          </p>
-          <Field label="Preset name" htmlFor="preset-name">
-            <TextInput
-              id="preset-name"
-              value={presetName}
-              onChange={setPresetName}
-              placeholder="e.g. Famotidine quick check"
-              maxLength={80}
-              autoFocus
-            />
-          </Field>
-          <Field label="Description (optional)" htmlFor="preset-description">
-            <TextInput
-              id="preset-description"
-              value={presetDescription}
-              onChange={setPresetDescription}
-              placeholder="What is this preset for?"
-            />
-          </Field>
-          {presetError && (
-            <Banner severity="danger" title="Could not save preset">
-              <div className="stack-xs">
-                <span>{presetError}</span>
-                {presetIssues.length > 0 && <IssueList issues={presetIssues} compact />}
-              </div>
-            </Banner>
-          )}
-          {(presetError || presetOverwrite) && (
-            <Toggle
-              checked={presetOverwrite}
-              onChange={setPresetOverwrite}
-              label="Overwrite an existing user preset with this name"
-              description="Built-in presets are read-only and cannot be overwritten."
-            />
-          )}
-        </div>
+        <p>
+          This clears the current run draft back to library defaults — files, settings, restraints, acknowledgements and
+          any preset selection are removed. Past runs keep their own snapshots.
+        </p>
       </Modal>
     </div>
   );

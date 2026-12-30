@@ -168,12 +168,14 @@ function SwarmPanel({
       {view === 'strip' && data.sampled && (
         <p className="field-hint">
           Quantile sample: {data.points.length.toLocaleString()} representative particles of {data.total_particles.toLocaleString()}
-          are plotted. Best χ² and percentiles use the full swarm; switch to Density for the full distribution.
+          are plotted. Best χ² and percentiles use the full swarm; switch to Density for the full-swarm KDE.
         </p>
       )}
       {view === 'density' && (
         <p className="field-hint">
-          Density histograms use the full particle swarm in 60 log-spaced χ² bins, one line per sub-swarm.
+          Gaussian KDE curves are computed from the full particle swarm in log₁₀ χ² space, one line per
+          sub-swarm (aggregated to all swarms above 8 swarms). Use Log χ² scale to switch the density x-axis
+          between linear and log χ².
         </p>
       )}
       <MemoSwarmPlot

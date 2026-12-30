@@ -10,6 +10,7 @@ import { RunsScreen } from './screens/Runs';
 import { ResultsScreen } from './screens/Results';
 import { CompareScreen } from './screens/Compare';
 import { HelpScreen } from './screens/Help';
+import { PresetsScreen } from './screens/Presets';
 
 interface NavItem {
   id: string;
@@ -24,7 +25,7 @@ const SHORTCUTS = [
   { keys: ['Esc'], description: 'Close dialogs, drawers and overlays' },
   { keys: ['Alt', '←'], description: 'Previous Setup step' },
   { keys: ['Alt', '→'], description: 'Next Setup step' },
-  { keys: ['Ctrl', 'Enter'], description: 'Launch the current draft from any Setup step when it is ready' },
+  { keys: ['Ctrl', 'Enter'], description: 'Launch the current run draft from any Setup step when it is ready' },
 ];
 
 export function App() {
@@ -87,7 +88,7 @@ export function App() {
 
   useEffect(() => {
     if (location.pathname === '/library' || location.pathname.startsWith('/library/')) {
-      navigate('/', { replace: true });
+      navigate('/presets', { replace: true });
     }
   }, [location.pathname, navigate]);
 
@@ -163,6 +164,13 @@ export function App() {
     { id: 'start', label: 'Start', icon: 'home', to: '/', isActive: (path) => path === '/' },
     { id: 'setup', label: 'Setup', icon: 'sliders', to: '/setup/data', isActive: (path) => path.startsWith('/setup') },
     {
+      id: 'presets',
+      label: 'Setting presets',
+      icon: 'sparkle',
+      to: '/presets',
+      isActive: (path) => path.startsWith('/presets'),
+    },
+    {
       id: 'runs',
       label: 'Runs',
       icon: 'play',
@@ -185,9 +193,11 @@ export function App() {
     screen = <ResultsScreen key={segments[1]} runId={segments[1]} />;
   } else if (segments[0] === 'compare') {
     screen = <CompareScreen />;
+  } else if (segments[0] === 'presets') {
+    screen = <PresetsScreen />;
   } else if (segments[0] === 'library') {
-    // Library navigation was removed; keep old links from breaking while the redirect runs.
-    screen = <StartScreen />;
+    // The removed Library tab now lives at Setting presets; keep old links working while the redirect runs.
+    screen = <PresetsScreen />;
   } else if (segments[0] === 'help') {
     screen = <HelpScreen />;
   } else {
@@ -227,7 +237,6 @@ export function App() {
             {!railCollapsed && (
               <span className="brand-text">
                 <strong>GALLOP</strong>
-                <span>structure workbench</span>
               </span>
             )}
           </Link>
@@ -404,7 +413,7 @@ export function App() {
       >
         <div className="stack-md">
           <p className="muted">
-            A workspace holds its own uploads, draft, runs and artifacts under{' '}
+            A workspace holds its own uploads, run draft, runs and artifacts under{' '}
             <code className="mono">{system?.workspace_root}/workspaces</code>. Presets and settings documents are shared
             in the library root.
           </p>

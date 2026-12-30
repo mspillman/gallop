@@ -1277,17 +1277,19 @@ export function Sparkline({
 
 export function buildSwarmDensityOption({
   data,
+  logScale = false,
   palette,
   zoom,
 }: {
   data: SwarmSeries;
+  logScale?: boolean;
   palette: ChartPalette;
   zoom: { start: number; end: number };
 }): EChartsCoreOption {
-  const histogram = data.histogram;
-  if (!histogram || !histogram.centers?.length || !histogram.per_swarm?.length) return {};
-  const centers = histogram.centers;
-  const logX = centers.map((value) => Math.log10(Math.max(value, 1e-12)));
+  const density = data.density;
+  if (!density || !density.x?.length || !density.per_swarm?.length) return {};
+  const xValues = density.x;
+  if (!xValues.every((value) => Number.isFinite(value) && value > 0)) return {};
   const paletteColors = [
     palette.observed,
     palette.calculated,
@@ -1300,32 +1302,54 @@ export function buildSwarmDensityOption({
     const hue = Math.round((swarmIndex * 137.508) % 360);
     return `hsl(${hue} 62% 48%)`;
   };
-  const aggregate = histogram.per_swarm.length > 8;
-  const series = aggregate
-    ? [
-        {
-          name: 'All swarms',
-          type: 'line',
-          data: logX.map((x, binIndex) => [x, histogram.totals?.[binIndex] ?? 0]),
-          showSymbol: false,
-          smooth: true,
-          lineStyle: { width: 1.8, color: palette.observed },
-          itemStyle: { color: palette.observed },
-          areaStyle: { color: palette.observed, opacity: 0.12 },
-          animation: false,
-        },
-      ]
-    : histogram.per_swarm.map((counts, swarmIndex) => ({
-        name: `S${swarmIndex + 1}`,
-        type: 'line',
-        data: logX.map((x, binIndex) => [x, counts[binIndex] ?? 0]),
-        showSymbol: false,
-        smooth: true,
-        lineStyle: { width: 1.6, color: colorFor(swarmIndex) },
-        itemStyle: { color: colorFor(swarmIndex) },
-        areaStyle: swarmIndex === 0 ? { color: colorFor(swarmIndex), opacity: 0.08 } : undefined,
-        animation: false,
-      }));
+  const aggregate = density.per_swarm.length > 8;
+  const fallbackTotals = xValues.map((_, pointIndex) =>
+    density.per_swarm.reduce((sum, curve) => sum + (curve[pointIndex] ?? 0), 0),
+  );
+  const totals = density.totals?.length === xValues.length ? density.totals : fallbackTotals;
+  const aggregateAllowed = aggregate && totals.length === xValues.length;
+  const curves = aggregateAllowed ? [totals] : density.per_swarm;
+  const coordinate = (value: number) => (logScale ? Math.log10(Math.max(value, 1e-12)) : value);
+  const xCoords = xValues.map(coordinate);
+  let xMin: number;
+  let xMax: number;
+  let tickValues: number[];
+  let xFormatter: (value: number) => string;
+  if (logScale) {
+    const logAxis = buildLogAxis(minOf(xValues), maxOf(xValues), 5);
+    xMin = logAxis.low;
+    xMax = logAxis.high;
+    tickValues = logAxis.ticks.map((tick) => tick.position);
+    xFormatter = (value) => fmtTick(Math.pow(10, value));
+  } else {
+    const min = minOf(xValues);
+    const max = maxOf(xValues);
+    const pad = max > min ? (max - min) * 0.03 : Math.max(Math.abs(min) * 0.05, 0.5);
+    xMin = Math.max(0, min - pad);
+    xMax = max + pad;
+    tickValues = niceTicks(xMin, xMax, 5);
+    xFormatter = (value) => fmtTick(value);
+  }
+  const series = curves.map((curve, seriesIndex) => {
+    const aggregateSeries = aggregateAllowed && seriesIndex === 0;
+    const name = aggregateSeries ? 'All swarms' : `S${seriesIndex + 1}`;
+    const color = aggregateSeries ? palette.observed : colorFor(seriesIndex);
+    return {
+      name,
+      type: 'line',
+      data: xCoords.map((x, pointIndex) => [x, curve[pointIndex] ?? 0]),
+      showSymbol: false,
+      smooth: true,
+      lineStyle: { width: aggregateSeries ? 1.8 : 1.6, color },
+      itemStyle: { color },
+      areaStyle: aggregateSeries
+        ? { color, opacity: 0.12 }
+        : seriesIndex === 0
+          ? { color, opacity: 0.08 }
+          : undefined,
+      animation: false,
+    };
+  });
   return {
     animation: false,
     grid: { left: 54, right: 22, top: 18, bottom: 46 },
@@ -1336,36 +1360,39 @@ export function buildSwarmDensityOption({
         const items = Array.isArray(params) ? params : [params];
         if (!items.length) return '';
         const xValue = Array.isArray(items[0].value) ? Number(items[0].value[0]) : 0;
+        const chiValue = logScale ? Math.pow(10, xValue) : xValue;
         const rows = items
           .map((item: any) => {
-            const count = Array.isArray(item.value) ? Number(item.value[1]) : 0;
-            if (!count) return '';
-            return tooltipRow(item.color ?? palette.observed, `${item.seriesName} count`, String(count));
+            const value = Array.isArray(item.value) ? Number(item.value[1]) : 0;
+            if (!Number.isFinite(value) || value === 0) return '';
+            return tooltipRow(item.color ?? palette.observed, `${item.seriesName} density`, fmtMetric(value, 4));
           })
           .filter(Boolean);
         if (!rows.length) return '';
-        return tooltipHtml(`χ² ${fmtTick(Math.pow(10, xValue))}`, rows);
+        return tooltipHtml(`χ² ${fmtTick(chiValue)}`, rows);
       },
     },
     xAxis: {
       type: 'value',
-      min: minOf(logX),
-      max: maxOf(logX),
-      name: 'Particle χ² (log-spaced bins)',
+      min: xMin,
+      max: xMax,
+      name: `Particle χ²${logScale ? ' (log scale)' : ''}`,
       nameLocation: 'middle',
       nameGap: 28,
       nameTextStyle: { color: palette.textMuted, fontSize: 11.5, fontWeight: 550 },
       ...axisLineStyle(palette),
+      axisTick: { show: true, customValues: tickValues },
       axisLabel: {
         ...axisLabelStyle(palette),
-        formatter: (value: number) => fmtTick(Math.pow(10, value)),
+        customValues: tickValues,
+        formatter: xFormatter,
         hideOverlap: true,
       },
       splitLine: { show: true, lineStyle: { color: palette.grid } },
     },
     yAxis: {
       type: 'value',
-      name: 'Particles',
+      name: 'Density',
       nameLocation: 'middle',
       nameRotate: 90,
       nameGap: 42,
@@ -1424,6 +1451,7 @@ export function SwarmPlot({
         view === 'density'
           ? buildSwarmDensityOption({
               data,
+              logScale: logState,
               palette,
               zoom: { start: zoom.start, end: zoom.end },
             })
@@ -1486,7 +1514,7 @@ export function SwarmPlot({
     () => data.points.filter((point) => Number.isFinite(point.chisqd)),
     [data.points],
   );
-  const hasDensity = Boolean(view === 'density' && data.histogram && data.histogram.centers?.length);
+  const hasDensity = Boolean(view === 'density' && data.density && data.density.x?.length && data.density.per_swarm?.length);
   const hasData = view === 'density' ? hasDensity : finite.length > 0;
   const toggleLog = () => {
     const next = !logState;
@@ -1498,7 +1526,9 @@ export function SwarmPlot({
   };
   const readout = hover
     ? `Swarm S${hover.swarm} · particle ${hover.particle + 1} · χ² ${fmtMetric(hover.chisqd, 2)}${hover.best ? ' · global best' : ''}`
-    : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom, Ctrl+scroll to zoom, Shift+drag to pan, double-click to reset.`;
+    : view === 'density'
+      ? `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · KDE density from the full particle swarm in log₁₀ χ² space; drag to box-zoom, Ctrl+scroll to zoom, Shift+drag to pan, double-click to reset.`
+      : `Best particle χ² ${fmtMetric(data.best_chisqd, 2)} · median ${fmtMetric(data.percentiles?.p50, 2)} · hover or tap a point for its swarm, particle and χ²; drag to box-zoom, Ctrl+scroll to zoom, Shift+drag to pan, double-click to reset.`;
   const sampledCountLabel = data.sampled
     ? `Quantile sample: ${finite.length.toLocaleString()} representative particles of ${data.total_particles.toLocaleString()}`
     : `${data.total_particles.toLocaleString()} particles`;
@@ -1508,12 +1538,20 @@ export function SwarmPlot({
     <div className="chart-wrap">
       <div className="chart-toolbar">
         <div className="chart-legend" aria-hidden="true">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: palette.observed }} /> Particle χ²
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch legend-swatch-best" /> Best particle
-          </span>
+          {view === 'strip' ? (
+            <>
+              <span className="legend-item">
+                <span className="legend-swatch" style={{ background: palette.observed }} /> Particle χ²
+              </span>
+              <span className="legend-item">
+                <span className="legend-swatch legend-swatch-best" /> Best particle
+              </span>
+            </>
+          ) : (
+            <span className="legend-item">
+              <span className="legend-swatch" style={{ background: palette.observed }} /> KDE density
+            </span>
+          )}
           <span className="legend-meta">
             {sampledCountLabel} · {nSwarms} swarms
             {logState ? ' · log scale' : ''}
@@ -1672,6 +1710,7 @@ export function buildSwarmOption({
           ? {
               show: true,
               position: 'top',
+              distance: 6,
               formatter: `best ${fmtMetric(bestValue, 2)}`,
               color: palette.marker,
               fontSize: 10,
@@ -1683,7 +1722,7 @@ export function buildSwarmOption({
   const swarmTicks = swarmOrder;
   return {
     animation: false,
-    grid: { left: 54, right: 22, top: 18, bottom: 46 },
+    grid: { left: 54, right: 22, top: 36, bottom: 46 },
     tooltip: {
       ...tooltipBase(palette),
       trigger: 'item',

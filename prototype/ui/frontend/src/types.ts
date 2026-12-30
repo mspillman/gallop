@@ -364,6 +364,7 @@ export interface SeriesPoint {
   profile_chisqd?: number | null;
   profile_ratio?: number | null;
   elapsed_seconds: number;
+  iteration_seconds?: number | null;
   markers: string[];
   marker_labels: string[];
   best_so_far?: number | null;
@@ -404,6 +405,7 @@ export interface RunSnapshot {
   profile_ratio?: number | null;
   best_iteration_index?: number | null;
   elapsed_seconds: number;
+  iteration_seconds?: number | null;
   eta_seconds?: number | null;
   progress_fraction?: number | null;
   metadata: Record<string, any>;
@@ -439,9 +441,11 @@ export interface SwarmPerSwarmStat {
   best_particle?: number;
 }
 
-export interface SwarmHistogram {
-  log_edges: number[];
-  centers: number[];
+export interface SwarmDensity {
+  method: 'kde';
+  space: 'log10';
+  bandwidth: number | null;
+  x: number[];
   per_swarm: number[][];
   totals: number[];
 }
@@ -459,9 +463,10 @@ export interface SwarmSeries {
   percentiles: Record<string, number>;
   markers: string[];
   elapsed_seconds: number;
+  iteration_seconds?: number | null;
   points: { particle: number; swarm: number; chisqd: number }[];
   per_swarm?: SwarmPerSwarmStat[] | null;
-  histogram?: SwarmHistogram | null;
+  density?: SwarmDensity | null;
   full_available?: boolean;
 }
 

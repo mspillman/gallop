@@ -277,7 +277,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
           <EmptyState
             icon="file"
             compact
-            title="No files in this draft yet"
+            title="No files in this run draft yet"
             action={
               <Button variant="secondary" icon="upload" onClick={() => inputRef.current?.click()}>
                 Browse files

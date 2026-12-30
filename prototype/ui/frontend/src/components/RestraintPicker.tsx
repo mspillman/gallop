@@ -243,8 +243,8 @@ export function RestraintPicker({
           </>
         )}
         {' '}
-        Bonds show only explicit Z-matrix bond connections; ring-closing bonds are not inferred, so cut bonds
-        appear as gaps.
+        Bonds show explicit Z-matrix bond connections plus inferred ring-closing bonds for rigid (uncut) rings;
+        rings with refinable torsion angles stay open at the cut.
       </p>
 
       <StructureViewer

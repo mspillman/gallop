@@ -196,6 +196,84 @@ def _move_iteration_cif(
     }
 
 
+KDE_GRID_POINTS = 160
+
+
+def _silverman_bandwidth(log_values: np.ndarray) -> float:
+    """Return a robust Silverman bandwidth for log-space KDE samples."""
+    count = int(log_values.size)
+    if count <= 1:
+        return 0.1
+    std = float(np.std(log_values, ddof=1))
+    q25, q75 = np.percentile(log_values, [25, 75])
+    iqr_scaled = float(q75 - q25) / 1.34
+    candidates = [value for value in (std, iqr_scaled) if math.isfinite(value) and value > 0]
+    spread = min(candidates) if candidates else 0.1
+    data_range = float(log_values.max() - log_values.min())
+    if data_range > 0:
+        spread = min(spread, data_range)
+    bandwidth = 0.9 * spread * count ** (-0.2)
+    return max(float(bandwidth), 1e-6)
+
+
+def _compute_swarm_density(
+    chisqd: np.ndarray,
+    n_swarms: int,
+    swarm_size: int,
+    n_points: int = KDE_GRID_POINTS,
+) -> dict[str, Any]:
+    """Compute log10-space Gaussian KDE curves from the full particle swarm."""
+    values = np.asarray(chisqd, dtype=float).reshape(-1)
+    positive = values[np.isfinite(values) & (values > 0)]
+    empty: dict[str, Any] = {
+        "method": "kde",
+        "space": "log10",
+        "bandwidth": None,
+        "x": [],
+        "per_swarm": [],
+        "totals": [],
+    }
+    if positive.size == 0:
+        return empty
+    log_values = np.log10(positive)
+    bandwidth = _silverman_bandwidth(log_values)
+    log_low = float(log_values.min()) - 2.5 * bandwidth
+    log_high = float(log_values.max()) + 2.5 * bandwidth
+    if log_high <= log_low:
+        log_high = log_low + 1.0
+    log_grid = np.linspace(log_low, log_high, n_points)
+    norm = 1.0 / (bandwidth * math.sqrt(2.0 * math.pi))
+
+    def evaluate(block: np.ndarray) -> np.ndarray:
+        block_positive = block[np.isfinite(block) & (block > 0)]
+        if block_positive.size == 0:
+            return np.zeros(n_points, dtype=float)
+        sample_log = np.log10(block_positive)
+        scaled = (log_grid[:, None] - sample_log[None, :]) / bandwidth
+        kernels = np.exp(-0.5 * scaled * scaled)
+        return kernels.sum(axis=1) * (norm / block_positive.size)
+
+    curves: list[list[float]] = []
+    for swarm in range(n_swarms):
+        start = swarm * swarm_size
+        end = min((swarm + 1) * swarm_size, values.size)
+        block = values[start:end] if end > start else np.empty(0, dtype=float)
+        curves.append([float(value) for value in evaluate(block)])
+    total_curve = evaluate(values)
+
+    def rounded(sequence: np.ndarray) -> list[float]:
+        return [float(f"{value:.8g}") for value in sequence]
+
+    return {
+        "method": "kde",
+        "space": "log10",
+        "bandwidth": float(f"{bandwidth:.8g}"),
+        "x": rounded(np.power(10.0, log_grid)),
+        "per_swarm": [rounded(np.asarray(curve)) for curve in curves],
+        "totals": rounded(total_curve),
+    }
+
+
 def _write_swarm_series(
     series_dir: Path,
     index: int,
@@ -203,6 +281,7 @@ def _write_swarm_series(
     settings: Any,
     markers: dict[str, Any],
     elapsed_seconds: float,
+    iteration_seconds: float | None = None,
 ) -> str:
     """Write a downsampled swarm distribution series for one iteration."""
     values = np.asarray(chisqd, dtype=float).reshape(-1)
@@ -278,35 +357,7 @@ def _write_swarm_series(
                 "best_particle": int(start + local_best),
             }
         )
-    # Log-spaced density histogram per swarm from the full swarm.
-    positive = values[values > 0]
-    histogram: dict[str, Any] = {"log_edges": [], "centers": [], "per_swarm": [], "totals": []}
-    if positive.size > 0:
-        n_bins = 60
-        lo = float(np.log10(positive.min()))
-        hi = float(np.log10(positive.max()))
-        if hi <= lo:
-            hi = lo + 1e-6
-        edges = np.linspace(lo, hi, n_bins + 1)
-        centers = np.power(10.0, (edges[:-1] + edges[1:]) / 2.0)
-        counts = np.zeros((n_swarms, n_bins), dtype=int)
-        for swarm in range(n_swarms):
-            start = swarm * swarm_size
-            end = min((swarm + 1) * swarm_size, n_total)
-            if end <= start:
-                continue
-            block = values[start:end]
-            block = block[block > 0]
-            if block.size == 0:
-                continue
-            indices = np.clip(np.digitize(np.log10(block), edges) - 1, 0, n_bins - 1)
-            np.add.at(counts[swarm], indices, 1)
-        histogram = {
-            "log_edges": [round(float(value), 6) for value in edges],
-            "centers": [round(float(value), 6) for value in centers],
-            "per_swarm": counts.tolist(),
-            "totals": counts.sum(axis=0).tolist(),
-        }
+    density = _compute_swarm_density(values, n_swarms, swarm_size)
     # Full particle list for on-demand whole-swarm inspection.
     full_particles = [
         [int(particle), int(particle // swarm_size) + 1, round(float(values[particle]), 6)]
@@ -331,10 +382,13 @@ def _write_swarm_series(
             "best_chisqd": round(float(values[best_index]), 6),
             "percentiles": percentiles,
             "per_swarm": per_swarm_stats,
-            "histogram": histogram,
+            "density": density,
             "full_available": True,
             "markers": markers.get("kinds", []),
             "elapsed_seconds": round(float(elapsed_seconds), 3),
+            "iteration_seconds": (
+                round(float(iteration_seconds), 3) if iteration_seconds is not None else None
+            ),
             "points": points,
         },
     )
@@ -485,6 +539,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
     pawley: float | None = None
     phase_logged = {"value": ""}
     last_progress = {"run_index": 0}
+    iteration_starts: dict[tuple[int, int], float] = {}
     last_local_emit = -LOCAL_PROGRESS_MIN_INTERVAL_SECONDS
 
     def set_phase(next_phase: str) -> None:
@@ -550,9 +605,11 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             nonlocal best_iteration_number, best_with_h, best_profile
             nonlocal best_profile_ratio, best_md_factor, global_index, pawley
             last_progress["run_index"] = int(update.run_index)
+            iteration_key = (int(update.run_index), int(update.iteration))
             if update.result is None:
                 if cancel_event.is_set():
                     raise RunCancelled("Cancelled before next iteration")
+                iteration_starts[iteration_key] = time.monotonic()
                 if phase != "running":
                     set_phase("running")
                 markers = _markers_for(
@@ -577,6 +634,12 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 return
             result = update.result
             assert runner is not None
+            iteration_started = iteration_starts.pop(iteration_key, None)
+            iteration_seconds = (
+                round(max(0.0, time.monotonic() - iteration_started), 3)
+                if iteration_started is not None
+                else None
+            )
             values = np.asarray(result.chisqd, dtype=float).reshape(-1)
             local_best = float(np.min(values))
             local_mean = float(np.mean(values))
@@ -616,6 +679,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 )(),
                 markers,
                 update.elapsed_seconds,
+                iteration_seconds,
             )
             profile_file = (
                 gpx_profile_file
@@ -658,6 +722,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 profile_chisqd=profile_iter,
                 profile_ratio=profile_ratio,
                 elapsed_seconds=update.elapsed_seconds,
+                iteration_seconds=iteration_seconds,
                 artifacts=[cif] if cif is not None else [],
                 series={"swarm": swarm_file, "profile": profile_file},
                 markers=markers["kinds"],
@@ -672,9 +737,12 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             marker_suffix = (
                 f" | {', '.join(markers['labels'])}" if markers["labels"] else ""
             )
+            iteration_text = (
+                f"{iteration_seconds:.2f}s" if iteration_seconds is not None else "n/a"
+            )
             emitter.log(
                 "info",
-                f"Run {update.run_index + 1}/{update.total_runs} · iteration {update.iteration + 1}/{update.total_iterations}: best χ² {local_best:.3f}, elapsed {update.elapsed_seconds:.1f}s{marker_suffix}",
+                f"Run {update.run_index + 1}/{update.total_runs} · iteration {update.iteration + 1}/{update.total_iterations}: best χ² {local_best:.3f}, iteration {iteration_text}, elapsed {update.elapsed_seconds:.1f}s{marker_suffix}",
             )
             global_index += 1
 

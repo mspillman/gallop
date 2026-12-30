@@ -338,6 +338,9 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert snapshot["seed"] == 123
     assert snapshot["best_iteration_index"] == 1
     assert len(snapshot["series"]) == 2
+    assert snapshot["iteration_seconds"] is not None
+    assert snapshot["iteration_seconds"] >= 0
+    assert all(point["iteration_seconds"] is not None for point in snapshot["series"])
     assert snapshot["progress_fraction"] == 1.0
     assert snapshot["provenance"]["structure"]["space_group_symbol"] == "P 1 21/c 1"
     assert snapshot["input_hashes"]["FOGVIG03_1.zmatrix"]
@@ -365,15 +368,36 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert manifest["summary"]["best_chisqd"] == pytest.approx(1748.2279, rel=1e-3)
     assert "log" in manifest["artifacts"][0]["label"].lower() or manifest["artifacts"]
 
+    convergence_csv = client.get(f"/api/v1/runs/{run_id}/artifacts/convergence_csv")
+    assert convergence_csv.status_code == 200
+    csv_lines = convergence_csv.text.strip().splitlines()
+    csv_header = csv_lines[0].split(",")
+    assert "iteration_seconds" in csv_header
+    iteration_column = csv_header.index("iteration_seconds")
+    assert csv_header[iteration_column - 1] == "elapsed_seconds"
+    assert len(csv_lines) == 3
+    assert float(csv_lines[1].split(",")[iteration_column]) >= 0
+
     # Series endpoints.
     convergence = client.get(f"/api/v1/runs/{run_id}/series/convergence").json()
     assert len(convergence["series"]) == 2
+    assert all(point["iteration_seconds"] is not None for point in convergence["series"])
     swarm = client.get(f"/api/v1/runs/{run_id}/series/swarm", params={"index": 0})
     assert swarm.status_code == 200
     swarm_data = swarm.json()
     assert swarm_data["total_particles"] == 50
     assert len(swarm_data["points"]) == 50
     assert swarm_data["n_swarms"] == 1
+    assert "histogram" not in swarm_data
+    density = swarm_data["density"]
+    assert density["method"] == "kde"
+    assert density["space"] == "log10"
+    assert density["bandwidth"] is not None and density["bandwidth"] > 0
+    assert len(density["x"]) == len(density["totals"]) > 10
+    assert len(density["per_swarm"]) == swarm_data["n_swarms"]
+    assert all(len(curve) == len(density["x"]) for curve in density["per_swarm"])
+    assert sum(density["totals"]) > 0
+    assert swarm_data["iteration_seconds"] is not None
     profile = client.get(f"/api/v1/runs/{run_id}/series/profile", params={"index": 0})
     assert profile.status_code == 200
     profile_data = profile.json()
@@ -401,6 +425,11 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(client) -> 
     assert types[-1] == "run.completed"
     assert any(item["type"] == "log" for item in payloads)
     assert any(item["type"] == "iteration.completed" and item["data"]["artifacts"] for item in payloads)
+    completed_events = [item for item in payloads if item["type"] == "iteration.completed"]
+    assert len(completed_events) == 2
+    assert all(item["data"]["iteration_seconds"] is not None for item in completed_events)
+    assert all(item["data"]["iteration_seconds"] >= 0 for item in completed_events)
+    assert any("iteration " in item["data"].get("message", "") for item in payloads if item["type"] == "log")
     # Local-progress samples are transient: forwarded live, never persisted to events.jsonl.
     assert "local.progress" not in types
     assert snapshot["local_progress"] is not None
@@ -570,6 +599,34 @@ def test_local_progress_live_sse_and_snapshot_updates(client) -> None:
     assert final["status"] == "completed", final.get("error")
     assert final["local_progress"]["local_iteration"] == 30
     assert final["local_progress"]["local_total_iterations"] == 30
+
+
+def test_worker_kde_density_uses_full_particle_swarm() -> None:
+    """KDE curves are computed in log space over every particle and normalise per curve."""
+    import job_worker
+    import numpy as np
+
+    values = np.array([1.0, 2.0, 4.0, 8.0, 16.0, 32.0])
+    density = job_worker._compute_swarm_density(values, n_swarms=2, swarm_size=3)
+    assert density["method"] == "kde"
+    assert density["space"] == "log10"
+    assert density["bandwidth"] is not None and density["bandwidth"] > 0
+    assert len(density["x"]) == job_worker.KDE_GRID_POINTS
+    assert len(density["per_swarm"]) == 2
+    assert all(len(curve) == len(density["x"]) for curve in density["per_swarm"])
+    log_x = np.log10(np.asarray(density["x"]))
+
+    def integrate(curve: list[float]) -> float:
+        array = np.asarray(curve)
+        return float(np.sum((array[:-1] + array[1:]) * np.diff(log_x) / 2.0))
+
+    assert integrate(density["totals"]) == pytest.approx(1.0, abs=0.02)
+    assert integrate(density["per_swarm"][0]) == pytest.approx(1.0, abs=0.02)
+    assert integrate(density["per_swarm"][1]) == pytest.approx(1.0, abs=0.02)
+    empty = job_worker._compute_swarm_density(np.array([0.0, -1.0]), 1, 2)
+    assert empty["x"] == []
+    assert empty["totals"] == []
+    assert empty["per_swarm"] == []
 
 
 def test_worker_local_progress_throttle_helper() -> None:

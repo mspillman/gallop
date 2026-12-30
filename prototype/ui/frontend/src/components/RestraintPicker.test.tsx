@@ -67,6 +67,32 @@ const PREVIEW: StructurePreview = {
   ],
 };
 
+const PREVIEW_WITH_H: StructurePreview = {
+  ...PREVIEW,
+  ignore_h: false,
+};
+
+const CIF_WITH_H = `data_test
+loop_
+_atom_site_type_symbol
+_atom_site_label
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C C1 0.0 0.0 0.0
+H H1 0.1 0.1 0.1
+`;
+
+const CIF_WITHOUT_H = `data_test
+loop_
+_atom_site_type_symbol
+_atom_site_label
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C C1 0.0 0.0 0.0
+`;
+
 const DUPLICATE_PREVIEW: StructurePreview = {
   ignore_h: true,
   labels_unique: false,
@@ -183,8 +209,9 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    // Hydrogens removed for the run are hidden from the viewer/atom list.
+    // Hydrogens removed for the run are hidden from the viewer/atom list, with no H toggle.
     expect(screen.queryByRole('button', { name: /H1/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /hydrogens/i })).toBeNull();
 
     await waitFor(() =>
       expect(
@@ -339,6 +366,99 @@ describe('RestraintPicker in restraint editor', () => {
       atom2: 'C2',
       value: 1.75,
     });
+  });
+});
+
+describe('StructureViewer hydrogen visibility', () => {
+  it('toggles hydrogens in preview viewers when hydrogens are included for the run', async () => {
+    render(<StructureViewer cif={null} preview={PREVIEW_WITH_H} showCell={false} />);
+    await waitForViewer();
+
+    expect(screen.getByRole('button', { name: /Hide hydrogens/i })).toBeTruthy();
+    expect(mockViewer.lastAtoms).toHaveLength(5);
+    mockViewer.setStyle.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Hide hydrogens/i }));
+    expect(screen.getByRole('button', { name: /Show hydrogens/i })).toBeTruthy();
+    await waitFor(() => expect(mockViewer.lastAtoms).toHaveLength(4));
+    await waitFor(() =>
+      expect(mockViewer.setStyle).toHaveBeenCalledWith(
+        { properties: { hydrogen: true } },
+        { sphere: { hidden: true }, stick: { hidden: true } },
+      ),
+    );
+
+    mockViewer.setStyle.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Show hydrogens/i }));
+    expect(screen.getByRole('button', { name: /Hide hydrogens/i })).toBeTruthy();
+    await waitFor(() => expect(mockViewer.lastAtoms).toHaveLength(5));
+    await waitFor(() =>
+      expect(mockViewer.setStyle).toHaveBeenCalledWith(
+        {},
+        { sphere: { scale: 0.15 }, stick: { radius: 0.25 } },
+      ),
+    );
+    expect(mockViewer.setStyle).not.toHaveBeenCalledWith(
+      { properties: { hydrogen: true } },
+      { sphere: { hidden: true }, stick: { hidden: true } },
+    );
+  });
+
+  it('toggles hydrogens for a result CIF viewer that includes H atoms', async () => {
+    render(<StructureViewer cif={CIF_WITH_H} showCell={false} />);
+    await waitForViewer();
+
+    expect(screen.getByRole('button', { name: /Hide hydrogens/i })).toBeTruthy();
+    expect(mockViewer.addModel.mock.calls[0][0]).toContain('H H1');
+    mockViewer.setStyle.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Hide hydrogens/i }));
+    expect(screen.getByRole('button', { name: /Show hydrogens/i })).toBeTruthy();
+    await waitFor(() => expect(mockViewer.addModel).toHaveBeenCalledTimes(2));
+    expect(mockViewer.addModel.mock.calls[1][0]).not.toContain('H H1');
+    await waitFor(() =>
+      expect(mockViewer.setStyle).toHaveBeenCalledWith(
+        { elem: 'H' },
+        { sphere: { hidden: true }, stick: { hidden: true } },
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Show hydrogens/i }));
+    expect(screen.getByRole('button', { name: /Hide hydrogens/i })).toBeTruthy();
+    await waitFor(() => expect(mockViewer.addModel).toHaveBeenCalledTimes(3));
+    expect(mockViewer.addModel.mock.calls[2][0]).toContain('H H1');
+  });
+
+  it('keeps hydrogens hidden without a toggle when H removal is active', async () => {
+    render(<StructureViewer cif={CIF_WITH_H} showCell={false} ignoreHydrogens />);
+    await waitForViewer();
+
+    expect(screen.queryByRole('button', { name: /hydrogens/i })).toBeNull();
+    await waitFor(() =>
+      expect(mockViewer.setStyle).toHaveBeenCalledWith(
+        { elem: 'H' },
+        { sphere: { hidden: true }, stick: { hidden: true } },
+      ),
+    );
+    // H removal hides hydrogens rather than rendering greyed-out atoms.
+    expect(
+      mockViewer.setStyle.mock.calls.some((call: any[]) => call[1]?.sphere?.opacity != null),
+    ).toBe(false);
+  });
+
+  it('omits the H toggle when a CIF contains no hydrogen atoms', async () => {
+    render(<StructureViewer cif={CIF_WITHOUT_H} showCell={false} />);
+    await waitForViewer();
+
+    expect(screen.queryByRole('button', { name: /hydrogens/i })).toBeNull();
+  });
+
+  it('keeps included hydrogens in the restraint picker atom list after hiding them in the viewer', async () => {
+    render(<EditorHarness preview={PREVIEW_WITH_H} ignoreH={false} />);
+    await waitForViewer();
+
+    expect(screen.getByRole('button', { name: /^H1\b/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Hide hydrogens/i }));
+    expect(screen.getByRole('button', { name: /Show hydrogens/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^H1\b/ })).toBeTruthy();
   });
 });
 

@@ -94,12 +94,24 @@ const swarmData: SwarmSeries = {
   percentiles: { p25: 45, p50: 62.5, p90: 130, max: 150 },
   markers: [],
   elapsed_seconds: 1.2,
+  iteration_seconds: 0.4,
   points: [
     { particle: 0, swarm: 1, chisqd: 100 },
     { particle: 1, swarm: 1, chisqd: 50 },
     { particle: 2, swarm: 2, chisqd: 40 },
     { particle: 3, swarm: 2, chisqd: 150 },
   ],
+  density: {
+    method: 'kde',
+    space: 'log10',
+    bandwidth: 0.2,
+    x: [40, 50, 100, 150],
+    per_swarm: [
+      [0.005, 0.02, 0.004, 0],
+      [0, 0.01, 0.03, 0.002],
+    ],
+    totals: [0.005, 0.03, 0.034, 0.002],
+  },
 };
 
 const profileData: ProfileSeries = {
@@ -238,6 +250,65 @@ describe('chart components', () => {
       start: 0,
       end: 100,
     });
+  });
+
+  it('renders KDE density curves with a working linear/log x-axis toggle', () => {
+    render(<SwarmPlot data={swarmData} view="density" height={200} logScale={false} />);
+    let option = lastOption();
+    expect(option.series.map((series: any) => series.name)).toEqual(['S1', 'S2']);
+    expect(option.series[0].data[0]).toEqual([40, 0.005]);
+    expect(option.xAxis.name).toBe('Particle χ²');
+    expect(option.xAxis.min).toBeLessThan(40);
+    expect(option.xAxis.max).toBeGreaterThan(150);
+    expect(screen.getByText(/KDE density from the full particle swarm/)).toBeTruthy();
+
+    const logButton = screen.getByRole('button', { name: /Log χ² scale/ });
+    fireEvent.click(logButton);
+    option = lastOption();
+    expect(option.series[0].data[0][0]).toBeCloseTo(Math.log10(40), 6);
+    expect(option.series[0].data[0][1]).toBeCloseTo(0.005, 8);
+    expect(option.xAxis.name).toBe('Particle χ² (log scale)');
+    expect(option.xAxis.min).toBeLessThan(Math.log10(40));
+    expect(option.xAxis.max).toBeGreaterThan(Math.log10(150));
+    expect(option.xAxis.axisLabel.formatter(Math.log10(100))).toBe('100');
+    const tooltip = option.tooltip.formatter([
+      { value: [Math.log10(50), 0.02], seriesName: 'S1', color: '#0072b2' },
+    ]);
+    expect(tooltip).toContain('S1 density');
+    expect(tooltip).toContain('χ² 50');
+  });
+
+  it('aggregates KDE density curves above eight swarms', () => {
+    const base = swarmData.density!;
+    const perSwarm = Array.from({ length: 9 }, (_, swarmIndex) =>
+      base.x.map(() => 1 / (swarmIndex + 1)),
+    );
+    const totals = base.x.map((_, index) =>
+      perSwarm.reduce((sum, curve) => sum + curve[index], 0),
+    );
+    render(
+      <SwarmPlot
+        data={{ ...swarmData, n_swarms: 9, density: { ...base, per_swarm: perSwarm, totals } }}
+        view="density"
+        height={200}
+      />,
+    );
+    const option = lastOption();
+    expect(option.series).toHaveLength(1);
+    expect(option.series[0].name).toBe('All swarms');
+    expect(option.series[0].data).toHaveLength(4);
+    expect(option.series[0].data[0][1]).toBeCloseTo(totals[0], 8);
+  });
+
+  it('keeps the best-particle label inside top headroom with best-first ordering', () => {
+    render(<SwarmPlot data={swarmData} height={200} />);
+    const option = lastOption();
+    expect(option.grid.top).toBeGreaterThanOrEqual(32);
+    const best = option.series[0].data.find((datum: any) => datum.isBest);
+    expect(best).toBeTruthy();
+    expect(best.label).toMatchObject({ show: true, position: 'top' });
+    expect(best.value[1]).toBeGreaterThan(0.5);
+    expect(best.value[1]).toBeLessThanOrEqual(1);
   });
 
   it('renders a linked profile chart with series toggles, tooltip values and cursor readout', () => {
