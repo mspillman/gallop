@@ -122,6 +122,11 @@ export const api = {
       'DELETE',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}`,
     ),
+  duplicateZmatrix: (workspaceId: string, fileId: string) =>
+    request<DraftEnvelope>(
+      'POST',
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}/duplicate-zmatrix`,
+    ),
   launchRun: (workspaceId: string, queue: boolean, draft?: Draft) =>
     request<{ run_id: string; status: string; queued: boolean; position?: number | null }>(
       'POST',

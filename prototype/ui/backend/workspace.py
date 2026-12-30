@@ -25,7 +25,7 @@ from pydantic import TypeAdapter
 
 from gallop.config import RunSettings
 from gallop.config.restraints import Restraint
-from gallop.io.zmatrix import read_fragment
+from gallop.io.zmatrix import read_dash_zmatrix, read_fragment, rewrite_dash_zmatrix_atom_labels
 
 from models import (
     Draft,
@@ -557,6 +557,23 @@ class WorkspaceStore:
         self._write_uploads_index(workspace_dir, records)
         return record
 
+    def update_file_content(self, workspace_id: str, file_id: str, data: bytes) -> FileRef:
+        """Replace an uploaded file's bytes in place while keeping its file id/name."""
+        record = self.get_file_record(workspace_id, file_id)
+        path = self.file_path(workspace_id, file_id)
+        path.write_bytes(data)
+        updated = record.model_copy(
+            update={
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+        workspace_dir = self._workspace_dir(workspace_id)
+        records = self._read_uploads_index(workspace_dir)
+        records[file_id] = updated.model_dump(mode="json")
+        self._write_uploads_index(workspace_dir, records)
+        return updated
+
     def get_file_record(self, workspace_id: str, file_id: str) -> FileRef:
         """Return the stored file record for an uploaded file."""
         if not _FILE_ID_RE.fullmatch(file_id):
@@ -593,6 +610,80 @@ class WorkspaceStore:
             draft.files = [ref for ref in draft.files if ref.file_id != file_id]
             envelope = self.write_draft(workspace_id, draft)
         return envelope
+
+    def duplicate_zmatrix(self, workspace_id: str, file_id: str) -> DraftEnvelope:
+        """Duplicate a Z-matrix with unique _1/_2 atom labels and update the draft."""
+        workspace_dir = self._workspace_dir(workspace_id)
+        envelope = self.read_draft(workspace_id)
+        draft = envelope.draft.model_copy(deep=True)
+        source_ref = next(
+            (ref for ref in draft.files if ref.file_id == file_id and ref.role == "zmatrix"),
+            None,
+        )
+        if source_ref is None:
+            raise NotFoundError(f"Unknown Z-matrix file {file_id!r}")
+        source_path = self.file_path(workspace_id, file_id)
+        source_text = source_path.read_text(encoding="utf-8")
+        try:
+            source_data = read_dash_zmatrix(str(source_path))
+        except Exception as exc:
+            raise ValueError(f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}") from exc
+        source_labels = list(dict.fromkeys(source_data.atom_names))
+        other_labels: set[str] = set()
+        for ref in draft.files:
+            if ref.role != "zmatrix" or ref.file_id == file_id:
+                continue
+            try:
+                other_labels.update(read_dash_zmatrix(str(self.file_path(workspace_id, ref.file_id))).atom_names)
+            except Exception:
+                continue
+        suffix_one, suffix_two = 1, 2
+        while True:
+            original_map = {label: f"{label}_{suffix_one}" for label in source_labels}
+            duplicate_map = {label: f"{label}_{suffix_two}" for label in source_labels}
+            proposed = set(original_map.values()) | set(duplicate_map.values())
+            if not (proposed & other_labels):
+                break
+            suffix_one += 2
+            suffix_two += 2
+
+        renamed_original = rewrite_dash_zmatrix_atom_labels(source_text, original_map)
+        renamed_duplicate = rewrite_dash_zmatrix_atom_labels(source_text, duplicate_map)
+        updated_source = self.update_file_content(
+            workspace_id, file_id, renamed_original.encode("utf-8")
+        )
+        source_stem = Path(source_ref.original_name).stem
+        existing_names = {ref.original_name.lower() for ref in draft.files}
+        suffix = suffix_two
+        candidate = f"{source_stem}_{suffix}.zmatrix"
+        while candidate.lower() in existing_names:
+            suffix += 1
+            candidate = f"{source_stem}_{suffix}.zmatrix"
+        duplicate_ref = self.add_file(
+            workspace_id,
+            candidate,
+            renamed_duplicate.encode("utf-8"),
+            draft.programme,
+            role_hint="zmatrix",
+        )
+        new_files: list[FileRef] = []
+        for ref in draft.files:
+            new_files.append(updated_source if ref.file_id == file_id else ref)
+        new_files.append(duplicate_ref)
+        draft.files = new_files
+
+        restraints = draft.settings.get("optimiser", {}).get("restraints")
+        if isinstance(restraints, list):
+            for restraint in restraints:
+                if not isinstance(restraint, dict):
+                    continue
+                for key in ("atom1", "atom2", "atom3", "atom4"):
+                    value = restraint.get(key)
+                    if isinstance(value, str) and value in original_map:
+                        restraint[key] = original_map[value]
+        return self.write_draft(
+            workspace_id, draft, expected_version=envelope.version
+        )
 
     # ------------------------------------------------------------------
     # Drafts

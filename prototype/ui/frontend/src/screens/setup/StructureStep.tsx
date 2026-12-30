@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { api } from '../../api';
 import { useApp } from '../../state';
 import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Banner, Button, Card, EmptyState, Field, NumberInput, Skeleton, TextInput, Toggle } from '../../components/ui';
@@ -7,7 +9,8 @@ import { formatNumber, getPath, valuesEqual } from '../../utils';
 import './structure-step.css';
 
 export function StructureStep({ onNext }: { onNext: () => void }) {
-  const { draft, updateDraft, validation, schema, validating } = useApp();
+  const { draft, updateDraft, validation, schema, validating, workspaceId, applyDraft, pushToast } = useApp();
+  const [duplicatingFileId, setDuplicatingFileId] = useState<string | null>(null);
   if (!draft) return null;
   const structure = validation?.structure ?? null;
   const issues = validation?.issues ?? [];
@@ -26,6 +29,23 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
   const choice = draft.h_torsion_choice ?? null;
   const conflictIssues = issues.filter((issue) => issue.code.startsWith('h_torsion'));
   const effectiveIgnoreH = structure?.effective_ignore_h_atoms ?? ignoreH;
+
+  const duplicateFragment = async (fileId: string | undefined, filename: string) => {
+    if (!fileId || !workspaceId) return;
+    setDuplicatingFileId(fileId);
+    try {
+      const envelope = await api.duplicateZmatrix(workspaceId, fileId);
+      await applyDraft(envelope);
+      pushToast(
+        `Duplicated ${filename}; atom labels in the original and copy now use _1 and _2 suffixes.`,
+        'success',
+      );
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Could not duplicate the Z-matrix.', 'error');
+    } finally {
+      setDuplicatingFileId(null);
+    }
+  };
 
   return (
     <div className="step-content">
@@ -241,6 +261,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                     <th className="numeric">Displayed DoF</th>
                     <th className="numeric">Internal DoF</th>
                     <th>H-torsion definitions</th>
+                    <th className="actions-col">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -261,6 +282,18 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                           </Badge>
                         )}
                       </td>
+                      <td className="actions-col">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="copy"
+                          loading={duplicatingFileId === fragment.file_id}
+                          disabled={!fragment.file_id || Boolean(duplicatingFileId)}
+                          onClick={() => void duplicateFragment(fragment.file_id, fragment.filename)}
+                        >
+                          Duplicate
+                        </Button>
+                      </td>
                     </tr>
                   ))}
                   <tr className="total-row">
@@ -275,6 +308,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                     </td>
                     <td className="numeric mono">{structure.total_internal_dof ?? '—'}</td>
                     <td className="muted">external {structure.total_external_dof ?? '—'}</td>
+                    <td />
                   </tr>
                 </tbody>
               </table>

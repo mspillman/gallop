@@ -126,6 +126,32 @@ def test_example_validation_builds_structure_preview(client) -> None:
     assert planned["resolved_backend"]
 
 
+def test_duplicate_zmatrix_rewrites_labels_and_updates_draft(client) -> None:
+    """Duplicating a Z-matrix creates a copy with unique _1/_2 atom labels."""
+    envelope = load_example(client)
+    draft = envelope["draft"]
+    zm = next(file for file in draft["files"] if file["role"] == "zmatrix")
+    response = client.post(
+        f"/api/v1/workspaces/default/files/{zm['file_id']}/duplicate-zmatrix"
+    )
+    assert response.status_code == 200, response.text
+    updated = response.json()["draft"]
+    zm_files = [file for file in updated["files"] if file["role"] == "zmatrix"]
+    assert len(zm_files) == 2
+    assert {file["original_name"] for file in zm_files} == {
+        "FOGVIG03_1.zmatrix",
+        "FOGVIG03_1_2.zmatrix",
+    }
+    validation = client.post("/api/v1/workspaces/default/validate", json=updated).json()
+    assert validation["ready"] is True, validation["issues"]
+    structure = validation["structure"]
+    assert len(structure["fragments"]) == 2
+    labels = set(structure["atom_labels"])
+    assert "C1_1" in labels and "C1_2" in labels
+    assert len(labels) == len(structure["atom_labels"])
+    assert structure["preview"]["labels_unique"] is True
+
+
 def test_empty_draft_blockers_and_invalid_settings(client) -> None:
     """Missing files, invalid settings and incapable explicit backends produce blocking issues."""
     envelope = client.get("/api/v1/workspaces/default/draft").json()

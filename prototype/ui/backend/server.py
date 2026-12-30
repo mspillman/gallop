@@ -490,6 +490,16 @@ def create_app(
         """Delete an upload and remove its draft references."""
         return store.delete_file(workspace_id, file_id)
 
+    @app.post("/api/v1/workspaces/{workspace_id}/files/{file_id}/duplicate-zmatrix")
+    def duplicate_zmatrix(workspace_id: str, file_id: str) -> DraftEnvelope:
+        """Duplicate a Z-matrix with unique atom labels in the current draft."""
+        try:
+            return store.duplicate_zmatrix(workspace_id, file_id)
+        except NotFoundError as exc:
+            raise ApiError(404, str(exc)) from exc
+        except ValueError as exc:
+            raise ApiError(422, str(exc)) from exc
+
     @app.post("/api/v1/workspaces/{workspace_id}/examples/{example_id}")
     def load_example(workspace_id: str, example_id: str) -> DraftEnvelope:
         """Load a packaged example into uploads and set it as the current draft."""
