@@ -188,8 +188,8 @@ export function ReadinessRail({
             (blocked ? (
               <p className="rail-hint">
                 {blockers.length > 0
-                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — Launching the current run draft unlocks once they are fixed.`
-                  : 'Waiting for a ready run draft before you can launch.'}
+                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — Launching the current draft run unlocks once they are fixed.`
+                  : 'Waiting for a ready draft run before you can launch.'}
               </p>
             ) : (
               <>
@@ -201,10 +201,10 @@ export function ReadinessRail({
                   loading={quickSolving}
                   onClick={handleQuickSolve}
                 >
-                  Launch current run draft
+                  Launch current draft run
                 </Button>
                 <p className="rail-hint">
-                  Skips Review and launches the current run draft with its current settings.{' '}
+                  Skips Review and launches the current draft run with its current settings.{' '}
                   {changed.length > 0
                     ? `${changed.length} setting${changed.length === 1 ? '' : 's'} differ from packaged defaults.`
                     : 'Matches packaged defaults.'}
@@ -212,7 +212,7 @@ export function ReadinessRail({
               </>
             ))}
           <p className="rail-shortcut-hint">
-            <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> launches from any Setup step when the run draft is ready.
+            <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> launches from any Setup step when the draft run is ready.
           </p>
         </div>
       </Card>
@@ -220,7 +220,7 @@ export function ReadinessRail({
       <Modal
         open={confirmQuickSolve}
         onClose={() => setConfirmQuickSolve(false)}
-        title="Launch current run draft?"
+        title="Launch current draft run?"
         size="sm"
         footer={
           <>
@@ -244,9 +244,9 @@ export function ReadinessRail({
         <p>
           {changed.length} setting{changed.length === 1 ? '' : 's'} differ from the packaged defaults.{' '}
           {draft?.files.length
-            ? `${draft.files.length} file${draft.files.length === 1 ? '' : 's'} are attached to this run draft. `
+            ? `${draft.files.length} file${draft.files.length === 1 ? '' : 's'} are attached to this draft run. `
             : ''}
-          Launching now snapshots the current run draft exactly as it stands and skips Review.
+          Launching now snapshots the current draft run exactly as it stands and skips Review.
         </p>
       </Modal>
     </aside>

@@ -213,7 +213,7 @@ export function ImportDrawer({ open, onClose }: { open: boolean; onClose: () => 
               ))}
             {result.changed_fields.length === 0 ? (
               <Banner severity="info" title="No setting differences">
-                The imported settings match the current run draft. Launch options can still be applied below.
+                The imported settings match the current draft run. Launch options can still be applied below.
               </Banner>
             ) : (
               <div className="import-diff">

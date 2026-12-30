@@ -129,29 +129,29 @@ async function renderApp(path: string) {
   );
 }
 
-describe('App navigation and run draft actions', () => {
+describe('App navigation and draft run actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   afterEach(() => cleanup());
 
-  it('shows GALLOP without the old workbench subtitle and exposes Setting presets', async () => {
+  it('shows GALLOP without the old workbench subtitle and exposes Presets', async () => {
     await renderApp('/presets');
 
-    expect(await screen.findByRole('heading', { name: 'Setting presets' })).toBeTruthy();
+    expect((await screen.findAllByRole('heading', { name: 'Presets' })).length).toBeGreaterThan(0);
     expect(screen.queryByText(/structure workbench/i)).toBeNull();
-    expect(screen.getByRole('link', { name: /Setting presets/i })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Presets/i })).toBeTruthy();
     expect(await screen.findByText('Quick check')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Apply to run draft/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Apply to draft run/i })).toBeTruthy();
   });
 
-  it('clears the run draft from Setup after confirmation', async () => {
+  it('clears the draft run from Setup after confirmation', async () => {
     await renderApp('/setup/data');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Clear run draft' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear draft run' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
-    const confirmButtons = screen.getAllByRole('button', { name: 'Clear run draft' });
+    const confirmButtons = screen.getAllByRole('button', { name: 'Clear draft run' });
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
     await waitFor(() => expect(mocks.api.putDraft).toHaveBeenCalled());

@@ -186,7 +186,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
         pushToast(`Duplicated into workspace ${result.workspace_id}.`, 'success');
       } else {
         await applyDraft(result.draft);
-        pushToast('Duplicated run into a new editable run draft.', 'success');
+        pushToast('Duplicated run into a new editable draft run.', 'success');
       }
       navigate('/setup/settings');
     } catch (err) {

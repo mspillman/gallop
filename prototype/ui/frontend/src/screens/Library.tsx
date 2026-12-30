@@ -89,7 +89,7 @@ export function PresetsSection() {
       next.launch = { ...next.launch, ...deepClone(preset.launch) };
       next.preset_id = preset.id;
     });
-    pushToast(`Applied preset “${preset.name}” to the run draft.`, 'success', {
+    pushToast(`Applied preset “${preset.name}” to the draft run.`, 'success', {
       action: {
         label: 'Undo',
         onClick: () =>
@@ -190,7 +190,7 @@ export function PresetsSection() {
               </dl>
               <div className="library-card-actions">
                 <Button variant="primary" icon="check" onClick={() => applyPreset(preset)}>
-                  Apply to run draft
+                  Apply to draft run
                 </Button>
                 <Button
                   variant="secondary"
@@ -270,7 +270,7 @@ function SettingsSection() {
       next.launch = { ...next.launch, ...deepClone(doc.launch) };
       next.preset_id = null;
     });
-    pushToast(`Loaded ${doc.name} into the current run draft.`, 'success', {
+    pushToast(`Loaded ${doc.name} into the current draft run.`, 'success', {
       action: { label: 'Open Setup', onClick: () => navigate('/setup/settings') },
     });
     navigate('/setup/settings');
@@ -340,7 +340,7 @@ function SettingsSection() {
               setSaveOpen(true);
             }}
           >
-            Save current run draft as document
+            Save current draft run as document
           </Button>
         }
       >
@@ -430,7 +430,7 @@ function SettingsSection() {
       >
         <div className="stack-md">
           <p className="muted">
-            Saves the current run draft's effective settings and launch options under the library root. Files are stored
+            Saves the current draft run's effective settings and launch options under the library root. Files are stored
             as <code>{'{schema_version: 2, run_settings, launch_options}'}</code>.
           </p>
           <Field label="Document name" htmlFor="doc-name">
@@ -477,7 +477,7 @@ function SettingsSection() {
           </>
         }
       >
-        <p>Permanently deletes “{deleting?.name}” from the library. Runs and run drafts are unaffected.</p>
+        <p>Permanently deletes “{deleting?.name}” from the library. Runs and draft runs are unaffected.</p>
       </Modal>
     </div>
   );
@@ -489,7 +489,7 @@ function ExamplesSection() {
   return (
     <Card
       title="Packaged examples"
-      subtitle="Read-only catalogue of the repo-owned DASH datasets shipped with GALLOP. Load an example from Start so the current run draft is never replaced silently."
+      subtitle="Read-only catalogue of the repo-owned DASH datasets shipped with GALLOP. Load an example from Start so the current draft run is never replaced silently."
       actions={
         <Link to="/" className="text-link">
           Load an example from Start <Icon name="arrow-right" size={14} />

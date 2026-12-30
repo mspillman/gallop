@@ -77,7 +77,7 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
     >
       <div className="stack-md">
         <p className="muted">
-          Saves the current run draft's effective settings and launch options as a reusable preset in the library.
+          Saves the current draft run's effective settings and launch options as a reusable preset in the library.
         </p>
         <Field label="Preset name" htmlFor="preset-name">
           <TextInput

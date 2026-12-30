@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from './state';
-import { Link, useRoute, useRouter } from './router';
+import { Link, useRoute } from './router';
 import { Badge, Button, Field, Modal, Spinner, TextInput, Toasts } from './components/ui';
 import { Icon, type IconName } from './components/Icon';
 import { BrandHorse } from './components/BrandMark';
@@ -25,7 +25,7 @@ const SHORTCUTS = [
   { keys: ['Esc'], description: 'Close dialogs, drawers and overlays' },
   { keys: ['Alt', '←'], description: 'Previous Setup step' },
   { keys: ['Alt', '→'], description: 'Next Setup step' },
-  { keys: ['Ctrl', 'Enter'], description: 'Launch the current run draft from any Setup step when it is ready' },
+  { keys: ['Ctrl', 'Enter'], description: 'Launch the current draft run from any Setup step when it is ready' },
 ];
 
 export function App() {
@@ -47,7 +47,6 @@ export function App() {
     pushToast,
   } = useApp();
   const { location, navigate } = useRoute();
-  const { navigate: _navigate } = useRouter();
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gallop-rail-collapsed') === '1';
@@ -164,19 +163,19 @@ export function App() {
     { id: 'start', label: 'Start', icon: 'home', to: '/', isActive: (path) => path === '/' },
     { id: 'setup', label: 'Setup', icon: 'sliders', to: '/setup/data', isActive: (path) => path.startsWith('/setup') },
     {
-      id: 'presets',
-      label: 'Setting presets',
-      icon: 'sparkle',
-      to: '/presets',
-      isActive: (path) => path.startsWith('/presets'),
-    },
-    {
       id: 'runs',
       label: 'Runs',
       icon: 'play',
       to: '/runs',
       isActive: (path) =>
         path.startsWith('/runs') || path.startsWith('/results') || path.startsWith('/compare'),
+    },
+    {
+      id: 'presets',
+      label: 'Presets',
+      icon: 'sparkle',
+      to: '/presets',
+      isActive: (path) => path.startsWith('/presets'),
     },
     { id: 'help', label: 'Help', icon: 'help', to: '/help/quickstart', isActive: (path) => path.startsWith('/help') },
   ];
@@ -196,7 +195,7 @@ export function App() {
   } else if (segments[0] === 'presets') {
     screen = <PresetsScreen />;
   } else if (segments[0] === 'library') {
-    // The removed Library tab now lives at Setting presets; keep old links working while the redirect runs.
+    // The removed Library tab now lives at Presets; keep old links working while the redirect runs.
     screen = <PresetsScreen />;
   } else if (segments[0] === 'help') {
     screen = <HelpScreen />;
@@ -413,7 +412,7 @@ export function App() {
       >
         <div className="stack-md">
           <p className="muted">
-            A workspace holds its own uploads, run draft, runs and artifacts under{' '}
+            A workspace holds its own uploads, draft run, runs and artifacts under{' '}
             <code className="mono">{system?.workspace_root}/workspaces</code>. Presets and settings documents are shared
             in the library root.
           </p>

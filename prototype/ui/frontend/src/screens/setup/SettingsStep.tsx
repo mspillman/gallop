@@ -405,7 +405,7 @@ export function SettingsStep({
     <div className="step-content">
       <Card
         title="Presets"
-        subtitle="Presets fill the run draft with a named bundle of settings and launch options. A diff preview is shown before applying."
+        subtitle="Presets fill the draft run with a named bundle of settings and launch options. A diff preview is shown before applying."
         actions={
           <Button variant="secondary" size="sm" icon="plus" onClick={onSavePreset}>
             Save as preset
@@ -1069,7 +1069,7 @@ export function SettingsStep({
               </div>
             )}
             <p className="field-hint">
-              Applying replaces the run draft settings and launch options. Use Undo in the toast to revert immediately.
+              Applying replaces the draft run settings and launch options. Use Undo in the toast to revert immediately.
             </p>
           </div>
         )}

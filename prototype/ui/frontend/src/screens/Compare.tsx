@@ -28,13 +28,14 @@ import {
 } from '../utils';
 
 const RUN_COLORS = ['var(--chart-observed)', 'var(--chart-calculated)', 'var(--chart-run-3)', 'var(--chart-run-4)'];
+const runColor = (index: number) => RUN_COLORS[index % RUN_COLORS.length];
 
 export function CompareScreen() {
   const { workspaceId, theme } = useApp();
   const { params, navigate } = useRoute();
   const initialIds = useMemo(() => {
     const raw = params.get('ids') ?? '';
-    return raw.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 4);
+    return raw.split(',').map((item) => item.trim()).filter(Boolean);
   }, [params]);
   const [selectedIds, setSelectedIds] = useState<string[]>(initialIds);
   const [allRuns, setAllRuns] = useState<RunSnapshot[] | null>(null);
@@ -47,12 +48,12 @@ export function CompareScreen() {
       compare
         ? compare.runs.map((run, index) => ({
             name: `Run ${String.fromCharCode(65 + index)} · ${run.name}`,
-            color: RUN_COLORS[index],
+            color: runColor(index),
             points: run.series.map((point) => ({
               x: point.index + 1,
               y: Number(point.best_so_far ?? point.best_chisqd),
             })),
-            dashed: index === 1 || index === 3,
+            dashed: index % 2 === 1,
           }))
         : [],
     [compare],
@@ -106,7 +107,7 @@ export function CompareScreen() {
   }, [selectedIds, loadCompare]);
 
   const addRun = (id: string) => {
-    if (!id || selectedIds.includes(id) || selectedIds.length >= 4) return;
+    if (!id || selectedIds.includes(id)) return;
     const next = [...selectedIds, id];
     setSelectedIds(next);
     syncUrl(next);
@@ -138,7 +139,7 @@ export function CompareScreen() {
         <div>
           <h1>Compare runs</h1>
           <p className="screen-sub">
-            Compare 2–4 runs across metrics, settings diffs, convergence and structures. Different inputs are allowed
+            Compare two or more runs across metrics, settings diffs, convergence and structures. Different inputs are allowed
             for settings/performance review with a clear notice.
           </p>
         </div>
@@ -148,16 +149,12 @@ export function CompareScreen() {
               aria-label="Add run to comparison"
               value=""
               onChange={(value) => addRun(value)}
-              disabled={selectedIds.length >= 4 || availableToAdd.length === 0}
+              disabled={availableToAdd.length === 0}
               options={[
                 {
                   value: '',
                   label:
-                    selectedIds.length >= 4
-                      ? 'Maximum 4 runs selected'
-                      : availableToAdd.length === 0
-                        ? 'No more runs available'
-                        : 'Add a run…',
+                    availableToAdd.length === 0 ? 'No more runs available' : 'Add a run…',
                 },
                 ...availableToAdd.map((run) => ({
                   value: run.id,
@@ -187,7 +184,7 @@ export function CompareScreen() {
       {selectedIds.length > 0 && (
         <div className="selected-runs-row">
           {selectedIds.map((id, index) => (
-            <span key={id} className="selected-run-chip" style={{ borderLeftColor: RUN_COLORS[index] }}>
+            <span key={id} className="selected-run-chip" style={{ borderLeftColor: runColor(index) }}>
               <span>
                 <strong>Run {String.fromCharCode(65 + index)}</strong> · {runNames.get(id) ?? id}
               </span>
@@ -249,7 +246,7 @@ export function CompareScreen() {
                     {compare.runs.map((run, index) => (
                       <th key={run.id}>
                         <span className="compare-run-head">
-                          <span className="color-dot" style={{ background: RUN_COLORS[index] }} />
+                          <span className="color-dot" style={{ background: runColor(index) }} />
                           Run {String.fromCharCode(65 + index)} · {run.name}
                         </span>
                         <span className="cell-sub mono">{run.id}</span>
@@ -342,7 +339,7 @@ export function CompareScreen() {
                       {compare.runs.map((run, index) => (
                         <th key={run.id}>
                           <span className="compare-run-head">
-                            <span className="color-dot" style={{ background: RUN_COLORS[index] }} />
+                            <span className="color-dot" style={{ background: runColor(index) }} />
                             Run {String.fromCharCode(65 + index)}
                           </span>
                         </th>
@@ -475,7 +472,7 @@ function CompareStructure({
     <div className="compare-structure-card">
       <div className="compare-structure-head">
         <span className="compare-run-head">
-          <span className="color-dot" style={{ background: RUN_COLORS[index] }} />
+          <span className="color-dot" style={{ background: runColor(index) }} />
           Run {String.fromCharCode(65 + index)} · {run.name}
         </span>
         <Badge tone="neutral">best χ² {formatChi(run.best_chisqd)}</Badge>

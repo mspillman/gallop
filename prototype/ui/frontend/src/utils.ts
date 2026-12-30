@@ -255,7 +255,7 @@ export function mergeSelectedPaths(
 }
 
 export function draftSummary(draft: Draft | null): string {
-  if (!draft) return 'No run draft';
+  if (!draft) return 'No draft run';
   const name = draft.launch.structure_name || draft.files.find((f) => f.role === 'primary' || (draft.programme === 'SHELX' && f.role === 'cell'))?.original_name.replace(/\.[^.]+$/, '') || 'Untitled';
   return name.replace(/_/g, ' ');
 }

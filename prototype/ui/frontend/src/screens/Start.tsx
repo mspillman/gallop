@@ -163,7 +163,7 @@ export function StartScreen() {
             </Button>
             {hasDraftContent && (
               <Button variant="secondary" size="lg" icon="sliders" onClick={() => navigate('/setup/data')}>
-                Continue run draft
+                Continue draft run
               </Button>
             )}
           </div>
@@ -221,13 +221,13 @@ export function StartScreen() {
       )}
 
       <Card
-        title="Current run draft"
-        subtitle={workspace ? `Run draft in ${workspace.name}.` : undefined}
+        title="Current draft run"
+        subtitle={workspace ? `Draft run in ${workspace.name}.` : undefined}
         className="draft-card"
         actions={
           <div className="row-gap-sm">
             <Button variant="secondary" icon="sparkle" onClick={() => navigate('/presets')}>
-              Setting presets
+              Presets
             </Button>
             {hasDraftContent && (
               <Button variant="secondary" icon="sliders" onClick={() => navigate('/setup/data')}>
@@ -243,11 +243,11 @@ export function StartScreen() {
             <Skeleton height={18} width="60%" />
           </div>
         ) : !hasDraftContent ? (
-          <p className="muted">No files in the current run draft. Start a new run or load an example below.</p>
+          <p className="muted">No files in the current draft run. Start a new run or load an example below.</p>
         ) : (
           <div className="draft-summary">
             <div className="title-row">
-              <strong>Run draft: {draftSummary(draft)}</strong>
+              <strong>Draft run: {draftSummary(draft)}</strong>
               <Badge tone="primary">{draft.programme}</Badge>
               {validation ? (
                 <Badge tone={draftReady ? 'success' : 'warning'}>
@@ -344,7 +344,7 @@ export function StartScreen() {
               </div>
               {Object.keys(system.env_overrides).length > 0 && (
                 <Banner severity="info" title="Environment overrides present">
-                  {Object.keys(system.env_overrides).join(', ')} — shown in Diagnostics; explicit run draft settings are
+                  {Object.keys(system.env_overrides).join(', ')} — shown in Diagnostics; explicit draft run settings are
                   snapshotted for each run.
                 </Banner>
               )}
@@ -494,7 +494,7 @@ export function StartScreen() {
       <Modal
         open={Boolean(pendingExample)}
         onClose={() => setPendingExample(null)}
-        title="Replace the current run draft?"
+        title="Replace the current draft run?"
         size="sm"
         footer={
           <>
@@ -510,14 +510,14 @@ export function StartScreen() {
                 if (pending) void runExampleAction(pending.id, pending.action);
               }}
             >
-              {pendingExample?.action === 'solve' ? 'Load & solve' : 'Replace run draft'}
+              {pendingExample?.action === 'solve' ? 'Load & solve' : 'Replace draft run'}
             </Button>
           </>
         }
       >
         <p>
-          The workspace run draft already contains files, settings or restraints. Loading{' '}
-          <strong>{pendingExample?.name}</strong> replaces that run draft with the packaged example
+          The workspace draft run already contains files, settings or restraints. Loading{' '}
+          <strong>{pendingExample?.name}</strong> replaces that draft run with the packaged example
           {pendingExample?.action === 'solve' ? ' and launches it with defaults.' : '.'}
         </p>
       </Modal>
@@ -533,13 +533,13 @@ export function StartScreen() {
               Cancel
             </Button>
             <Button variant="primary" icon="plus" loading={startingNewRun} onClick={() => void startNewRun()}>
-              Reset run draft & continue
+              Reset draft run & continue
             </Button>
           </>
         }
       >
         <p>
-          This resets the workspace run draft to defaults (files, settings, restraints and acknowledgements are cleared).
+          This resets the workspace draft run to defaults (files, settings, restraints and acknowledgements are cleared).
           Past runs keep their own snapshots.
         </p>
       </Modal>

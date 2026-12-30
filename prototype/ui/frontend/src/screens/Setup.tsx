@@ -69,7 +69,7 @@ export function SetupScreen() {
       const response = await api.launchRun(workspaceId, queue, draft);
       pushToast(
         response.queued
-          ? 'Run added to the queue with a snapshot of this run draft.'
+          ? 'Run added to the queue with a snapshot of this draft run.'
           : 'Run launched with an immutable snapshot.',
         'success',
         {
@@ -187,12 +187,12 @@ export function SetupScreen() {
             {pluralize(draft.files.length, 'file')} ·{' '}
             <span className={`save-state save-${savingState}`}>
               {savingState === 'saving'
-                ? 'Saving run draft…'
+                ? 'Saving draft run…'
                 : savingState === 'saved'
-                  ? 'Run draft saved'
+                  ? 'Draft run saved'
                   : savingState === 'error'
-                    ? 'Run draft not saved'
-                    : 'Run draft ready'}
+                    ? 'Draft run not saved'
+                    : 'Draft run ready'}
             </span>
           </p>
         </div>
@@ -209,7 +209,7 @@ export function SetupScreen() {
             disabled={!draft}
             onClick={() => setClearOpen(true)}
           >
-            Clear run draft
+            Clear draft run
           </Button>
         </div>
       </header>
@@ -248,11 +248,11 @@ export function SetupScreen() {
       {conflict && (
         <Banner
           severity="warning"
-          title="This run draft changed in another tab or request"
+          title="This draft run changed in another tab or request"
           action={
             <div className="row-gap-sm">
               <Button size="sm" variant="secondary" onClick={resolveConflictReload}>
-                Reload remote run draft
+                Reload remote draft run
               </Button>
               <Button size="sm" variant="primary" onClick={() => void resolveConflictKeepLocal()}>
                 Keep local copy
@@ -260,12 +260,12 @@ export function SetupScreen() {
             </div>
           }
         >
-          Your local edits are kept visible. Reload to take the newer saved run draft, or keep this local copy and
+          Your local edits are kept visible. Reload to take the newer saved draft run, or keep this local copy and
           overwrite the remote version.
         </Banner>
       )}
       {saveError && (
-        <Banner severity="danger" title="Could not save the run draft">
+        <Banner severity="danger" title="Could not save the draft run">
           <div className="stack-sm">
             <span>{saveError}</span>
             {saveIssues.length > 0 && <IssueList issues={saveIssues} compact />}
@@ -309,7 +309,7 @@ export function SetupScreen() {
       <Modal
         open={clearOpen}
         onClose={() => setClearOpen(false)}
-        title="Clear run draft?"
+        title="Clear draft run?"
         size="sm"
         footer={
           <>
@@ -317,13 +317,13 @@ export function SetupScreen() {
               Cancel
             </Button>
             <Button variant="danger" icon="trash" loading={clearing} onClick={() => void clearDraft()}>
-              Clear run draft
+              Clear draft run
             </Button>
           </>
         }
       >
         <p>
-          This clears the current run draft back to library defaults — files, settings, restraints, acknowledgements and
+          This clears the current draft run back to library defaults — files, settings, restraints, acknowledgements and
           any preset selection are removed. Past runs keep their own snapshots.
         </p>
       </Modal>

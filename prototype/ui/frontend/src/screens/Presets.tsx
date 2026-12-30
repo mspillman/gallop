@@ -12,15 +12,15 @@ export function PresetsScreen() {
     <div className="screen presets-screen">
       <header className="screen-head">
         <div>
-          <h1>Setting presets</h1>
+          <h1>Presets</h1>
           <p className="screen-sub">
-            Reusable bundles of run settings and launch options. Apply a preset to the current run draft, or save the
-            current run draft as a new preset.
+            Reusable bundles of run settings and launch options. Apply a preset to the current draft run, or save the
+            current draft run as a new preset.
           </p>
         </div>
         <div className="head-actions">
           <Button variant="primary" icon="plus" disabled={!draft} onClick={() => setSaveOpen(true)}>
-            Save current run draft as preset
+            Save current draft run as preset
           </Button>
         </div>
       </header>

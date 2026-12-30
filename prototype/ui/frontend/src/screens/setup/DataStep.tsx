@@ -142,10 +142,10 @@ export function DataStep({ onNext }: { onNext: () => void }) {
   return (
     <div className="step-content">
       <Card
-        title="Data program"
+        title="Pawley refinement program"
         subtitle="Choose the source of the Pawley refinement or single-crystal data. Required files and accepted formats adapt to the selection."
       >
-        <div className="programme-grid" role="radiogroup" aria-label="Data program">
+        <div className="programme-grid" role="radiogroup" aria-label="Pawley refinement program">
           {PROGRAMMES.map((programme) => {
             const active = draft.programme === programme.id;
             const info = programmeRequiredFiles(programme.id);
@@ -277,7 +277,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
           <EmptyState
             icon="file"
             compact
-            title="No files in this run draft yet"
+            title="No files in this draft run yet"
             action={
               <Button variant="secondary" icon="upload" onClick={() => inputRef.current?.click()}>
                 Browse files

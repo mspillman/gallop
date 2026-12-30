@@ -207,16 +207,21 @@ describe('Runs history', () => {
     await waitFor(() => expect(runLinkNames()).toEqual(['Hydrogens included run']));
   });
 
-  it('shows comparison eligibility and per-run compatibility badges', async () => {
+  it('keeps compare and bulk-delete controls visible in a disabled state until runs are selected', async () => {
     await renderRuns([
-      makeRun({ id: 'run-a', name: 'Alpha', hashes: { 'famotidine.sdi': 'abc' } }),
-      makeRun({ id: 'run-b', name: 'Beta', hashes: { 'famotidine.sdi': 'abc' } }),
-      makeRun({ id: 'run-c', name: 'Gamma', hashes: { 'other.sdi': 'xyz' } }),
+      makeRun({ id: 'run-a', name: 'Alpha' }),
+      makeRun({ id: 'run-b', name: 'Beta' }),
+      makeRun({ id: 'run-c', name: 'Gamma' }),
     ]);
 
-    expect(await screen.findByText(/3 runs in 2 input\/programme groups/)).toBeTruthy();
-    expect(screen.getAllByText('Fully comparable')).toHaveLength(2);
-    expect(screen.getByText('Metrics only')).toBeTruthy();
+    const compareButton = await screen.findByRole('button', { name: 'Select items to compare' });
+    expect((compareButton as HTMLButtonElement).disabled).toBe(true);
+    const deleteButton = screen.getByRole('button', { name: /Delete selected/ });
+    expect((deleteButton as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Select all filtered runs'));
+    expect(screen.getByRole('button', { name: 'Compare 3 runs' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: /Delete selected/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('sorts by best chi-squared with a visible direction indicator', async () => {

@@ -114,7 +114,7 @@ export function ReviewStep({
       <Card
         className="review-card review-status-card"
         title="Review & launch"
-        subtitle="Everything below is derived from the validated run draft and will be snapshotted immutably at launch."
+        subtitle="Everything below is derived from the validated draft run and will be snapshotted immutably at launch."
         actions={
           <Button variant="ghost" size="sm" icon="sliders" onClick={() => setDiffOpen(true)}>
             View changed settings ({changedPaths.length})

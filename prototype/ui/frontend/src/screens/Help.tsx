@@ -567,7 +567,7 @@ function DiagnosticsHelp() {
         </div>
         <div className="row-gap-sm">
           <Button variant="secondary" icon="refresh" onClick={() => void refreshValidation()}>
-            Re-validate current run draft
+            Re-validate current draft run
           </Button>
         </div>
       </Card>
@@ -579,7 +579,7 @@ function DiagnosticsHelp() {
           <code>gallop.api.Runner</code>; the server is a thin typed adapter around it.
         </p>
         <p className="field-hint">
-          Implemented vertical slice: workspace run drafts and uploads, packaged examples, parse-only validation and
+          Implemented vertical slice: workspace draft runs and uploads, packaged examples, parse-only validation and
           structured issues, structured restraints, full settings metadata with Standard/Advanced/Expert disclosure,
           presets and settings import/export, supervised real CPU runs with SSE progress, cancel/queue, history,
           results (structure viewer, convergence, swarm, profile, iterations, files), compare, library, help and

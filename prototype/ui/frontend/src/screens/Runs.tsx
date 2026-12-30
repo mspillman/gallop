@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useApp } from '../state';
 import { Link, useRoute } from '../router';
@@ -101,14 +101,6 @@ function runMatchesSearch(text: string, needle: string): boolean {
   return tokens.every((token) => text.includes(token));
 }
 
-function runInputSignature(run: RunSnapshot): string {
-  const hashes = Object.entries(run.input_hashes ?? {})
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([name, hash]) => `${name}:${hash}`)
-    .join('|');
-  return `${run.programme ?? ''}::${hashes}`;
-}
-
 function compareNumbers(left: number | null | undefined, right: number | null | undefined, factor: number): number {
   if (left == null && right == null) return 0;
   if (left == null) return 1;
@@ -172,7 +164,9 @@ function RunsIndex() {
   const [selected, setSelected] = useState<string[]>([]);
   const [cancelTarget, setCancelTarget] = useState<RunSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RunSnapshot | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const selectTab = (next: 'active' | 'history') => {
     setTab(next);
@@ -243,23 +237,6 @@ function RunsIndex() {
     [historyRuns, sort],
   );
 
-  const compatibility = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const run of historyRuns) {
-      const signature = runInputSignature(run);
-      counts.set(signature, (counts.get(signature) ?? 0) + 1);
-    }
-    const sizes = Array.from(counts.values()).sort((left, right) => right - left);
-    return { counts, sizes, groupCount: counts.size, allComparable: counts.size <= 1 };
-  }, [historyRuns]);
-
-  const selectedCompatibility = useMemo(() => {
-    if (selected.length < 2) return { applicable: false, compatible: true };
-    const selectedRuns = (runs ?? []).filter((run) => selected.includes(run.id));
-    const signatures = new Set(selectedRuns.map(runInputSignature));
-    return { applicable: selectedRuns.length >= 2, compatible: signatures.size <= 1 };
-  }, [selected, runs]);
-
   const pageSizeNumber = pageSize === 'all' ? sortedHistoryRuns.length : Number(pageSize);
   const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(sortedHistoryRuns.length / pageSizeNumber));
   const currentPage = Math.min(page, totalPages);
@@ -275,6 +252,22 @@ function RunsIndex() {
   useEffect(() => {
     if (page !== currentPage) setPage(currentPage);
   }, [page, currentPage]);
+
+  const filteredIds = useMemo(() => historyRuns.map((run) => run.id), [historyRuns]);
+  const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selected.includes(id));
+  const someFilteredSelected = filteredIds.some((id) => selected.includes(id));
+
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someFilteredSelected && !allFilteredSelected;
+  }, [someFilteredSelected, allFilteredSelected]);
+
+  const toggleSelectAll = () => {
+    setSelected((current) => {
+      if (allFilteredSelected) return current.filter((id) => !filteredIds.includes(id));
+      const merged = new Set([...current, ...filteredIds]);
+      return Array.from(merged);
+    });
+  };
 
   const toggleSort = (key: SortKey) => {
     setSort((current) =>
@@ -304,14 +297,9 @@ function RunsIndex() {
   );
 
   const toggleSelected = (runId: string) => {
-    setSelected((current) => {
-      if (current.includes(runId)) return current.filter((id) => id !== runId);
-      if (current.length >= 4) {
-        pushToast('You can compare at most 4 runs at a time.', 'info');
-        return current;
-      }
-      return [...current, runId];
-    });
+    setSelected((current) =>
+      current.includes(runId) ? current.filter((id) => id !== runId) : [...current, runId],
+    );
   };
 
   const confirmCancel = async () => {
@@ -353,6 +341,33 @@ function RunsIndex() {
     }
   };
 
+  const confirmBulkDelete = async () => {
+    if (selected.length === 0) return;
+    setBusy(true);
+    const failed: string[] = [];
+    try {
+      for (const runId of selected) {
+        try {
+          await api.deleteRun(runId);
+        } catch {
+          failed.push(runId);
+        }
+      }
+      const deletedCount = selected.length - failed.length;
+      if (deletedCount > 0) {
+        pushToast(`Deleted ${deletedCount} run${deletedCount === 1 ? '' : 's'}.`, 'info');
+      }
+      if (failed.length > 0) {
+        pushToast(`Could not delete ${failed.length} selected run${failed.length === 1 ? '' : 's'}.`, 'error');
+      }
+      setSelected(failed);
+      setBulkDeleteOpen(false);
+      await loadRuns();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleRerun = async (run: RunSnapshot) => {
     try {
       const response = await api.rerun(run.id, false);
@@ -372,7 +387,7 @@ function RunsIndex() {
         pushToast(`Duplicated into workspace ${result.workspace_id}.`, 'success');
       } else {
         await applyDraft(result.draft);
-        pushToast('Duplicated run into a new editable run draft.', 'success');
+        pushToast('Duplicated run into a new editable draft run.', 'success');
       }
       navigate('/setup/settings');
     } catch (err) {
@@ -413,9 +428,9 @@ function RunsIndex() {
             { id: 'history', label: 'History', icon: 'list', count: historyRuns.length },
           ]}
         />
-        {tab === 'history' && selected.length > 0 && (
+        {tab === 'history' && (
           <div className="compare-cart">
-            <Badge tone="primary">{selected.length} selected</Badge>
+            <Badge tone={selected.length > 0 ? 'primary' : 'neutral'}>{selected.length} selected</Badge>
             <Button
               size="sm"
               variant="primary"
@@ -423,9 +438,22 @@ function RunsIndex() {
               disabled={selected.length < 2}
               onClick={() => navigate(`/compare?ids=${selected.join(',')}`)}
             >
-              Compare selected
+              {selected.length === 0
+                ? 'Select items to compare'
+                : selected.length === 1
+                  ? 'Select at least 2 runs'
+                  : `Compare ${selected.length} runs`}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
+            <Button
+              size="sm"
+              variant="danger-ghost"
+              icon="trash"
+              disabled={selected.length === 0}
+              onClick={() => setBulkDeleteOpen(true)}
+            >
+              Delete selected
+            </Button>
+            <Button size="sm" variant="ghost" disabled={selected.length === 0} onClick={() => setSelected([])}>
               Clear
             </Button>
           </div>
@@ -583,40 +611,21 @@ function RunsIndex() {
             </EmptyState>
           ) : (
             <>
-              {compatibility.allComparable ? (
-                <Banner
-                  severity="info"
-                  title={`Comparison eligibility: all ${historyRuns.length} run${historyRuns.length === 1 ? ' is' : 's are'} fully comparable`}
-                >
-                  Every run in this view shares the same programme and input files, so any 2–4 selected runs compare on
-                  metrics, settings diffs, profile overlays and structure identity. Select 2–4 runs to compare.
-                </Banner>
-              ) : (
-                <Banner
-                  severity="warning"
-                  title={`Comparison eligibility: ${historyRuns.length} runs in ${compatibility.groupCount} input/programme groups`}
-                >
-                  Runs in the same group share programme and input files and are fully comparable. Across groups only
-                  metrics and settings diffs are available (profile overlays are disabled; structures are shown for inspection only). Group
-                  sizes: {compatibility.sizes.join(', ')}. Select 2–4 runs to compare.
-                </Banner>
-              )}
-              {selectedCompatibility.applicable && !selectedCompatibility.compatible && (
-                <Banner severity="warning" title="Selected runs are not fully comparable">
-                  The selected runs use different programmes or input files. Compare still shows metrics and settings
-                  diffs, but profile overlays and structure identity comparisons are disabled.
-                </Banner>
-              )}
               <div className="table-scroll">
                 <table className="data-table history-table">
                   <thead>
                     <tr>
                       <th className="select-col">
-                        <span className="sr-only">Compare selection</span>
+                        <input
+                          ref={selectAllRef}
+                          type="checkbox"
+                          checked={allFilteredSelected}
+                          onChange={toggleSelectAll}
+                          aria-label="Select all filtered runs"
+                        />
                       </th>
                       {sortHeader('name', 'Structure / run')}
                       {sortHeader('status', 'Status')}
-                      <th>Compare</th>
                       {sortHeader('chi', 'Best χ²', true)}
                       {sortHeader('elapsed', 'Elapsed', true)}
                       {sortHeader('programme', 'Program')}
@@ -627,11 +636,6 @@ function RunsIndex() {
                   </thead>
                   <tbody>
                     {visibleHistoryRuns.map((run) => {
-                      const groupSize = compatibility.counts.get(runInputSignature(run)) ?? 1;
-                      const fullyComparable = groupSize > 1;
-                      const compareTitle = fullyComparable
-                        ? `Shares programme and input files with ${groupSize - 1} other run${groupSize - 1 === 1 ? '' : 's'} — full comparison available.`
-                        : 'No other run in this view shares this programme and input files — metrics and settings comparison only.';
                       return (
                         <tr key={run.id}>
                           <td className="select-col">
@@ -650,11 +654,6 @@ function RunsIndex() {
                           </td>
                           <td>
                             <StatusPill status={run.status} />
-                          </td>
-                          <td>
-                            <Badge tone={fullyComparable ? 'success' : 'neutral'} title={compareTitle}>
-                              {fullyComparable ? 'Fully comparable' : 'Metrics only'}
-                            </Badge>
                           </td>
                           <td className="numeric mono">{formatChi(run.best_chisqd)}</td>
                           <td className="numeric mono">{formatDuration(run.elapsed_seconds)}</td>
@@ -679,7 +678,7 @@ function RunsIndex() {
                               />
                               <IconButton
                                 icon="copy"
-                                label={`Duplicate ${run.name} into a run draft`}
+                                label={`Duplicate ${run.name} into a draft run`}
                                 size="sm"
                                 onClick={() => void handleDuplicate(run)}
                               />
@@ -781,8 +780,33 @@ function RunsIndex() {
         ) : (
           <p>
             Completed iterations and their CIFs will be kept. The current iteration may be lost, and the compute worker
-            stops cleanly within a few seconds. The run draft and inputs are untouched.
+            stops cleanly within a few seconds. The draft run and inputs are untouched.
           </p>
+        )}
+      </Modal>
+
+      <Modal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title={`Delete ${selected.length} selected run${selected.length === 1 ? '' : 's'}?`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setBulkDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" icon="trash" loading={busy} onClick={() => void confirmBulkDelete()}>
+              Delete {selected.length} run{selected.length === 1 ? '' : 's'}
+            </Button>
+          </>
+        }
+      >
+        <p>
+          Permanently delete the selected run records and their artifacts? Active runs cannot be deleted until they are
+          cancelled or finished.
+        </p>
+        {selected.length > 0 && (
+          <p className="mono muted">{selected.join(', ')}</p>
         )}
       </Modal>
 

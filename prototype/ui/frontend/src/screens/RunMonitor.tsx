@@ -970,7 +970,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
                   Duplicate with reduced load
                 </Button>
                 <Button variant="secondary" icon="sliders" onClick={() => navigate('/setup/settings')}>
-                  Edit current run draft
+                  Edit current draft run
                 </Button>
               </div>
             )}
@@ -1017,7 +1017,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             ) : undefined
           }
         >
-          Completed iterations and artifacts are preserved. Inputs and the run draft are untouched.
+          Completed iterations and artifacts are preserved. Inputs and the draft run are untouched.
         </Banner>
       )}
 
@@ -1341,7 +1341,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
       >
         <p>
           Completed iterations and their CIFs will be kept and remain downloadable. The current iteration may be lost,
-          and the GPU/CPU worker is stopped cleanly. Inputs and the run draft are untouched.
+          and the GPU/CPU worker is stopped cleanly. Inputs and the draft run are untouched.
         </p>
       </Modal>
     </div>

@@ -485,9 +485,9 @@ class RerunRequest(ApiModel):
 
 
 class CompareRequest(ApiModel):
-    """Compare 2–4 runs side by side."""
+    """Compare two or more runs side by side."""
 
-    run_ids: list[str] = Field(min_length=2, max_length=4)
+    run_ids: list[str] = Field(min_length=2)
 
 
 class CompareResponse(ApiModel):

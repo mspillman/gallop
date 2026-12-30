@@ -357,7 +357,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setSaveError(error.message);
         setSaveIssues(error.issues);
       } else {
-        setSaveError(error instanceof Error ? error.message : 'Could not save the run draft.');
+        setSaveError(error instanceof Error ? error.message : 'Could not save the draft run.');
       }
     }
   }, [setVersionBoth, validateDraft]);
@@ -442,7 +442,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const overview = await api.getWorkspace(ws);
       setWorkspace(overview);
       const name = examples.find((item) => item.id === exampleId)?.name ?? 'Example';
-      pushToast(`Loaded ${name} into the workspace run draft.`, 'success');
+      pushToast(`Loaded ${name} into the workspace draft run.`, 'success');
     },
     [applyDraft, examples, pushToast],
   );
@@ -463,7 +463,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const overview = await api.getWorkspace(ws);
         setWorkspace(overview);
       }
-      if (!targetDraft) throw new Error('There is no run draft to launch yet.');
+      if (!targetDraft) throw new Error('There is no draft run to launch yet.');
       const result = await api.validate(ws, targetDraft);
       applyValidation(result);
       const blocking = result.issues.filter(
@@ -471,7 +471,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       );
       if (!result.ready || blocking.length > 0) {
         throw new Error(
-          'This run draft is not ready to launch — resolve the blocking issues in Setup first.',
+          'This draft run is not ready to launch — resolve the blocking issues in Setup first.',
         );
       }
       const response = await api.launchRun(ws, false, targetDraft);
@@ -507,10 +507,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     try {
       const envelope = await api.putDraft(ws, fresh, versionRef.current);
       await applyDraft(envelope);
-      pushToast('Started a fresh run draft with library defaults.', 'info');
+      pushToast('Started a fresh draft run with library defaults.', 'info');
       return true;
     } catch (error) {
-      pushToast(error instanceof Error ? error.message : 'Could not reset the run draft.', 'error');
+      pushToast(error instanceof Error ? error.message : 'Could not reset the draft run.', 'error');
       return false;
     }
   }, [applyDraft, pushToast, schema]);
@@ -619,7 +619,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const envelope = await api.putDraft(ws, current, latest.version);
       setVersionBoth(envelope.version);
       setSavingState('saved');
-      pushToast('Kept local changes and saved over the remote run draft.', 'success');
+      pushToast('Kept local changes and saved over the remote draft run.', 'success');
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'Could not save local changes.', 'error');
     }
