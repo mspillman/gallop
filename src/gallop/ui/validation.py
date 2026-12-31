@@ -648,6 +648,7 @@ def _build_structure_preview(
                 if pair not in seen_bonds:
                     seen_bonds.add(pair)
                     bonds.append([pair[0], pair[1]])
+            ring_bonds: list[list[int]] = []
             for first, second in _infer_ring_closure_pairs(
                 fragment,
                 elements,
@@ -655,6 +656,7 @@ def _build_structure_preview(
                 explicit_local_bonds,
             ):
                 pair = (base_serial + first, base_serial + second)
+                ring_bonds.append([pair[0], pair[1]])
                 if pair not in seen_bonds:
                     seen_bonds.add(pair)
                     bonds.append([pair[0], pair[1]])
@@ -662,8 +664,10 @@ def _build_structure_preview(
                 PreviewFragment(
                     fragment_index=fragment_index,
                     filename=zm.ref.original_name,
+                    file_id=getattr(zm.ref, "file_id", None),
                     atoms=atoms,
                     bonds=bonds,
+                    ring_bonds=ring_bonds,
                 )
             )
     except Exception:

@@ -40,6 +40,8 @@ def test_structure_preview_matches_packaged_famotidine_example(
 
     fragment = preview["fragments"][0]
     assert fragment["fragment_index"] == 0
+    assert fragment["file_id"]
+    assert fragment["ring_bonds"] == [[17, 18]]
     atoms = fragment["atoms"]
     assert len(atoms) == structure["fragments"][0]["atoms"]
     assert [atom["serial"] for atom in atoms] == list(range(1, len(atoms) + 1))
@@ -82,6 +84,7 @@ def test_structure_preview_infers_frozen_ring_closure() -> None:
     bonds = [tuple(pair) for pair in preview_fragment.bonds]
 
     assert (17, 18) in bonds
+    assert [list(pair) for pair in preview_fragment.ring_bonds] == [[17, 18]]
     assert (1, 2) in bonds
     assert len(bonds) == len(fragment.elements)
 
@@ -98,6 +101,7 @@ def test_structure_preview_does_not_close_ring_with_refinable_torsion() -> None:
     bonds = [tuple(pair) for pair in preview_fragment.bonds]
 
     assert (17, 18) not in bonds
+    assert preview_fragment.ring_bonds == []
     assert (1, 2) in bonds
     assert len(bonds) == len(fragment.elements) - 1
 

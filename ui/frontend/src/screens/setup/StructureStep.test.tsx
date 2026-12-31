@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
       validate: vi.fn(),
       listRuns: vi.fn(),
       duplicateZmatrix: vi.fn(),
+      breakRing: vi.fn(),
     },
     MockApiError,
   };

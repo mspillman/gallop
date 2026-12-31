@@ -49,6 +49,7 @@ from .models import (
     PresetCreate,
     RerunRequest,
     ResourceStats,
+    RingBreakRequest,
     RunLaunchRequest,
     RunLaunchResponse,
     RunListResponse,
@@ -653,6 +654,26 @@ def create_app(
         """Duplicate a Z-matrix with unique atom labels in the current draft."""
         try:
             return store.duplicate_zmatrix(workspace_id, file_id)
+        except NotFoundError as exc:
+            raise ApiError(404, str(exc)) from exc
+        except ValueError as exc:
+            raise ApiError(422, str(exc)) from exc
+
+    @app.post("/api/v1/workspaces/{workspace_id}/files/{file_id}/break-ring")
+    def break_ring(
+        workspace_id: str,
+        file_id: str,
+        payload: RingBreakRequest,
+    ) -> DraftEnvelope:
+        """Open a ring-closing bond in a draft Z-matrix and optionally add a torsion restraint."""
+        try:
+            return store.break_ring(
+                workspace_id,
+                file_id,
+                atom1=payload.atom1,
+                atom2=payload.atom2,
+                add_restraint=payload.add_restraint,
+            )
         except NotFoundError as exc:
             raise ApiError(404, str(exc)) from exc
         except ValueError as exc:

@@ -312,3 +312,53 @@
   background: transparent;
   max-height: 210px;
 }
+
+.ring-bond-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  display: grid;
+  gap: 10px;
+}
+
+.ring-bond-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ring-bond-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ring-bond-button {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.ring-bond-button:hover {
+  border-color: #f59e0b;
+}
+
+.ring-bond-button.is-selected {
+  border-color: #dc2626;
+  background: color-mix(in srgb, #dc2626 12%, var(--surface));
+}
+
+.ring-bond-action {
+  display: grid;
+  gap: 8px;
+  align-items: start;
+}

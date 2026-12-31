@@ -11,6 +11,18 @@ export interface ResolvedPreviewAtom {
   fragment: PreviewFragment;
 }
 
+interface RingBondOption {
+  key: string;
+  fileId: string;
+  atom1: number;
+  atom2: number;
+  serial1: number;
+  serial2: number;
+  label1: string;
+  label2: string;
+  filename: string;
+}
+
 export function isBlankSelector(value: SelectorValue): boolean {
   return value === null || value === undefined || (typeof value === 'string' && value.trim() === '');
 }
@@ -105,6 +117,8 @@ export function RestraintPicker({
   onPick,
   onClear,
   restraintVisuals,
+  onBreakRing,
+  breakingRing = false,
 }: {
   preview?: StructurePreview | null;
   theme?: 'light' | 'dark';
@@ -117,8 +131,18 @@ export function RestraintPicker({
   onPick: (atom: PreviewAtom, fragment: PreviewFragment) => void;
   onClear: () => void;
   restraintVisuals?: RestraintVisual[];
+  onBreakRing?: (
+    fileId: string,
+    atom1: number,
+    atom2: number,
+    addRestraint: boolean,
+  ) => Promise<void> | void;
+  breakingRing?: boolean;
 }) {
   const [showLabels, setShowLabels] = useState(false);
+  const [highlightRingBonds, setHighlightRingBonds] = useState(false);
+  const [selectedRingBondKey, setSelectedRingBondKey] = useState<string | null>(null);
+  const [addRingRestraint, setAddRingRestraint] = useState(false);
   const hasPreview = Boolean(preview && preview.fragments.some((fragment) => fragment.atoms.length > 0));
   const totalAtoms = preview ? preview.fragments.reduce((sum, fragment) => sum + fragment.atoms.length, 0) : 0;
 
@@ -136,6 +160,55 @@ export function RestraintPicker({
         .filter((serial): serial is number => serial !== null),
     [resolved],
   );
+  const ringBonds = useMemo<RingBondOption[]>(() => {
+    if (!preview) return [];
+    const atomBySerial = new Map<number, { atom: PreviewAtom; fragment: PreviewFragment }>();
+    for (const fragment of preview.fragments) {
+      for (const atom of fragment.atoms) atomBySerial.set(atom.serial, { atom, fragment });
+    }
+    const options: RingBondOption[] = [];
+    for (const fragment of preview.fragments) {
+      const fileId = fragment.file_id;
+      if (!fileId) continue;
+      for (const pair of fragment.ring_bonds ?? []) {
+        if (!Array.isArray(pair) || pair.length !== 2) continue;
+        const first = atomBySerial.get(Number(pair[0]));
+        const second = atomBySerial.get(Number(pair[1]));
+        if (!first || !second) continue;
+        options.push({
+          key: `${fileId}:${first.atom.serial}:${second.atom.serial}`,
+          fileId,
+          atom1: first.atom.local_index,
+          atom2: second.atom.local_index,
+          serial1: first.atom.serial,
+          serial2: second.atom.serial,
+          label1: first.atom.label,
+          label2: second.atom.label,
+          filename: fragment.filename,
+        });
+      }
+    }
+    return options;
+  }, [preview]);
+  const selectedRingBond =
+    ringBonds.find((bond) => bond.key === selectedRingBondKey) ?? null;
+  const highlightRingBondOptions = highlightRingBonds
+    ? ringBonds.map((bond) => ({
+        key: bond.key,
+        serials: [bond.serial1, bond.serial2] as [number, number],
+      }))
+    : [];
+  const breakSelectedRing = async () => {
+    if (!selectedRingBond || !onBreakRing || breakingRing) return;
+    await onBreakRing(
+      selectedRingBond.fileId,
+      selectedRingBond.atom1,
+      selectedRingBond.atom2,
+      addRingRestraint,
+    );
+    setSelectedRingBondKey(null);
+    setAddRingRestraint(false);
+  };
   const ignoreHydrogens = ignoreH;
   const covered = Math.min(atomCount, atoms.length);
   const filledCount = Array.from({ length: covered }, (_, index) => atoms[index]).filter(
@@ -180,6 +253,20 @@ export function RestraintPicker({
           </span>
         </div>
         <div className="restraint-picker-tools">
+          {ringBonds.length > 0 && (
+            <Toggle
+              checked={highlightRingBonds}
+              onChange={(checked) => {
+                setHighlightRingBonds(checked);
+                if (!checked) {
+                  setSelectedRingBondKey(null);
+                  setAddRingRestraint(false);
+                }
+              }}
+              label="Highlight ring bonds"
+              description="Highlight detected ring-closing bonds and allow selecting one to open the ring."
+            />
+          )}
           <Toggle
             checked={showLabels}
             onChange={setShowLabels}
@@ -256,6 +343,9 @@ export function RestraintPicker({
         ignoreHydrogens={ignoreH}
         pickedSerials={pickedSerials}
         restraintVisuals={restraintVisuals}
+        ringBondHighlights={highlightRingBondOptions}
+        selectedRingBondKey={selectedRingBondKey}
+        onRingBondSelect={setSelectedRingBondKey}
         onAtomPick={onPick}
         showLabels={showLabels && !labelsLimited}
         theme={theme}
@@ -263,6 +353,59 @@ export function RestraintPicker({
         ariaLabel="Structure preview for picking restraint atoms"
         emptyMessage="Structure preview is not available yet."
       />
+      {ringBonds.length > 0 && highlightRingBonds && (
+        <div className="ring-bond-panel" role="group" aria-label="Ring-closing bonds">
+          <div className="ring-bond-panel-head">
+            <strong>Ring-closing bonds</strong>
+            <span className="muted">
+              Select a bond in the list or click either atom in the viewer, then break it to allow the ring
+              to flex.
+            </span>
+          </div>
+          <div className="ring-bond-list">
+            {ringBonds.map((bond) => {
+              const selected = bond.key === selectedRingBondKey;
+              return (
+                <button
+                  key={bond.key}
+                  type="button"
+                  className={`ring-bond-button${selected ? ' is-selected' : ''}`}
+                  aria-pressed={selected}
+                  title={`${bond.filename}: ${bond.label1}–${bond.label2}`}
+                  onClick={() => setSelectedRingBondKey(bond.key)}
+                >
+                  {bond.label1}–{bond.label2}
+                </button>
+              );
+            })}
+          </div>
+          {selectedRingBond && (
+            <div className="ring-bond-action">
+              <p className="field-hint">
+                Breaking marks a ring torsion as refinable and removes the inferred ring-closing bond from
+                the preview; internal degrees of freedom increase by one.
+              </p>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={addRingRestraint}
+                  onChange={(event) => setAddRingRestraint(event.target.checked)}
+                />
+                <span>Add a torsion restraint across the opened ring using the current dihedral value</span>
+              </label>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void breakSelectedRing()}
+                disabled={!onBreakRing || breakingRing}
+                loading={breakingRing}
+              >
+                Break ring bond
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

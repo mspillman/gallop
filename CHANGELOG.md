@@ -110,6 +110,13 @@ adapters are removed rather than aliased. See the migration table in
   layer/payload version changed, so old semantically different entries are not
   reused.
 
+- **Ring flexibility in Setup:** Structure & restraints can highlight inferred ring-closing bonds in the 3D
+  preview, select one from the list or by clicking an endpoint atom, and open the ring via a new
+  `POST /api/v1/workspaces/{id}/files/{file_id}/break-ring` endpoint. Opening preserves the Z-matrix atom
+  order/labels/coordinates/connections, marks one non-hydrogen ring torsion refinable, increases internal DoF
+  by one, removes the inferred closure from the preview, and can optionally append a torsion restraint on the
+  opened ring. General bond deletion/topology editing is intentionally out of scope.
+
 ### Fixed
 
 - **Particle tuning estimator correctness:** structure fingerprints are now

@@ -140,9 +140,18 @@ function computeRestraintValue(type: RestraintType, coords: Vec3[]): number | nu
 export function RestraintEditor({
   preview: previewProp,
   ignoreH: ignoreHProp,
+  onBreakRing,
+  breakingRing = false,
 }: {
   preview?: StructurePreview | null;
   ignoreH?: boolean;
+  onBreakRing?: (
+    fileId: string,
+    atom1: number,
+    atom2: number,
+    addRestraint: boolean,
+  ) => Promise<void> | void;
+  breakingRing?: boolean;
 } = {}) {
   const { draft, updateDraft, validation, theme } = useApp();
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
@@ -437,6 +446,8 @@ export function RestraintEditor({
           if (currentActive != null) clearPicks(currentActive);
         }}
         restraintVisuals={restraintVisuals}
+        onBreakRing={onBreakRing}
+        breakingRing={breakingRing}
       />
 
 

@@ -86,8 +86,10 @@ export interface PreviewAtom {
 export interface PreviewFragment {
   fragment_index: number;
   filename: string;
+  file_id?: string | null;
   atoms: PreviewAtom[];
   bonds: number[][];
+  ring_bonds?: number[][];
 }
 
 export interface StructurePreview {

@@ -222,6 +222,27 @@ function RestraintsHelp() {
           <code>makeZmatrix.exe</code> (bundled with DASH). See the README data-preparation guidance for the same procedure.
         </p>
       </Card>
+      <Card title="Ring flexibility (breaking ring-closing bonds)">
+        <p>
+          Z-matrix bond connections form a spanning tree, so ring-closing bonds are inferred from geometry and shown
+          in the structure preview. In Structure &amp; restraints, enable <strong>Highlight ring bonds</strong> to
+          highlight those inferred closures. Select a highlighted bond from the list or by clicking either endpoint
+          atom in the viewer.
+        </p>
+        <p>
+          <strong>Break ring bond</strong> opens the ring by marking one non-hydrogen ring torsion as refinable: the
+          Z-matrix atom order, labels, coordinates and other connections are preserved, internal degrees of freedom
+          increase by one, and the inferred ring-closing bond disappears from the preview. The updated Z-matrix is
+          written to the draft workspace file. You can optionally add a torsion restraint across the opened ring using
+          the current dihedral value and the source Z-matrix selectors; additional angle, distance or torsion
+          restraints can be added in the restraint editor below.
+        </p>
+        <p className="field-hint">
+          This is limited to detected single ring-closing bonds; arbitrary bond deletion or topology editing is not
+          supported. Rings that already contain a refinable torsion are shown open and are not listed as ring-closing
+          bonds.
+        </p>
+      </Card>
       <Card title="Typed restraints">
         <p>
           Restraints are stored directly in <code>settings.optimiser.restraints</code> as typed <code>Restraint</code>{' '}

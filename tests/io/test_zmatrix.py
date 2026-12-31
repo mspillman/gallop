@@ -17,6 +17,8 @@ from gallop.io.zmatrix import (
     read_dash_zmatrix,
     read_fragment,
     read_gaussian_zmatrix,
+    rewrite_dash_zmatrix_torsion_flag,
+    ring_opening_torsion,
 )
 
 
@@ -291,3 +293,36 @@ def test_zmatrix_data_rejects_out_of_range_or_self_connections() -> None:
         fragment_from_zmatrix(
             ZMatrixData(**_zmatrix_payload(angle_connection=np.array([0, 0, 1, -1])))
         )
+
+
+def test_ring_opening_torsion_and_flag_rewrite_open_famotidine_ring() -> None:
+    """Opening the inferred thiazole ring bond marks a non-hydrogen ring torsion refinable."""
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "src/gallop/example_data/FOGVIG03_1.zmatrix"
+    )
+    data = read_dash_zmatrix(str(path))
+    row, torsion_atoms = ring_opening_torsion(data, 16, 17)
+    assert row == 16
+    assert torsion_atoms[3] == 16
+    text = path.read_text(encoding="utf-8")
+    updated = rewrite_dash_zmatrix_torsion_flag(text, row, flag=1)
+    lines = updated.splitlines()
+    rewritten_row = lines[3 + row].split()
+    original_row = text.splitlines()[3 + row].split()
+    assert rewritten_row[6] == "1"
+    assert rewritten_row[:6] == original_row[:6]
+    assert rewritten_row[7:] == original_row[7:]
+
+
+def test_ring_opening_torsion_rejects_non_ring_bond() -> None:
+    """An explicit tree bond or invalid atom index cannot be opened as a ring closure."""
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "src/gallop/example_data/FOGVIG03_1.zmatrix"
+    )
+    data = read_dash_zmatrix(str(path))
+    with pytest.raises(ValueError, match="already joined"):
+        ring_opening_torsion(data, 0, 1)
+    with pytest.raises(ValueError, match="distinct valid atom indices"):
+        ring_opening_torsion(data, 0, 0)

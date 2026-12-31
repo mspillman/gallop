@@ -215,6 +215,43 @@ def test_duplicate_zmatrix_rewrites_labels_and_updates_draft(
     assert structure["preview"]["labels_unique"] is True
 
 
+def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
+    client: TestClient,
+) -> None:
+    """Breaking a detected ring bond marks a ring torsion refinable and preserves draft validity."""
+    envelope = load_example(client)
+    draft = envelope["draft"]
+    zm = next(file for file in draft["files"] if file["role"] == "zmatrix")
+    before = client.post("/api/v1/workspaces/default/validate", json=draft).json()
+    before_preview = before["structure"]["preview"]["fragments"][0]
+    assert before_preview["ring_bonds"] == [[17, 18]]
+    before_dof = before["structure"]["total_internal_dof"]
+
+    response = client.post(
+        f"/api/v1/workspaces/default/files/{zm['file_id']}/break-ring",
+        json={"atom1": 16, "atom2": 17, "add_restraint": True},
+    )
+    assert response.status_code == 200, response.text
+    updated = response.json()["draft"]
+    restraints = updated["settings"]["optimiser"]["restraints"]
+    assert len(restraints) == 1
+    assert restraints[0]["type"] == "torsion"
+    assert restraints[0]["zm1"] == "FOGVIG03_1.zmatrix"
+    assert abs(float(restraints[0]["value"])) <= 180.0
+    validation = client.post("/api/v1/workspaces/default/validate", json=updated).json()
+    assert validation["ready"] is True, validation["issues"]
+    after_preview = validation["structure"]["preview"]["fragments"][0]
+    assert after_preview["ring_bonds"] == []
+    assert [17, 18] not in after_preview["bonds"]
+    assert validation["structure"]["total_internal_dof"] == before_dof + 1
+
+    bad = client.post(
+        f"/api/v1/workspaces/default/files/{zm['file_id']}/break-ring",
+        json={"atom1": 0, "atom2": 1},
+    )
+    assert bad.status_code == 422
+
+
 def test_empty_draft_blockers_and_invalid_settings(client: TestClient) -> None:
     """Missing files, invalid settings and incapable explicit backends produce blocking issues."""
     envelope = client.get("/api/v1/workspaces/default/draft").json()

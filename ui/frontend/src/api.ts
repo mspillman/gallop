@@ -166,6 +166,16 @@ export const api = {
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}/duplicate-zmatrix`,
     ),
+  breakRing: (
+    workspaceId: string,
+    fileId: string,
+    payload: { atom1: number; atom2: number; add_restraint?: boolean },
+  ) =>
+    request<DraftEnvelope>(
+      'POST',
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}/break-ring`,
+      payload,
+    ),
   launchRun: (workspaceId: string, draft?: Draft) =>
     request<{ run_id: string; status: string; queued: boolean; position?: number | null }>(
       'POST',

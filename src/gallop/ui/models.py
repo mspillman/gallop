@@ -95,6 +95,14 @@ class DraftPut(ApiModel):
     expected_version: int | None = None
 
 
+class RingBreakRequest(ApiModel):
+    """Request to open one ring-closing bond in a Z-matrix file."""
+
+    atom1: int
+    atom2: int
+    add_restraint: bool = False
+
+
 class UploadResult(ApiModel):
     """Result of one uploaded file stored in the workspace."""
 
@@ -120,8 +128,10 @@ class PreviewFragment(ApiModel):
 
     fragment_index: int
     filename: str
+    file_id: str | None = None
     atoms: list[PreviewAtom] = Field(default_factory=list)
     bonds: list[list[int]] = Field(default_factory=list)
+    ring_bonds: list[list[int]] = Field(default_factory=list)
 
 
 class StructurePreview(ApiModel):

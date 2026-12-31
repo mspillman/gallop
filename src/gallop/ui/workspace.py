@@ -30,6 +30,8 @@ from gallop.io.zmatrix import (
     read_dash_zmatrix,
     read_fragment,
     rewrite_dash_zmatrix_atom_labels,
+    rewrite_dash_zmatrix_torsion_flag,
+    ring_opening_torsion,
 )
 
 from .models import (
@@ -766,6 +768,96 @@ class WorkspaceStore:
                         value = restraint.get(key)
                         if isinstance(value, str) and value in original_map:
                             restraint[key] = original_map[value]
+            return self.write_draft(
+                workspace_id, draft, expected_version=envelope.version
+            )
+
+    def break_ring(
+        self,
+        workspace_id: str,
+        file_id: str,
+        *,
+        atom1: int,
+        atom2: int,
+        add_restraint: bool = False,
+    ) -> DraftEnvelope:
+        """Open a ring-closing bond by making one ring torsion refinable.
+
+        The selected bond must be an inferred ring-closing bond absent from the
+        Z-matrix bond tree. The Z-matrix atom order, coordinates, labels and
+        all other fields are preserved; the chosen torsion row's refinement
+        flag is set so the ring becomes flexible and the preview closure gap
+        opens. Optionally append a torsion restraint on that row.
+
+        Args:
+            workspace_id: Workspace containing the draft and Z-matrix file.
+            file_id: Draft Z-matrix file ID whose ring should be opened.
+            atom1: Zero-based local atom index of the first ring bond endpoint.
+            atom2: Zero-based local atom index of the second ring bond endpoint.
+            add_restraint: Append a torsion restraint with the current torsion
+                value and the source Z-matrix selectors when True.
+
+        Returns:
+            Updated draft envelope with the rewritten Z-matrix file record.
+
+        Raises:
+            NotFoundError: If the workspace, file or draft Z-matrix is missing.
+            ValueError: If the file is not a DASH Z-matrix or the selected bond
+                cannot be opened by a non-hydrogen ring torsion.
+        """
+        with self._lock:
+            envelope = self.read_draft(workspace_id)
+            draft = envelope.draft.model_copy(deep=True)
+            source_ref = next(
+                (
+                    ref
+                    for ref in draft.files
+                    if ref.file_id == file_id and ref.role == "zmatrix"
+                ),
+                None,
+            )
+            if source_ref is None:
+                raise NotFoundError(f"Unknown Z-matrix file {file_id!r}")
+            source_path = self.file_path(workspace_id, file_id)
+            source_text = source_path.read_text(encoding="utf-8")
+            try:
+                source_data = read_dash_zmatrix(str(source_path))
+            except Exception as exc:
+                raise ValueError(
+                    f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}"
+                ) from exc
+            row_index, torsion_atoms = ring_opening_torsion(
+                source_data, int(atom1), int(atom2)
+            )
+            updated_text = rewrite_dash_zmatrix_torsion_flag(
+                source_text, row_index, flag=1
+            )
+            updated_ref = self.update_file_content(
+                workspace_id, file_id, updated_text.encode("utf-8")
+            )
+            draft.files = [
+                updated_ref if ref.file_id == file_id else ref for ref in draft.files
+            ]
+            if add_restraint:
+                labels = [str(source_data.atom_names[index]) for index in torsion_atoms]
+                restraint = {
+                    "type": "torsion",
+                    "atom1": labels[0],
+                    "atom2": labels[1],
+                    "atom3": labels[2],
+                    "atom4": labels[3],
+                    "zm1": source_ref.original_name,
+                    "zm2": source_ref.original_name,
+                    "zm3": source_ref.original_name,
+                    "zm4": source_ref.original_name,
+                    "value": round(float(source_data.coords[row_index, 2]), 4),
+                    "weight": 0.5,
+                }
+                validated = _RESTRAINT_ADAPTER.validate_python(restraint)
+                optimiser = draft.settings.setdefault("optimiser", {})
+                restraints = optimiser.setdefault("restraints", [])
+                if isinstance(restraints, list):
+                    restraints.append(validated.model_dump(mode="json"))
             return self.write_draft(
                 workspace_id, draft, expected_version=envelope.version
             )

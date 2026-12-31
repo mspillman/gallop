@@ -11,6 +11,7 @@ import './structure-step.css';
 export function StructureStep({ onNext }: { onNext: () => void }) {
   const { draft, updateDraft, validation, schema, validating, workspaceId, applyDraft, pushToast, flushSave } = useApp();
   const [duplicatingFileId, setDuplicatingFileId] = useState<string | null>(null);
+  const [breakingRing, setBreakingRing] = useState(false);
   if (!draft) return null;
   const structure = validation?.structure ?? null;
   const issues = validation?.issues ?? [];
@@ -45,6 +46,35 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
       pushToast(error instanceof Error ? error.message : 'Could not duplicate the Z-matrix.', 'error');
     } finally {
       setDuplicatingFileId(null);
+    }
+  };
+
+  const breakRing = async (
+    fileId: string,
+    atom1: number,
+    atom2: number,
+    addRestraint: boolean,
+  ) => {
+    if (!workspaceId || breakingRing) return;
+    setBreakingRing(true);
+    try {
+      await flushSave();
+      const envelope = await api.breakRing(workspaceId, fileId, {
+        atom1,
+        atom2,
+        add_restraint: addRestraint,
+      });
+      await applyDraft(envelope);
+      pushToast(
+        addRestraint
+          ? 'Ring bond opened and torsion restraint added across the ring.'
+          : 'Ring bond opened; the ring torsion is now refinable.',
+        'success',
+      );
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Could not break the ring bond.', 'error');
+    } finally {
+      setBreakingRing(false);
     }
   };
 
@@ -327,7 +357,12 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
         subtitle="Structured distance, angle and torsion restraints stored as typed Restraint entries in the run settings."
         actions={<Badge tone={(validation?.planned?.restraints?.total ?? 0) > 0 ? 'primary' : 'neutral'}>{(validation?.planned?.restraints?.total ?? 0)} active</Badge>}
       >
-        <RestraintEditor preview={structure?.preview ?? null} ignoreH={effectiveIgnoreH} />
+        <RestraintEditor
+          preview={structure?.preview ?? null}
+          ignoreH={effectiveIgnoreH}
+          onBreakRing={breakRing}
+          breakingRing={breakingRing}
+        />
       </Card>
 
       <div className="step-footer-nav">

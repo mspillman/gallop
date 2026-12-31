@@ -324,6 +324,9 @@ export function StructureViewer({
   resetSignal = 0,
   viewKey,
   restraintVisuals,
+  ringBondHighlights,
+  selectedRingBondKey,
+  onRingBondSelect,
   ariaLabel = 'Interactive 3D structure viewer',
   emptyMessage = 'Select a completed iteration to view its structure.',
   preview = null,
@@ -346,6 +349,9 @@ export function StructureViewer({
   resetSignal?: number;
   viewKey?: string;
   restraintVisuals?: RestraintVisual[];
+  ringBondHighlights?: Array<{ key: string; serials: [number, number] }>;
+  selectedRingBondKey?: string | null;
+  onRingBondSelect?: (key: string) => void;
   ariaLabel?: string;
   emptyMessage?: string;
   preview?: StructurePreview | null;
@@ -370,8 +376,10 @@ export function StructureViewer({
   const lastModelSignatureRef = useRef('');
   const themeRef = useRef(theme);
   const onAtomPickRef = useRef(onAtomPick);
+  const onRingBondSelectRef = useRef(onRingBondSelect);
   themeRef.current = theme;
   onAtomPickRef.current = onAtomPick;
+  onRingBondSelectRef.current = onRingBondSelect;
 
   const storeCameraView = () => {
     const viewer = viewerRef.current;
@@ -719,6 +727,22 @@ export function StructureViewer({
       } catch {
         /* ignore stale shape cleanup failures */
       }
+      if (previewModel && ringBondHighlights?.length) {
+        for (const ringBond of ringBondHighlights) {
+          const startEntry = entryBySerial.get(ringBond.serials[0]);
+          const endEntry = entryBySerial.get(ringBond.serials[1]);
+          if (!startEntry || !endEntry) continue;
+          const selected = ringBond.key === selectedRingBondKey;
+          viewer.addLine?.({
+            start: previewAtomPosition(startEntry),
+            end: previewAtomPosition(endEntry),
+            color: selected ? '#dc2626' : '#f59e0b',
+            dashed: false,
+            linewidth: selected ? 5 : 3.5,
+            opacity: 0.95,
+          });
+        }
+      }
       if (previewModel && restraintVisuals?.length) {
         const colors: Record<RestraintVisual['type'], string> = {
           distance: '#f97316',
@@ -770,6 +794,8 @@ export function StructureViewer({
     theme,
     internalHovered,
     restraintVisuals,
+    ringBondHighlights,
+    selectedRingBondKey,
   ]);
 
   // Register clickable/hoverable atoms for picking without re-running style updates on hover.
@@ -795,6 +821,15 @@ export function StructureViewer({
             const serial = Number(
               atomObj?.properties?.previewSerial ?? atomObj?.serial,
             );
+            if (ringBondHighlights?.length && onRingBondSelectRef.current) {
+              const ringBond = ringBondHighlights.find((candidate) =>
+                candidate.serials.includes(serial),
+              );
+              if (ringBond) {
+                onRingBondSelectRef.current(ringBond.key);
+                return;
+              }
+            }
             const entry = lookup.get(serial);
             if (entry) onAtomPickRef.current?.(entry.atom, entry.fragment);
           });
@@ -814,7 +849,14 @@ export function StructureViewer({
     } catch {
       /* ignore interaction setup failures */
     }
-  }, [viewerReady, modelVersion, pickMode, hydrogensRemoved, previewModel]);
+  }, [
+    viewerReady,
+    modelVersion,
+    pickMode,
+    hydrogensRemoved,
+    previewModel,
+    ringBondHighlights,
+  ]);
 
   // Unit cell display toggles independently of the camera.
   useEffect(() => {

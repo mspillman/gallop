@@ -190,7 +190,22 @@ afterEach(() => {
   delete window.$3Dmol;
 });
 
-function EditorHarness({ preview = PREVIEW, ignoreH = true }: { preview?: StructurePreview | null; ignoreH?: boolean }) {
+function EditorHarness({
+  preview = PREVIEW,
+  ignoreH = true,
+  onBreakRing,
+  breakingRing = false,
+}: {
+  preview?: StructurePreview | null;
+  ignoreH?: boolean;
+  onBreakRing?: (
+    fileId: string,
+    atom1: number,
+    atom2: number,
+    addRestraint: boolean,
+  ) => Promise<void> | void;
+  breakingRing?: boolean;
+}) {
   const [, setVersion] = useState(0);
   useEffect(() => {
     const listener = () => setVersion((value) => value + 1);
@@ -199,7 +214,14 @@ function EditorHarness({ preview = PREVIEW, ignoreH = true }: { preview?: Struct
       listeners.delete(listener);
     };
   }, []);
-  return <RestraintEditor preview={preview} ignoreH={ignoreH} />;
+  return (
+    <RestraintEditor
+      preview={preview}
+      ignoreH={ignoreH}
+      onBreakRing={onBreakRing}
+      breakingRing={breakingRing}
+    />
+  );
 }
 
 async function waitForViewer() {
@@ -426,6 +448,53 @@ describe('RestraintPicker in restraint editor', () => {
     const lastBatch = mockViewer.addLine.mock.calls.slice(-5);
     expect(lastBatch.filter((call: any[]) => call[0].color === '#0f9f6e')).toHaveLength(2);
     expect(lastBatch.filter((call: any[]) => call[0].color === '#8b5cf6')).toHaveLength(3);
+  });
+  it('highlights ring-closing bonds, selects them from the viewer or list, and breaks them with optional restraint', async () => {
+    const ringPreview: StructurePreview = {
+      ...PREVIEW,
+      fragments: [
+        {
+          ...PREVIEW.fragments[0],
+          file_id: 'zm-file-1',
+          ring_bonds: [[1, 2]],
+        },
+      ],
+    };
+    storeDraft.settings.optimiser.restraints = [];
+    const onBreakRing = vi.fn();
+    render(<EditorHarness preview={ringPreview} onBreakRing={onBreakRing} />);
+    await waitForViewer();
+
+    const ringToggle = screen.getByRole('switch', { name: /Highlight ring bonds/i });
+    fireEvent.click(ringToggle);
+    await waitFor(() =>
+      expect(mockViewer.addLine).toHaveBeenCalledWith(
+        expect.objectContaining({ color: '#f59e0b', dashed: false }),
+      ),
+    );
+
+    expect(screen.getByRole('group', { name: /Ring-closing bonds/i })).toBeTruthy();
+    const bondButton = screen.getByRole('button', { name: 'C1–C2' });
+    expect(bondButton.getAttribute('aria-pressed')).toBe('false');
+
+    // Clicking either endpoint atom in highlight mode selects the ring bond.
+    const activeClickable = [...mockViewer.setClickable.mock.calls]
+      .reverse()
+      .find((call: any[]) => call[1] === true);
+    act(() => activeClickable![2]({ serial: 1, properties: { previewSerial: 1 } }));
+    await waitFor(() => expect(bondButton.getAttribute('aria-pressed')).toBe('true'));
+    expect(storeDraft.settings.optimiser.restraints).toHaveLength(0);
+    await waitFor(() =>
+      expect(mockViewer.addLine).toHaveBeenCalledWith(
+        expect.objectContaining({ color: '#dc2626', linewidth: 5 }),
+      ),
+    );
+
+    fireEvent.click(screen.getByLabelText(/Add a torsion restraint across the opened ring/i));
+    fireEvent.click(screen.getByRole('button', { name: /Break ring bond/i }));
+    await waitFor(() =>
+      expect(onBreakRing).toHaveBeenCalledWith('zm-file-1', 0, 1, true),
+    );
   });
 });
 
