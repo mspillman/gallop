@@ -169,20 +169,34 @@ const tuningResolution: TuningResolution = {
   tuning_performed: true,
   particle: {
     requested_mode: 'auto_throughput',
-    requested_n_swarms: 2,
-    requested_swarm_size: 100,
-    requested_particles: 200,
-    selected_n_swarms: 4,
-    selected_swarm_size: 100,
-    selected_particles: 400,
     source: 'cache',
+    n_swarms: 4,
+    swarm_size: 100,
+    total_particles: 400,
     cache_key: 'cachekey0000000000000000000',
     cache_age_seconds: 120,
     fallback_reason: null,
     predicted_iteration_seconds: 1.4,
+    predicted_iteration_scope: 'local_optimisation_phase',
     predicted_throughput: 571,
     peak_memory_bytes: 2048,
-    selected_measurement: null,
+    stop_reason: 'plateau',
+    probe_elapsed_seconds: 7.5,
+    probe_triton: { triton_block_s: 64, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+    run_triton: { triton_block_s: 128, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+    triton_config_matches_run: false,
+    selected_measurement: {
+      candidate: 400,
+      throughput: 571,
+      step_time_seconds: 0.056,
+      predicted_iteration_seconds: 1.4,
+      peak_memory_bytes: 2048,
+      sample_count: 15,
+      step_time_mad_seconds: 0.002,
+      step_time_range_seconds: 0.01,
+      succeeded: true,
+      failure_reason: null,
+    },
     measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
   },
   triton: {
@@ -226,8 +240,9 @@ const preparingRun = {
   metadata: {},
   warnings: [],
   settings_summary: {
+    swarms: 2,
+    swarm_size: 100,
     total_particles: 200,
-    requested_total_particles: 200,
     particle_count_mode: 'auto_throughput',
     triton_block_mode: 'auto',
     intensity_triton_blocks: 'auto',
@@ -305,13 +320,18 @@ describe('RunMonitor tuning phase and provenance', () => {
       </RouterProvider>,
     );
 
-    expect(await screen.findByText('Tuning — measuring particle count and Triton blocks')).toBeTruthy();
-    expect(screen.getByText(/Resolving automatic particle count and Triton block sizes/)).toBeTruthy();
-    expect(screen.getByText('Tuning provenance')).toBeTruthy();
-    expect(screen.getByText(/200 total · 100 per swarm × 2 swarms → 400 total · 100 per swarm × 4 swarms/)).toBeTruthy();
-    expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
+    expect(await screen.findByText('Tuning — measuring particles and CUDA kernel block sizes')).toBeTruthy();
+    expect(screen.getByText(/Resolving automatic particle count and CUDA kernel block sizes/)).toBeTruthy();
+    expect(screen.getByText('Performance tuning')).toBeTruthy();
+    expect(screen.getAllByText('400 particles (4 swarms × 100 per swarm)').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('571 particles/s per local step').length).toBeGreaterThan(0);
+    expect(screen.getByText('Stopped at throughput plateau')).toBeTruthy();
+    expect(screen.getByText('15 samples · MAD 2 ms · range 10 ms')).toBeTruthy();
+    expect(screen.getAllByText(/triton_block_s=64/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Probe and run CUDA kernel blocks differ/).length).toBeGreaterThan(0);
     expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
     expect(screen.getAllByText(/Triton block auto-tuning fell back to tested defaults/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/→/)).toBeNull();
     expect(source).toBeTruthy();
   });
 
@@ -336,7 +356,7 @@ describe('RunMonitor tuning phase and provenance', () => {
       </RouterProvider>,
     );
 
-    await screen.findByText('Tuning — measuring particle count and Triton blocks');
+    await screen.findByText('Tuning — measuring particles and CUDA kernel block sizes');
     await waitFor(() => expect(source?.onmessage).toBeTruthy());
     source?.onmessage?.({
       data: JSON.stringify({
@@ -346,9 +366,113 @@ describe('RunMonitor tuning phase and provenance', () => {
       }),
     });
 
-    expect(await screen.findByText('Tuning provenance')).toBeTruthy();
-    expect(await screen.findByText(/200 total · 100 per swarm × 2 swarms → 400 total · 100 per swarm × 4 swarms/)).toBeTruthy();
+    expect(await screen.findByText('Performance tuning')).toBeTruthy();
+    expect((await screen.findAllByText('400 particles (4 swarms × 100 per swarm)')).length).toBeGreaterThan(0);
     expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
     expect(screen.queryByText(/Automatic tuning is resolving/)).toBeNull();
+  });
+
+  it('collapses Performance tuning details for a non-fallback resolution and shows summary line', async () => {
+    const cleanResolution: TuningResolution = {
+      ...tuningResolution,
+      warnings: [],
+      particle: {
+        ...tuningResolution.particle,
+        source: 'cache',
+        triton_config_matches_run: true,
+        run_triton: { triton_block_s: 64, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+      },
+      triton: {
+        ...tuningResolution.triton,
+        families: {
+          geometry: {
+            ...tuningResolution.triton.families.geometry,
+            source: 'cache',
+            fallback_reason: null,
+          },
+        },
+      },
+    };
+    const cleanRun = {
+      ...preparingRun,
+      metadata: { tuning: cleanResolution },
+      warnings: [],
+      settings_summary: {
+        particle_count_mode: 'auto_throughput',
+        triton_block_mode: 'auto',
+        intensity_triton_blocks: 'auto',
+        swarms: 4,
+        swarm_size: 100,
+        total_particles: 400,
+        particle_source: 'cache',
+        triton_block_s: 64,
+      },
+    };
+    mocks.api.getRun.mockResolvedValue(cleanRun);
+    mocks.api.getLog.mockRejectedValue(new Error('no log'));
+    let source: any = null;
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      constructor(_url: string) {
+        source = this;
+      }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    window.history.replaceState(null, '', '/runs/run-tuning');
+    render(
+      <RouterProvider>
+        <RunMonitorScreen runId="run-tuning" />
+      </RouterProvider>,
+    );
+
+    expect(await screen.findByText('Performance tuning')).toBeTruthy();
+    expect(screen.queryByText('Tuning fallback recorded')).toBeNull();
+    expect(screen.getAllByText('400 particles (4 swarms × 100 per swarm)').length).toBeGreaterThan(0);
+    expect(screen.getByText(/cache 2m 00s old/)).toBeTruthy();
+    expect(screen.queryByText(/→/)).toBeNull();
+    const details = screen.getByText('Performance tuning details').closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(source).toBeTruthy();
+  });
+
+  it('suppresses Performance tuning when no tuning work was performed', async () => {
+    const manualRun = {
+      ...preparingRun,
+      phase: 'preparing',
+      status: 'preparing',
+      metadata: {},
+      warnings: [],
+      settings_summary: {
+        particle_count_mode: 'manual',
+        triton_block_mode: 'manual',
+        intensity_triton_blocks: 'default',
+        swarms: 2,
+        swarm_size: 100,
+        total_particles: 200,
+        particle_source: 'manual',
+      },
+    };
+    mocks.api.getRun.mockResolvedValue(manualRun);
+    mocks.api.getLog.mockRejectedValue(new Error('no log'));
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      constructor(_url: string) {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    window.history.replaceState(null, '', '/runs/run-tuning');
+    render(
+      <RouterProvider>
+        <RunMonitorScreen runId="run-tuning" />
+      </RouterProvider>,
+    );
+
+    expect(await screen.findByText(/Preparing — loading structure/)).toBeTruthy();
+    expect(screen.queryByText('Performance tuning')).toBeNull();
   });
 });

@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReviewStep } from './ReviewStep';
-import { tuningDraftKey } from '../../tuning';
-import type { Draft, RunSnapshot, TuningEstimateResponse, ValidationResult } from '../../types';
+import { tuningDraftKey, tuningPerformanceKey } from '../../tuning';
+import type {
+  Draft,
+  RunSnapshot,
+  SettingsSchema,
+  TuningEstimateResponse,
+  TuningResolution,
+  ValidationResult,
+} from '../../types';
 
 const mocks = vi.hoisted(() => ({
   api: { listRuns: vi.fn() },
@@ -13,6 +20,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api', () => ({ api: mocks.api }));
 
 vi.mock('../../state', () => ({ useApp: () => mocks.state.value }));
+
+const baseSettings = {
+  run: { n_GALLOP_runs: 2, n_GALLOP_iters: 10, seed: 7, device: 'cuda:0' },
+  structure: { ignore_H_atoms: true, temperature: 0 },
+  calculation: { reflection_percentage: 100 },
+  optimiser: { n_LO_iters: 25, restraints: [] },
+  pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'manual' },
+  backend: { triton_block_mode: 'manual', intensity_triton_blocks: 'default', triton_block_s: 128 },
+};
 
 const draft: Draft = {
   source: 'upload',
@@ -38,12 +54,37 @@ const draft: Draft = {
       source: 'upload',
     },
   ],
-  settings: { structure: { ignore_H_atoms: true } },
+  settings: baseSettings,
   launch: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },
   h_torsion_choice: null,
   acknowledgements: [],
   preset_id: null,
 };
+
+const schema = {
+  sections: [
+    {
+      id: 'pso',
+      title: 'Search population',
+      description: '',
+      fields: [
+        {
+          path: 'pso.swarm_size',
+          section: 'pso',
+          key: 'swarm_size',
+          label: 'Particles per swarm',
+          description: '',
+          level: 'standard',
+          kind: 'int',
+          default: 1000,
+        },
+      ],
+    },
+  ],
+  defaults: { pso: { swarm_size: 1000 } },
+  launch_defaults: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },
+  field_order: ['pso.swarm_size'],
+} as unknown as SettingsSchema;
 
 const validation: ValidationResult = {
   ready: true,
@@ -51,7 +92,7 @@ const validation: ValidationResult = {
   structure: null,
   derived_name: '',
   slug: '',
-  planned: {},
+  planned: { n_GALLOP_runs: 2, n_GALLOP_iters: 10, n_LO_iters: 25, total_iterations: 20, device: 'cuda:0', resolved_backend: 'fused' },
   changed_fields: [],
 };
 
@@ -80,24 +121,111 @@ const activeRun = {
   input_hashes: {},
 } as unknown as RunSnapshot;
 
-describe('ReviewStep acknowledgements and queue notice', () => {
+const resolution: TuningResolution = {
+  requested_modes: {
+    particle_count_mode: 'auto_throughput',
+    triton_block_mode: 'auto',
+    intensity_triton_blocks: 'auto',
+  },
+  cache_dir_present: true,
+  cache_dir: '/tmp/ws-1/tuning_cache',
+  tuning_performed: true,
+  particle: {
+    requested_mode: 'auto_throughput',
+    source: 'cache',
+    n_swarms: 4,
+    swarm_size: 100,
+    total_particles: 400,
+    cache_key: 'learned-key',
+    cache_age_seconds: 60,
+    fallback_reason: null,
+    predicted_iteration_seconds: 2.5,
+    predicted_iteration_scope: 'local_optimisation_phase',
+    predicted_throughput: 160,
+    peak_memory_bytes: 1000,
+    stop_reason: 'completed',
+    probe_elapsed_seconds: 5,
+    probe_triton: { triton_block_s: 64, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+    run_triton: { triton_block_s: 64, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+    triton_config_matches_run: true,
+    selected_measurement: null,
+    measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+  },
+  triton: {
+    requested_modes: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+    triton_block_s: 64,
+    intensity_blocks: [128, 16, 128, 8],
+    fast_trig: true,
+    families: {
+      geometry: {
+        kernel: 'geometry',
+        block_sizes: { triton_block_s: 64 },
+        source: 'cache',
+        requested_mode: 'auto',
+        cache_key: 'triton-key',
+        cache_age_seconds: 30,
+        fallback_reason: null,
+        selected_candidate: 64,
+        selected_step_seconds: 0.2,
+        predicted_step_seconds: 0.2,
+        predicted_iteration_seconds: 1.0,
+        predicted_throughput: 500,
+        measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+      },
+    },
+  },
+  warnings: [],
+};
+
+function autoDraft(): Draft {
+  return {
+    ...draft,
+    settings: {
+      ...baseSettings,
+      pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput' },
+      backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto', triton_block_s: 128 },
+    },
+  };
+}
+
+function stateWith(overrides: Record<string, any> = {}) {
+  return {
+    draft,
+    updateDraft: vi.fn(),
+    validation,
+    schema,
+    system: null,
+    activeRun,
+    workspaceId: 'ws-1',
+    tuningEstimate: null,
+    tuningEstimateLoading: false,
+    tuningEstimateError: null,
+    tuningEstimateIssues: [],
+    estimateTuning: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderReview(stateOverrides: Record<string, any> = {}) {
+  mocks.state.value = stateWith(stateOverrides);
+  render(
+    <ReviewStep
+      onEdit={() => undefined}
+      onBack={() => undefined}
+      onLaunch={() => undefined}
+      onSavePreset={() => undefined}
+      launching={false}
+      launchError={null}
+      launchIssues={[]}
+    />,
+  );
+}
+
+describe('ReviewStep acknowledgements, queue notice and run summary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mocks.api.listRuns.mockResolvedValue([activeRun]);
-    mocks.state.value = {
-      draft,
-      updateDraft: vi.fn(),
-      validation,
-      schema: { sections: [], defaults: {}, launch_defaults: draft.launch, field_order: [] },
-      system: null,
-      activeRun,
-      workspaceId: 'ws-1',
-      tuningEstimate: null,
-      tuningEstimateLoading: false,
-      tuningEstimateError: null,
-      tuningEstimateIssues: [],
-      estimateTuning: vi.fn(),
-    };
   });
 
   afterEach(() => cleanup());
@@ -105,10 +233,12 @@ describe('ReviewStep acknowledgements and queue notice', () => {
   it('acknowledges all current gpx files by hash and explains automatic queueing', async () => {
     const onLaunch = vi.fn();
     let updatedAcknowledgements: string[] = [];
-    mocks.state.value.updateDraft = vi.fn((mutator: (next: Draft) => void) => {
-      const next = structuredClone(draft);
-      mutator(next);
-      updatedAcknowledgements = next.acknowledgements;
+    mocks.state.value = stateWith({
+      updateDraft: vi.fn((mutator: (next: Draft) => void) => {
+        const next = structuredClone(draft);
+        mutator(next);
+        updatedAcknowledgements = next.acknowledgements;
+      }),
     });
     render(
       <ReviewStep
@@ -136,125 +266,108 @@ describe('ReviewStep acknowledgements and queue notice', () => {
     await waitFor(() => expect(mocks.api.listRuns).toHaveBeenCalled());
   });
 
-  it('states that automatic tuning resolves during preparation when no current estimate exists', async () => {
-    const autoDraft: Draft = {
-      ...draft,
-      settings: {
-        pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput' },
-        backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
-      },
-    };
-    mocks.state.value = {
-      ...mocks.state.value,
-      draft: autoDraft,
-      validation: { ...validation, structure: null },
-      workspaceId: 'ws-1',
-      tuningEstimate: null,
-      estimateTuning: vi.fn(),
-    };
-    render(
-      <ReviewStep
-        onEdit={() => undefined}
-        onBack={() => undefined}
-        onLaunch={() => undefined}
-        onSavePreset={() => undefined}
-        launching={false}
-        launchError={null}
-        launchIssues={[]}
-      />,
-    );
-
-    expect(await screen.findByText('Tuning & auto-resolution')).toBeTruthy();
-    expect(screen.getByText(/Automatic modes resolve before timed iterations during run preparation/)).toBeTruthy();
-    expect(screen.getByText(/No estimate has been computed for the current draft/)).toBeTruthy();
-    expect(screen.getAllByText(/Auto \(throughput probe\)/).length).toBeGreaterThan(0);
+  it('shows a full-width How this will run strip for auto modes without auto-running an estimate', async () => {
+    renderReview({ draft: autoDraft(), workspaceId: 'ws-1', tuningEstimate: null });
+    expect(await screen.findByText('How this will run')).toBeTruthy();
+    expect(screen.queryByText('Tuning & auto-resolution')).toBeNull();
+    expect(screen.queryByText('Throughput & Triton estimate')).toBeNull();
+    expect(screen.getAllByText('Auto — 100 per swarm').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Performance tuning: Auto/)).toBeTruthy();
+    expect(screen.getByText('No performance estimate yet')).toBeTruthy();
+    expect(screen.getByText(/Automatic particle count and CUDA kernel block sizes resolve during run preparation/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
+    expect(mocks.state.value.estimateTuning).not.toHaveBeenCalled();
   });
 
-  it('shows resolved values and source when a current preflight estimate is available', async () => {
-    const autoDraft: Draft = {
-      ...draft,
-      settings: {
-        pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput' },
-        backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
-      },
-    };
+  it('shows resolved effective values and source in the strip and reuses details in the drawer', async () => {
+    const auto = autoDraft();
     const response: TuningEstimateResponse = {
-      resolution: {
-        requested_modes: {
-          particle_count_mode: 'auto_throughput',
-          triton_block_mode: 'auto',
-          intensity_triton_blocks: 'auto',
-        },
-        cache_dir_present: true,
-        cache_dir: '/tmp/ws-1/tuning_cache',
-        tuning_performed: true,
-        particle: {
-          requested_mode: 'auto_throughput',
-          requested_n_swarms: 2,
-          requested_swarm_size: 100,
-          requested_particles: 200,
-          selected_n_swarms: 4,
-          selected_swarm_size: 100,
-          selected_particles: 400,
-          source: 'cache',
-          cache_key: 'learned-key',
-          cache_age_seconds: 60,
-          fallback_reason: null,
-          predicted_iteration_seconds: 2.5,
-          predicted_throughput: 160,
-          peak_memory_bytes: 1000,
-          selected_measurement: null,
-          measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
-        },
-        triton: {
-          requested_modes: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
-          triton_block_s: 64,
-          intensity_blocks: [128, 16, 128, 8],
-          fast_trig: true,
-          families: {
-            geometry: {
-              kernel: 'geometry',
-              block_sizes: { triton_block_s: 64 },
-              source: 'cache',
-              requested_mode: 'auto',
-              cache_key: 'triton-key',
-              cache_age_seconds: 30,
-              fallback_reason: null,
-              selected_candidate: 64,
-              selected_step_seconds: 0.2,
-              predicted_step_seconds: 0.2,
-              predicted_iteration_seconds: 1.0,
-              predicted_throughput: 500,
-              measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
-            },
-          },
-        },
-        warnings: [],
-      },
+      resolution,
       warnings: [],
       settings_summary: {},
     };
-    mocks.state.value = {
-      ...mocks.state.value,
-      draft: autoDraft,
+    renderReview({
+      draft: auto,
       workspaceId: 'ws-1',
-      tuningEstimate: { workspaceId: 'ws-1', draftKey: tuningDraftKey(autoDraft), response },
-    };
-    render(
-      <ReviewStep
-        onEdit={() => undefined}
-        onBack={() => undefined}
-        onLaunch={() => undefined}
-        onSavePreset={() => undefined}
-        launching={false}
-        launchError={null}
-        launchIssues={[]}
-      />,
-    );
+      tuningEstimate: { workspaceId: 'ws-1', draftKey: tuningPerformanceKey(auto), response },
+    });
 
-    expect(await screen.findByText('400 total · 100 per swarm × 4 swarms')).toBeTruthy();
+    expect(await screen.findByText('400 particles (4 swarms × 100 per swarm)')).toBeTruthy();
     expect(screen.getAllByText('Cache').length).toBeGreaterThan(0);
-    expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
-    expect(screen.getByText(/Manual particle and Triton values always win/)).toBeTruthy();
+    expect(screen.getByText(/Estimated local-optimisation time ≈ 50s \(local phase\)/)).toBeTruthy();
+    expect(screen.getByText(/2.5s estimated local-optimisation time per iteration/)).toBeTruthy();
+    expect(screen.queryByText(/→/)).toBeNull();
+    // Effective run plan uses the shared particle summary, not a requested total.
+    const planCard = screen.getByRole('heading', { name: 'Effective run plan' }).closest('section') as HTMLElement;
+    expect(within(planCard).getByText(/400 particles \(4 swarms × 100 per swarm\)/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Performance check')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Estimate' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Recompute ignoring cache' })).toBeTruthy();
+    expect(mocks.state.value.estimateTuning).not.toHaveBeenCalled();
+  });
+
+  it('marks a stale estimate as stale but keeps its resolved values visible', async () => {
+    const auto = autoDraft();
+    const response: TuningEstimateResponse = { resolution, warnings: [], settings_summary: {} };
+    const modified: Draft = {
+      ...auto,
+      settings: { ...auto.settings, pso: { ...auto.settings.pso, swarm_size: 200 } },
+    };
+    renderReview({
+      draft: modified,
+      workspaceId: 'ws-1',
+      tuningEstimate: { workspaceId: 'ws-1', draftKey: tuningPerformanceKey(auto), response },
+    });
+    expect(await screen.findByText('400 particles (4 swarms × 100 per swarm)')).toBeTruthy();
+    expect(screen.getAllByText(/stale/).length).toBeGreaterThan(0);
+  });
+
+  it('de-duplicates tuning warnings from the generic warnings card', async () => {
+    const auto = autoDraft();
+    const tuningMessage =
+      'Automatic Triton sample block size tuning is unavailable for this run: the resolved device (cpu) is not CUDA.';
+    const validationWithTuning: ValidationResult = {
+      ...validation,
+      issues: [
+        {
+          path: 'backend.triton_block_mode',
+          severity: 'warning',
+          code: 'triton_auto_fallback',
+          message: tuningMessage,
+        },
+        {
+          path: 'pso.n_swarms',
+          severity: 'warning',
+          code: 'event_never_triggers',
+          message: 'All-swarm global update will never trigger.',
+        },
+      ],
+    };
+    renderReview({ draft: auto, validation: validationWithTuning });
+    expect(await screen.findByText(tuningMessage)).toBeTruthy();
+    expect(screen.getAllByText(tuningMessage)).toHaveLength(1);
+    const warningsCard = screen.getByRole('heading', { name: 'Warnings & notes' }).closest('section') as HTMLElement;
+    expect(within(warningsCard).queryByText(tuningMessage)).toBeNull();
+    expect(within(warningsCard).getByText('All-swarm global update will never trigger.')).toBeTruthy();
+    expect(within(warningsCard).getByText(/Performance-tuning notes are shown once/)).toBeTruthy();
+  });
+
+  it('includes launch options and hidden-by-detail tags in the changed settings drawer', async () => {
+    const changedDraft: Draft = {
+      ...draft,
+      settings: { ...baseSettings, pso: { ...baseSettings.pso, swarm_size: 50 } },
+      launch: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: true },
+    };
+    renderReview({ draft: changedDraft, schema });
+    fireEvent.click(screen.getByRole('button', { name: /View changed settings \(2\)/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Particles per swarm')).toBeTruthy();
+    expect(within(dialog).getByText('Memory warm-up')).toBeTruthy();
+    expect(within(dialog).getByText('launch.memory_opt')).toBeTruthy();
+    expect(within(dialog).getByText('Hidden at standard')).toBeTruthy();
+    expect(within(dialog).getAllByText('Launch option')).toHaveLength(1);
   });
 });

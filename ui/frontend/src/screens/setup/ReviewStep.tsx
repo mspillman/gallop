@@ -4,12 +4,27 @@ import { useApp } from '../../state';
 import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Banner, Button, Card, Drawer, IssueList } from '../../components/ui';
 import { Icon } from '../../components/Icon';
-import type { Issue, RunSnapshot } from '../../types';
+import type { Issue, RunSnapshot, SettingsFieldMeta } from '../../types';
 import { TuningEstimatePanel } from './TuningEstimatePanel';
 import {
-  changedSettingsPaths,
+  effectiveKernelSummary,
+  effectiveParticleSummary,
+  estimatedLocalOptimisationTotalSeconds,
+  formatTuningSeconds,
+  isAutoParticleMode,
+  isTuningIssue,
+  selectTuningEstimate,
+  tuningMasterState,
+  tuningMasterStateLabel,
+} from '../../tuning';
+import {
+  LAUNCH_OPTION_LABELS,
+  LAUNCH_OPTION_LEVELS,
+  allChangedPaths,
+  detailLevelRank,
   formatBytes,
   formatCompact,
+  formatDuration,
   formatNumber,
   formatValue,
   getPath,
@@ -17,10 +32,21 @@ import {
   gsasGpxFiles,
   isGsasPickleAcknowledged,
   issueStepForField,
+  readStoredDetailLevel,
   roleLabel,
   setGsasPickleAcknowledgement,
 } from '../../utils';
 import './review-step.css';
+
+function autoTuningPending(resolution: unknown, settings: Record<string, any>): boolean {
+  if (resolution) return false;
+  const modes = settings.backend ?? {};
+  return (
+    isAutoParticleMode(settings.pso?.particle_count_mode ?? 'manual') ||
+    modes.triton_block_mode === 'auto' ||
+    modes.intensity_triton_blocks === 'auto'
+  );
+}
 
 export function ReviewStep({
   onEdit,
@@ -39,8 +65,9 @@ export function ReviewStep({
   launchError: string | null;
   launchIssues: Issue[];
 }) {
-  const { draft, updateDraft, validation, schema, system, activeRun } = useApp();
+  const { draft, updateDraft, validation, schema, system, activeRun, workspaceId, tuningEstimate } = useApp();
   const [diffOpen, setDiffOpen] = useState(false);
+  const [tuningDetailsOpen, setTuningDetailsOpen] = useState(false);
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -61,8 +88,42 @@ export function ReviewStep({
   const blockers = issues.filter((issue) => issue.severity === 'error' || issue.requires_ack);
   const warnings = issues.filter((issue) => issue.severity === 'warning' && !issue.requires_ack);
   const infos = issues.filter((issue) => issue.severity === 'info');
-  const changedPaths = schema ? changedSettingsPaths(schema, draft.settings, schema.defaults) : [];
+  const changedPaths = allChangedPaths(
+    schema,
+    draft.settings,
+    draft.launch,
+    schema?.defaults ?? {},
+    schema?.launch_defaults,
+  );
   const runtime = system;
+  const detailLevel = readStoredDetailLevel();
+  const fieldMap = new Map<string, SettingsFieldMeta>();
+  for (const section of schema?.sections ?? []) {
+    for (const field of section.fields) fieldMap.set(field.path, field);
+  }
+  const estimate = selectTuningEstimate(tuningEstimate, workspaceId, draft);
+  const estimateResolution = estimate.response?.resolution ?? null;
+  const particleSummary = effectiveParticleSummary(draft.settings, estimateResolution, { stale: estimate.stale });
+  const kernelSummary = effectiveKernelSummary(draft.settings, estimateResolution);
+  const masterState = tuningMasterState(draft.settings);
+  const tuningIssues = issues.filter(isTuningIssue);
+  const genericWarnings = warnings.filter((issue) => !isTuningIssue(issue));
+  const genericInfos = infos.filter((issue) => !isTuningIssue(issue));
+  const totalIterations =
+    Number(planned.total_iterations ?? 0) ||
+    Number(draft.settings.run?.n_GALLOP_runs ?? 0) * Number(draft.settings.run?.n_GALLOP_iters ?? 0);
+  const totalLoSeconds = estimateResolution
+    ? estimatedLocalOptimisationTotalSeconds(
+        estimateResolution.particle.predicted_iteration_seconds,
+        totalIterations || null,
+      )
+    : null;
+  const tuningWarnings = Array.from(
+    new Set([
+      ...(estimateResolution?.warnings ?? []),
+      ...(estimate.response?.warnings ?? []),
+    ].filter(Boolean)),
+  );
   const ackIssues = issues.filter((issue) => issue.requires_ack);
   const blocked = !validation?.ready || blockers.length > 0;
   const activeRunMap = new Map<string, RunSnapshot>();
@@ -149,6 +210,71 @@ export function ReviewStep({
               )}
             </div>
           </Banner>
+        )}
+      </Card>
+
+      <Card
+        className="review-card review-run-strip"
+        title="How this will run"
+        subtitle="Effective population, hardware and estimated local-optimisation time for this draft."
+        actions={
+          <Button variant="ghost" size="sm" icon="sliders" onClick={() => setTuningDetailsOpen(true)}>
+            Details
+          </Button>
+        }
+      >
+        <div className="run-strip-chips" aria-label="How this will run summary">
+          <Badge tone="neutral">
+            {planned.n_GALLOP_runs ?? draft.settings.run?.n_GALLOP_runs ?? '—'} run
+            {Number(planned.n_GALLOP_runs ?? draft.settings.run?.n_GALLOP_runs ?? 1) === 1 ? '' : 's'} ×{' '}
+            {planned.n_GALLOP_iters ?? draft.settings.run?.n_GALLOP_iters ?? '—'} iterations
+            {totalIterations ? ` = ${formatCompact(totalIterations)} iterations` : ''}
+          </Badge>
+          <Badge tone="neutral">
+            Particles: {particleSummary.text}
+          </Badge>
+          {particleSummary.sourceLabel && (
+            <Badge tone={particleSummary.stale ? 'warning' : 'primary'}>
+              {particleSummary.sourceLabel}
+              {particleSummary.stale ? ' · stale' : ''}
+            </Badge>
+          )}
+          <Badge tone="neutral">
+            Device: {planned.device ?? validation?.backend_preview?.device ?? draft.settings.run?.device ?? 'auto'} ·{' '}
+            {planned.resolved_backend ?? validation?.backend_preview?.resolved ?? 'unresolved'}
+          </Badge>
+          <Badge tone={masterState === 'auto' ? 'primary' : masterState === 'custom' ? 'warning' : 'neutral'}>
+            Performance tuning: {tuningMasterStateLabel(masterState)}
+          </Badge>
+          <Badge tone="neutral">
+            CUDA kernel blocks: {kernelSummary.text}
+          </Badge>
+          <Badge tone={totalLoSeconds != null ? 'primary' : 'neutral'}>
+            {totalLoSeconds != null
+              ? `Estimated local-optimisation time ≈ ${formatDuration(totalLoSeconds)} (local phase)`
+              : 'No performance estimate yet'}
+          </Badge>
+        </div>
+        {estimateResolution && (
+          <p className="field-hint">
+            {formatTuningSeconds(estimateResolution.particle.predicted_iteration_seconds)} estimated local-optimisation
+            time per iteration (local-optimisation steps × median local step). Total estimate covers the local-optimisation phase
+            only and excludes learning-rate search and PSO updates.
+          </p>
+        )}
+        {autoTuningPending(estimateResolution, draft.settings) && (
+          <p className="field-hint">
+            Automatic particle count and CUDA kernel block sizes resolve during run preparation unless estimated
+            above. Open Details to estimate now (cached probes are reused).
+          </p>
+        )}
+        {tuningIssues.length > 0 && <IssueList issues={tuningIssues} compact />}
+        {tuningWarnings.length > 0 && (
+          <ul className="plain-list tuning-warning-list">
+            {tuningWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
         )}
       </Card>
 
@@ -276,14 +402,23 @@ export function ReviewStep({
               <dt>Independent runs</dt>
               <dd>
                 {planned.n_GALLOP_runs ?? '—'} independent run{Number(planned.n_GALLOP_runs) === 1 ? '' : 's'} ×{' '}
-                {planned.n_GALLOP_iters ?? '—'} iterations × {planned.n_LO_iters ?? '—'} LO steps ({planned.optimiser ?? '—'})
+                {planned.n_GALLOP_iters ?? '—'} iterations × {planned.n_LO_iters ?? '—'} local-optimisation steps (
+                {planned.optimiser ?? '—'})
               </dd>
             </div>
             <div>
               <dt>Particles</dt>
               <dd>
-                {planned.swarms ?? '—'} swarms × {planned.swarm_size ?? '—'} = {formatCompact(planned.total_particles)}{' '}
-                total
+                {particleSummary.text}
+                {particleSummary.sourceLabel ? (
+                  <>
+                    {' '}
+                    <Badge tone={particleSummary.stale ? 'warning' : 'primary'}>
+                      {particleSummary.sourceLabel}
+                      {particleSummary.stale ? ' · stale' : ''}
+                    </Badge>
+                  </>
+                ) : null}
               </dd>
             </div>
             <div>
@@ -312,12 +447,6 @@ export function ReviewStep({
             </div>
           </dl>
         </Card>
-
-        <TuningEstimatePanel
-          className="review-card"
-          title="Tuning & auto-resolution"
-          subtitle="Configured tuning modes versus resolved values and provenance for this draft."
-        />
 
         <Card
           className="review-card review-hardware-card"
@@ -391,14 +520,19 @@ export function ReviewStep({
           title="Warnings & notes"
           subtitle="Non-blocking items reported by validation for this plan."
         >
-          {warnings.length === 0 && infos.length === 0 ? (
+          {genericWarnings.length === 0 && genericInfos.length === 0 ? (
             <p className="muted">No warnings for this plan.</p>
           ) : (
             <IssueList
-              issues={[...warnings, ...infos]}
+              issues={[...genericWarnings, ...genericInfos]}
               compact
               onIssueClick={(issue) => onEdit(issueStepForField(issue as Issue))}
             />
+          )}
+          {tuningIssues.length > 0 && (
+            <p className="field-hint">
+              Performance-tuning notes are shown once in “How this will run” above and in the performance details.
+            </p>
           )}
           {draft.launch.save_trajectories && (
             <p className="field-hint">
@@ -433,11 +567,25 @@ export function ReviewStep({
       </div>
 
       <Drawer
+        open={tuningDetailsOpen}
+        onClose={() => setTuningDetailsOpen(false)}
+        title="Performance tuning details"
+        subtitle="Modes, resolved values, provenance and candidate measurements. Estimating never launches a run or changes the draft."
+        width={720}
+      >
+        <TuningEstimatePanel
+          className="tuning-drawer-panel"
+          title="Performance check"
+          subtitle="Resolves automatic particle count and CUDA kernel block sizes for this structure and device. Does not launch a run, change the draft, or run automatically."
+        />
+      </Drawer>
+
+      <Drawer
         open={diffOpen}
         onClose={() => setDiffOpen(false)}
         title="Changed from library defaults"
-        subtitle="Effective values snapshotted into the run. Unlisted fields match Default.json."
-        width={520}
+        subtitle="Effective values snapshotted into the run, including launch options. Unlisted fields match Default.json."
+        width={560}
       >
         {changedPaths.length === 0 ? (
           <Banner severity="info" title="No differences">
@@ -451,21 +599,47 @@ export function ReviewStep({
                   <th>Field</th>
                   <th>Effective</th>
                   <th>Default</th>
+                  <th>Scope</th>
                 </tr>
               </thead>
               <tbody>
-                {changedPaths.map((path) => (
-                  <tr key={path}>
-                    <td>
-                      <strong>{labelFor(path)}</strong>
-                      <div className="cell-sub mono">{path}</div>
-                    </td>
-                    <td className="mono">
-                      <strong>{formatValue(getPath(draft.settings, path))}</strong>
-                    </td>
-                    <td className="mono muted">{formatValue(getPath(schema?.defaults ?? {}, path))}</td>
-                  </tr>
-                ))}
+                {changedPaths.map((path) => {
+                  const launchKey = path.startsWith('launch.') ? path.slice('launch.'.length) : null;
+                  const meta = fieldMap.get(path);
+                  const level = launchKey
+                    ? LAUNCH_OPTION_LEVELS[launchKey] ?? 'standard'
+                    : meta?.level ?? 'standard';
+                  const hidden = detailLevelRank(level) > detailLevelRank(detailLevel);
+                  const effectiveValue = launchKey
+                    ? (draft.launch as Record<string, any>)[launchKey]
+                    : getPath(draft.settings, path);
+                  const defaultValue = launchKey
+                    ? (schema?.launch_defaults as Record<string, any> | undefined)?.[launchKey]
+                    : getPath(schema?.defaults ?? {}, path);
+                  const label = launchKey ? LAUNCH_OPTION_LABELS[launchKey] ?? launchKey : labelFor(path);
+                  return (
+                    <tr key={path}>
+                      <td>
+                        <strong>{label}</strong>
+                        <div className="cell-sub mono">{path}</div>
+                        {hidden && (
+                          <Badge tone="neutral" title={`Visible at ${level} detail`}>
+                            Hidden at {detailLevel}
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="mono">
+                        <strong>{formatValue(effectiveValue)}</strong>
+                      </td>
+                      <td className="mono muted">{formatValue(defaultValue)}</td>
+                      <td>
+                        <Badge tone={launchKey ? 'teal' : 'neutral'}>
+                          {launchKey ? 'Launch option' : level === 'standard' ? 'Setting' : `${level} field`}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

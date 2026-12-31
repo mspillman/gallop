@@ -4,7 +4,21 @@ import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Button, Card, IssueList, Modal, Spinner } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { Issue, ValidationResult } from '../../types';
-import { changedSettingsPaths, formatCompact, issueStepForField } from '../../utils';
+import {
+  effectiveKernelSummary,
+  effectiveParticleSummary,
+  estimatedLocalOptimisationTotalSeconds,
+  selectTuningEstimate,
+  tuningMasterState,
+  tuningMasterStateLabel,
+} from '../../tuning';
+import {
+  allChangedPaths,
+  formatCompact,
+  formatDuration,
+  isActiveStatus,
+  issueStepForField,
+} from '../../utils';
 
 export function ReadinessRail({
   step,
@@ -21,26 +35,39 @@ export function ReadinessRail({
   onQuickSolve: () => void;
   quickSolving: boolean;
 }) {
-  const { schema, draft, system } = useApp();
+  const { schema, draft, workspaceId, tuningEstimate, activeRun } = useApp();
   const [confirmQuickSolve, setConfirmQuickSolve] = useState(false);
   const issues = validation?.issues ?? [];
   const blockers = issues.filter((issue) => issue.severity === 'error' || issue.requires_ack);
   const warnings = issues.filter((issue) => issue.severity === 'warning' && !issue.requires_ack);
+  const railIssues: Issue[] = [...blockers, ...warnings];
   const structure = validation?.structure ?? null;
   const planned = validation?.planned ?? {};
-  const backendNotes = validation?.backend_preview?.notes ?? [];
   const isReview = step === 'review';
   const blocked = !validation?.ready || blockers.length > 0;
-  const changed = draft && schema ? changedSettingsPaths(schema, draft.settings, schema.defaults) : [];
+  const changed =
+    draft && schema
+      ? allChangedPaths(schema, draft.settings, draft.launch, schema.defaults, schema.launch_defaults)
+      : [];
+  const estimate = selectTuningEstimate(tuningEstimate, workspaceId, draft);
+  const estimateResolution = estimate.response?.resolution ?? null;
+  const particleSummary = effectiveParticleSummary(draft?.settings, estimateResolution, { stale: estimate.stale });
+  const kernelSummary = effectiveKernelSummary(draft?.settings, estimateResolution);
+  const masterState = tuningMasterState(draft?.settings);
+  const totalRuns = Number(planned.n_GALLOP_runs ?? draft?.settings.run?.n_GALLOP_runs ?? 0);
+  const totalIters = Number(planned.n_GALLOP_iters ?? draft?.settings.run?.n_GALLOP_iters ?? 0);
+  const totalIterations = totalRuns * totalIters;
+  const totalLoSeconds = estimateResolution
+    ? estimatedLocalOptimisationTotalSeconds(
+        estimateResolution.particle.predicted_iteration_seconds,
+        totalIterations || null,
+      )
+    : null;
+  const activeRunBusy = Boolean(activeRun && isActiveStatus(activeRun.status));
 
   const handleQuickSolve = () => {
-    // Settings that differ from the packaged defaults get an explicit confirmation; a plain
-    // upload-then-solve stays a single click.
-    if (changed.length > 0) {
-      setConfirmQuickSolve(true);
-      return;
-    }
-    onQuickSolve();
+    // Skip review always asks for confirmation, showing effective population, tuning and queue state.
+    setConfirmQuickSolve(true);
   };
 
   return (
@@ -96,7 +123,7 @@ export function ReadinessRail({
           )}
         </div>
 
-        {issues.length > 0 && (
+        {railIssues.length > 0 && (
           <div className="rail-issues">
             <div className="rail-section-label">
               Issues
@@ -104,7 +131,7 @@ export function ReadinessRail({
               {warnings.length > 0 && <Badge tone="warning">{warnings.length} warning{warnings.length === 1 ? '' : 's'}</Badge>}
             </div>
             <IssueList
-              issues={issues}
+              issues={railIssues}
               compact
               onIssueClick={(issue) => onNavigate(issueStepForField(issue as Issue))}
             />
@@ -123,32 +150,17 @@ export function ReadinessRail({
               <div>
                 <dt>Plan</dt>
                 <dd>
-                  {planned.n_GALLOP_runs ?? draft.settings.run?.n_GALLOP_runs ?? '—'} ×{' '}
-                  {planned.n_GALLOP_iters ?? draft.settings.run?.n_GALLOP_iters ?? '—'} iterations ·{' '}
-                  {planned.n_LO_iters ?? '—'} LO steps
+                  {totalRuns || '—'} × {totalIters || '—'} iterations
+                  {totalIterations ? ` = ${formatCompact(totalIterations)}` : ''}
                 </dd>
               </div>
               <div>
                 <dt>Particles</dt>
                 <dd>
-                  {planned.swarms ?? '—'} swarms × {planned.swarm_size ?? '—'} ={' '}
-                  {formatCompact(planned.total_particles)}
-                </dd>
-              </div>
-              <div>
-                <dt>Optimiser</dt>
-                <dd>
-                  {planned.optimiser ?? '—'} ·{' '}
-                  {planned.find_lr
-                    ? 'learning-rate search'
-                    : `manual lr ${planned.lr != null ? formatCompact(planned.lr) : '—'}`}
-                </dd>
-              </div>
-              <div>
-                <dt>Reflections</dt>
-                <dd>
-                  {planned.reflections_selected ?? '—'} / {planned.reflections_available ?? '—'} (
-                  {planned.reflection_percentage ?? draft.settings.calculation?.reflection_percentage ?? '—'}%)
+                  {particleSummary.text}
+                  {particleSummary.sourceLabel
+                    ? ` · ${particleSummary.sourceLabel}${particleSummary.stale ? ' (stale)' : ''}`
+                    : ''}
                 </dd>
               </div>
               <div>
@@ -160,27 +172,15 @@ export function ReadinessRail({
                 </dd>
               </div>
               <div>
-                <dt>Restraints</dt>
+                <dt>Performance</dt>
                 <dd>
-                  {planned.restraints?.total ?? 0}
-                  {planned.restraints?.total ? ` (${planned.restraints.weight_type})` : ' · none'}
+                  {tuningMasterStateLabel(masterState)}
+                  {totalLoSeconds != null
+                    ? ` · ≈ ${formatDuration(totalLoSeconds)} local-optimisation time`
+                    : ` · CUDA kernel blocks ${kernelSummary.text}`}
                 </dd>
               </div>
-              <div>
-                <dt>Profile χ² (DASH)</dt>
-                <dd>{planned.profile ? `on · step ${planned.step ?? 1}` : planned.profile_requested ? 'unavailable for this program' : 'off'}</dd>
-              </div>
             </dl>
-            {backendNotes.length > 0 && (
-              <div className="rail-notes">
-                {backendNotes.map((note) => (
-                  <p key={note}>{note}</p>
-                ))}
-              </div>
-            )}
-            {system && planned.device_setting === 'auto' && !system.cuda_available && (
-              <p className="rail-hint">CPU mode: this host has no CUDA device; expectation is slower solves.</p>
-            )}
           </div>
         )}
 
@@ -189,26 +189,24 @@ export function ReadinessRail({
             (blocked ? (
               <p className="rail-hint">
                 {blockers.length > 0
-                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — Launching the current draft run unlocks once they are fixed.`
+                  ? `${blockers.length} blocking issue${blockers.length === 1 ? '' : 's'} remain — launching the current draft run unlocks once they are fixed.`
                   : 'Waiting for a ready draft run before you can launch.'}
               </p>
             ) : (
               <>
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   full
                   icon="play"
                   disabled={blocked || validating}
                   loading={quickSolving}
                   onClick={handleQuickSolve}
                 >
-                  Launch current draft run
+                  Skip review &amp; launch…
                 </Button>
                 <p className="rail-hint">
-                  Skips Review and launches the current draft run with its current settings.{' '}
-                  {changed.length > 0
-                    ? `${changed.length} setting${changed.length === 1 ? '' : 's'} differ from packaged defaults.`
-                    : 'Matches packaged defaults.'}
+                  Opens a confirmation showing effective particles, performance tuning and queue status before
+                  launching without Review.
                 </p>
               </>
             ))}
@@ -222,7 +220,7 @@ export function ReadinessRail({
       <Modal
         open={confirmQuickSolve}
         onClose={() => setConfirmQuickSolve(false)}
-        title="Launch current draft run?"
+        title="Skip review & launch?"
         size="sm"
         footer={
           <>
@@ -243,13 +241,31 @@ export function ReadinessRail({
           </>
         }
       >
-        <p>
-          {changed.length} setting{changed.length === 1 ? '' : 's'} differ from the packaged defaults.{' '}
-          {draft?.files.length
-            ? `${draft.files.length} file${draft.files.length === 1 ? '' : 's'} are attached to this draft run. `
-            : ''}
-          Launching now snapshots the current draft run exactly as it stands and skips Review.
-        </p>
+        <div className="stack-sm">
+          <p>
+            {changed.length} setting{changed.length === 1 ? '' : 's'} or launch option
+            {changed.length === 1 ? '' : 's'} differ from the packaged defaults.{' '}
+            {draft?.files.length
+              ? `${draft.files.length} file${draft.files.length === 1 ? '' : 's'} are attached to this draft run. `
+              : ''}
+            Launching now snapshots the current draft run exactly as it stands and skips Review.
+          </p>
+          <p>
+            <strong>Performance tuning:</strong> {tuningMasterStateLabel(masterState)} · {kernelSummary.text}
+          </p>
+          <p>
+            <strong>Effective particles:</strong> {particleSummary.text}
+            {particleSummary.sourceLabel
+              ? ` (${particleSummary.sourceLabel}${particleSummary.stale ? ', stale estimate' : ''})`
+              : ''}
+          </p>
+          <p>
+            <strong>Queue:</strong>{' '}
+            {activeRunBusy && activeRun
+              ? `a run is already active (${activeRun.name}); this run will queue behind it and start automatically when it finishes.`
+              : 'no run is currently active; launching now starts immediately.'}
+          </p>
+        </div>
       </Modal>
     </aside>
   );

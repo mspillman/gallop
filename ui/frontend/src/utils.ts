@@ -1,5 +1,42 @@
 import type { Draft, FileRef, Issue, LaunchOptions, Program, RunStatus, SettingsFieldMeta } from './types';
 
+export type DetailLevel = 'standard' | 'advanced' | 'expert';
+
+export const DETAIL_LEVELS: DetailLevel[] = ['standard', 'advanced', 'expert'];
+
+/** Return the disclosure level of a schema field, defaulting to Standard. */
+export function fieldLevel(meta: SettingsFieldMeta | null | undefined): DetailLevel {
+  return meta?.level ?? 'standard';
+}
+
+/** Return a numeric rank for comparing detail levels. */
+export function detailLevelRank(level: DetailLevel): number {
+  return DETAIL_LEVELS.indexOf(level);
+}
+
+/** Read the persisted Setup detail level from localStorage when available. */
+export function readStoredDetailLevel(): DetailLevel {
+  try {
+    const stored = localStorage.getItem('gallop-detail-level');
+    if (stored === 'standard' || stored === 'advanced' || stored === 'expert') return stored;
+  } catch {
+    /* ignore storage failures */
+  }
+  return 'standard';
+}
+
+/** Return the friendly label for an enum option, preferring schema option_labels metadata. */
+export function enumOptionLabel(
+  meta: SettingsFieldMeta | null | undefined,
+  option: string | null | undefined,
+): string {
+  const key = option == null ? 'null' : String(option);
+  const labels = meta?.option_labels ?? null;
+  if (labels && Object.prototype.hasOwnProperty.call(labels, key)) return labels[key];
+  if (option == null) return 'Auto (inherit)';
+  return String(option);
+}
+
 export function deepClone<T>(value: T): T {
   return structuredClone(value);
 }
@@ -371,6 +408,47 @@ export const LAUNCH_OPTION_KEYS: (keyof LaunchOptions)[] = [
   'save_trajectories',
   'memory_opt',
 ];
+
+export const LAUNCH_OPTION_LABELS: Record<string, string> = {
+  structure_name: 'Structure name',
+  profile: 'Profile χ² optimisation',
+  step: 'Profile step size',
+  save_trajectories: 'Save trajectory animation',
+  memory_opt: 'Memory warm-up',
+};
+
+export const LAUNCH_OPTION_LEVELS: Record<string, DetailLevel> = {
+  structure_name: 'standard',
+  profile: 'standard',
+  step: 'standard',
+  save_trajectories: 'advanced',
+  memory_opt: 'expert',
+};
+
+/** List launch option paths that differ from the library launch defaults. */
+export function changedLaunchPaths(
+  launch: Partial<LaunchOptions> | null | undefined,
+  launchDefaults: Partial<LaunchOptions> | null | undefined,
+): string[] {
+  const defaults = launchDefaults ?? {};
+  const current = launch ?? {};
+  return LAUNCH_OPTION_KEYS.filter((key) => {
+    const defaultValue = defaults[key];
+    const currentValue = current[key];
+    return !valuesEqual(currentValue ?? defaultValue, defaultValue);
+  }).map((key) => `launch.${key}`);
+}
+
+/** List changed settings paths followed by changed launch-option paths. */
+export function allChangedPaths(
+  schema: Record<string, any> | null,
+  settings: Record<string, any>,
+  launch: Partial<LaunchOptions> | null | undefined,
+  defaults: Record<string, any>,
+  launchDefaults: Partial<LaunchOptions> | null | undefined,
+): string[] {
+  return [...changedSettingsPaths(schema, settings, defaults), ...changedLaunchPaths(launch, launchDefaults)];
+}
 
 export function launchOptionChanges(
   presetLaunch: Partial<LaunchOptions> | null | undefined,

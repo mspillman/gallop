@@ -2,30 +2,29 @@ import { useApp } from '../../state';
 import { Badge, Banner, Button, Card, IssueList } from '../../components/ui';
 import type { Issue, TuningMeasurement, TuningResolution } from '../../types';
 import {
+  TUNING_LABELS,
+  effectiveKernelSummary,
+  effectiveParticleSummary,
+  estimatedLocalOptimisationTotalSeconds,
   formatCacheAge,
-  formatParticlePopulation,
-  formatParticleResolution,
+  formatKernelConfig,
+  formatKernelConfigMismatch,
   formatPeakMemory,
+  formatParticleResolution,
+  formatSampleDispersion,
+  formatStopReason,
   formatThroughput,
   formatTuningSeconds,
   intensityBlocksModeLabel,
   isAutoParticleMode,
-  isAutoTritonRequested,
-  isCurrentTuningEstimate,
   isSelectedParticleCandidate,
   particleModeLabel,
+  selectTuningEstimate,
   tritonBlockModeLabel,
   tuningSourceLabel,
   tuningSourceTone,
 } from '../../tuning';
-import { classNames, formatCompact } from '../../utils';
-
-const LIMITATION_NOTES = [
-  'Automatic particle-count tuning requires a single CUDA device; CPU and multi-GPU runs are blocked by validation and must use Manual mode.',
-  'Auto population keeps particles per swarm (swarm_size) fixed and selects the number of swarms (n_swarms) in whole-swarm multiples; it does not change internal step chunking and does not tune multi-GPU splits.',
-  'Triton block auto-tuning is the default and measures fused CUDA kernels. On CPU, reference backends or unsupported hardware it falls back to tested defaults with a warning.',
-  'Manual particle and Triton values always win: manual modes perform no probe and apply no override.',
-];
+import { classNames, formatCompact, formatDuration } from '../../utils';
 
 function selectedMeasurementCandidate(measurement: TuningMeasurement | null): number | null {
   return measurement ? measurement.candidate : null;
@@ -46,7 +45,8 @@ function formatCacheSummary(cacheKey: string | null, cacheAgeSeconds: number | n
  * Render the measured particle candidate table with the selected candidate highlighted.
  *
  * Failed probe candidates are listed with their failure reason so OOM or launch
- * errors are visible instead of being silently dropped.
+ * errors are visible instead of being silently dropped. Sample counts and MAD/range
+ * dispersion expose measurement noise.
  */
 function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }) {
   const candidates = resolution.particle.measurements.candidates ?? [];
@@ -55,7 +55,7 @@ function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }
       <p className="field-hint">
         {isAutoParticleMode(resolution.particle.requested_mode)
           ? 'No particle probe measurements were recorded for this resolution.'
-          : 'Manual particle-count mode: no probe measurements are recorded and no population override occurs.'}
+          : 'Manual particle count: no probe measurements are recorded and no population override occurs.'}
       </p>
     );
   }
@@ -66,10 +66,11 @@ function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }
         <thead>
           <tr>
             <th>Candidate</th>
-            <th>Throughput</th>
+            <th>{TUNING_LABELS.throughput}</th>
             <th>Step time</th>
-            <th>Predicted iteration</th>
+            <th>Estimated local-optimisation time / iteration</th>
             <th>Peak memory</th>
+            <th>Samples / dispersion</th>
             <th>Outcome</th>
           </tr>
         </thead>
@@ -77,7 +78,7 @@ function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }
           {candidates.map((measurement, index) => {
             const selected = isSelectedParticleCandidate(
               measurement,
-              resolution.particle.selected_particles,
+              resolution.particle.total_particles,
               selectedCandidate,
             );
             return (
@@ -99,6 +100,7 @@ function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }
                 <td className="mono">{formatTuningSeconds(measurement.step_time_seconds)}</td>
                 <td className="mono">{formatTuningSeconds(measurement.predicted_iteration_seconds)}</td>
                 <td className="mono">{formatPeakMemory(measurement.peak_memory_bytes)}</td>
+                <td className="mono">{formatSampleDispersion(measurement)}</td>
                 <td>
                   {measurement.succeeded ? (
                     <Badge tone="success">Measured</Badge>
@@ -118,7 +120,7 @@ function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }
 }
 
 /**
- * Render resolved particle and Triton provenance, measurements and warnings
+ * Render resolved particle and CUDA kernel provenance and measurement details
  * for one estimate or snapshot tuning resolution.
  */
 export function TuningResolutionDetails({
@@ -132,56 +134,43 @@ export function TuningResolutionDetails({
   const triton = resolution.triton;
   const warnings = Array.from(new Set([...(resolution.warnings ?? []), ...extraWarnings].filter(Boolean)));
   const families = Object.entries(triton.families ?? {});
+  const selected = particle.selected_measurement;
+  const mismatch = formatKernelConfigMismatch(particle);
   return (
     <div className="tuning-details stack-md">
       <div className="tuning-section">
         <div className="tuning-section-head">
-          <h3 className="subhead">Particle count</h3>
+          <h3 className="subhead">Particle population</h3>
           <Badge tone={tuningSourceTone(particle.source)}>{tuningSourceLabel(particle.source)}</Badge>
           <Badge tone="neutral">{particleModeLabel(particle.requested_mode)}</Badge>
         </div>
         {!isAutoParticleMode(particle.requested_mode) && (
           <Banner severity="info" title="Manual particle count">
-            No population override occurs in manual mode:{' '}
-            {formatParticlePopulation(
-              particle.requested_particles,
-              particle.requested_swarm_size,
-              particle.requested_n_swarms,
-            )}{' '}
-            are used.
+            No population override occurs in manual mode: {formatParticleResolution(particle)} are used.
           </Banner>
         )}
         <dl className="review-dl tuning-dl">
           <div>
-            <dt>Requested</dt>
-            <dd className="mono">
-              {formatParticlePopulation(
-                particle.requested_particles,
-                particle.requested_swarm_size,
-                particle.requested_n_swarms,
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>Selected</dt>
-            <dd className="mono">
-              {formatParticlePopulation(
-                particle.selected_particles,
-                particle.selected_swarm_size,
-                particle.selected_n_swarms,
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>Resolution</dt>
+            <dt>Effective particles</dt>
             <dd className="mono">{formatParticleResolution(particle)}</dd>
           </div>
           <div>
-            <dt>Source</dt>
+            <dt>Layout</dt>
+            <dd className="mono">
+              {particle.n_swarms} swarm{particle.n_swarms === 1 ? '' : 's'} × {particle.swarm_size} per swarm ={' '}
+              {formatCompact(particle.total_particles)}
+            </dd>
+          </div>
+          <div>
+            <dt>Requested mode</dt>
+            <dd>{particleModeLabel(particle.requested_mode)}</dd>
+          </div>
+          <div>
+            <dt>{TUNING_LABELS.source}</dt>
             <dd>{tuningSourceLabel(particle.source)}</dd>
           </div>
           <div>
-            <dt>Cache</dt>
+            <dt>{TUNING_LABELS.cache}</dt>
             <dd className="mono">{formatCacheSummary(particle.cache_key, particle.cache_age_seconds)}</dd>
           </div>
           {particle.fallback_reason && (
@@ -190,19 +179,68 @@ export function TuningResolutionDetails({
               <dd>{particle.fallback_reason}</dd>
             </div>
           )}
+          {particle.stop_reason && (
+            <div>
+              <dt>{TUNING_LABELS.stopReason}</dt>
+              <dd>{formatStopReason(particle.stop_reason)}</dd>
+            </div>
+          )}
+          {particle.probe_elapsed_seconds != null && (
+            <div>
+              <dt>Probe elapsed</dt>
+              <dd className="mono">{formatTuningSeconds(particle.probe_elapsed_seconds)}</dd>
+            </div>
+          )}
           <div>
-            <dt>Predicted iteration time</dt>
-            <dd className="mono">{formatTuningSeconds(particle.predicted_iteration_seconds)}</dd>
-          </div>
-          <div>
-            <dt>Predicted throughput</dt>
+            <dt>{TUNING_LABELS.throughput}</dt>
             <dd className="mono">{formatThroughput(particle.predicted_throughput)}</dd>
           </div>
           <div>
-            <dt>Peak memory</dt>
+            <dt>{TUNING_LABELS.estimatedLoIteration}</dt>
+            <dd className="mono">
+              {formatTuningSeconds(particle.predicted_iteration_seconds)} (local-optimisation steps × median local step)
+            </dd>
+          </div>
+          <div>
+            <dt>{TUNING_LABELS.peakMemory}</dt>
             <dd className="mono">{formatPeakMemory(particle.peak_memory_bytes)}</dd>
           </div>
+          {selected && (
+            <div>
+              <dt>{TUNING_LABELS.sampleDispersion}</dt>
+              <dd className="mono">{formatSampleDispersion(selected)}</dd>
+            </div>
+          )}
+          {particle.probe_triton && (
+            <div>
+              <dt>Probe CUDA kernel blocks</dt>
+              <dd className="mono">{formatKernelConfig(particle.probe_triton)}</dd>
+            </div>
+          )}
+          {particle.run_triton && (
+            <div>
+              <dt>Run CUDA kernel blocks</dt>
+              <dd className="mono">{formatKernelConfig(particle.run_triton)}</dd>
+            </div>
+          )}
+          {particle.triton_config_matches_run != null && (
+            <div>
+              <dt>Probe / run kernel blocks</dt>
+              <dd>
+                {particle.triton_config_matches_run ? (
+                  <Badge tone="success">Match</Badge>
+                ) : (
+                  <Badge tone="warning">Different configurations</Badge>
+                )}
+              </dd>
+            </div>
+          )}
         </dl>
+        {mismatch && (
+          <Banner severity="warning" title="Probe and run CUDA kernel blocks differ">
+            {mismatch}
+          </Banner>
+        )}
         <p className="field-hint">
           Candidate measurements: {particle.measurements.count ?? 0} measured ({particle.measurements.succeeded ?? 0}{' '}
           succeeded, {particle.measurements.failed ?? 0} failed).
@@ -212,7 +250,7 @@ export function TuningResolutionDetails({
 
       <div className="tuning-section">
         <div className="tuning-section-head">
-          <h3 className="subhead">Triton block sizes</h3>
+          <h3 className="subhead">CUDA kernel block sizes</h3>
           <Badge tone="neutral">{tritonBlockModeLabel(triton.requested_modes.triton_block_mode)}</Badge>
           <Badge tone="neutral">{intensityBlocksModeLabel(triton.requested_modes.intensity_triton_blocks)}</Badge>
         </div>
@@ -231,16 +269,16 @@ export function TuningResolutionDetails({
           </div>
         </dl>
         {families.length === 0 ? (
-          <p className="field-hint">No per-family Triton provenance was recorded for this resolution.</p>
+          <p className="field-hint">No per-family CUDA kernel provenance was recorded for this resolution.</p>
         ) : (
           <div className="table-scroll">
-            <table className="data-table tuning-table" aria-label="Resolved Triton block sizes by family">
+            <table className="data-table tuning-table" aria-label="Resolved CUDA kernel block sizes by family">
               <thead>
                 <tr>
                   <th>Family</th>
                   <th>Blocks</th>
                   <th>Source</th>
-                  <th>Selected timings</th>
+                  <th>Selected / predicted step</th>
                   <th>Cache / fallback</th>
                 </tr>
               </thead>
@@ -253,14 +291,13 @@ export function TuningResolutionDetails({
                       <Badge tone={tuningSourceTone(family.source)}>{tuningSourceLabel(family.source)}</Badge>
                     </td>
                     <td className="mono">
-                      step {formatTuningSeconds(family.selected_step_seconds ?? family.predicted_step_seconds)} ·
-                      iteration {formatTuningSeconds(family.predicted_iteration_seconds)}
-                      {family.predicted_throughput != null
-                        ? ` · ${formatThroughput(family.predicted_throughput)}`
-                        : ''}
+                      selected step {formatTuningSeconds(family.selected_step_seconds)} · predicted step{' '}
+                      {formatTuningSeconds(family.predicted_step_seconds)}
                     </td>
                     <td>
-                      <span className="mono">{family.cache_key ? formatCacheSummary(family.cache_key, family.cache_age_seconds) : 'No cache entry'}</span>
+                      <span className="mono">
+                        {family.cache_key ? formatCacheSummary(family.cache_key, family.cache_age_seconds) : 'No cache entry'}
+                      </span>
                       {family.fallback_reason && (
                         <div className="tuning-failure">Fallback: {family.fallback_reason}</div>
                       )}
@@ -283,25 +320,122 @@ export function TuningResolutionDetails({
         </Banner>
       )}
 
-      <div className="tuning-limits">
-        <h3 className="subhead">Limitations & manual override</h3>
-        <ul className="plain-list">
-          {LIMITATION_NOTES.map((note) => (
-            <li key={note}>{note}</li>
-          ))}
-        </ul>
+      <p className="field-hint">
+        See <a href="/help/results">Help: performance tuning</a> for how automatic population sizing and CUDA kernel
+        blocks are measured, cached and when fallbacks apply.
+      </p>
+    </div>
+  );
+}
+
+/** Always-visible summary line for a resolved tuning estimate or snapshot. */
+export function TuningPerformanceSummary({
+  resolution,
+  stale = false,
+  totalIterations = null,
+  nLoIters = null,
+}: {
+  resolution: TuningResolution;
+  stale?: boolean;
+  totalIterations?: number | null;
+  nLoIters?: number | null;
+}) {
+  const particle = resolution.particle;
+  const triton = resolution.triton;
+  const totalLoSeconds = estimatedLocalOptimisationTotalSeconds(
+    particle.predicted_iteration_seconds,
+    totalIterations,
+  );
+  const mismatch = formatKernelConfigMismatch(particle);
+  return (
+    <div className="tuning-summary-line">
+      <div className="tuning-summary-head">
+        <span>
+          <strong>{formatParticleResolution(particle)}</strong>
+        </span>
+        <Badge tone={tuningSourceTone(particle.source)}>
+          {tuningSourceLabel(particle.source)}
+          {particle.source === 'cache' && particle.cache_age_seconds != null
+            ? ` · ${formatCacheAge(particle.cache_age_seconds)} old`
+            : ''}
+        </Badge>
+        <Badge tone="neutral">{particleModeLabel(particle.requested_mode)}</Badge>
+        {stale && <Badge tone="warning">Stale</Badge>}
       </div>
+      <dl className="review-dl tuning-dl">
+        <div>
+          <dt>{TUNING_LABELS.throughput}</dt>
+          <dd className="mono">{formatThroughput(particle.predicted_throughput)}</dd>
+        </div>
+        <div>
+          <dt>{TUNING_LABELS.estimatedLoIteration}</dt>
+          <dd className="mono">
+            {formatTuningSeconds(particle.predicted_iteration_seconds)}
+            {nLoIters != null ? ` (${nLoIters} local-optimisation steps × median local step)` : ' (local-optimisation phase only)'}
+          </dd>
+        </div>
+        <div>
+          <dt>{TUNING_LABELS.totalLoTime}</dt>
+          <dd className="mono">
+            {totalLoSeconds != null && totalIterations != null
+              ? `≈ ${formatDuration(totalLoSeconds)} for ${formatCompact(totalIterations)} iterations`
+              : '—'}
+            <span className="muted"> · local-optimisation phase only; excludes LR search and PSO updates</span>
+          </dd>
+        </div>
+        <div>
+          <dt>{TUNING_LABELS.peakMemory}</dt>
+          <dd className="mono">{formatPeakMemory(particle.peak_memory_bytes)}</dd>
+        </div>
+        <div>
+          <dt>CUDA kernel blocks</dt>
+          <dd className="mono">
+            sample block {triton.triton_block_s} · intensity blocks{' '}
+            {triton.intensity_blocks.length ? triton.intensity_blocks.join(', ') : '—'} · fast trig{' '}
+            {triton.fast_trig ? 'on' : 'off'}
+          </dd>
+        </div>
+        {particle.stop_reason && (
+          <div>
+            <dt>{TUNING_LABELS.stopReason}</dt>
+            <dd>{formatStopReason(particle.stop_reason)}</dd>
+          </div>
+        )}
+        {particle.probe_elapsed_seconds != null && (
+          <div>
+            <dt>Probe duration</dt>
+            <dd className="mono">{formatTuningSeconds(particle.probe_elapsed_seconds)}</dd>
+          </div>
+        )}
+        {particle.selected_measurement && (
+          <div>
+            <dt>{TUNING_LABELS.sampleDispersion}</dt>
+            <dd className="mono">{formatSampleDispersion(particle.selected_measurement)}</dd>
+          </div>
+        )}
+        {particle.cache_key && (
+          <div>
+            <dt>{TUNING_LABELS.cache}</dt>
+            <dd className="mono">{formatCacheSummary(particle.cache_key, particle.cache_age_seconds)}</dd>
+          </div>
+        )}
+      </dl>
+      {mismatch && (
+        <Banner severity="warning" title="Probe and run CUDA kernel blocks differ">
+          {mismatch}
+        </Banner>
+      )}
     </div>
   );
 }
 
 /**
- * Setup tuning panel with preflight estimate/recompute actions and the current
- * resolution details. It never mutates or saves the draft.
+ * Setup Performance check panel with preflight estimate/recompute actions and the
+ * current resolution. It never mutates or saves the draft and never auto-runs.
  */
 export function TuningEstimatePanel({
-  title = 'Throughput & Triton estimate',
-  subtitle = 'Preflight resolution of auto particle count and Triton block modes. Estimating does not launch a run or change the draft.',
+  title = 'Performance check',
+  subtitle,
   className,
 }: {
   title?: string;
@@ -319,24 +453,39 @@ export function TuningEstimatePanel({
     estimateTuning,
   } = useApp();
   if (!draft) return null;
-  const current = isCurrentTuningEstimate(tuningEstimate, workspaceId, draft);
-  const stale = Boolean(tuningEstimate) && !current;
-  const response = current ? tuningEstimate.response : null;
+  const { response, stale } = selectTuningEstimate(tuningEstimate, workspaceId, draft);
   const settings = draft.settings ?? {};
   const particleMode = settings.pso?.particle_count_mode ?? 'manual';
   const tritonBlockMode = settings.backend?.triton_block_mode ?? 'auto';
   const intensityMode = settings.backend?.intensity_triton_blocks ?? 'auto';
-  const autoRequested = isAutoParticleMode(particleMode) || isAutoTritonRequested(tritonBlockMode, intensityMode);
-  const tuningIssues: Issue[] = (validation?.issues ?? []).filter((issue) =>
+  const autoRequested = isAutoParticleMode(particleMode) || tritonBlockMode === 'auto' || intensityMode === 'auto';
+  const issues = validation?.issues ?? [];
+  const blockingIssues = issues.filter((issue) => issue.severity === 'error' || issue.requires_ack);
+  const validationReady = Boolean(validation?.ready) && blockingIssues.length === 0;
+  const tuningIssues: Issue[] = issues.filter((issue) =>
     ['particle_tuning_unsupported', 'triton_auto_fallback'].includes(issue.code),
   );
   const hasAction = typeof estimateTuning === 'function';
+  const totalIterations = Number(settings.run?.n_GALLOP_runs ?? 0) * Number(settings.run?.n_GALLOP_iters ?? 0);
+  const nLoIters = Number(settings.optimiser?.n_LO_iters ?? 0) || null;
+  const probeSeconds = Number(settings.pso?.auto_probe_seconds ?? 30);
+  const effectiveSubtitle =
+    subtitle ??
+    `Resolves automatic particle count and CUDA kernel block sizes for this structure and device. Takes up to ~${
+      Number.isFinite(probeSeconds) ? probeSeconds : 30
+    } s when probing; does not launch a run or change the draft.`;
+  const resolution = response?.resolution ?? null;
+  const warnings = Array.from(
+    new Set([...(resolution?.warnings ?? []), ...(response?.warnings ?? [])].filter(Boolean)),
+  );
+  const baselineParticles = effectiveParticleSummary(settings, resolution, { stale });
+  const baselineKernels = effectiveKernelSummary(settings, resolution);
 
   return (
     <Card
       className={classNames('tuning-estimate-card', className)}
       title={title}
-      subtitle={subtitle}
+      subtitle={effectiveSubtitle}
       actions={
         hasAction ? (
           <>
@@ -345,18 +494,19 @@ export function TuningEstimatePanel({
               variant="secondary"
               icon="sparkle"
               loading={tuningEstimateLoading}
+              disabled={!validationReady || tuningEstimateLoading}
               onClick={() => void estimateTuning(false)}
             >
-              Estimate throughput
+              Estimate
             </Button>
             <Button
               size="sm"
               variant="ghost"
               icon="refresh"
-              disabled={tuningEstimateLoading}
+              disabled={!validationReady || tuningEstimateLoading}
               onClick={() => void estimateTuning(true)}
             >
-              Recompute
+              Recompute ignoring cache
             </Button>
           </>
         ) : null
@@ -367,32 +517,37 @@ export function TuningEstimatePanel({
           Particle count: <strong>{particleModeLabel(particleMode)}</strong>
         </span>
         <span>
-          Triton sample blocks: <strong>{tritonBlockModeLabel(tritonBlockMode)}</strong>
+          CUDA kernel block sizes: <strong>{tritonBlockModeLabel(tritonBlockMode)}</strong>
         </span>
         <span>
-          Intensity blocks: <strong>{intensityBlocksModeLabel(intensityMode)}</strong>
+          Intensity CUDA kernel blocks: <strong>{intensityBlocksModeLabel(intensityMode)}</strong>
         </span>
       </div>
+      {hasAction && (
+        <p className="field-hint">
+          Estimate reuses cached probe results when available; Recompute ignoring cache forces a fresh measurement.
+          {!validationReady && ' Resolve blocking issues before estimating performance.'}
+        </p>
+      )}
       {!autoRequested && (
         <Banner severity="info" title="Manual tuning requested">
-          Manual modes are selected: no probe or population override occurs. Use the buttons above to preview the
-          resolved defaults without launching a run.
+          Manual modes are selected: no probe or population override occurs. Estimate still previews the configured
+          particle count and tested CUDA kernel blocks without launching a run.
         </Banner>
       )}
-      {autoRequested && (
+      {autoRequested && !resolution && (
         <p className="field-hint">
-          Automatic modes resolve before timed iterations during run preparation, using the prepared structure and
-          resolved device. Manual overrides always win, and resolved concrete values plus provenance are recorded on the
-          run snapshot.
+          Automatic modes resolve during run preparation unless you run Estimate here. Manual overrides always win, and
+          resolved values plus provenance are recorded on the run snapshot.
         </p>
       )}
       {tuningEstimateLoading && (
         <p className="field-hint" role="status">
-          Estimating throughput for this structure and device…
+          Estimating performance for this structure and device…
         </p>
       )}
       {tuningEstimateError && (
-        <Banner severity="danger" title="Could not estimate tuning">
+        <Banner severity="danger" title="Could not estimate performance">
           <p>{tuningEstimateError}</p>
           {tuningEstimateIssues.length > 0 && <IssueList issues={tuningEstimateIssues} compact />}
         </Banner>
@@ -403,19 +558,55 @@ export function TuningEstimatePanel({
         </div>
       )}
       {stale && !tuningEstimateLoading && (
-        <Banner severity="info" title="Estimate is from an earlier draft">
-          The draft settings or workspace changed after the last estimate. Run Estimate throughput again to refresh the
-          resolution shown below.
+        <Banner severity="warning" title="Estimate is stale">
+          Performance-relevant settings changed after this estimate. The last result is kept below; select Estimate to
+          refresh (cache reused when valid) or Recompute ignoring cache for a fresh probe.
         </Banner>
       )}
-      {response ? (
-        <TuningResolutionDetails resolution={response.resolution} warnings={response.warnings} />
+      {warnings.length > 0 && (
+        <Banner severity="warning" title="Performance tuning warnings">
+          <ul className="plain-list">
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </Banner>
+      )}
+      {resolution ? (
+        <>
+          <TuningPerformanceSummary
+            resolution={resolution}
+            stale={stale}
+            totalIterations={totalIterations || null}
+            nLoIters={nLoIters}
+          />
+          <details className="tuning-disclosure">
+            <summary>How these numbers were measured</summary>
+            <TuningResolutionDetails resolution={resolution} />
+          </details>
+        </>
       ) : (
         !tuningEstimateLoading && (
-          <p className="field-hint">
-            No estimate has been computed for the current draft. Run Estimate throughput for the measured curve and
-            provenance; automatic modes otherwise resolve during run preparation and are recorded in provenance.
-          </p>
+          <div className="tuning-baseline">
+            <dl className="review-dl tuning-dl">
+              <div>
+                <dt>Particles</dt>
+                <dd className="mono">
+                  {baselineParticles.text}
+                  {baselineParticles.sourceLabel ? ` · ${baselineParticles.sourceLabel}` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt>CUDA kernel blocks</dt>
+                <dd className="mono">{baselineKernels.text}</dd>
+              </div>
+            </dl>
+            <p className="field-hint">
+              No performance estimate has been computed for the current draft. Run Estimate to measure candidate
+              throughput and resolve automatic modes before launch; automatic modes otherwise resolve during run
+              preparation.
+            </p>
+          </div>
         )
       )}
     </Card>

@@ -333,7 +333,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
       <div className="step-footer-nav">
         <span />
         <Button variant="primary" iconAfter="arrow-right" onClick={onNext}>
-          Continue to Run settings
+          Continue to Search & hardware
         </Button>
       </div>
     </div>

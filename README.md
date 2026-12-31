@@ -136,11 +136,13 @@ This starts a local FastAPI server on `127.0.0.1` and opens the browser UI unles
 
 See **[ui/README.md](ui/README.md)** for the current interface guide, screens, workspace layout, command-line flags, development setup and remote-access notes.
 
-#### **Auto-tuning particle count and CUDA kernel blocks in the browser UI**
+#### **Performance tuning: particles and CUDA kernel blocks in the browser UI**
 
-Run settings expose tuning modes in addition to manual values; manual/default
-overrides always win. Both particle-count auto-tuning and CUDA kernel block
-auto-tuning are enabled by default:
+Search & hardware exposes a Standard-level master switch, **Performance tuning:
+Auto (recommended)**, which is on by default and controls both particle-count
+auto-tuning and CUDA kernel block auto-tuning. Individual overrides live under
+Advanced/Expert; mixed modes show a **Custom** status and the master switch can
+re-enable all Auto or turn all off. Manual/default overrides always win.
 
 - `pso.particle_count_mode = auto_throughput` (the default; `manual` remains
   selectable) optimises per-local-optimiser-step throughput
@@ -148,35 +150,54 @@ auto-tuning are enabled by default:
   settings and single CUDA device. It probes a fixed whole-swarm grid
   independent of the hidden manual `n_swarms`, keeps particles per swarm
   (`swarm_size`) fixed and selects the smallest candidate within 5% of the
-  observed maximum per-step throughput. On CPU, multi-GPU or unsupported
-  contexts, and on any probe/runtime failure, it falls back to the configured
-  counts with a non-blocking warning and fallback provenance. In Auto mode the
-  manual `n_swarms` value is ignored for candidates, cache keys and selection;
-  v1 does not add internal local-step chunking or multi-GPU tuning.
+  observed maximum per-step throughput. In Auto mode the manual `n_swarms`
+  field is hidden and ignored for candidates, cache keys and selection; Plan,
+  the readiness rail and Review display the effective population as
+  `total particles (n swarms × particles per swarm)` (or `Auto — <size> per
+  swarm` before an estimate). On CPU, multi-GPU or unsupported contexts, and on
+  any probe/runtime failure, it falls back to the configured counts with a
+  non-blocking warning and fallback provenance. v1 does not add internal
+  local-step chunking or multi-GPU tuning.
 - `backend.triton_block_mode = auto` and
   `backend.intensity_triton_blocks = auto` are the defaults and tune fused
   CUDA kernel block sizes for this structure and device. Manual sample blocks
   and tested-default intensity blocks remain selectable; on CPU, reference
   backends or unsupported hardware auto falls back to tested defaults with
-  warnings.
+  warnings. User-facing labels say “CUDA kernel block sizes”; `triton_*`
+  remains an internal technical identifier.
 
-Setup provides **Estimate throughput** and **Recompute** actions that resolve the
-current draft without launching a run or changing the draft, showing the
-measured candidate table, active effective population, source
-(manual/cache/probe/fallback), cache key/age, local-optimisation-phase predicted
-time, per-step throughput, peak memory, sample counts/dispersion, stop reason,
-probe versus run CUDA kernel blocks and per-family blocks. Probe results are
-cached under the workspace `tuning_cache/` using content-only structure
-fingerprints, deterministic backend metadata and all Triton/backend settings, so
-an estimate is reusable by the actual run when settings match and any
-Triton/backend setting change invalidates it. Resolved concrete values and
-provenance are frozen into the run snapshot at preparation/launch; the
-particle probe is measured with the configured sample block and default
-intensity blocks, so when automatic Triton block resolution later selects
-different blocks both the probe and run block configurations are recorded and
-compared (`triton_config_matches_run`). The run
-monitor shows a tuning preparation phase and a persistent provenance panel with
-any fallback warnings.
+The **Performance check** panel resolves the current draft without launching a
+run, changing the draft or running automatically when Review opens. **Estimate**
+reuses cached probe results when available; **Recompute ignoring cache** forces a
+fresh probe (up to the configured probe time budget). Both are disabled while
+blocking validation issues remain. The summary shows effective particles,
+throughput per local step, estimated local-optimisation time per iteration
+(`n_LO_iters × median local step`), total estimated local-optimisation time
+with the local-phase caveat, peak memory, source/cache age, stopping reason,
+sample count/dispersion (MAD/range), probe-versus-run CUDA kernel block match
+warnings, and the measured candidate/family tables behind a disclosure. The
+last estimate stays visible and is marked stale when performance-relevant
+settings change; harmless edits such as structure name, seed or run/iteration
+counts do not invalidate it. Probe results are cached under the workspace
+`tuning_cache/` using content-only structure fingerprints, deterministic
+backend metadata and all backend/CUDA kernel settings, so an estimate is
+reusable by the actual run when settings match and any backend/kernel setting
+change invalidates it. Resolved effective values and provenance are frozen into
+the run snapshot at preparation/launch; the particle probe is measured with the
+configured sample block and default intensity blocks, so when automatic CUDA
+kernel block resolution later selects different blocks both configurations are
+recorded and compared (`triton_config_matches_run`). The run monitor shows a
+tuning preparation phase (also in the active-run pill) and a **Performance
+tuning** card that is collapsed to a summary line by default, opens
+automatically on fallback/warnings and is suppressed when no tuning work
+occurred.
+
+Presets store full settings documents. Saving a preset while the draft has
+restraints and/or a collection temperature set warns and lets you exclude
+either or both from the saved preset (without changing the draft). Applying a
+preset previews fields the preset sets, fields that will be reset to defaults,
+launch-option changes, and warnings before removing restraints, temperature or
+automatic tuning modes; applying can be undone from the toast.
 
 ### **Run _GALLOP_ via Python scripts / Jupyter notebooks**
 

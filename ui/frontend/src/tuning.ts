@@ -7,9 +7,12 @@
  */
 import type {
   Draft,
+  Issue,
   RunSnapshot,
   TuningEstimateResponse,
+  TuningKernelConfig,
   TuningMeasurement,
+  TuningParticleSummary,
   TuningResolution,
   TuningSource,
 } from './types';
@@ -21,6 +24,22 @@ export interface StoredTuningEstimate {
   draftKey: string;
   response: TuningEstimateResponse;
 }
+
+/** Issue codes emitted by validation for tuning-mode fallbacks. */
+export const TUNING_ISSUE_CODES = ['particle_tuning_unsupported', 'triton_auto_fallback'];
+
+/** User-facing metric labels shared by the Performance check panel and monitor. */
+export const TUNING_LABELS = {
+  masterSwitch: 'Performance tuning: Auto (recommended)',
+  throughput: 'Throughput (per local step)',
+  estimatedLoIteration: 'Estimated local-optimisation time per iteration',
+  totalLoTime: 'Total estimated local-optimisation time',
+  peakMemory: 'Peak memory',
+  stopReason: 'Stopping reason',
+  sampleDispersion: 'Samples / dispersion',
+  cache: 'Cache',
+  source: 'Source',
+} as const;
 
 const SOURCE_LABELS: Record<string, string> = {
   default: 'Default',
@@ -52,24 +71,25 @@ export function tuningSourceTone(source: string | null | undefined): 'neutral' |
   }
 }
 
-/** Return the requested particle-count mode label used in setup summaries. */
+/** Return the friendly particle-count mode label used in summaries. */
 export function particleModeLabel(mode: string | null | undefined): string {
-  if (mode === 'auto_throughput') return 'Auto (throughput probe)';
+  if (mode === 'auto_throughput') return 'Auto';
   if (mode === 'manual') return 'Manual';
   return mode || '—';
 }
 
-/** Return the requested sample-block mode label used in setup summaries. */
+/** Return the friendly CUDA kernel sample-block mode label used in summaries. */
 export function tritonBlockModeLabel(mode: string | null | undefined): string {
-  if (mode === 'auto') return 'Auto (per-family probe)';
+  if (mode === 'auto') return 'Auto';
   if (mode === 'manual') return 'Manual';
   return mode || '—';
 }
 
-/** Return the requested intensity-block mode label used in setup summaries. */
+/** Return the friendly intensity CUDA kernel block mode label used in summaries. */
 export function intensityBlocksModeLabel(mode: string | null | undefined): string {
-  if (mode === 'auto') return 'Auto (per-family probe)';
+  if (mode === 'auto') return 'Auto';
   if (mode === 'default') return 'Tested defaults';
+  if (mode === 'manual') return 'Manual';
   return mode || '—';
 }
 
@@ -78,7 +98,7 @@ export function isAutoParticleMode(mode: string | null | undefined): boolean {
   return mode === 'auto_throughput';
 }
 
-/** Return whether either Triton block mode enables automatic block tuning. */
+/** Return whether either CUDA kernel block mode enables automatic block tuning. */
 export function isAutoTritonRequested(
   blockMode: string | null | undefined,
   intensityMode: string | null | undefined,
@@ -86,15 +106,70 @@ export function isAutoTritonRequested(
   return blockMode === 'auto' || intensityMode === 'auto';
 }
 
-/** Format particles per second for selected measurements, or an em dash when unmodelled. */
-export function formatThroughput(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—';
-  return `${formatNumber(value, 0)} particles/s`;
+/** Return whether an issue belongs to tuning-mode validation rather than generic settings. */
+export function isTuningIssue(issue: Issue): boolean {
+  return TUNING_ISSUE_CODES.includes(issue.code);
 }
 
-/** Format a measured step or full-iteration duration in seconds. */
+/** Read the three tuning modes requested by a settings document. */
+export function requestedTuningModes(settings: Record<string, any> | null | undefined): {
+  particle: string;
+  tritonBlock: string;
+  intensityBlocks: string;
+} {
+  const pso = settings?.pso ?? {};
+  const backend = settings?.backend ?? {};
+  return {
+    particle: String(pso.particle_count_mode ?? 'manual'),
+    tritonBlock: String(backend.triton_block_mode ?? 'auto'),
+    intensityBlocks: String(backend.intensity_triton_blocks ?? 'auto'),
+  };
+}
+
+/** Return the combined state of the three tuning modes: all auto, all manual, or custom. */
+export function tuningMasterState(settings: Record<string, any> | null | undefined): 'auto' | 'manual' | 'custom' {
+  const modes = requestedTuningModes(settings);
+  const allAuto =
+    modes.particle === 'auto_throughput' && modes.tritonBlock === 'auto' && modes.intensityBlocks === 'auto';
+  const allManual =
+    modes.particle === 'manual' && modes.tritonBlock === 'manual' && modes.intensityBlocks === 'default';
+  if (allAuto) return 'auto';
+  if (allManual) return 'manual';
+  return 'custom';
+}
+
+/** Return the settings updates applied by the Standard-level Performance tuning master switch. */
+export function tuningMasterUpdates(enabled: boolean): { path: string; value: string }[] {
+  return [
+    { path: 'pso.particle_count_mode', value: enabled ? 'auto_throughput' : 'manual' },
+    { path: 'backend.triton_block_mode', value: enabled ? 'auto' : 'manual' },
+    { path: 'backend.intensity_triton_blocks', value: enabled ? 'auto' : 'default' },
+  ];
+}
+
+/** Return a concise label for the master switch state. */
+export function tuningMasterStateLabel(state: 'auto' | 'manual' | 'custom'): string {
+  if (state === 'auto') return 'Auto';
+  if (state === 'manual') return 'Manual';
+  return 'Custom';
+}
+
+/** Format per-local-optimiser-step particle throughput. */
+export function formatThroughput(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${formatNumber(value, 0)} particles/s per local step`;
+}
+
+/** Format a measured local step or estimated local-optimisation duration in seconds. */
 export function formatTuningSeconds(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—';
+  return formatDuration(value);
+}
+
+/** Format a sub-second dispersion value (MAD or range) without losing resolution. */
+export function formatTuningDispersion(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (value < 0.1) return `${Math.max(0, Math.round(value * 1000))} ms`;
   return formatDuration(value);
 }
 
@@ -108,6 +183,74 @@ export function formatCacheAge(seconds: number | null | undefined): string {
 export function formatPeakMemory(bytes: number | null | undefined): string {
   if (bytes == null || !Number.isFinite(bytes)) return '—';
   return formatBytes(bytes);
+}
+
+/** Format the probe stop reason recorded by particle auto tuning. */
+export function formatStopReason(reason: string | null | undefined): string {
+  if (!reason) return '—';
+  const labels: Record<string, string> = {
+    completed: 'Completed candidate sweep',
+    plateau: 'Stopped at throughput plateau',
+    memory_budget: 'Stopped at memory budget',
+    out_of_memory: 'Stopped after out-of-memory candidate',
+    time_budget: 'Stopped at probe time budget',
+    insufficient_samples: 'Stopped: insufficient timed samples',
+    candidate_error: 'Stopped: candidate error',
+  };
+  return labels[reason] ?? reason.replace(/_/g, ' ');
+}
+
+/** Format the sample count and measured step-time dispersion for one measurement. */
+export function formatSampleDispersion(measurement: TuningMeasurement | null | undefined): string {
+  if (!measurement) return '—';
+  const parts: string[] = [];
+  if (measurement.sample_count != null) {
+    parts.push(`${measurement.sample_count} sample${measurement.sample_count === 1 ? '' : 's'}`);
+  }
+  if (measurement.step_time_mad_seconds != null) {
+    parts.push(`MAD ${formatTuningDispersion(measurement.step_time_mad_seconds)}`);
+  }
+  if (measurement.step_time_range_seconds != null) {
+    parts.push(`range ${formatTuningDispersion(measurement.step_time_range_seconds)}`);
+  }
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+/** Format a CUDA kernel block configuration (probe or run). */
+export function formatKernelConfig(config: TuningKernelConfig | null | undefined): string {
+  if (!config) return '—';
+  const parts: string[] = [];
+  if (config.triton_block_s != null) parts.push(`block ${config.triton_block_s}`);
+  if (config.intensity_blocks != null) {
+    parts.push(`intensity ${config.intensity_blocks.length ? config.intensity_blocks.join(', ') : '—'}`);
+  }
+  if (config.fast_trig != null) parts.push(`fast trig ${config.fast_trig ? 'on' : 'off'}`);
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+/** Return whether the particle probe and the actual run used different CUDA kernel blocks. */
+export function tritonConfigMismatch(particle: TuningParticleSummary | null | undefined): boolean {
+  return Boolean(particle && particle.triton_config_matches_run === false);
+}
+
+/** Return a warning sentence when probe and run CUDA kernel blocks differ, otherwise null. */
+export function formatKernelConfigMismatch(particle: TuningParticleSummary | null | undefined): string | null {
+  if (!particle || particle.triton_config_matches_run !== false) return null;
+  return (
+    `The particle probe measured ${formatKernelConfig(particle.probe_triton)}, while the run uses ` +
+    `${formatKernelConfig(particle.run_triton)} (different CUDA kernel block configurations). ` +
+    'Predicted timings were measured with the probe configuration.'
+  );
+}
+
+/** Compute total estimated local-optimisation time from per-iteration and iteration count. */
+export function estimatedLocalOptimisationTotalSeconds(
+  predictedIterationSeconds: number | null | undefined,
+  totalIterations: number | null | undefined,
+): number | null {
+  if (predictedIterationSeconds == null || !Number.isFinite(predictedIterationSeconds)) return null;
+  if (totalIterations == null || !Number.isFinite(totalIterations) || totalIterations <= 0) return null;
+  return predictedIterationSeconds * totalIterations;
 }
 
 /** Return whether a candidate measurement is the selected particle population. */
@@ -144,92 +287,240 @@ export function snapshotRequestedModes(
   };
 }
 
-/** Build a stable key for the draft payload sent to the estimate endpoint. */
-export function tuningDraftKey(draft: Draft | null | undefined): string {
-  if (!draft) return '';
-  return JSON.stringify(draft);
+/** Return whether a snapshot's tuning modes required any tuning work (probe, cache or fallback). */
+export function snapshotTuningPerformed(
+  snapshot: RunSnapshot,
+  resolution: TuningResolution | null,
+): boolean {
+  if (resolution) {
+    if (resolution.tuning_performed) return true;
+    return (
+      isAutoParticleMode(resolution.requested_modes.particle_count_mode) ||
+      isAutoTritonRequested(
+        resolution.requested_modes.triton_block_mode,
+        resolution.requested_modes.intensity_triton_blocks,
+      ) ||
+      tuningHasFallback(resolution)
+    );
+  }
+  const summary = snapshot.settings_summary ?? {};
+  if (summary.tuning_performed === true) return true;
+  const hasModeInfo =
+    'particle_count_mode' in summary ||
+    'triton_block_mode' in summary ||
+    'intensity_triton_blocks' in summary;
+  if (!hasModeInfo) return false;
+  const modes = snapshotRequestedModes(snapshot, null);
+  return isAutoParticleMode(modes.particle) || isAutoTritonRequested(modes.tritonBlock, modes.intensityBlocks);
 }
 
-/** Return whether an estimate record matches the current workspace and draft. */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(',')}}`;
+}
+
+function pickKeys(source: Record<string, any> | null | undefined): Record<string, any> {
+  const result: Record<string, any> = {};
+  if (!source || typeof source !== 'object') return result;
+  for (const key of Object.keys(source).sort()) result[key] = source[key];
+  return result;
+}
+
+/**
+ * Build the staleness key for tuning estimates from performance-relevant draft inputs.
+ *
+ * Device/backend/kernel, particle/Swarm, reflections/profile/loss/local-optimiser
+ * settings, restraints and the parsed input files affect probe results. Harmless
+ * fields such as structure name, seed, run/iteration counts and collection
+ * temperature are deliberately ignored so editing them does not discard a
+ * reusable estimate.
+ */
+export function tuningPerformanceKey(draft: Draft | null | undefined): string {
+  if (!draft) return '';
+  const settings = draft.settings ?? {};
+  const files = (draft.files ?? [])
+    .map((file) => ({ role: file.role, sha256: file.sha256, original_name: file.original_name }))
+    .sort((left, right) => `${left.role}:${left.sha256}:${left.original_name}`.localeCompare(`${right.role}:${right.sha256}:${right.original_name}`));
+  const relevant = {
+    program: draft.program ?? null,
+    files,
+    h_torsion_choice: draft.h_torsion_choice ?? null,
+    run: {
+      device: settings.run?.device ?? null,
+      particle_division: settings.run?.particle_division ?? null,
+    },
+    structure: {
+      ignore_H_atoms: settings.structure?.ignore_H_atoms ?? null,
+    },
+    calculation: pickKeys(settings.calculation),
+    optimiser: pickKeys(settings.optimiser),
+    pso: pickKeys(settings.pso),
+    backend: pickKeys(settings.backend),
+    launch: {
+      profile: draft.launch?.profile ?? false,
+      step: draft.launch?.step ?? 1,
+    },
+  };
+  return stableStringify(relevant);
+}
+
+/** Build the key used to detect whether a stored estimate still matches the draft. */
+export function tuningDraftKey(draft: Draft | null | undefined): string {
+  return tuningPerformanceKey(draft);
+}
+
+/** Return whether an estimate record matches the current workspace and performance key. */
 export function isCurrentTuningEstimate(
   record: StoredTuningEstimate | null | undefined,
   workspaceId: string | null | undefined,
   draft: Draft | null | undefined,
 ): record is StoredTuningEstimate {
   if (!record || !workspaceId) return false;
-  return record.workspaceId === workspaceId && record.draftKey === tuningDraftKey(draft);
+  return record.workspaceId === workspaceId && record.draftKey === tuningPerformanceKey(draft);
 }
 
 function isRecord(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function optionalFiniteNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return value;
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null;
+}
+
+function parseKernelConfig(value: unknown): TuningKernelConfig | null {
+  if (!isRecord(value)) return null;
+  return {
+    triton_block_s: optionalFiniteNumber(value.triton_block_s),
+    intensity_blocks: Array.isArray(value.intensity_blocks)
+      ? value.intensity_blocks
+          .map((item: unknown) => Number(item))
+          .filter((item: number) => Number.isFinite(item))
+      : null,
+    fast_trig: typeof value.fast_trig === 'boolean' ? value.fast_trig : null,
+  };
+}
+
+function parseMeasurement(value: unknown): TuningMeasurement | null {
+  if (!isRecord(value)) return null;
+  const candidate = Number(value.candidate);
+  if (!Number.isFinite(candidate)) return null;
+  return {
+    candidate,
+    throughput: optionalFiniteNumber(value.throughput),
+    step_time_seconds: optionalFiniteNumber(value.step_time_seconds),
+    predicted_iteration_seconds: optionalFiniteNumber(value.predicted_iteration_seconds),
+    peak_memory_bytes: optionalFiniteNumber(value.peak_memory_bytes),
+    sample_count: optionalFiniteNumber(value.sample_count),
+    step_time_mad_seconds: optionalFiniteNumber(value.step_time_mad_seconds),
+    step_time_range_seconds: optionalFiniteNumber(value.step_time_range_seconds),
+    succeeded: Boolean(value.succeeded),
+    failure_reason: optionalString(value.failure_reason),
+  };
+}
+
+function parseMeasurements(value: unknown): TuningParticleSummary['measurements'] {
+  if (!isRecord(value)) return { count: 0, succeeded: 0, failed: 0, candidates: [] };
+  return {
+    count: Number(value.count ?? 0),
+    succeeded: Number(value.succeeded ?? 0),
+    failed: Number(value.failed ?? 0),
+    candidates: Array.isArray(value.candidates)
+      ? value.candidates
+          .map((item: unknown) => parseMeasurement(item))
+          .filter((item: TuningMeasurement | null): item is TuningMeasurement => item != null)
+      : [],
+  };
+}
+
 /** Validate that a snapshot metadata payload looks like a tuning resolution object. */
 export function parseTuningResolution(value: unknown): TuningResolution | null {
   if (!isRecord(value)) return null;
   if (!isRecord(value.particle) || !isRecord(value.triton) || !isRecord(value.requested_modes)) return null;
-  if (typeof value.particle.selected_particles !== 'number') return null;
-  if (typeof value.triton.triton_block_s !== 'number') return null;
+  const rawParticle = value.particle;
+  const swarmSizeRaw = rawParticle.swarm_size ?? rawParticle.selected_swarm_size;
+  const nSwarmsRaw = rawParticle.n_swarms ?? rawParticle.selected_n_swarms;
+  const totalRaw = rawParticle.total_particles ?? rawParticle.selected_particles;
+  const swarmSize = Number(swarmSizeRaw);
+  let nSwarms = Number(nSwarmsRaw);
+  let totalParticles = Number(totalRaw);
+  if (!Number.isFinite(totalParticles) && Number.isFinite(swarmSize) && Number.isFinite(nSwarms)) {
+    totalParticles = swarmSize * nSwarms;
+  }
+  if (!Number.isFinite(nSwarms) && Number.isFinite(swarmSize) && swarmSize > 0 && Number.isFinite(totalParticles)) {
+    nSwarms = totalParticles / swarmSize;
+  }
+  if (!Number.isFinite(totalParticles) || !Number.isFinite(swarmSize) || !Number.isFinite(nSwarms)) return null;
+  const tritonBlock = optionalFiniteNumber(value.triton.triton_block_s);
+  if (tritonBlock == null) return null;
+  const tritonRequestedModes = isRecord(value.triton.requested_modes) ? value.triton.requested_modes : {};
+  const requestedModesSource = value.requested_modes;
   const normalized: TuningResolution = {
     requested_modes: {
-      particle_count_mode: String(value.requested_modes.particle_count_mode ?? 'manual'),
-      triton_block_mode: String(value.requested_modes.triton_block_mode ?? 'auto'),
-      intensity_triton_blocks: String(value.requested_modes.intensity_triton_blocks ?? 'auto'),
+      particle_count_mode: String(
+        requestedModesSource.particle_count_mode ?? rawParticle.requested_mode ?? 'manual',
+      ),
+      triton_block_mode: String(
+        requestedModesSource.triton_block_mode ?? tritonRequestedModes.triton_block_mode ?? 'auto',
+      ),
+      intensity_triton_blocks: String(
+        requestedModesSource.intensity_triton_blocks ?? tritonRequestedModes.intensity_triton_blocks ?? 'auto',
+      ),
     },
     cache_dir_present: Boolean(value.cache_dir_present),
     cache_dir: typeof value.cache_dir === 'string' ? value.cache_dir : null,
     tuning_performed: Boolean(value.tuning_performed),
     particle: {
-      requested_mode: String(value.particle.requested_mode ?? value.requested_modes.particle_count_mode ?? 'manual'),
-      requested_n_swarms: Number(value.particle.requested_n_swarms ?? 0),
-      requested_swarm_size: Number(value.particle.requested_swarm_size ?? 0),
-      requested_particles: Number(value.particle.requested_particles ?? 0),
-      selected_n_swarms: Number(value.particle.selected_n_swarms ?? 0),
-      selected_swarm_size: Number(value.particle.selected_swarm_size ?? 0),
-      selected_particles: Number(value.particle.selected_particles),
-      source: String(value.particle.source ?? 'manual') as TuningSource,
-      cache_key: typeof value.particle.cache_key === 'string' ? value.particle.cache_key : null,
-      cache_age_seconds:
-        typeof value.particle.cache_age_seconds === 'number' ? value.particle.cache_age_seconds : null,
-      fallback_reason: typeof value.particle.fallback_reason === 'string' ? value.particle.fallback_reason : null,
-      predicted_iteration_seconds:
-        typeof value.particle.predicted_iteration_seconds === 'number'
-          ? value.particle.predicted_iteration_seconds
+      requested_mode: String(
+        rawParticle.requested_mode ?? requestedModesSource.particle_count_mode ?? 'manual',
+      ),
+      source: String(rawParticle.source ?? 'manual') as TuningSource,
+      n_swarms: Math.round(nSwarms),
+      swarm_size: Math.round(swarmSize),
+      total_particles: Math.round(totalParticles),
+      cache_key: optionalString(rawParticle.cache_key),
+      cache_age_seconds: optionalFiniteNumber(rawParticle.cache_age_seconds),
+      fallback_reason: optionalString(rawParticle.fallback_reason),
+      predicted_iteration_seconds: optionalFiniteNumber(rawParticle.predicted_iteration_seconds),
+      predicted_iteration_scope: optionalString(rawParticle.predicted_iteration_scope),
+      predicted_throughput: optionalFiniteNumber(rawParticle.predicted_throughput),
+      peak_memory_bytes: optionalFiniteNumber(rawParticle.peak_memory_bytes),
+      stop_reason: optionalString(rawParticle.stop_reason),
+      probe_elapsed_seconds: optionalFiniteNumber(rawParticle.probe_elapsed_seconds),
+      probe_triton: parseKernelConfig(rawParticle.probe_triton),
+      run_triton: parseKernelConfig(rawParticle.run_triton),
+      triton_config_matches_run:
+        typeof rawParticle.triton_config_matches_run === 'boolean'
+          ? rawParticle.triton_config_matches_run
           : null,
-      predicted_throughput:
-        typeof value.particle.predicted_throughput === 'number' ? value.particle.predicted_throughput : null,
-      peak_memory_bytes:
-        typeof value.particle.peak_memory_bytes === 'number' ? value.particle.peak_memory_bytes : null,
-      selected_measurement: isRecord(value.particle.selected_measurement)
-        ? (value.particle.selected_measurement as TuningMeasurement)
-        : null,
-      measurements: isRecord(value.particle.measurements)
-        ? {
-            count: Number(value.particle.measurements.count ?? 0),
-            succeeded: Number(value.particle.measurements.succeeded ?? 0),
-            failed: Number(value.particle.measurements.failed ?? 0),
-            candidates: Array.isArray(value.particle.measurements.candidates)
-              ? (value.particle.measurements.candidates as TuningMeasurement[])
-              : [],
-          }
-        : { count: 0, succeeded: 0, failed: 0, candidates: [] },
+      selected_measurement: parseMeasurement(rawParticle.selected_measurement),
+      measurements: parseMeasurements(rawParticle.measurements),
     },
     triton: {
       requested_modes: {
         triton_block_mode: String(
-          value.triton.requested_modes?.triton_block_mode ??
-            value.requested_modes.triton_block_mode ??
+          tritonRequestedModes.triton_block_mode ??
+            requestedModesSource.triton_block_mode ??
             'auto',
         ),
         intensity_triton_blocks: String(
-          value.triton.requested_modes?.intensity_triton_blocks ??
-            value.requested_modes.intensity_triton_blocks ??
+          tritonRequestedModes.intensity_triton_blocks ??
+            requestedModesSource.intensity_triton_blocks ??
             'auto',
         ),
       },
-      triton_block_s: Number(value.triton.triton_block_s),
+      triton_block_s: tritonBlock,
       intensity_blocks: Array.isArray(value.triton.intensity_blocks)
-        ? value.triton.intensity_blocks.map((item: unknown) => Number(item))
+        ? value.triton.intensity_blocks
+            .map((item: unknown) => Number(item))
+            .filter((item: number) => Number.isFinite(item))
         : [],
       fast_trig: Boolean(value.triton.fast_trig),
       families: isRecord(value.triton.families)
@@ -250,7 +541,7 @@ export function readSnapshotTuning(snapshot: RunSnapshot | null | undefined): Tu
   );
 }
 
-/** Apply resolved concrete tuning values to a snapshot settings summary, mirroring the backend. */
+/** Apply resolved effective tuning values to a snapshot settings summary, mirroring the backend. */
 export function applyTuningToSettingsSummary(
   summary: Record<string, any>,
   resolution: TuningResolution | null | undefined,
@@ -262,15 +553,16 @@ export function applyTuningToSettingsSummary(
   next.triton_block_mode = modes.triton_block_mode;
   next.intensity_triton_blocks = modes.intensity_triton_blocks;
   const particle = resolution.particle;
-  next.requested_swarms = particle.requested_n_swarms;
-  next.requested_swarm_size = particle.requested_swarm_size;
-  next.requested_total_particles = particle.requested_particles;
-  next.swarms = particle.selected_n_swarms;
-  next.resolved_swarms = particle.selected_n_swarms;
-  next.swarm_size = particle.selected_swarm_size;
-  next.resolved_swarm_size = particle.selected_swarm_size;
-  next.total_particles = particle.selected_particles;
-  next.resolved_total_particles = particle.selected_particles;
+  // Effective values only: no requested/resolved particle duplicates.
+  delete next.requested_swarms;
+  delete next.resolved_swarms;
+  delete next.requested_swarm_size;
+  delete next.resolved_swarm_size;
+  delete next.requested_total_particles;
+  delete next.resolved_total_particles;
+  next.swarms = particle.n_swarms;
+  next.swarm_size = particle.swarm_size;
+  next.total_particles = particle.total_particles;
   next.particle_source = particle.source;
   if (typeof next.triton_block_s === 'number' && next.requested_triton_block_s === undefined) {
     next.requested_triton_block_s = next.triton_block_s;
@@ -284,10 +576,7 @@ export function applyTuningToSettingsSummary(
 }
 
 /** Apply a live `tuning.resolved` SSE payload to the current snapshot for immediate feedback. */
-export function applyTuningResolvedEvent(
-  snapshot: RunSnapshot,
-  payload: unknown,
-): RunSnapshot {
+export function applyTuningResolvedEvent(snapshot: RunSnapshot, payload: unknown): RunSnapshot {
   const raw = isRecord(payload) && isRecord(payload.data) ? payload.data : payload;
   if (!isRecord(raw)) return snapshot;
   const resolution = parseTuningResolution(raw.tuning);
@@ -316,35 +605,247 @@ export function applyTuningResolvedEvent(
   };
 }
 
-/** Format one population layout as total, particles per swarm and swarm count. */
-export function formatParticlePopulation(
+/** Format an effective particle population as total particles and swarm layout. */
+export function formatEffectiveParticlePopulation(
   totalParticles: number,
   swarmSize: number,
   nSwarms: number,
 ): string {
   const swarmLabel = nSwarms === 1 ? 'swarm' : 'swarms';
-  return `${formatCompact(totalParticles)} total · ${formatCompact(swarmSize)} per swarm × ${formatCompact(nSwarms)} ${swarmLabel}`;
+  return `${formatCompact(totalParticles)} particles (${formatCompact(nSwarms)} ${swarmLabel} × ${formatCompact(swarmSize)} per swarm)`;
 }
 
-/** Format requested versus selected particle totals with fixed per-swarm size and resolved swarms. */
+/** Legacy alias: format an effective population with total, swarm count and particles per swarm. */
+export function formatParticlePopulation(
+  totalParticles: number,
+  swarmSize: number,
+  nSwarms: number,
+): string {
+  return formatEffectiveParticlePopulation(totalParticles, swarmSize, nSwarms);
+}
+
+/** Format the effective particle resolution (total particles with n swarms × swarm_size). */
 export function formatParticleResolution(particle: {
-  requested_particles: number;
-  requested_swarm_size: number;
-  requested_n_swarms: number;
-  selected_particles: number;
-  selected_swarm_size: number;
-  selected_n_swarms: number;
+  total_particles: number;
+  swarm_size: number;
+  n_swarms: number;
 }): string {
-  const requested = formatParticlePopulation(
-    particle.requested_particles,
-    particle.requested_swarm_size,
-    particle.requested_n_swarms,
+  return formatEffectiveParticlePopulation(particle.total_particles, particle.swarm_size, particle.n_swarms);
+}
+
+/** Shared effective particle summary used by Plan, rail, Review and Settings. */
+export interface EffectiveParticleSummary {
+  mode: string;
+  auto: boolean;
+  resolved: boolean;
+  stale: boolean;
+  nSwarms: number | null;
+  swarmSize: number | null;
+  totalParticles: number | null;
+  source: TuningSource | null;
+  text: string;
+  sourceLabel: string | null;
+}
+
+/** Build the effective particle population summary from settings and an optional resolution. */
+export function effectiveParticleSummary(
+  settings: Record<string, any> | null | undefined,
+  resolution?: TuningResolution | null,
+  options?: { stale?: boolean },
+): EffectiveParticleSummary {
+  const modes = requestedTuningModes(settings);
+  const auto = isAutoParticleMode(modes.particle);
+  const stale = Boolean(options?.stale);
+  if (resolution) {
+    const particle = resolution.particle;
+    return {
+      mode: modes.particle,
+      auto,
+      resolved: true,
+      stale,
+      nSwarms: particle.n_swarms,
+      swarmSize: particle.swarm_size,
+      totalParticles: particle.total_particles,
+      source: particle.source,
+      text: formatParticleResolution(particle),
+      sourceLabel: tuningSourceLabel(particle.source),
+    };
+  }
+  const swarmSizeRaw = Number(settings?.pso?.swarm_size ?? 0);
+  const swarmSize = Number.isFinite(swarmSizeRaw) && swarmSizeRaw > 0 ? swarmSizeRaw : null;
+  if (auto) {
+    return {
+      mode: modes.particle,
+      auto,
+      resolved: false,
+      stale,
+      nSwarms: null,
+      swarmSize,
+      totalParticles: null,
+      source: null,
+      text:
+        swarmSize != null
+          ? `Auto — ${formatCompact(swarmSize)} per swarm`
+          : 'Auto — swarm count chosen at preparation',
+      sourceLabel: null,
+    };
+  }
+  const nSwarmsRaw = Number(settings?.pso?.n_swarms ?? 0);
+  const nSwarms = Number.isFinite(nSwarmsRaw) ? nSwarmsRaw : 0;
+  const total = swarmSize != null ? swarmSize * nSwarms : 0;
+  return {
+    mode: modes.particle,
+    auto,
+    resolved: false,
+    stale,
+    nSwarms,
+    swarmSize,
+    totalParticles: total,
+    source: 'manual',
+    text:
+      swarmSize != null && nSwarms > 0
+        ? formatEffectiveParticlePopulation(total, swarmSize, nSwarms)
+        : '—',
+    sourceLabel: 'Manual',
+  };
+}
+
+/** Build the effective particle summary from a run snapshot and its tuning resolution. */
+export function effectiveParticleSummaryFromSnapshot(
+  snapshot: RunSnapshot | null | undefined,
+  resolution: TuningResolution | null = null,
+): EffectiveParticleSummary {
+  if (!snapshot) {
+    return {
+      mode: 'manual',
+      auto: false,
+      resolved: false,
+      stale: false,
+      nSwarms: null,
+      swarmSize: null,
+      totalParticles: null,
+      source: null,
+      text: '—',
+      sourceLabel: null,
+    };
+  }
+  const modes = snapshotRequestedModes(snapshot, resolution);
+  const auto = isAutoParticleMode(modes.particle);
+  if (resolution) {
+    const particle = resolution.particle;
+    return {
+      mode: modes.particle,
+      auto,
+      resolved: true,
+      stale: false,
+      nSwarms: particle.n_swarms,
+      swarmSize: particle.swarm_size,
+      totalParticles: particle.total_particles,
+      source: particle.source,
+      text: formatParticleResolution(particle),
+      sourceLabel: tuningSourceLabel(particle.source),
+    };
+  }
+  const summary = snapshot.settings_summary ?? {};
+  const swarmSize = optionalFiniteNumber(summary.swarm_size);
+  const nSwarms = optionalFiniteNumber(summary.swarms);
+  const total = optionalFiniteNumber(summary.total_particles);
+  if (auto && !summary.particle_source) {
+    return {
+      mode: modes.particle,
+      auto,
+      resolved: false,
+      stale: false,
+      nSwarms: null,
+      swarmSize,
+      totalParticles: null,
+      source: null,
+      text:
+        swarmSize != null
+          ? `Auto — ${formatCompact(swarmSize)} per swarm`
+          : 'Auto — swarm count chosen at preparation',
+      sourceLabel: null,
+    };
+  }
+  if (swarmSize != null && nSwarms != null && total != null) {
+    const source = typeof summary.particle_source === 'string' ? (summary.particle_source as TuningSource) : null;
+    return {
+      mode: modes.particle,
+      auto,
+      resolved: Boolean(summary.particle_source),
+      stale: false,
+      nSwarms,
+      swarmSize,
+      totalParticles: total,
+      source,
+      text: formatEffectiveParticlePopulation(total, swarmSize, nSwarms),
+      sourceLabel: source ? tuningSourceLabel(source) : auto ? null : 'Manual',
+    };
+  }
+  return effectiveParticleSummary(
+    {
+      pso: { n_swarms: nSwarms ?? 0, swarm_size: swarmSize ?? 0, particle_count_mode: modes.particle },
+    },
+    null,
   );
-  const selected = formatParticlePopulation(
-    particle.selected_particles,
-    particle.selected_swarm_size,
-    particle.selected_n_swarms,
-  );
-  if (requested === selected) return selected;
-  return `${requested} → ${selected}`;
+}
+
+/** Shared effective CUDA kernel block summary used across screens. */
+export interface EffectiveKernelSummary {
+  blockMode: string;
+  intensityMode: string;
+  auto: boolean;
+  resolved: boolean;
+  text: string;
+  resolvedText: string | null;
+}
+
+/** Build the effective CUDA kernel block summary from settings and an optional resolution. */
+export function effectiveKernelSummary(
+  settings: Record<string, any> | null | undefined,
+  resolution?: TuningResolution | null,
+): EffectiveKernelSummary {
+  const modes = requestedTuningModes(settings);
+  const auto = isAutoTritonRequested(modes.tritonBlock, modes.intensityBlocks);
+  const configuredBlock = settings?.backend?.triton_block_s;
+  if (resolution) {
+    const triton = resolution.triton;
+    const intensity = triton.intensity_blocks.length ? triton.intensity_blocks.join(', ') : '—';
+    const resolvedText = `sample block ${triton.triton_block_s} · intensity blocks ${intensity}`;
+    return {
+      blockMode: modes.tritonBlock,
+      intensityMode: modes.intensityBlocks,
+      auto,
+      resolved: true,
+      text: resolvedText,
+      resolvedText,
+    };
+  }
+  const blockPart =
+    modes.tritonBlock === 'auto'
+      ? 'Auto (measured for this structure and device)'
+      : `Manual block ${configuredBlock ?? '—'}`;
+  const intensityPart =
+    modes.intensityBlocks === 'auto' ? 'Auto (measured)' : 'Tested fixed defaults';
+  return {
+    blockMode: modes.tritonBlock,
+    intensityMode: modes.intensityBlocks,
+    auto,
+    resolved: false,
+    text: `${blockPart} · intensity blocks ${intensityPart}`,
+    resolvedText: null,
+  };
+}
+
+/** Return the current or stale estimate response for a draft, preferring a matching key. */
+export function selectTuningEstimate(
+  record: StoredTuningEstimate | null | undefined,
+  workspaceId: string | null | undefined,
+  draft: Draft | null | undefined,
+): { response: TuningEstimateResponse | null; stale: boolean; current: boolean } {
+  if (!record || !workspaceId || record.workspaceId !== workspaceId) {
+    return { response: null, stale: false, current: false };
+  }
+  const current = isCurrentTuningEstimate(record, workspaceId, draft);
+  return { response: record.response, stale: !current, current };
 }

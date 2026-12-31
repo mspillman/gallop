@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AppStateProvider, useApp } from '../../state';
 import { TuningEstimatePanel } from './TuningEstimatePanel';
 import type {
@@ -58,7 +58,9 @@ const manualDraft: Draft = {
   program: 'DASH',
   files: [],
   settings: {
-    pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'manual' },
+    run: { n_GALLOP_runs: 2, n_GALLOP_iters: 100 },
+    optimiser: { n_LO_iters: 25 },
+    pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'manual', auto_probe_seconds: 30 },
     backend: { triton_block_mode: 'manual', intensity_triton_blocks: 'default', triton_block_s: 128 },
   },
   launch: { structure_name: 'Test structure', profile: false, step: 1, save_trajectories: false, memory_opt: false },
@@ -70,7 +72,8 @@ const manualDraft: Draft = {
 const autoDraft: Draft = {
   ...manualDraft,
   settings: {
-    pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput' },
+    ...manualDraft.settings,
+    pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput', auto_probe_seconds: 30 },
     backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto', triton_block_s: 128 },
   },
 };
@@ -124,25 +127,31 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
       tuning_performed: true,
       particle: {
         requested_mode: 'auto_throughput',
-        requested_n_swarms: 10,
-        requested_swarm_size: 1000,
-        requested_particles: 10000,
-        selected_n_swarms: 20,
-        selected_swarm_size: 1000,
-        selected_particles: 20000,
         source: 'cache',
+        n_swarms: 20,
+        swarm_size: 1000,
+        total_particles: 20000,
         cache_key: 'cache-key-abcdef-123456',
         cache_age_seconds: 90,
         fallback_reason: null,
         predicted_iteration_seconds: 1.25,
+        predicted_iteration_scope: 'local_optimisation_phase',
         predicted_throughput: 800,
         peak_memory_bytes: 4_000_000,
+        stop_reason: 'plateau',
+        probe_elapsed_seconds: 12.5,
+        probe_triton: { triton_block_s: 64, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+        run_triton: { triton_block_s: 64, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+        triton_config_matches_run: true,
         selected_measurement: {
           candidate: 20000,
           throughput: 800,
-          step_time_seconds: 0.2,
+          step_time_seconds: 0.05,
           predicted_iteration_seconds: 1.25,
           peak_memory_bytes: 4_000_000,
+          sample_count: 15,
+          step_time_mad_seconds: 0.002,
+          step_time_range_seconds: 0.01,
           succeeded: true,
           failure_reason: null,
         },
@@ -154,18 +163,24 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
             {
               candidate: 10000,
               throughput: 500,
-              step_time_seconds: 0.5,
-              predicted_iteration_seconds: 2.5,
+              step_time_seconds: 0.02,
+              predicted_iteration_seconds: 0.5,
               peak_memory_bytes: 2_000_000,
+              sample_count: 15,
+              step_time_mad_seconds: 0.001,
+              step_time_range_seconds: 0.004,
               succeeded: true,
               failure_reason: null,
             },
             {
               candidate: 20000,
               throughput: 800,
-              step_time_seconds: 0.2,
+              step_time_seconds: 0.05,
               predicted_iteration_seconds: 1.25,
               peak_memory_bytes: 4_000_000,
+              sample_count: 15,
+              step_time_mad_seconds: 0.002,
+              step_time_range_seconds: 0.01,
               succeeded: true,
               failure_reason: null,
             },
@@ -175,6 +190,9 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
               step_time_seconds: null,
               predicted_iteration_seconds: null,
               peak_memory_bytes: 7_000_000,
+              sample_count: null,
+              step_time_mad_seconds: null,
+              step_time_range_seconds: null,
               succeeded: false,
               failure_reason: 'Out of memory',
             },
@@ -218,7 +236,7 @@ function Harness() {
   return <TuningEstimatePanel />;
 }
 
-async function mountPanel(draft: Draft) {
+async function mountPanel(draft: Draft, validationResult: ValidationResult = validation) {
   mocks.api.getSystem.mockResolvedValue(system);
   mocks.api.getSettingsSchema.mockResolvedValue(schema);
   mocks.api.getExamples.mockResolvedValue([]);
@@ -227,15 +245,16 @@ async function mountPanel(draft: Draft) {
   mocks.api.getWorkspace.mockResolvedValue(workspace);
   mocks.api.getDraft.mockResolvedValue({ draft, version: 1, updated_at: '2026-05-01T00:00:00Z' });
   mocks.api.putDraft.mockResolvedValue({ draft, version: 2, updated_at: '2026-05-01T00:00:00Z' });
-  mocks.api.validate.mockResolvedValue(validation);
+  mocks.api.validate.mockResolvedValue(validationResult);
   mocks.api.listRuns.mockResolvedValue([]);
   render(
     <AppStateProvider>
       <Harness />
     </AppStateProvider>,
   );
-  await screen.findByText('Throughput & Triton estimate');
+  await screen.findByText('Performance check');
   await waitFor(() => expect(app?.draft).not.toBeNull());
+  await waitFor(() => expect(app?.validation).not.toBeNull());
 }
 
 function deferred<T>() {
@@ -248,7 +267,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-describe('TuningEstimatePanel', () => {
+describe('TuningEstimatePanel (Performance check)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     Object.values(mocks.api).forEach((mock) => mock.mockReset());
@@ -257,74 +276,147 @@ describe('TuningEstimatePanel', () => {
 
   afterEach(() => cleanup());
 
-  it('shows loading, manual no-override result and does not save or mutate the draft', async () => {
-    await mountPanel(manualDraft);
+  it('does not auto-run an estimate, labels probe cost and shows requested baseline', async () => {
+    await mountPanel(autoDraft);
+    expect(mocks.api.estimateTuning).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Resolves automatic particle count and CUDA kernel block sizes/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Takes up to ~30 s when probing/)).toBeTruthy();
+    expect(screen.getByText(/Auto — 100 per swarm/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Estimate' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Recompute ignoring cache' })).toBeTruthy();
+    expect(screen.getByText(/Estimate reuses cached probe results/)).toBeTruthy();
+    expect(screen.queryByText(/No performance estimate has been computed/)).toBeTruthy();
+  });
+
+  it('runs Estimate with cache reuse, shows summary and keeps measurement details behind disclosure', async () => {
+    await mountPanel(autoDraft);
     const pending = deferred<TuningEstimateResponse>();
     mocks.api.estimateTuning.mockReturnValue(pending.promise);
+    const response = makeResponse();
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect(mocks.api.estimateTuning).toHaveBeenCalledWith('ws-1', autoDraft, false);
+    expect(await screen.findByText(/Estimating performance for this structure and device/)).toBeTruthy();
+
+    pending.resolve(response);
+    expect((await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('800 particles/s per local step').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('1.3s').length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText((_, element) => element?.tagName === 'DD' && /≈ 4m 10s for 200 iterations/.test(element.textContent ?? '')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/local-optimisation phase only; excludes LR search and PSO updates/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('3.8 MB').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Stopped at throughput plateau').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('15 samples · MAD 2 ms · range 10 ms').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/cache-key-abcdef-123… · age 1m 30s/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/→/)).toBeNull();
+    expect(screen.queryByText(/Triton/)).toBeNull();
+
+    const disclosure = screen.getByText('How these numbers were measured').closest('details') as HTMLDetailsElement;
+    expect(disclosure.open).toBe(false);
+    expect(within(disclosure).getByText(/Out of memory/)).toBeTruthy();
+    expect(within(disclosure).getByText('20,000')).toBeTruthy();
+    const selectedRow = disclosure.querySelector('tr[data-selected="true"]');
+    expect(selectedRow?.textContent).toContain('Selected');
+    expect(within(disclosure).getByText(/triton_block_s=64/)).toBeTruthy();
+    expect(within(disclosure).getByText(/Help: performance tuning/)).toBeTruthy();
+    expect(mocks.api.putDraft).not.toHaveBeenCalled();
+    expect(app?.draft?.settings.pso.particle_count_mode).toBe('auto_throughput');
+  });
+
+  it('shows manual no-override details and probe/run config mismatch warnings', async () => {
+    await mountPanel(manualDraft);
     const manualResponse = makeResponse();
     manualResponse.resolution.requested_modes.particle_count_mode = 'manual';
     manualResponse.resolution.particle.requested_mode = 'manual';
     manualResponse.resolution.particle.source = 'manual';
-    manualResponse.resolution.particle.selected_n_swarms = 10;
-    manualResponse.resolution.particle.selected_swarm_size = 1000;
-    manualResponse.resolution.particle.selected_particles = 10000;
+    manualResponse.resolution.particle.n_swarms = 2;
+    manualResponse.resolution.particle.swarm_size = 100;
+    manualResponse.resolution.particle.total_particles = 200;
+    manualResponse.resolution.particle.stop_reason = null;
+    manualResponse.resolution.particle.selected_measurement = null;
     manualResponse.resolution.particle.measurements = { count: 0, succeeded: 0, failed: 0, candidates: [] };
+    manualResponse.resolution.particle.triton_config_matches_run = false;
+    manualResponse.resolution.particle.run_triton = {
+      triton_block_s: 128,
+      intensity_blocks: [128, 16, 128, 8],
+      fast_trig: true,
+    };
+    mocks.api.estimateTuning.mockResolvedValue(manualResponse);
 
-    fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(mocks.api.estimateTuning).toHaveBeenCalledWith('ws-1', manualDraft, false);
-    expect(await screen.findByText(/Estimating throughput/)).toBeTruthy();
-
-    pending.resolve(manualResponse);
-    expect(await screen.findByText(/No population override occurs in manual mode/)).toBeTruthy();
-    expect(screen.getByText(/Manual particle-count mode: no probe measurements/)).toBeTruthy();
-    expect(mocks.api.putDraft).not.toHaveBeenCalled();
-    expect(app?.draft?.settings.pso.particle_count_mode).toBe('manual');
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect((await screen.findAllByText('200 particles (2 swarms × 100 per swarm)')).length).toBeGreaterThan(0);
+    expect(screen.getByText('Manual tuning requested')).toBeTruthy();
+    expect(screen.getAllByText(/Probe and run CUDA kernel blocks differ/).length).toBeGreaterThan(0);
+    const disclosure = screen.getByText('How these numbers were measured').closest('details') as HTMLDetailsElement;
+    expect(within(disclosure).getByText(/No population override occurs in manual mode/)).toBeTruthy();
+    expect(within(disclosure).getByText(/Manual particle count: no probe measurements/)).toBeTruthy();
   });
 
-  it('renders candidate measurements, selected highlight, Triton families and warnings', async () => {
-    await mountPanel(autoDraft);
-    const response = makeResponse();
-    response.resolution.warnings = ['Triton block auto-tuning fell back to tested defaults'];
-    response.warnings = ['Triton block auto-tuning fell back to tested defaults'];
-    mocks.api.estimateTuning.mockResolvedValue(response);
-
-    fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findByText('10,000 total · 1,000 per swarm × 10 swarms')).toBeTruthy();
-    expect(screen.getByText('20,000 total · 1,000 per swarm × 20 swarms')).toBeTruthy();
-    expect(
-      screen.getByText(
-        '10,000 total · 1,000 per swarm × 10 swarms → 20,000 total · 1,000 per swarm × 20 swarms',
-      ),
-    ).toBeTruthy();
-    const selectedRow = document.querySelector('tr[data-selected="true"]');
-    expect(selectedRow?.textContent).toContain('Selected');
-    expect(selectedRow?.textContent).toContain('20,000');
-    expect(screen.getByText(/Out of memory/)).toBeTruthy();
-    expect(screen.getByText(/Triton block auto-tuning fell back to tested defaults/)).toBeTruthy();
-    expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
-    expect(screen.getByText(/automatic particle-count tuning requires a single CUDA device/i)).toBeTruthy();
-  });
-
-  it('recompute forces a fresh probe and replaces the panel result', async () => {
+  it('Recompute ignoring cache forces a fresh probe and replaces the shown result', async () => {
     await mountPanel(autoDraft);
     const first = makeResponse();
     const second = makeResponse();
-    second.resolution.particle.selected_n_swarms = 30;
-    second.resolution.particle.selected_swarm_size = 1000;
-    second.resolution.particle.selected_particles = 30000;
     second.resolution.particle.source = 'probe';
+    second.resolution.particle.n_swarms = 30;
+    second.resolution.particle.total_particles = 30000;
     second.resolution.particle.cache_key = null;
     mocks.api.estimateTuning.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
 
-    fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findAllByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Recompute' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect((await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Recompute ignoring cache' }));
     await waitFor(() => expect(mocks.api.estimateTuning).toHaveBeenLastCalledWith('ws-1', autoDraft, true));
-    expect(await screen.findAllByText(/30,000 total · 1,000 per swarm × 30 swarms/)).toBeTruthy();
-    expect(screen.getAllByText('Fresh probe').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('30,000 particles (30 swarms × 1,000 per swarm)')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Fresh probe/).length).toBeGreaterThan(0);
   });
 
-  it('shows structured 422 errors without treating them as an estimate', async () => {
+  it('disables Estimate and Recompute while blocking validation issues remain', async () => {
+    const blocked: ValidationResult = {
+      ...validation,
+      ready: false,
+      issues: [
+        {
+          path: 'files',
+          severity: 'error',
+          code: 'missing_primary',
+          message: 'Upload a primary data file.',
+        },
+      ],
+    };
+    await mountPanel(autoDraft, blocked);
+    expect((screen.getByRole('button', { name: 'Estimate' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Recompute ignoring cache' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Resolve blocking issues before estimating performance/)).toBeTruthy();
+  });
+
+  it('keeps the last estimate visible and marks it stale only for performance-relevant changes', async () => {
+    await mountPanel(autoDraft);
+    mocks.api.estimateTuning.mockResolvedValue(makeResponse());
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect((await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)')).length).toBeGreaterThan(0);
+
+    app?.updateDraft((next) => {
+      next.launch.structure_name = 'Renamed harmless structure';
+      next.settings.run.seed = 7;
+      next.settings.run.n_GALLOP_runs = 5;
+    });
+    await waitFor(() => expect(app?.draft?.launch.structure_name).toBe('Renamed harmless structure'));
+    expect(screen.queryByText('Estimate is stale')).toBeNull();
+    expect(screen.getAllByText('20,000 particles (20 swarms × 1,000 per swarm)').length).toBeGreaterThan(0);
+
+    app?.updateDraft((next) => {
+      next.settings.pso.swarm_size = 300;
+    });
+    expect(await screen.findByText('Estimate is stale')).toBeTruthy();
+    expect(screen.getAllByText('20,000 particles (20 swarms × 1,000 per swarm)').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No performance estimate has been computed/)).toBeNull();
+    expect(screen.getByText(/Performance-relevant settings changed after this estimate/)).toBeTruthy();
+  });
+
+  it('shows structured estimate errors without treating them as an estimate', async () => {
     await mountPanel(autoDraft);
     mocks.api.estimateTuning.mockRejectedValue(
       new mocks.MockApiError('Draft has blocking issues. Resolve them before estimating tuning.', 422, [
@@ -336,36 +428,10 @@ describe('TuningEstimatePanel', () => {
         },
       ]),
     );
-    fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findByText('Could not estimate tuning')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect(await screen.findByText('Could not estimate performance')).toBeTruthy();
     expect(
       screen.getAllByText('Draft has blocking issues. Resolve them before estimating tuning.').length,
     ).toBeGreaterThan(0);
-  });
-
-  it('ignores stale responses when the draft changes in flight and flags completed estimates as stale', async () => {
-    await mountPanel(autoDraft);
-    const pending = deferred<TuningEstimateResponse>();
-    mocks.api.estimateTuning.mockReturnValueOnce(pending.promise);
-    fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(mocks.api.estimateTuning).toHaveBeenCalledTimes(1);
-
-    app?.updateDraft((next) => {
-      next.settings.pso.swarm_size = 300;
-    });
-    pending.resolve(makeResponse());
-    await waitFor(() => expect(app?.draft?.settings.pso.swarm_size).toBe(300));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeNull();
-    expect(screen.getByText(/No estimate has been computed for the current draft/)).toBeTruthy();
-
-    mocks.api.estimateTuning.mockResolvedValueOnce(makeResponse());
-    fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findAllByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeTruthy();
-    app?.updateDraft((next) => {
-      next.settings.pso.swarm_size = 400;
-    });
-    expect(await screen.findByText('Estimate is from an earlier draft')).toBeTruthy();
-    expect(screen.queryByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeNull();
   });
 });

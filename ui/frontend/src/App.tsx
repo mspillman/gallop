@@ -306,7 +306,12 @@ export function App() {
               <Link to={`/runs/${activeRun.id}`} className="active-pill" aria-label={`Active run ${activeRun.name}`}>
                 <span className="active-dot" />
                 <span className="active-pill-text">
-                  {activeRun.status.replace(/_/g, ' ')} · {activePercent}%
+                  {activeRun.phase === 'tuning'
+                    ? 'tuning'
+                    : activeRun.status === 'preparing'
+                      ? 'preparing'
+                      : activeRun.status.replace(/_/g, ' ')}{' '}
+                  · {activePercent}%
                 </span>
               </Link>
             )}

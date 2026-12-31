@@ -3,7 +3,7 @@ import { useApp } from '../state';
 import { useRoute } from '../router';
 import { Badge, Button, Card, CopyButton, EmptyState, Field, SelectInput, TextInput } from '../components/ui';
 import { Icon } from '../components/Icon';
-import { formatBytes, formatValue } from '../utils';
+import { enumOptionLabel, formatBytes, formatValue } from '../utils';
 
 type HelpTopic =
   | 'quickstart'
@@ -99,8 +99,9 @@ function Quickstart() {
             <strong>First run in under a minute</strong>
             <p>
               Start → <em>Use in Setup</em> on an example (or <em>New run</em> to upload files) → review Data, Structure
-              and Run settings → choose the <em>Quick trial</em> preset (illustrative short run) → Review &amp; launch.
-              Open Results to inspect the structure, convergence, swarm plot, profile and downloads.
+              &amp; restraints and Search &amp; hardware → check the Performance check panel (Performance tuning is
+              Auto by default) → Review &amp; launch. Open Results to inspect the structure, convergence, swarm plot,
+              profile and downloads.
             </p>
             <p className="field-hint">
               The separate <em>Solve with defaults</em> action on Start loads the example and launches it immediately
@@ -318,8 +319,8 @@ function SettingsReference() {
       >
         <p className="field-hint">
           {count} field{count === 1 ? '' : 's'} shown across {filtered.length} section{filtered.length === 1 ? '' : 's'}.
-          All <code>RunSettings</code> fields reported by the server schema are listed here and exposed in Setup at
-          their Standard/Advanced/Expert disclosure level. The <code>array</code> learning-rate schedule is internal to
+          All <code>RunSettings</code> fields reported by the server schema are listed here and exposed in Setup
+          (Search &amp; hardware) at their Standard/Advanced/Expert disclosure level. The <code>array</code> learning-rate schedule is internal to
           the learning-rate finder and is not offered for persisted run settings; use <code>1cycle</code>,{' '}
           <code>sqrt</code> or <code>constant</code>.
         </p>
@@ -346,7 +347,10 @@ function SettingsReference() {
                   {field.max != null && <span>Max: {field.max}</span>}
                   {field.options && (
                     <span>
-                      Options: <code className="mono">{field.options.map((option) => String(option)).join(', ')}</code>
+                      Options:{' '}
+                      <code className="mono">
+                        {field.options.map((option) => enumOptionLabel(field, option)).join(', ')}
+                      </code>
                     </span>
                   )}
                 </div>
@@ -390,7 +394,7 @@ function ResultsHelp() {
           <li><strong>Loss function</strong> — combines per-particle χ² (χ<sub>i</sub>) with its weighted restraint penalty p<sub>i</sub> (<code>chisqd</code>: χ<sub>i</sub> × restraint penalty; <code>min_chisqd</code>: min χ² × restraint penalty; <code>constant</code>: fixed penalty). <code>sum</code> = Σ(χ<sub>i</sub> + p<sub>i</sub>); <code>sse</code> = Σ(χ<sub>i</sub>²) + Σp<sub>i</sub>; <code>xlogx</code> = Σ(χ<sub>i</sub> log χ<sub>i</sub> + p<sub>i</sub>) with χ clamped at 0; <code>log_sum</code> = log(Σ(χ<sub>i</sub> + p<sub>i</sub>)); <code>log_mean</code> = log(mean(χ<sub>i</sub> + p<sub>i</sub>)).</li>
           <li><strong>Learning-rate schedule array</strong> — <code>array</code> is used internally by the learning-rate finder and is not intended for persisted run settings; choose <code>1cycle</code>, <code>sqrt</code> or <code>constant</code>.</li>
           <li><strong>Global update / randomise worst</strong> — periodic PSO events. Global updates start after the first iteration; randomise-worst requires a positive randomise percentage. Markers appear on the convergence chart and iteration table when the events actually trigger.</li>
-          <li><strong>Expert PSO flags</strong> — representation (<code>angles</code>/<code>sincos</code>), quaternion correction, Haar init, ASU placement, PERM and clamp fraction were JSON/env-only previously; they are exposed under Expert in Run settings.</li>
+          <li><strong>Expert PSO flags</strong> — representation (<code>angles</code>/<code>sincos</code>), quaternion correction, Haar init, ASU placement, PERM and clamp fraction were JSON/env-only previously; they are exposed under Expert in Search &amp; hardware.</li>
         </ul>
       </Card>
       <Card title="Backend tiers">
@@ -403,56 +407,93 @@ function ResultsHelp() {
           Auto resolves per domain: geometry and intensities use <code>fused</code> on CUDA with Triton. Without Triton,
           geometry resolves to <code>reference</code> while intensities may use <code>compile</code> on CUDA when{' '}
           <code>allow_compile</code> and the toolchain are available (resolved as <code>reference+compile</code>). On
-          CPU, Auto uses <code>reference</code> for both domains. The Setup Hardware card previews resolved
+          CPU, Auto uses <code>reference</code> for both domains. The Hardware card in Search &amp; hardware previews resolved
           geometry/intensity backends and blocks incapable explicit requests.
         </p>
       </Card>
-      <Card title="Throughput and Triton auto-tuning">
+      <Card title="Performance tuning: particles and CUDA kernel blocks">
         <p>
-          Triton block auto-tuning is the default for both Triton block modes; automatic particle-count tuning is
-          opt-in. Manual values always win: manual particle count applies no population override, and manual/default
-          Triton modes use the configured sample block size and tested default intensity block sizes.
+          Search &amp; hardware has a Standard-level master switch, <strong>Performance tuning: Auto
+          (recommended)</strong>, which is on by default. It sets automatic particle-count sizing
+          (<code>pso.particle_count_mode = auto_throughput</code>), automatic CUDA kernel sample blocks
+          (<code>backend.triton_block_mode = auto</code>) and automatic intensity CUDA kernel blocks
+          (<code>backend.intensity_triton_blocks = auto</code>). Turning it off selects manual particle counts and
+          manual/tested CUDA kernel block sizes. Individual overrides live under Advanced/Expert; mixed modes show a
+          <em>Custom</em> status and the master switch can re-enable all Auto or turn all off.
         </p>
         <ul className="help-list">
           <li>
-            <strong>Auto particle count</strong> (<code>pso.particle_count_mode = auto_throughput</code>) measures
-            particles per second for the current structure, settings and device, then selects a conservative plateau
-            total. It keeps particles per swarm (<code>swarm_size</code>) fixed and chooses the number of swarms
-            (<code>n_swarms</code>) in whole-swarm multiples; it does not add internal local-step chunking and does not
-            tune multi-GPU particle splits.
+            <strong>Effective particles</strong> — total particles = swarms (<code>n_swarms</code>) × particles per swarm
+            (<code>swarm_size</code>). In Auto mode the manual Swarms field is hidden and ignored: Auto keeps particles
+            per swarm fixed and chooses the number of whole swarms. Plan, the readiness rail and Review show the
+            effective resolved population (e.g. “12,000 particles (12 swarms × 1,000 per swarm)”) — never a
+            requested-versus-selected arrow — and show “Auto — 1,000 per swarm” before an estimate exists.
           </li>
           <li>
-            <strong>Device limits</strong> — automatic particle-count tuning requires a single CUDA device. Validation
-            blocks auto particle mode on CPU and multi-GPU runs; choose Manual mode for those configurations.
+            <strong>Auto particle count</strong> measures throughput per local-optimiser step (particles evaluated per
+            second by local-optimisation steps) across a whole-swarm candidate grid on a single CUDA device, then
+            selects a conservative plateau. Predicted iteration time is specifically the local-optimisation phase
+            estimate (local-optimisation steps × median local step; <code>n_LO_iters</code>), labelled as such; any total run estimate covers
+            that phase only and excludes learning-rate search and PSO overhead. Auto does not add internal local-step
+            chunking and does not tune multi-GPU particle splits.
           </li>
           <li>
-            <strong>Triton blocks</strong> — <code>backend.triton_block_mode = auto</code> (default) tunes the fused
-            geometry/restraint/Z-matrix sample block size, and <code>backend.intensity_triton_blocks = auto</code>{' '}
-            (default) tunes intensity kernel tiles for this structure and device. On CPU, reference backends or
-            unsupported hardware both fall back to tested defaults and emit a warning instead of failing the run.
+            <strong>Device limits and fallback</strong> — automatic particle count tuning requires a single CUDA device.
+            On CPU or multi-GPU runs validation emits a non-blocking warning and preparation falls back to the
+            configured counts with fallback provenance; it does not fail the run. Choose a single CUDA device or turn
+            Performance tuning off when you want to select counts yourself.
           </li>
           <li>
-            <strong>Estimate and recompute</strong> — Setup provides an <em>Estimate throughput</em> action that
-            resolves the current draft without launching a run or mutating/saving the draft. The result panel shows
-            requested versus selected total particles, fixed particles per swarm and resolved swarm count, source,
-            cache key and age, predicted iteration time, throughput, peak memory, the measured candidate table
-            (including failed candidates) and per-family Triton blocks. <em>Recompute</em> bypasses the workspace cache
-            with a fresh probe.
+            <strong>CUDA kernel blocks</strong> — Auto measures block sizes for the fused geometry, restraint and
+            Z-matrix CUDA kernels and intensity kernel tiles for this structure and device. On CPU, reference backends
+            or unsupported hardware it falls back to tested defaults and records a warning instead of failing the run.
+            Manual values always win. “Triton” labels in <code>backend.*</code> identifiers are internal technical
+            names; the UI calls them CUDA kernels.
+          </li>
+          <li>
+            <strong>Performance check (Estimate and Recompute)</strong> — the Performance check panel resolves the
+            current draft without launching a run, mutating the draft or running automatically when Review opens.
+            <em>Estimate</em> reuses cached probe results when available; <em>Recompute ignoring cache</em> forces a
+            fresh measurement (up to the configured probe time budget, 30 s by default). Both are disabled while
+            blocking validation issues remain. The summary shows effective particles, throughput per local step,
+            estimated local-optimisation time per iteration, total estimated local-optimisation time (with the
+            local-phase caveat), peak memory, source/cache age, stopping reason, sample count/dispersion (MAD/range) and
+            probe-versus-run CUDA kernel block match warnings; candidate/family tables, probe configuration and
+            per-family details are behind “How these numbers were measured”.
+          </li>
+          <li>
+            <strong>Stale estimates</strong> — the last estimate stays visible and is marked stale when
+            performance-relevant settings change (device, particle mode/counts, reflections/profile, loss/local
+            optimiser settings, restraints, backend/CUDA kernel settings and structure inputs). Harmless edits such as
+            structure name, seed or run/iteration counts do not invalidate the estimate; use Estimate to refresh from
+            cache or Recompute ignoring cache for a fresh probe.
           </li>
           <li>
             <strong>Cache and provenance</strong> — probe results persist under the workspace{' '}
             <code>tuning_cache/</code> directory keyed by hardware, runtime, structure and performance-relevant
-            settings. Resolved concrete values and provenance (source manual/cache/probe/fallback, cache key/age,
-            fallback reason, predicted timing and memory) are frozen into the run snapshot and manifest at launch or
-            preparation.
+            settings, so an estimate is reusable by the actual run when settings match and any backend/CUDA kernel
+            setting change invalidates it. Resolved effective values and provenance (source manual/cache/probe/fallback,
+            cache key/age, fallback reason, stop reason, sample dispersion, probe versus run kernel blocks, timing and
+            memory) are frozen into the run snapshot and manifest at launch or preparation.
           </li>
           <li>
-            <strong>Monitor</strong> — runs with auto modes show a tuning phase during preparation and stream a{' '}
-            <code>tuning.resolved</code> event. The monitor’s tuning provenance panel displays requested modes, resolved
-            particles and Triton blocks, source/cache context and any fallback warnings, which remain visible after the
-            run finishes or the page reconnects.
+            <strong>Monitor</strong> — runs with Auto modes can pass through a tuning preparation phase (shown in the
+            active-run pill and monitor) and stream a <code>tuning.resolved</code> event. The monitor’s Performance
+            tuning card is collapsed to a summary line by default and opens automatically on fallback or warning; it is
+            suppressed when no tuning work occurred (manual particles and non-auto CUDA kernel modes).
           </li>
         </ul>
+      </Card>
+      <Card title="Presets and draft-specific data">
+        <p>
+          Presets store a full settings document plus launch options. When you save a preset while the draft has
+          restraints and/or a data-collection temperature set, the save dialog warns you and lets you exclude either or
+          both from the saved preset; the current draft is never changed by that choice. Applying a preset always opens a
+          diff preview: fields the preset sets, fields that will be reset because the current draft differs from the
+          preset while the preset matches <code>Default.json</code>, launch-option changes, and warnings when restraints,
+          collection temperature or automatic performance tuning modes would be removed. Applying can be undone from the
+          toast.
+        </p>
       </Card>
       <Card title="UI limits">
         <ul className="help-list">
@@ -475,7 +516,7 @@ function TroubleshootingHelp() {
           OOM panel, and completed iterations/artifacts are preserved. Concrete actions are listed in the panel, and the{' '}
           <em>Duplicate with reduced load</em> action creates a new draft (in the run's workspace, even when you are
           viewing another workspace) with particles halved, the reflection percentage halved and capped at 50%, and
-          memory warm-up enabled. Memory warm-up is an Expert setting under Run settings › Hardware &amp; backend and
+          memory warm-up enabled. Memory warm-up is an Expert setting under Search &amp; hardware › Hardware and
           is also flagged on that card; the duplicate is never auto-launched.
         </p>
       </Card>
@@ -496,13 +537,15 @@ function TroubleshootingHelp() {
           or rerun to start a new run.
         </p>
       </Card>
-      <Card title="Tuning fallback or blocked auto mode">
+      <Card title="Performance tuning fallback">
         <p>
-          Triton block auto-tuning is the default; on CPU, reference backends or unsupported hardware, preparation
-          falls back to tested default block sizes and records a persistent warning in the monitor and provenance; the
-          run is not failed and no global reset is needed. Automatic particle-count tuning on CPU or multi-GPU runs is
-          blocked by validation before launch — switch <code>pso.particle_count_mode</code> to <code>manual</code> or
-          select a single CUDA device. Use <em>Recompute</em> in Setup to bypass a stale cached probe.
+          Performance tuning defaults to Auto for particle count and CUDA kernel block sizes. On CPU, multi-GPU runs,
+          reference backends or unsupported hardware, preparation falls back without failing the run: automatic particle
+          count uses the configured population, and automatic CUDA kernel blocks use tested defaults. Validation shows a
+          non-blocking warning and the monitor/provenance records fallback reasons. Turn the Performance tuning master
+          switch off (or set the individual Advanced/Expert modes) to silence the fallback warnings, or select a single
+          CUDA device with fused kernels to enable probing. Use <em>Recompute ignoring cache</em> in Setup to bypass a
+          stale cached probe.
         </p>
       </Card>
       <Card title="Learning-rate search failure">

@@ -27,19 +27,22 @@ const response: TuningEstimateResponse = {
     tuning_performed: true,
     particle: {
       requested_mode: 'auto_throughput',
-      requested_n_swarms: 1,
-      requested_swarm_size: 50,
-      requested_particles: 50,
-      selected_n_swarms: 4,
-      selected_swarm_size: 50,
-      selected_particles: 200,
       source: 'probe',
+      n_swarms: 4,
+      swarm_size: 50,
+      total_particles: 200,
       cache_key: null,
       cache_age_seconds: null,
       fallback_reason: null,
       predicted_iteration_seconds: 1.2,
+      predicted_iteration_scope: 'local_optimisation_phase',
       predicted_throughput: 166.7,
       peak_memory_bytes: 1024,
+      stop_reason: 'completed',
+      probe_elapsed_seconds: 1.1,
+      probe_triton: null,
+      run_triton: { triton_block_s: 128, intensity_blocks: [128, 16, 128, 8], fast_trig: true },
+      triton_config_matches_run: null,
       selected_measurement: null,
       measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
     },
@@ -73,7 +76,7 @@ describe('api.estimateTuning', () => {
 
     const result = await api.estimateTuning('ws 1', draft, true);
 
-    expect(result.resolution.particle.selected_particles).toBe(200);
+    expect(result.resolution.particle.total_particles).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(path).toBe('/api/v1/workspaces/ws%201/tuning/estimate');

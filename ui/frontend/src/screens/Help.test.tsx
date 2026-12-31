@@ -158,20 +158,28 @@ describe('Help documentation invariants', () => {
     expect(about.textContent).not.toContain('presets and settings import/export');
   });
 
-  it('documents auto particle/Triton tuning, estimate/recompute, device limits and provenance', async () => {
+  it('documents performance tuning, master switch, effective particles, estimate/recompute and preset safety', async () => {
     await renderHelp('/help/results');
-    expect(screen.getByText('Throughput and Triton auto-tuning')).toBeTruthy();
+    expect(screen.getByText('Performance tuning: particles and CUDA kernel blocks')).toBeTruthy();
+    expect(screen.getByText(/Performance tuning: Auto/)).toBeTruthy();
     expect(screen.getByText(/Auto particle count/)).toBeTruthy();
-    expect(screen.getByText(/Device limits/)).toBeTruthy();
-    expect(screen.getByText(/Estimate and recompute/)).toBeTruthy();
+    expect(screen.getByText(/Effective particles/)).toBeTruthy();
+    expect(screen.getByText(/Device limits and fallback/)).toBeTruthy();
+    expect(screen.getByText(/Performance check \(Estimate and Recompute\)/)).toBeTruthy();
     expect(screen.getByText(/Cache and provenance/)).toBeTruthy();
     expect(screen.getByText(/does not add internal local-step chunking/)).toBeTruthy();
     expect(screen.getAllByText(/tuning_cache/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/single CUDA device/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/particles evaluated per/)).toBeTruthy();
+    expect(screen.getAllByText(/Recompute ignoring cache/).length).toBeGreaterThan(0);
+    expect(screen.getByText('Presets and draft-specific data')).toBeTruthy();
+    expect(screen.getByText(/exclude either or/)).toBeTruthy();
+    expect(screen.getByText(/will be reset/)).toBeTruthy();
 
     cleanup();
     await renderHelp('/help/troubleshooting');
-    expect(screen.getByText('Tuning fallback or blocked auto mode')).toBeTruthy();
-    expect(screen.getByText(/falls back to tested default block sizes/)).toBeTruthy();
+    expect(screen.getByText('Performance tuning fallback')).toBeTruthy();
+    expect(screen.getByText(/falls back without failing the run/)).toBeTruthy();
+    expect(screen.getByText(/configured population/)).toBeTruthy();
   });
 });

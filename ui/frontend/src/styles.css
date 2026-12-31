@@ -2506,6 +2506,10 @@ kbd {
   position: sticky;
   top: 76px;
   min-width: 0;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .rail-card .card-body {
@@ -4905,7 +4909,9 @@ th[aria-sort='descending'] .sort-indicator {
 
   .readiness-rail {
     position: static;
-    order: -1;
+    order: 0;
+    max-height: none;
+    overflow: visible;
   }
 
   .rail-card .card-body {
@@ -5092,6 +5098,111 @@ th[aria-sort='descending'] .sort-indicator {
 
 .monitor-lr-inlay[open] summary {
   margin-bottom: 12px;
+}
+
+.settings-top-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-inset);
+}
+
+.preset-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.tuning-master-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.tuning-master-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.plan-summary-chips,
+.run-strip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.run-strip-chips .badge {
+  white-space: normal;
+  text-align: left;
+  line-height: 1.35;
+}
+
+.tuning-summary-line {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.tuning-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.tuning-disclosure,
+.tuning-provenance-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  background: var(--surface-inset);
+}
+
+.tuning-disclosure > summary,
+.tuning-provenance-details > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tuning-disclosure[open] > summary,
+.tuning-provenance-details[open] > summary {
+  margin-bottom: 10px;
+}
+
+.tuning-baseline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preset-will-reset {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
 /* Setup & monitor tuning provenance */

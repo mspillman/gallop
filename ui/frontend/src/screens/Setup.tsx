@@ -18,8 +18,8 @@ type StepId = 'data' | 'structure' | 'settings' | 'review';
 
 const STEPS: { id: StepId; label: string; icon: IconName }[] = [
   { id: 'data', label: 'Data', icon: 'database' },
-  { id: 'structure', label: 'Structure', icon: 'cube' },
-  { id: 'settings', label: 'Run settings', icon: 'sliders' },
+  { id: 'structure', label: 'Structure & restraints', icon: 'cube' },
+  { id: 'settings', label: 'Search & hardware', icon: 'sliders' },
   { id: 'review', label: 'Review & launch', icon: 'play' },
 ];
 
@@ -282,7 +282,11 @@ export function SetupScreen() {
           {step === 'data' && <DataStep onNext={() => go('structure')} />}
           {step === 'structure' && <StructureStep onNext={() => go('settings')} />}
           {step === 'settings' && (
-            <SettingsStep onNext={() => go('review')} onSavePreset={openSavePreset} />
+            <SettingsStep
+              onNext={() => go('review')}
+              onBack={() => go('structure')}
+              onSavePreset={openSavePreset}
+            />
           )}
           {step === 'review' && (
             <ReviewStep

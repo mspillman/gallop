@@ -22,10 +22,16 @@ import { LivePlots } from '../components/LivePlots';
 import { IterationsTable } from '../components/IterationsTable';
 import type { LocalProgress, ResourceStats, RunSnapshot, TuningResolution } from '../types';
 import {
+  TUNING_LABELS,
   applyTuningResolvedEvent,
   formatCacheAge,
+  formatEffectiveParticlePopulation,
+  formatKernelConfig,
+  formatKernelConfigMismatch,
   formatParticleResolution,
   formatPeakMemory,
+  formatSampleDispersion,
+  formatStopReason,
   formatThroughput,
   formatTuningSeconds,
   intensityBlocksModeLabel,
@@ -33,6 +39,7 @@ import {
   particleModeLabel,
   readSnapshotTuning,
   snapshotRequestedModes,
+  snapshotTuningPerformed,
   tritonBlockModeLabel,
   tuningHasFallback,
   tuningSourceLabel,
@@ -511,7 +518,7 @@ function phaseText(status: string, phase: string): string {
     case 'preparing':
       return 'Preparing — loading structure, resolving backend';
     case 'tuning':
-      return 'Tuning — measuring particle count and Triton blocks';
+      return 'Tuning — measuring particles and CUDA kernel block sizes';
     case 'learning_rate':
       return 'Learning-rate search in progress';
     case 'running':
@@ -530,51 +537,56 @@ function formatFamilyBlocks(blockSizes: Record<string, number>): string {
 }
 
 /**
- * Show compact resolved tuning provenance and fallback warnings recorded on a run.
+ * Show compact resolved performance tuning provenance and fallback warnings recorded on a run.
  *
- * While preparation is still in progress, auto modes display a pending notice
- * until the `tuning.resolved` event or snapshot metadata supplies concrete values.
+ * Collapsed by default; expanded automatically when a fallback or warning was
+ * recorded. Runs with no tuning work (manual particle and non-auto CUDA kernel
+ * modes) suppress the card entirely.
  */
 function RunTuningProvenance({ snapshot }: { snapshot: RunSnapshot }) {
   const resolution: TuningResolution | null = readSnapshotTuning(snapshot);
   const summary = snapshot.settings_summary ?? {};
+  const performed = snapshotTuningPerformed(snapshot, resolution);
+  const fallback = tuningHasFallback(resolution);
+  const [open, setOpen] = useState(fallback || Boolean(resolution && resolution.warnings.length > 0));
+  useEffect(() => {
+    if (fallback) setOpen(true);
+  }, [fallback]);
   if (!resolution) {
+    if (!performed) return null;
     const { particle, tritonBlock, intensityBlocks } = snapshotRequestedModes(snapshot, null);
-    const autoRequested =
-      isAutoParticleMode(particle) || tritonBlock === 'auto' || intensityBlocks === 'auto';
-    if (!autoRequested && !summary.tuning_performed) return null;
     return (
       <Card
-        title="Tuning provenance"
+        title="Performance tuning"
         subtitle="Requested tuning modes resolved during run preparation."
         className="tuning-provenance-card"
       >
         <Banner severity="info" title="Automatic tuning is resolving">
-          Particle count: {particleModeLabel(particle)} · Triton sample blocks: {tritonBlockModeLabel(tritonBlock)} ·
-          Intensity blocks: {intensityBlocksModeLabel(intensityBlocks)}. Concrete values and source provenance appear
-          here after preparation completes.
+          Particle count: {particleModeLabel(particle)} · CUDA kernel block sizes:{' '}
+          {tritonBlockModeLabel(tritonBlock)} · Intensity CUDA kernel blocks:{' '}
+          {intensityBlocksModeLabel(intensityBlocks)}. Concrete values and source provenance appear here after
+          preparation completes.
         </Banner>
       </Card>
     );
   }
+  if (!performed && !fallback) return null;
   const particle = resolution.particle;
   const triton = resolution.triton;
   const families = Object.entries(triton.families ?? {});
   const warnings = Array.from(new Set([...(resolution.warnings ?? []), ...(snapshot.warnings ?? [])].filter(Boolean)));
-  const fallback = tuningHasFallback(resolution);
+  const mismatch = formatKernelConfigMismatch(particle);
   return (
     <Card
-      title="Tuning provenance"
-      subtitle="Resolved particle count, Triton block sizes, source and fallback context recorded for this run."
+      title="Performance tuning"
+      subtitle="Resolved effective particle count, CUDA kernel block sizes, source and fallback context recorded for this run."
       className={classNames('tuning-provenance-card', fallback && 'is-fallback')}
       actions={
         <>
           <Badge tone={tuningSourceTone(particle.source)}>
-            particle {tuningSourceLabel(particle.source)}
+            particles {tuningSourceLabel(particle.source)}
           </Badge>
-          <Badge tone="neutral">
-            {particleModeLabel(resolution.requested_modes.particle_count_mode)}
-          </Badge>
+          <Badge tone="neutral">{particleModeLabel(resolution.requested_modes.particle_count_mode)}</Badge>
         </>
       }
     >
@@ -584,87 +596,167 @@ function RunTuningProvenance({ snapshot }: { snapshot: RunSnapshot }) {
           snapshot; check the reasons below before comparing timings.
         </Banner>
       )}
-      <div className="provenance-grid">
-        <dl className="review-dl">
-          <div>
-            <dt>Particle count</dt>
-            <dd className="mono">{formatParticleResolution(particle)}</dd>
-          </div>
-          <div>
-            <dt>Requested modes</dt>
-            <dd>
-              particle {particleModeLabel(resolution.requested_modes.particle_count_mode)} · Triton sample{' '}
-              {tritonBlockModeLabel(resolution.requested_modes.triton_block_mode)} · intensity{' '}
-              {intensityBlocksModeLabel(resolution.requested_modes.intensity_triton_blocks)}
-            </dd>
-          </div>
-          <div>
-            <dt>Source / cache</dt>
-            <dd>
-              {tuningSourceLabel(particle.source)}
-              {particle.cache_key
-                ? ` · cache ${particle.cache_key.slice(0, 20)}${particle.cache_key.length > 20 ? '…' : ''} (age ${formatCacheAge(particle.cache_age_seconds)})`
-                : ' · no cache entry'}
-            </dd>
-          </div>
-          {particle.fallback_reason && (
+      <dl className="review-dl tuning-dl">
+        <div>
+          <dt>Particles</dt>
+          <dd className="mono">
+            {formatParticleResolution(particle)}
+            {particle.source === 'cache' && particle.cache_age_seconds != null
+              ? ` · cache ${formatCacheAge(particle.cache_age_seconds)} old`
+              : ''}
+          </dd>
+        </div>
+        <div>
+          <dt>{TUNING_LABELS.throughput}</dt>
+          <dd className="mono">{formatThroughput(particle.predicted_throughput)}</dd>
+        </div>
+        <div>
+          <dt>{TUNING_LABELS.estimatedLoIteration}</dt>
+          <dd className="mono">{formatTuningSeconds(particle.predicted_iteration_seconds)}</dd>
+        </div>
+      </dl>
+      <details
+        className="tuning-provenance-details"
+        open={open}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
+      >
+        <summary>Performance tuning details</summary>
+        {mismatch && (
+          <Banner severity="warning" title="Probe and run CUDA kernel blocks differ">
+            {mismatch}
+          </Banner>
+        )}
+        <div className="provenance-grid">
+          <dl className="review-dl">
             <div>
-              <dt>Particle fallback</dt>
-              <dd>{particle.fallback_reason}</dd>
+              <dt>Particle population</dt>
+              <dd className="mono">{formatParticleResolution(particle)}</dd>
             </div>
-          )}
-          <div>
-            <dt>Predicted timing / memory</dt>
-            <dd className="mono">
-              iteration {formatTuningSeconds(particle.predicted_iteration_seconds)} ·{' '}
-              {formatThroughput(particle.predicted_throughput)} · peak {formatPeakMemory(particle.peak_memory_bytes)}
-            </dd>
-          </div>
-        </dl>
-        <dl className="review-dl">
-          <div>
-            <dt>Triton sample block</dt>
-            <dd className="mono">
-              {triton.triton_block_s} · intensity [{triton.intensity_blocks.join(', ') || '—'}] · fast trig{' '}
-              {triton.fast_trig ? 'on' : 'off'}
-            </dd>
-          </div>
-          {families.length === 0 ? (
             <div>
-              <dt>Triton families</dt>
-              <dd className="muted">No per-family provenance recorded.</dd>
+              <dt>Layout</dt>
+              <dd className="mono">
+                {particle.n_swarms} swarm{particle.n_swarms === 1 ? '' : 's'} × {particle.swarm_size} per swarm ={' '}
+                {formatCompact(particle.total_particles)}
+              </dd>
             </div>
-          ) : (
-            families.map(([name, family]) => (
-              <div key={name}>
-                <dt className="mono">{name}</dt>
+            <div>
+              <dt>Requested modes</dt>
+              <dd>
+                particles {particleModeLabel(resolution.requested_modes.particle_count_mode)} · CUDA kernel block sizes{' '}
+                {tritonBlockModeLabel(resolution.requested_modes.triton_block_mode)} · intensity CUDA kernel blocks{' '}
+                {intensityBlocksModeLabel(resolution.requested_modes.intensity_triton_blocks)}
+              </dd>
+            </div>
+            <div>
+              <dt>{TUNING_LABELS.source} / cache</dt>
+              <dd>
+                {tuningSourceLabel(particle.source)}
+                {particle.cache_key
+                  ? ` · cache ${particle.cache_key.slice(0, 20)}${particle.cache_key.length > 20 ? '…' : ''} (age ${formatCacheAge(particle.cache_age_seconds)})`
+                  : ' · no cache entry'}
+              </dd>
+            </div>
+            {particle.fallback_reason && (
+              <div>
+                <dt>Particle fallback</dt>
+                <dd>{particle.fallback_reason}</dd>
+              </div>
+            )}
+            {particle.stop_reason && (
+              <div>
+                <dt>{TUNING_LABELS.stopReason}</dt>
+                <dd>{formatStopReason(particle.stop_reason)}</dd>
+              </div>
+            )}
+            {particle.probe_elapsed_seconds != null && (
+              <div>
+                <dt>Probe duration</dt>
+                <dd className="mono">{formatTuningSeconds(particle.probe_elapsed_seconds)}</dd>
+              </div>
+            )}
+            {particle.selected_measurement && (
+              <div>
+                <dt>{TUNING_LABELS.sampleDispersion}</dt>
+                <dd className="mono">{formatSampleDispersion(particle.selected_measurement)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>Predicted timing / memory</dt>
+              <dd className="mono">
+                {TUNING_LABELS.throughput} {formatThroughput(particle.predicted_throughput)} · estimated local-optimisation time per
+                iteration {formatTuningSeconds(particle.predicted_iteration_seconds)} · peak{' '}
+                {formatPeakMemory(particle.peak_memory_bytes)}
+              </dd>
+            </div>
+            {particle.probe_triton && (
+              <div>
+                <dt>Probe CUDA kernel blocks</dt>
+                <dd className="mono">{formatKernelConfig(particle.probe_triton)}</dd>
+              </div>
+            )}
+            {particle.run_triton && (
+              <div>
+                <dt>Run CUDA kernel blocks</dt>
+                <dd className="mono">{formatKernelConfig(particle.run_triton)}</dd>
+              </div>
+            )}
+            {particle.triton_config_matches_run != null && (
+              <div>
+                <dt>Probe / run kernel blocks</dt>
                 <dd>
-                  <span className="mono">{formatFamilyBlocks(family.block_sizes)}</span>{' '}
-                  <Badge tone={tuningSourceTone(family.source)}>{tuningSourceLabel(family.source)}</Badge>
-                  {family.fallback_reason && (
-                    <div className="tuning-failure">Fallback: {family.fallback_reason}</div>
+                  {particle.triton_config_matches_run ? (
+                    <Badge tone="success">Match</Badge>
+                  ) : (
+                    <Badge tone="warning">Different configurations</Badge>
                   )}
                 </dd>
               </div>
-            ))
-          )}
-          <div>
-            <dt>Resolved values</dt>
-            <dd className="mono">
-              tuning {resolution.tuning_performed ? 'performed' : 'not performed'} · summary{' '}
-              {summary.resolved_total_particles ?? summary.total_particles ?? '—'} particles, block{' '}
-              {summary.resolved_triton_block_s ?? summary.triton_block_s ?? '—'}
-            </dd>
-          </div>
-        </dl>
-      </div>
-      {warnings.length > 0 && (
-        <ul className="plain-list tuning-warning-list">
-          {warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      )}
+            )}
+          </dl>
+          <dl className="review-dl">
+            <div>
+              <dt>CUDA kernel sample block</dt>
+              <dd className="mono">
+                {triton.triton_block_s} · intensity [{triton.intensity_blocks.join(', ') || '—'}] · fast trig{' '}
+                {triton.fast_trig ? 'on' : 'off'}
+              </dd>
+            </div>
+            {families.length === 0 ? (
+              <div>
+                <dt>CUDA kernel families</dt>
+                <dd className="muted">No per-family provenance recorded.</dd>
+              </div>
+            ) : (
+              families.map(([name, family]) => (
+                <div key={name}>
+                  <dt className="mono">{name}</dt>
+                  <dd>
+                    <span className="mono">{formatFamilyBlocks(family.block_sizes)}</span>{' '}
+                    <Badge tone={tuningSourceTone(family.source)}>{tuningSourceLabel(family.source)}</Badge>
+                    {family.fallback_reason && (
+                      <div className="tuning-failure">Fallback: {family.fallback_reason}</div>
+                    )}
+                  </dd>
+                </div>
+              ))
+            )}
+            <div>
+              <dt>Resolved values</dt>
+              <dd className="mono">
+                tuning {resolution.tuning_performed ? 'performed' : 'not performed'} · summary{' '}
+                {summary.total_particles ?? '—'} particles, block {summary.triton_block_s ?? '—'}
+              </dd>
+            </div>
+          </dl>
+        </div>
+        {warnings.length > 0 && (
+          <ul className="plain-list tuning-warning-list">
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        )}
+      </details>
     </Card>
   );
 }
@@ -1232,7 +1324,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
                   {snapshot.status === 'learning_rate' && 'Selected learning rate will be recorded when the search completes.'}
                   {snapshot.status === 'preparing' &&
                     (snapshot.phase === 'tuning'
-                      ? 'Resolving automatic particle count and Triton block sizes before timed iterations.'
+                      ? 'Resolving automatic particle count and CUDA kernel block sizes before timed iterations.'
                       : 'Parsing inputs and building the structure on the server.')}
                   {snapshot.status === 'finalising' && 'Writing best CIF, manifest, log, convergence CSV and archive.'}
                   {['completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status) &&
@@ -1478,18 +1570,20 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             <div>
               <dt>Plan</dt>
               <dd>
-                {summary.n_GALLOP_runs ?? '—'} × {summary.n_GALLOP_iters ?? '—'} iterations · {summary.n_LO_iters ?? '—'} LO
-                steps · {summary.optimiser ?? '—'}
+                {summary.n_GALLOP_runs ?? '—'} × {summary.n_GALLOP_iters ?? '—'} iterations · {summary.n_LO_iters ?? '—'}{' '}
+                local-optimisation steps · {summary.optimiser ?? '—'}
               </dd>
             </div>
             <div>
               <dt>Particles / reflections</dt>
               <dd>
-                {formatCompact(summary.total_particles ?? null)} particles
-                {summary.requested_total_particles != null &&
-                  summary.requested_total_particles !== summary.total_particles && (
-                    <> (requested {formatCompact(summary.requested_total_particles)})</>
-                  )}{' '}
+                {summary.swarms != null && summary.swarm_size != null && summary.total_particles != null
+                  ? formatEffectiveParticlePopulation(
+                      Number(summary.total_particles),
+                      Number(summary.swarm_size),
+                      Number(summary.swarms),
+                    )
+                  : `${formatCompact(summary.total_particles ?? null)} particles`}{' '}
                 · {summary.reflection_percentage ?? '—'}% reflections
               </dd>
             </div>
@@ -1497,9 +1591,10 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
               <div>
                 <dt>Tuning modes</dt>
                 <dd className="mono">
-                  particle {summary.particle_count_mode ?? 'manual'} ({summary.particle_source ?? '—'}) · sample{' '}
-                  {summary.triton_block_mode ?? 'auto'} · intensity{' '}
-                  {summary.intensity_triton_blocks ?? 'auto'}
+                  particles {particleModeLabel(summary.particle_count_mode ?? 'manual')} (
+                  {summary.particle_source ?? '—'}) · CUDA kernel block sizes{' '}
+                  {tritonBlockModeLabel(summary.triton_block_mode ?? 'auto')} · intensity CUDA kernel blocks{' '}
+                  {intensityBlocksModeLabel(summary.intensity_triton_blocks ?? 'auto')}
                   {summary.tuning_performed ? ' · tuned during preparation' : ''}
                 </dd>
               </div>

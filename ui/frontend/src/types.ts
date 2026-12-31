@@ -282,6 +282,9 @@ export interface TuningMeasurement {
   step_time_seconds: number | null;
   predicted_iteration_seconds: number | null;
   peak_memory_bytes: number | null;
+  sample_count?: number | null;
+  step_time_mad_seconds?: number | null;
+  step_time_range_seconds?: number | null;
   succeeded: boolean;
   failure_reason: string | null;
 }
@@ -293,21 +296,32 @@ export interface TuningMeasurementsSummary {
   candidates: TuningMeasurement[];
 }
 
+/** CUDA kernel block configuration used during a particle probe or the actual run. */
+export interface TuningKernelConfig {
+  triton_block_s: number | null;
+  intensity_blocks: number[] | null;
+  fast_trig: boolean | null;
+}
+
+/** Effective resolved particle population with provenance for one estimate or run. */
 export interface TuningParticleSummary {
   requested_mode: string;
-  requested_n_swarms: number;
-  requested_swarm_size: number;
-  requested_particles: number;
-  selected_n_swarms: number;
-  selected_swarm_size: number;
-  selected_particles: number;
   source: TuningSource;
+  n_swarms: number;
+  swarm_size: number;
+  total_particles: number;
   cache_key: string | null;
   cache_age_seconds: number | null;
   fallback_reason: string | null;
   predicted_iteration_seconds: number | null;
+  predicted_iteration_scope?: string | null;
   predicted_throughput: number | null;
   peak_memory_bytes: number | null;
+  stop_reason: string | null;
+  probe_elapsed_seconds: number | null;
+  probe_triton: TuningKernelConfig | null;
+  run_triton: TuningKernelConfig | null;
+  triton_config_matches_run: boolean | null;
   selected_measurement: TuningMeasurement | null;
   measurements: TuningMeasurementsSummary;
 }

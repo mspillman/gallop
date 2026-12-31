@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RouterProvider } from '../../router';
 import { AppStateProvider, useApp } from '../../state';
 import { SettingsStep } from './SettingsStep';
@@ -31,7 +31,13 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('../../api', () => ({ api: mocks.api, ApiError: mocks.MockApiError }));
 
-function field(path: string, label: string, level: 'standard' | 'advanced' | 'expert', kind = 'int', extra: Record<string, any> = {}) {
+function field(
+  path: string,
+  label: string,
+  level: 'standard' | 'advanced' | 'expert',
+  kind = 'int',
+  extra: Record<string, any> = {},
+) {
   const [section, ...rest] = path.split('.');
   return {
     path,
@@ -52,7 +58,19 @@ const schema = {
       id: 'run',
       title: 'Run plan',
       description: '',
-      fields: [field('run.n_GALLOP_runs', 'Independent runs', 'standard')],
+      fields: [
+        field('run.n_GALLOP_runs', 'Independent runs', 'standard'),
+        field('run.n_GALLOP_iters', 'Iterations per GALLOP run', 'standard'),
+        field('run.seed', 'Random seed', 'standard'),
+        field('run.device', 'Device', 'standard', 'device'),
+        field('run.particle_division', 'Multi-GPU particle split', 'advanced', 'particle_division'),
+      ],
+    },
+    {
+      id: 'structure',
+      title: 'Structure',
+      description: '',
+      fields: [field('structure.temperature', 'Data collection temperature', 'advanced', 'float')],
     },
     {
       id: 'pso',
@@ -63,6 +81,7 @@ const schema = {
         field('pso.swarm_size', 'Particles per swarm', 'standard'),
         field('pso.particle_count_mode', 'Particle count mode', 'advanced', 'enum', {
           options: ['manual', 'auto_throughput'],
+          option_labels: { manual: 'Manual counts', auto_throughput: 'Auto measured' },
         }),
         field('pso.auto_max_particles', 'Maximum particles for auto mode', 'advanced'),
         field('pso.auto_memory_fraction', 'Memory fraction limit', 'advanced', 'float'),
@@ -74,9 +93,20 @@ const schema = {
       title: 'Local optimiser',
       description: '',
       fields: [
+        field('optimiser.optim', 'Local optimiser', 'standard', 'enum', {
+          options: ['Adam', 'DiffGrad', 'Yogi'],
+          option_labels: { Adam: 'Adam optimiser', DiffGrad: 'DiffGrad optimiser', Yogi: 'Yogi optimiser' },
+        }),
+        field('optimiser.n_LO_iters', 'LO steps per iteration', 'standard'),
         field('optimiser.learning_rate_schedule', 'LR schedule', 'advanced', 'enum', {
           options: ['1cycle', 'sqrt', 'constant'],
+          option_labels: { '1cycle': '1-cycle', sqrt: 'Square root', constant: 'Constant' },
         }),
+        field('optimiser.loss', 'Loss function', 'advanced', 'enum', {
+          options: ['sum', 'sse'],
+          option_labels: { sum: 'Sum loss', sse: 'Sum of squares loss' },
+        }),
+        field('optimiser.restraints', 'Restraints', 'standard', 'restraints'),
         field('optimiser.torsion_shadowing', 'Torsion shadowing', 'expert', 'bool'),
         field('optimiser.shadow_iters', 'Shadow iterations', 'expert'),
         field('optimiser.Z_prime', 'Z prime', 'expert'),
@@ -87,17 +117,20 @@ const schema = {
       title: 'Backend & compilation',
       description: '',
       fields: [
-        field('backend.triton_block_mode', 'Triton block size mode', 'expert', 'enum', {
+        field('backend.triton_block_mode', 'CUDA kernel block size mode', 'expert', 'enum', {
           options: ['manual', 'auto'],
+          option_labels: { manual: 'Manual block', auto: 'Auto block' },
         }),
-        field('backend.intensity_triton_blocks', 'Intensity Triton block sizes', 'expert', 'enum', {
+        field('backend.intensity_triton_blocks', 'Intensity CUDA kernel block sizes', 'expert', 'enum', {
           options: ['default', 'auto'],
+          option_labels: { default: 'Tested fixed sizes', auto: 'Auto blocks' },
         }),
       ],
     },
   ],
   defaults: {
-    run: { n_GALLOP_runs: 5 },
+    run: { n_GALLOP_runs: 5, n_GALLOP_iters: 100, seed: -1, device: 'auto', particle_division: null },
+    structure: { temperature: 0 },
     pso: {
       n_swarms: 10,
       swarm_size: 1000,
@@ -107,23 +140,40 @@ const schema = {
       auto_probe_seconds: 30,
     },
     optimiser: {
+      optim: 'Adam',
+      n_LO_iters: 25,
       learning_rate_schedule: '1cycle',
+      loss: 'sum',
+      restraints: [],
       torsion_shadowing: false,
       shadow_iters: 10,
       Z_prime: 1,
     },
-    backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+    backend: {
+      triton_block_mode: 'auto',
+      intensity_triton_blocks: 'auto',
+      triton_block_s: 128,
+    },
   },
   launch_defaults: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },
   field_order: [
     'run.n_GALLOP_runs',
+    'run.n_GALLOP_iters',
+    'run.seed',
+    'run.device',
+    'run.particle_division',
+    'structure.temperature',
     'pso.n_swarms',
     'pso.swarm_size',
     'pso.particle_count_mode',
     'pso.auto_max_particles',
     'pso.auto_memory_fraction',
     'pso.auto_probe_seconds',
+    'optimiser.optim',
+    'optimiser.n_LO_iters',
     'optimiser.learning_rate_schedule',
+    'optimiser.loss',
+    'optimiser.restraints',
     'optimiser.torsion_shadowing',
     'optimiser.shadow_iters',
     'optimiser.Z_prime',
@@ -138,9 +188,31 @@ const quickPreset: Preset = {
   description: 'Short illustrative run.',
   source: 'builtin',
   settings: {
-    run: { n_GALLOP_runs: 1 },
-    pso: { n_swarms: 10, swarm_size: 1000 },
-    optimiser: { learning_rate_schedule: '1cycle' },
+    run: { n_GALLOP_runs: 1, n_GALLOP_iters: 100, seed: -1, device: 'auto', particle_division: null },
+    structure: { temperature: 0 },
+    pso: {
+      n_swarms: 10,
+      swarm_size: 1000,
+      particle_count_mode: 'manual',
+      auto_max_particles: 0,
+      auto_memory_fraction: 0.8,
+      auto_probe_seconds: 30,
+    },
+    optimiser: {
+      optim: 'Adam',
+      n_LO_iters: 25,
+      learning_rate_schedule: '1cycle',
+      loss: 'sum',
+      restraints: [],
+      torsion_shadowing: false,
+      shadow_iters: 10,
+      Z_prime: 1,
+    },
+    backend: {
+      triton_block_mode: 'manual',
+      intensity_triton_blocks: 'default',
+      triton_block_s: 128,
+    },
   },
   launch: { structure_name: '', profile: true, step: 2, save_trajectories: false, memory_opt: true },
   changed_count: 2,
@@ -148,22 +220,47 @@ const quickPreset: Preset = {
   illustrative: true,
 };
 
-const draft: Draft = {
-  source: 'upload',
-  example_id: null,
-  program: 'DASH',
-  files: [],
-  settings: {
-    run: { n_GALLOP_runs: 5 },
-    pso: { n_swarms: 3, swarm_size: 100, particle_count_mode: 'manual', auto_max_particles: 0, auto_memory_fraction: 0.8, auto_probe_seconds: 30 },
-    optimiser: { learning_rate_schedule: 'array', torsion_shadowing: false, shadow_iters: 10, Z_prime: 1 },
-    backend: { triton_block_mode: 'manual', intensity_triton_blocks: 'default' },
-  },
-  launch: { structure_name: 'Typed structure', profile: false, step: 1, save_trajectories: false, memory_opt: false },
-  h_torsion_choice: null,
-  acknowledgements: [],
-  preset_id: null,
-};
+function makeDraft(overrides?: (draft: Draft) => void): Draft {
+  const draft: Draft = {
+    source: 'upload',
+    example_id: null,
+    program: 'DASH',
+    files: [],
+    settings: {
+      run: { n_GALLOP_runs: 5, n_GALLOP_iters: 100, seed: -1, device: 'auto', particle_division: null },
+      structure: { temperature: 0 },
+      pso: {
+        n_swarms: 3,
+        swarm_size: 100,
+        particle_count_mode: 'manual',
+        auto_max_particles: 0,
+        auto_memory_fraction: 0.8,
+        auto_probe_seconds: 30,
+      },
+      optimiser: {
+        optim: 'Adam',
+        n_LO_iters: 25,
+        learning_rate_schedule: 'array',
+        loss: 'sum',
+        restraints: [],
+        torsion_shadowing: false,
+        shadow_iters: 10,
+        Z_prime: 1,
+      },
+      backend: {
+        triton_block_mode: 'manual',
+        intensity_triton_blocks: 'default',
+        triton_block_s: 128,
+      },
+    },
+    launch: { structure_name: 'Typed structure', profile: false, step: 1, save_trajectories: false, memory_opt: false },
+    h_torsion_choice: null,
+    acknowledgements: [],
+    preset_id: null,
+  };
+  overrides?.(draft);
+  return draft;
+}
 
 const workspace = {
   id: 'ws-1',
@@ -204,15 +301,19 @@ const validation: ValidationResult = {
 let app: ReturnType<typeof useApp> | null = null;
 function Harness() {
   app = useApp();
-  return <SettingsStep onNext={() => undefined} onSavePreset={() => undefined} />;
+  return <SettingsStep onNext={() => undefined} onBack={() => undefined} onSavePreset={() => undefined} />;
 }
 
-async function renderSettingsStep() {
+async function renderSettingsStep(
+  options?: { draft?: Draft; presets?: Preset[]; level?: 'standard' | 'advanced' | 'expert' },
+) {
+  const draft = options?.draft ?? makeDraft();
+  if (options?.level) localStorage.setItem('gallop-detail-level', options.level);
   const envelope = { draft, version: 1, updated_at: '2026-05-01T00:00:00Z' };
   mocks.api.getSystem.mockResolvedValue(system);
   mocks.api.getSettingsSchema.mockResolvedValue(schema);
   mocks.api.getExamples.mockResolvedValue([]);
-  mocks.api.listPresets.mockResolvedValue([quickPreset]);
+  mocks.api.listPresets.mockResolvedValue(options?.presets ?? [quickPreset]);
   mocks.api.listWorkspaces.mockResolvedValue([workspace]);
   mocks.api.getWorkspace.mockResolvedValue(workspace);
   mocks.api.getDraft.mockResolvedValue(envelope);
@@ -226,7 +327,17 @@ async function renderSettingsStep() {
       </AppStateProvider>
     </RouterProvider>,
   );
-  await screen.findByText('Settings');
+  await screen.findByLabelText('Preset');
+  await waitFor(() => expect(app?.draft).not.toBeNull());
+}
+
+function autoDraft(): Draft {
+  return makeDraft((draft) => {
+    draft.settings.pso.particle_count_mode = 'auto_throughput';
+    draft.settings.backend.triton_block_mode = 'auto';
+    draft.settings.backend.intensity_triton_blocks = 'auto';
+    draft.settings.optimiser.learning_rate_schedule = '1cycle';
+  });
 }
 
 describe('SettingsStep', () => {
@@ -234,9 +345,26 @@ describe('SettingsStep', () => {
     vi.clearAllMocks();
     Object.values(mocks.api).forEach((mock) => mock.mockReset());
     localStorage.clear();
+    app = null;
   });
 
   afterEach(() => cleanup());
+
+  it('orders cards by user intent and renames LO steps with plain language', async () => {
+    await renderSettingsStep();
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
+    expect(headings).toEqual([
+      'Plan',
+      'Search population',
+      'Local optimisation',
+      'Reflections & corrections',
+      'Hardware',
+      'Performance check',
+    ]);
+    expect(screen.getByLabelText('Local-optimisation steps per iteration')).toBeTruthy();
+    expect(screen.queryByText(/Triton tuning/)).toBeNull();
+    expect(screen.getAllByText(/CUDA kernel block sizes:/).length).toBeGreaterThan(0);
+  });
 
   it('preserves the typed structure name and previews all launch-option changes when applying a preset', async () => {
     await renderSettingsStep();
@@ -256,21 +384,161 @@ describe('SettingsStep', () => {
     expect(app?.draft?.launch.memory_opt).toBe(true);
   });
 
-  it('does not show a false PSO divisibility warning for 3 swarms of 100 particles', async () => {
+  it('shows will-reset rows and destructive warnings for restraints, temperature and tuning modes before applying a preset', async () => {
+    const draftWithData = makeDraft((draft) => {
+      draft.settings.pso.particle_count_mode = 'auto_throughput';
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+      draft.settings.structure.temperature = 298;
+      draft.settings.optimiser.restraints = [{ type: 'distance', atoms: ['C1', 'C2'], target: 1.5 }];
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+    });
+    await renderSettingsStep({ draft: draftWithData });
+    fireEvent.change(screen.getByLabelText('Preset'), { target: { value: 'quick-trial' } });
+
+    expect(await screen.findByText('Applying this preset will reset current work')).toBeTruthy();
+    expect(screen.getByText(/1 restraint in the current draft will be removed/)).toBeTruthy();
+    expect(screen.getByText(/Collection temperature \(298 K\) will be reset to 0 K/)).toBeTruthy();
+    expect(screen.getByText(/Performance tuning will stop using: automatic particle count/)).toBeTruthy();
+    const resetBadges = screen.getAllByText('Will reset');
+    expect(resetBadges.length).toBeGreaterThan(0);
+    expect(screen.getByText('Data collection temperature')).toBeTruthy();
+    expect(screen.getByText('Restraints')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply preset' }));
+    await waitFor(() => expect(app?.draft?.preset_id).toBe('quick-trial'));
+    expect(app?.draft?.settings.optimiser.restraints).toEqual([]);
+    expect(app?.draft?.settings.structure.temperature).toBe(0);
+    const toast = app?.toasts.find((item) => item.action?.label === 'Undo');
+    expect(toast).toBeTruthy();
+    toast?.action?.onClick();
+    await waitFor(() => expect(app?.draft?.preset_id).toBeNull());
+    expect(app?.draft?.settings.optimiser.restraints).toHaveLength(1);
+    expect(app?.draft?.settings.structure.temperature).toBe(298);
+  });
+
+  it('shows effective manual population and exposes both swarm fields in manual mode', async () => {
     await renderSettingsStep();
-    expect(screen.getByText(/Total particles/)).toBeTruthy();
+    expect(screen.getByText('300 particles (3 swarms × 100 per swarm)')).toBeTruthy();
+    expect(screen.getByLabelText('Swarms')).toBeTruthy();
+    expect(screen.getByLabelText('Particles per swarm')).toBeTruthy();
     expect(screen.queryByText(/Not divisible/)).toBeNull();
   });
 
-  it('handles the internal array LR schedule safely and exposes expert and tuning fields', async () => {
-    localStorage.setItem('gallop-detail-level', 'expert');
-    await renderSettingsStep();
+  it('uses the Standard-level master switch to set all three tuning modes and hides Swarms while Auto is on', async () => {
+    await renderSettingsStep({ draft: autoDraft() });
+    const master = screen.getByRole('switch', { name: /Performance tuning: Auto \(recommended\)/ });
+    expect(master.getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByLabelText('Swarms')).toBeNull();
+    expect(screen.getByLabelText('Particles per swarm')).toBeTruthy();
+    expect(screen.getByText(/Auto resolves the number of swarms automatically/)).toBeTruthy();
+    expect(screen.getAllByText('Auto — 100 per swarm').length).toBeGreaterThan(0);
+
+    fireEvent.click(master);
+    await waitFor(() => expect(app?.draft?.settings.pso.particle_count_mode).toBe('manual'));
+    expect(app?.draft?.settings.backend.triton_block_mode).toBe('manual');
+    expect(app?.draft?.settings.backend.intensity_triton_blocks).toBe('default');
+    expect(await screen.findByLabelText('Swarms')).toBeTruthy();
+    expect(screen.getByText('300 particles (3 swarms × 100 per swarm)')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('switch', { name: /Performance tuning: Auto \(recommended\)/ }));
+    await waitFor(() => expect(app?.draft?.settings.pso.particle_count_mode).toBe('auto_throughput'));
+    expect(app?.draft?.settings.backend.triton_block_mode).toBe('auto');
+    expect(app?.draft?.settings.backend.intensity_triton_blocks).toBe('auto');
+  });
+
+  it('shows Custom status for mixed overrides and lets the master switch turn all off or all auto', async () => {
+    const mixed = autoDraft();
+    mixed.settings.backend.triton_block_mode = 'manual';
+    await renderSettingsStep({ draft: mixed });
+    expect(screen.getByText('Custom')).toBeTruthy();
+    expect(document.querySelector('.tuning-master-custom')?.textContent).toContain('CUDA kernel block sizes: Manual');
+    expect(document.querySelector('.tuning-master-custom')?.textContent).toContain('Intensity CUDA kernel blocks: Auto');
+    fireEvent.click(screen.getByRole('button', { name: 'Turn all off' }));
+    await waitFor(() => expect(app?.draft?.settings.pso.particle_count_mode).toBe('manual'));
+    expect(app?.draft?.settings.backend.triton_block_mode).toBe('manual');
+    expect(app?.draft?.settings.backend.intensity_triton_blocks).toBe('default');
+    fireEvent.click(screen.getByRole('switch', { name: /Performance tuning: Auto \(recommended\)/ }));
+    await waitFor(() => expect(app?.draft?.settings.backend.triton_block_mode).toBe('auto'));
+  });
+
+  it('shows auto sub-parameters only when Auto is on in Advanced/Expert and keeps Swarms hidden in Auto', async () => {
+    await renderSettingsStep({ draft: autoDraft(), level: 'advanced' });
+    expect(screen.getByLabelText('Particle count mode')).toBeTruthy();
+    expect(screen.getByLabelText('Maximum particles for auto mode')).toBeTruthy();
+    expect(screen.getByLabelText('Memory fraction limit')).toBeTruthy();
+    expect(screen.getByLabelText('Probe time budget')).toBeTruthy();
+    expect(screen.queryByLabelText('Swarms')).toBeNull();
+
+    cleanup();
+    app = null;
+    await renderSettingsStep({ draft: makeDraft(), level: 'advanced' });
+    expect(screen.getByLabelText('Particle count mode')).toBeTruthy();
+    expect(screen.queryByLabelText('Maximum particles for auto mode')).toBeNull();
+    expect(screen.queryByLabelText('Probe time budget')).toBeNull();
+    expect(screen.getByLabelText('Swarms')).toBeTruthy();
+  });
+
+  it('renders friendly schema option_labels in enum controls', async () => {
+    await renderSettingsStep({ draft: autoDraft(), level: 'expert' });
+    const particleOptions = Array.from((screen.getByLabelText('Particle count mode') as HTMLSelectElement).options).map(
+      (option) => option.textContent,
+    );
+    expect(particleOptions).toEqual(['Manual counts', 'Auto measured']);
+    const kernelOptions = Array.from(
+      (screen.getByLabelText('CUDA kernel block size mode') as HTMLSelectElement).options,
+    ).map((option) => option.textContent);
+    expect(kernelOptions).toEqual(['Manual block', 'Auto block']);
+    const intensityOptions = Array.from(
+      (screen.getByLabelText('Intensity CUDA kernel block sizes') as HTMLSelectElement).options,
+    ).map((option) => option.textContent);
+    expect(intensityOptions).toEqual(['Tested fixed sizes', 'Auto blocks']);
+    const optimiserOptions = Array.from(
+      (screen.getByLabelText('Local optimiser') as HTMLSelectElement).options,
+    ).map((option) => option.textContent);
+    expect(optimiserOptions).toContain('Adam optimiser');
+    const lossOptions = Array.from((screen.getByLabelText('Loss function') as HTMLSelectElement).options).map(
+      (option) => option.textContent,
+    );
+    expect(lossOptions).toEqual(['Sum loss', 'Sum of squares loss']);
+  });
+
+  it('handles the internal array LR schedule safely and exposes expert fields', async () => {
+    await renderSettingsStep({ level: 'expert' });
     expect(await screen.findByText('Internal learning-rate schedule in use')).toBeTruthy();
     const schedule = screen.getByLabelText('LR schedule') as HTMLSelectElement;
     expect(schedule.value).toBe('array');
     expect(Array.from(schedule.options).map((option) => option.textContent)).toContain('array (internal only)');
     expect(screen.getByText('Particle count mode')).toBeTruthy();
-    expect(screen.getByText('Triton block size mode')).toBeTruthy();
+    expect(screen.getByText('CUDA kernel block size mode')).toBeTruthy();
     expect(screen.getByText('Torsion shadowing')).toBeTruthy();
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
+    expect(headings.some((heading) => heading?.includes('Expert backend & compilation'))).toBe(true);
+  });
+
+  it('indicates changes hidden by detail level and reveals them on click', async () => {
+    const draftWithHidden = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.optimiser.torsion_shadowing = true;
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+    });
+    await renderSettingsStep({ draft: draftWithHidden });
+    const hiddenButton = screen.getByRole('button', { name: '1 hidden by detail level' });
+    expect(screen.queryByText('Torsion shadowing')).toBeNull();
+    fireEvent.click(hiddenButton);
+    await waitFor(() => expect(screen.getByText('Torsion shadowing')).toBeTruthy());
+    expect(screen.getByRole('radio', { name: 'Expert' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('shows the CUDA kernel summary on Hardware and flips to Expert when Change is clicked', async () => {
+    await renderSettingsStep({ draft: autoDraft() });
+    const hardwareCard = screen.getByRole('heading', { name: 'Hardware' }).closest('section') as HTMLElement;
+    expect(within(hardwareCard).getByText(/CUDA kernel block sizes:/)).toBeTruthy();
+    expect(within(hardwareCard).getByText(/Auto \(measured for this structure and device\)/)).toBeTruthy();
+    expect(within(hardwareCard).queryByText(/Triton tuning/)).toBeNull();
+    fireEvent.click(within(hardwareCard).getByRole('button', { name: 'Change' }));
+    await waitFor(() => expect(screen.getByText('CUDA kernel block size mode')).toBeTruthy());
+    expect(screen.getByRole('radio', { name: 'Expert' }).getAttribute('aria-checked')).toBe('true');
   });
 });

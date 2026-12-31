@@ -32,6 +32,14 @@
   margin-top: 2px;
 }
 
+.review-step .review-run-strip {
+  width: 100%;
+}
+
+.review-step .review-run-strip > .card-body {
+  gap: 10px;
+}
+
 .review-step .review-actions {
   padding-top: 8px;
   border-top: 1px solid var(--border);
