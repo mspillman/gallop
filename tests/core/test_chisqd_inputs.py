@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import torch
 
-from gallop.core import chisqd_inputs, restraints
+from gallop.core import chisqd_inputs, restraints, scattering
 from gallop.core.crystal import Crystal
 from gallop.io.zmatrix import add_zmatrix
 
@@ -351,21 +351,27 @@ def test_build_chisqd_inputs_reuses_static_tensors_in_run_scope(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Repeated builds in one run reuse cached reflection, Z-matrix and prefix tensors."""
-    from gallop.core import scattering
     from gallop.core.backends import run_cache_scope
 
     structure = _famotidine(data_dir)
-    calls = {"prefix": 0}
+    calls = {"prefix": 0, "s2": 0}
     original_prefix = scattering.generate_intensity_calculation_prefix
+    original_s2 = scattering.reflection_s2
 
     def counting_prefix(*args: object, **kwargs: object) -> Any:
         """Count prefix generation calls while delegating to the real builder."""
         calls["prefix"] += 1
         return original_prefix(*args, **kwargs)
 
+    def counting_s2(*args: object, **kwargs: object) -> Any:
+        """Count reflection s² construction calls while delegating to the helper."""
+        calls["s2"] += 1
+        return original_s2(*args, **kwargs)
+
     monkeypatch.setattr(
         scattering, "generate_intensity_calculation_prefix", counting_prefix
     )
+    monkeypatch.setattr(scattering, "reflection_s2", counting_s2)
     with run_cache_scope():
         first = chisqd_inputs.build_chisqd_inputs(
             structure,
@@ -381,7 +387,105 @@ def test_build_chisqd_inputs_reuses_static_tensors_in_run_scope(
             device=torch.device("cpu"),
             dtype=torch.float32,
         )
+        boosted = chisqd_inputs.build_chisqd_inputs(
+            structure,
+            n_samples=4,
+            n_reflections=6,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            dw_annealing_boost=20.0,
+        )
+        boosted_second = chisqd_inputs.build_chisqd_inputs(
+            structure,
+            n_samples=4,
+            n_reflections=6,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            dw_annealing_boost=35.0,
+        )
     assert calls["prefix"] == 1
+    assert calls["s2"] == 2
     assert first.prefix_full.data_ptr() == second.prefix_full.data_ptr()
+    assert boosted.prefix_full.data_ptr() != first.prefix_full.data_ptr()
+    assert not torch.allclose(boosted.prefix_full, boosted_second.prefix_full)
     assert first.hkl.data_ptr() == second.hkl.data_ptr()
     assert first.initial_D2[0].data_ptr() == second.initial_D2[0].data_ptr()
+
+
+def test_dw_annealing_boost_scales_prefix_and_is_ignored_without_dw(
+    data_dir: Path,
+) -> None:
+    """Additive boost scales the prefix by exp(-ΔB s²) and is a no-op without DW."""
+    structure = _famotidine(data_dir)
+    base = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        n_samples=4,
+        n_reflections=12,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+    )
+    external = base.external.detach().numpy()
+    internal = base.internal.detach().numpy()
+    boosted = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_reflections=12,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+        dw_annealing_boost=20.0,
+    )
+    s2 = torch.from_numpy(
+        scattering.reflection_s2(structure.hkl[:12], structure.lattice)
+    ).to(dtype=torch.float32)
+    expected = base.prefix_full * torch.exp(-20.0 * s2).reshape(-1, 1)
+    assert torch.allclose(boosted.prefix_full, expected, rtol=1e-6, atol=1e-7)
+    assert not torch.allclose(boosted.prefix_full, base.prefix_full)
+
+    no_dw_base = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_reflections=12,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+        include_dw_factors=False,
+    )
+    no_dw_boosted = chisqd_inputs.build_chisqd_inputs(
+        structure,
+        external=external,
+        internal=internal,
+        n_reflections=12,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        requires_grad=False,
+        include_dw_factors=False,
+        dw_annealing_boost=20.0,
+    )
+    assert torch.equal(no_dw_base.prefix_full, no_dw_boosted.prefix_full)
+
+
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf"), True, 501.0, 1e6])
+def test_build_chisqd_inputs_rejects_invalid_dw_annealing_boost(
+    data_dir: Path, value: float
+) -> None:
+    """Invalid additive DW boost values fail before tensor preparation proceeds."""
+    structure = _famotidine(data_dir)
+    with pytest.raises(ValueError, match="dw_annealing_boost"):
+        chisqd_inputs.build_chisqd_inputs(
+            structure,
+            n_samples=2,
+            n_reflections=4,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            verbose=False,
+            requires_grad=False,
+            dw_annealing_boost=value,
+        )

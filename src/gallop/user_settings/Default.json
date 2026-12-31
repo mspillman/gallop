@@ -22,6 +22,10 @@
             ],
             "reflection_percentage": 100.0,
             "include_dw_factors": true,
+            "dw_annealing_enabled": false,
+            "dw_annealing_schedule": "linear",
+            "dw_annealing_start_boost": 20.0,
+            "dw_annealing_end_boost": 0.0,
             "percentage_cutoff": 20.0
         },
         "optimiser": {

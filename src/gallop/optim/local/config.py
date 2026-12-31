@@ -7,6 +7,7 @@ focused policy sections: optimiser, model, output and backend.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +17,10 @@ import torch
 
 from gallop.core import backends
 from gallop.core.device import resolve_device
+from gallop.optim.dw_annealing import (
+    DW_ANNEALING_MAX_BOOST,
+    DW_ANNEALING_SCHEDULES,
+)
 from gallop.optim.schedules import (
     DEFAULT_ONE_CYCLE_BOUNDS,
     validate_one_cycle_window,
@@ -55,6 +60,8 @@ class ModelPolicy:
     Z_prime: int
     mapping: bool
     include_dw_factors: bool
+    dw_annealing_boost: float
+    dw_annealing_final_boost: float
     restraint_weight_type: str
     include_PO: bool
     po_axis: tuple[int, int, int]
@@ -135,6 +142,8 @@ class MinimiseOverrides:
     save_grad: bool
     save_loss: bool
     include_dw_factors: bool | None
+    dw_annealing_boost: float | None
+    dw_annealing_final_boost: float | None
     chisqd_solved: float | None
     use_progress_bar: bool
     save_cif: bool
@@ -233,6 +242,36 @@ def resolve_config(
         if overrides.include_dw_factors is None
         else overrides.include_dw_factors
     )
+    if overrides.dw_annealing_boost is not None:
+        dw_annealing_boost = float(overrides.dw_annealing_boost)
+    elif settings.dw_annealing_enabled:
+        dw_annealing_boost = float(settings.dw_annealing_start_boost)
+    else:
+        dw_annealing_boost = 0.0
+    if overrides.dw_annealing_final_boost is not None:
+        dw_annealing_final_boost = float(overrides.dw_annealing_final_boost)
+    elif settings.dw_annealing_enabled:
+        dw_annealing_final_boost = float(settings.dw_annealing_end_boost)
+    else:
+        dw_annealing_final_boost = 0.0
+    if not include_dw_factors:
+        dw_annealing_boost = 0.0
+        dw_annealing_final_boost = 0.0
+    dw_schedule = str(settings.dw_annealing_schedule).strip().lower()
+    if dw_schedule not in DW_ANNEALING_SCHEDULES:
+        raise ValueError(
+            "dw_annealing_schedule must be one of: " + ", ".join(DW_ANNEALING_SCHEDULES)
+        )
+    for name, value in (
+        ("dw_annealing_boost", dw_annealing_boost),
+        ("dw_annealing_final_boost", dw_annealing_final_boost),
+    ):
+        if not math.isfinite(value) or value < 0.0 or value > DW_ANNEALING_MAX_BOOST:
+            raise ValueError(
+                f"{name} must be finite and between 0 and {DW_ANNEALING_MAX_BOOST:g} Å²"
+            )
+    if dw_annealing_final_boost > dw_annealing_boost:
+        raise ValueError("dw_annealing_final_boost must not exceed dw_annealing_boost")
     restraint_weight_type = (
         settings.restraint_weight_type
         if overrides.restraint_weight_type is None
@@ -281,6 +320,8 @@ def resolve_config(
         Z_prime=z_prime,
         mapping=overrides.mapping,
         include_dw_factors=include_dw_factors,
+        dw_annealing_boost=dw_annealing_boost,
+        dw_annealing_final_boost=dw_annealing_final_boost,
         restraint_weight_type=restraint_weight_type,
         include_PO=include_po,
         po_axis=po_axis,

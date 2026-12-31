@@ -256,6 +256,7 @@ def prepare_run(
         n_reflections=model.n_reflections,
         verbose=config.output.verbose,
         include_dw_factors=model.include_dw_factors,
+        dw_annealing_boost=model.dw_annealing_boost,
     )
     po_tensors = (
         make_po_tensors(crystal, config, tensors.n_samples)

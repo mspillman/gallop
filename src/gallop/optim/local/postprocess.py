@@ -7,7 +7,8 @@ preferred-orientation data and the optional best-structure CIF.
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -17,8 +18,8 @@ from gallop.core import chisqd_inputs, geometry, intensities
 from gallop.core.device import resolve_device
 from gallop.io.results import write_best_result_cif
 from gallop.optim.local.config import MinimiseConfig
-from gallop.optim.local.loop import ForwardOutput
-from gallop.optim.local.preparation import POTensors
+from gallop.optim.local.loop import ForwardOutput, evaluate_chisqd
+from gallop.optim.local.preparation import POTensors, PreparedRun
 from gallop.result import RunResult
 
 if TYPE_CHECKING:
@@ -45,6 +46,7 @@ def best_particle_reference(
         internal=result.internal[best_index].reshape(1, -1),
         n_reflections=model.n_reflections,
         include_dw_factors=model.include_dw_factors,
+        dw_annealing_boost=model.dw_annealing_final_boost,
         requires_grad=False,
         device=resolve_device("cpu"),
         dtype=model.dtype,
@@ -126,20 +128,60 @@ def dash_profile_fields(
     result.calculated_profile = rescale * calc_profile_full
 
 
+def _final_dw_fom(
+    crystal: Crystal,
+    result: RunResult,
+    config: MinimiseConfig,
+    profile_tensors: dict[str, Any] | None,
+    po_tensors: POTensors | None,
+) -> np.ndarray:
+    """Evaluate per-particle chi-squared on the final-DW baseline for PSO handoff."""
+    model = config.model
+    final_inputs = chisqd_inputs.build_chisqd_inputs(
+        crystal,
+        external=result.external,
+        internal=result.internal,
+        n_reflections=model.n_reflections,
+        include_dw_factors=model.include_dw_factors,
+        dw_annealing_boost=model.dw_annealing_final_boost,
+        requires_grad=False,
+        device=model.device,
+        dtype=model.dtype,
+        verbose=False,
+    )
+    with torch.no_grad():
+        final_chisqd, _coords = evaluate_chisqd(
+            final_inputs, profile_tensors, po_tensors, config
+        )
+    return np.asarray(final_chisqd.detach().cpu().numpy()).reshape(-1)
+
+
 def postprocess_result(
     crystal: Crystal,
     config: MinimiseConfig,
     forward: ForwardOutput,
-    po_tensors: POTensors | None,
+    prepared: PreparedRun,
 ) -> RunResult:
     """Attach reference H-inclusive/profile results, saved arrays, PO data and CIF."""
     model = config.model
     output = config.output
     result = forward.result
+    po_tensors = prepared.po_tensors
+    if not math.isclose(
+        model.dw_annealing_final_boost,
+        model.dw_annealing_boost,
+        rel_tol=0.0,
+        abs_tol=1e-12,
+    ):
+        result.chisqd = _final_dw_fom(
+            crystal, result, config, prepared.profile_tensors, po_tensors
+        )
     best_chisqd_with_h, best_intensities = best_particle_reference(
         crystal, result, config, po_tensors
     )
     result.best_chisqd_with_h = best_chisqd_with_h
+    result.metadata["dw_annealing_boost"] = float(model.dw_annealing_boost)
+    result.metadata["dw_annealing_final_boost"] = float(model.dw_annealing_final_boost)
     dash_profile_fields(
         crystal,
         result,

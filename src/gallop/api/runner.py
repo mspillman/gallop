@@ -41,6 +41,10 @@ from gallop.core.crystal import Crystal
 from gallop.core.device import resolve_device
 from gallop.io.zmatrix import add_zmatrix, read_fragment
 from gallop.optim import local as local_optimiser
+from gallop.optim.dw_annealing import (
+    dw_annealing_boost as compute_dw_annealing_boost,
+)
+from gallop.optim.dw_annealing import dw_annealing_progress
 from gallop.optim.local.entrypoints import (
     DEFAULT_LR_SEARCH_MAX,
     DEFAULT_LR_SEARCH_MIN_LOG10,
@@ -129,6 +133,9 @@ class Runner:
         external, internal = swarm.get_initial_positions()
         ext = np.asarray(external)
         intl = np.asarray(internal)
+        dw_state = self._dw_annealing_state(
+            0, 0, int(self.settings.n_GALLOP_iters), self.settings
+        )
         inputs = chisqd_inputs.build_chisqd_inputs(
             self.structure,
             external=ext,
@@ -139,6 +146,7 @@ class Runner:
             n_reflections=int(self.n_reflections),
             verbose=False,
             include_dw_factors=bool(self.settings.include_dw_factors),
+            dw_annealing_boost=float(dw_state["boost"]),
             requires_grad=False,
         )
         values = chisqd_core.get_chisqd(inputs)
@@ -321,6 +329,46 @@ class Runner:
         external, internal = self.swarm.get_initial_positions(mdb=self.request.mdb_file)
         return np.asarray(external), np.asarray(internal)
 
+    def _dw_annealing_state(
+        self,
+        run_index: int,
+        iteration: int,
+        total_iterations: int,
+        settings: Settings,
+    ) -> dict[str, Any]:
+        """Return per-iteration global DW annealing provenance and effective boost."""
+        enabled = bool(settings.dw_annealing_enabled)
+        active = bool(enabled and settings.include_dw_factors)
+        progress = 0.0
+        boost = 0.0
+        final_boost = 0.0
+        if active:
+            progress = dw_annealing_progress(iteration, total_iterations)
+            boost = compute_dw_annealing_boost(
+                start_boost=float(settings.dw_annealing_start_boost),
+                end_boost=float(settings.dw_annealing_end_boost),
+                schedule=str(settings.dw_annealing_schedule),
+                iteration=iteration,
+                n_iterations=total_iterations,
+            )
+            final_boost = float(settings.dw_annealing_end_boost)
+        state: dict[str, Any] = {
+            "enabled": enabled,
+            "active": active,
+            "schedule": str(settings.dw_annealing_schedule),
+            "start_boost": float(settings.dw_annealing_start_boost),
+            "end_boost": float(settings.dw_annealing_end_boost),
+            "run_index": int(run_index),
+            "iteration": int(iteration),
+            "n_iterations": int(total_iterations),
+            "progress": float(progress),
+            "boost": float(boost),
+            "final_boost": float(final_boost),
+        }
+        if enabled and not settings.include_dw_factors:
+            state["inactive_reason"] = "include_dw_factors_disabled"
+        return state
+
     def _find_learning_rate(self, external: np.ndarray, internal: np.ndarray) -> float:
         """Run the configured learning-rate search, report results and return the rate."""
         end = len(external)
@@ -332,6 +380,9 @@ class Runner:
                     "multi-GPU learning-rate search requires a positive particle "
                     "percentage for the first device split"
                 )
+        lr_dw_state = self._dw_annealing_state(
+            0, 0, int(self.settings.n_GALLOP_iters), self.settings
+        )
         with run_cache_scope():
             result = local_optimiser.find_learning_rate(
                 self.structure,
@@ -353,6 +404,7 @@ class Runner:
                 use_progress_bar=False,
                 verbose=False,
                 progress_callback=self._report_local_progress,
+                dw_annealing_boost=float(lr_dw_state["boost"]),
                 **self._intensity_override_kwargs(),
             )
         if torch.cuda.is_available():
@@ -395,6 +447,8 @@ class Runner:
         settings: Settings,
         start_time: float,
         pool: Any,
+        dw_annealing_boost: float = 0.0,
+        dw_annealing_final_boost: float = 0.0,
     ) -> RunResult:
         """Run one local-minimisation iteration on the single- or multi-GPU path."""
         if self.use_multi_gpu:
@@ -409,6 +463,8 @@ class Runner:
                 settings,
                 pool=pool,
                 start_time=start_time,
+                dw_annealing_boost=dw_annealing_boost,
+                dw_annealing_final_boost=dw_annealing_final_boost,
             )
         return local_optimiser.minimise(
             self.structure,
@@ -425,6 +481,8 @@ class Runner:
             optimizer=settings.optim,
             loss=settings.loss,
             include_dw_factors=settings.include_dw_factors,
+            dw_annealing_boost=dw_annealing_boost,
+            dw_annealing_final_boost=dw_annealing_final_boost,
             torsion_shadowing=settings.torsion_shadowing,
             Z_prime=settings.Z_prime,
             restraint_weight_type=settings.restraint_weight_type,
@@ -450,6 +508,17 @@ class Runner:
         self.results = []
         self.swarm = self._make_swarm()
         external, internal = self._initial_positions()
+        total_runs = int(self.settings.n_GALLOP_runs)
+        total_iterations = int(self.settings.n_GALLOP_iters)
+        initial_dw_state = self._dw_annealing_state(
+            0, 0, total_iterations, self.settings
+        )
+        self.metadata["dw_annealing"] = initial_dw_state
+        if initial_dw_state["enabled"] and not initial_dw_state["active"]:
+            logger.warning(
+                "DW annealing is enabled but include_dw_factors is disabled; "
+                "the annealing boost is a no-op"
+            )
         if self.settings.find_lr:
             self._report_phase("learning_rate")
             self.learning_rate = self._find_learning_rate(external, internal)
@@ -475,8 +544,6 @@ class Runner:
             self.multi_gpu_backend = None
         self._report_phase("running")
         last_result: RunResult | None = None
-        total_runs = int(self.settings.n_GALLOP_runs)
-        total_iterations = int(self.settings.n_GALLOP_iters)
         for run_index in range(total_runs):
             if run_index > 0:
                 self.swarm = self._make_swarm()
@@ -500,6 +567,22 @@ class Runner:
                             result=None,
                             start_time=run_start_time,
                         )
+                        dw_state = self._dw_annealing_state(
+                            run_index,
+                            iteration,
+                            total_iterations,
+                            current_settings,
+                        )
+                        if dw_state["active"]:
+                            logger.info(
+                                "Run %d iteration %d/%d: global DW annealing objective boost %.6g Å², final FOM boost %.6g Å² (%s schedule)",
+                                run_index + 1,
+                                iteration + 1,
+                                total_iterations,
+                                float(dw_state["boost"]),
+                                float(dw_state["final_boost"]),
+                                dw_state["schedule"],
+                            )
                         try:
                             result = self._optimise_iteration(
                                 iteration,
@@ -508,6 +591,8 @@ class Runner:
                                 current_settings,
                                 run_start_time,
                                 pool,
+                                dw_annealing_boost=float(dw_state["boost"]),
+                                dw_annealing_final_boost=float(dw_state["final_boost"]),
                             )
                         except RuntimeError as exc:
                             if is_out_of_memory_error(exc):
@@ -517,6 +602,12 @@ class Runner:
                             else:
                                 self.reporter.warn(f"Optimisation failed: {exc}")
                             raise
+                        result.metadata["dw_annealing"] = dw_state
+                        result.metadata["dw_annealing_boost"] = float(dw_state["boost"])
+                        result.metadata["dw_annealing_final_boost"] = float(
+                            dw_state["final_boost"]
+                        )
+                        self.metadata["dw_annealing"] = dw_state
                         result.metadata.update(self._refresh_metadata(result.metadata))
                         run_results.append(result)
                         last_result = result

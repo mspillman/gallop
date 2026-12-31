@@ -30,6 +30,7 @@ _ATOMIC_NUMBERS_FILE = "atomic_numbers.json"
 _REFLECTION_CHUNK_SIZE = 1024
 _SCATTERING_S2_FACTOR = 41.78214
 _ELECTRON_SCATTERING_PREFACTOR = 0.023934
+DW_ANNEALING_MAX_BOOST = 500.0
 
 
 def get_expanded(
@@ -353,6 +354,35 @@ def get_coeffs_dwfactors_occus(
     )
 
 
+def reflection_s2(hkl: Any, lattice: Any) -> np.ndarray:
+    """Return squared reciprocal-space magnitudes ``s²`` for reflection rows.
+
+    This helper is shared by scattering-prefix construction and additive
+    Debye-Waller boosting so both apply the same reciprocal-space definition.
+
+    Args:
+        hkl: Reflection Miller indices with shape ``(n_reflections, 3)``.
+        lattice: Lattice object exposing
+            ``reciprocal_lattice_crystallographic.matrix``.
+
+    Returns:
+        Float64 array of squared scattering-vector magnitudes with shape
+        ``(n_reflections,)``.
+
+    Raises:
+        ValueError: If ``hkl`` is not a two-dimensional array with three
+            Miller-index columns.
+    """
+    hkl_array = np.asarray(hkl, dtype=float)
+    if hkl_array.ndim != 2 or hkl_array.shape[1] != 3:
+        raise ValueError("hkl must have shape (n_reflections, 3)")
+    reciprocal_matrix = np.asarray(
+        lattice.reciprocal_lattice_crystallographic.matrix, dtype=float
+    )
+    g_hkl = np.sqrt(np.sum(np.dot(hkl_array, reciprocal_matrix) ** 2, axis=1))
+    return cast(np.ndarray, (g_hkl / 2) ** 2)
+
+
 def generate_intensity_calculation_prefix(
     crystal: Any,
     debye_waller_factors: dict[str, float] | None = None,
@@ -410,17 +440,7 @@ def generate_intensity_calculation_prefix(
         n_H_connected_expanded,
         from_cif,
     )
-    g_hkl = np.sqrt(
-        np.sum(
-            np.dot(
-                crystal.hkl,
-                crystal.lattice.reciprocal_lattice_crystallographic.matrix,
-            )
-            ** 2,
-            axis=1,
-        )
-    )
-    s2 = (g_hkl / 2) ** 2
+    s2 = reflection_s2(crystal.hkl, crystal.lattice)
     dw_array = np.exp(-1 * dwfactors[None, :] * s2[:, None]).astype(float)
     if "neutron" in crystal.radiation:
         fs_arr = np.tile(coeffs, (1, s2.shape[0])).T

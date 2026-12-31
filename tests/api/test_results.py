@@ -44,7 +44,13 @@ def test_run_settings_conversion_maps_all_runtime_fields() -> None:
             "n_LO_iters": 50,
             "n_cooldown": 10,
         },
-        calculation={"PO_axis": [0, 1, 0]},
+        calculation={
+            "PO_axis": [0, 1, 0],
+            "dw_annealing_enabled": True,
+            "dw_annealing_schedule": "cosine",
+            "dw_annealing_start_boost": 18.0,
+            "dw_annealing_end_boost": 2.0,
+        },
         pso={
             "inertia_type": "constant",
             "pso_representation": "sincos",
@@ -72,6 +78,10 @@ def test_run_settings_conversion_maps_all_runtime_fields() -> None:
     assert settings.inertia_type == "constant"
     assert settings.restraint_weight_type == "min_chisqd"
     assert settings.PO_axis == (0, 1, 0)
+    assert settings.dw_annealing_enabled is True
+    assert settings.dw_annealing_schedule == "cosine"
+    assert settings.dw_annealing_start_boost == pytest.approx(18.0)
+    assert settings.dw_annealing_end_boost == pytest.approx(2.0)
     assert settings.particle_division == ((0, 60.0), (1, 40.0))
     assert settings.backend is Backend.REFERENCE
     assert settings.geometry_backend is Backend.REFERENCE

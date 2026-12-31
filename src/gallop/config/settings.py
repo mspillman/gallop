@@ -27,6 +27,7 @@ from pydantic_settings import (
 
 from gallop.config.restraints import Restraint
 from gallop.core.backends.selector import Backend
+from gallop.optim.dw_annealing import DW_ANNEALING_MAX_BOOST
 from gallop.optim.schedules import validate_one_cycle_window
 
 ENV_PREFIX = "GALLOP_"
@@ -176,6 +177,26 @@ class CalculationSettings(_TypedSection):
     )
     reflection_percentage: float = Field(default=100.0, gt=0.0, le=100.0)
     include_dw_factors: bool = True
+    dw_annealing_enabled: bool = Field(
+        default=False,
+        description="Apply a fixed global additive Debye-Waller boost that anneals over outer GALLOP iterations.",
+    )
+    dw_annealing_schedule: Literal["linear", "cosine"] = Field(
+        default="linear",
+        description="Annealing curve used for the global additive DW boost.",
+    )
+    dw_annealing_start_boost: float = Field(
+        default=20.0,
+        ge=0.0,
+        le=DW_ANNEALING_MAX_BOOST,
+        description="Additive global DW boost at outer iteration zero, in Å².",
+    )
+    dw_annealing_end_boost: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=DW_ANNEALING_MAX_BOOST,
+        description="Additive global DW boost at the final outer iteration, in Å².",
+    )
     percentage_cutoff: float = Field(default=20.0, ge=0.0, le=100.0)
 
     @field_validator("PO_axis", mode="before")
@@ -183,6 +204,19 @@ class CalculationSettings(_TypedSection):
     def _validate_po_axis(cls, value: Any) -> tuple[int, int, int]:
         """Coerce Miller indices supplied as a list, tuple or comma-separated string."""
         return normalise_po_axis(value)
+
+    @model_validator(mode="after")
+    def _validate_dw_annealing(self) -> CalculationSettings:
+        """Validate finite additive DW boost bounds and their annealing order."""
+        for name in ("dw_annealing_start_boost", "dw_annealing_end_boost"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative")
+        if self.dw_annealing_end_boost > self.dw_annealing_start_boost:
+            raise ValueError(
+                "dw_annealing_end_boost must not exceed dw_annealing_start_boost"
+            )
+        return self
 
 
 class LocalOptimiserSettings(_TypedSection):

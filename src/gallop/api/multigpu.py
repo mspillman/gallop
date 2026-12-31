@@ -51,6 +51,8 @@ class WorkerConfig:
     step: int = 1
     use_progress_bar: bool = False
     verbose: bool = False
+    dw_annealing_boost: float | None = None
+    dw_annealing_final_boost: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +100,8 @@ def run_gpu_worker(task: GpuTask) -> GpuResult:
         verbose=task.config.verbose,
         profile=task.config.profile,
         step=task.config.step,
+        dw_annealing_boost=task.config.dw_annealing_boost,
+        dw_annealing_final_boost=task.config.dw_annealing_final_boost,
     )
     has_restraints = bool(
         task.config.settings.restraints
@@ -270,6 +274,8 @@ class MultiGpuBackend:
         external: np.ndarray,
         internal: np.ndarray,
         settings: Settings,
+        dw_annealing_boost: float | None = None,
+        dw_annealing_final_boost: float | None = None,
     ) -> list[GpuTask]:
         """Split particles across devices into picklable worker tasks."""
         structure_attributes = cast(
@@ -307,6 +313,8 @@ class MultiGpuBackend:
                         step=self.step,
                         use_progress_bar=self.use_progress_bar and index == 0,
                         verbose=self.verbose,
+                        dw_annealing_boost=dw_annealing_boost,
+                        dw_annealing_final_boost=dw_annealing_final_boost,
                     ),
                 )
             )
@@ -323,9 +331,18 @@ class MultiGpuBackend:
         *,
         pool: Any = None,
         start_time: float | None = None,
+        dw_annealing_boost: float | None = None,
+        dw_annealing_final_boost: float | None = None,
     ) -> RunResult:
         """Run one iteration across GPUs, merge typed results and write the best CIF."""
-        tasks = self.build_tasks(structure, external, internal, settings)
+        tasks = self.build_tasks(
+            structure,
+            external,
+            internal,
+            settings,
+            dw_annealing_boost=dw_annealing_boost,
+            dw_annealing_final_boost=dw_annealing_final_boost,
+        )
         if start_time is None:
             start_time = time.time()
         owns_pool = pool is None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -334,6 +335,7 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
         n_trials=5,
         plot=False,
         multiplication_factor=0.75,
+        dw_annealing_boost=7.5,
     )
     trials = result.trial_values
     losses = result.losses
@@ -346,6 +348,8 @@ def test_find_learning_rate_requires_settings_and_reports_trials(
     assert captured["learning_rate_schedule"] == "array"
     assert captured["save_cif"] is False
     assert captured["save_loss"] is True
+    assert captured["dw_annealing_boost"] == pytest.approx(7.5)
+    assert captured["dw_annealing_final_boost"] == pytest.approx(7.5)
 
 
 def test_minimise_optional_outputs_and_po_factor(_famotidine: Crystal) -> None:
@@ -1286,6 +1290,257 @@ def test_minimise_profile_objective_with_reflection_subset(
     assert np.isfinite(result.chisqd).all()
     assert result.profile_chisqd is not None
     assert np.isfinite(result.profile_chisqd)
+
+
+def test_minimise_dw_annealing_boost_applies_to_loop_and_reference_outputs(
+    _famotidine: Crystal,
+) -> None:
+    """Objective boost drives optimisation while returned FOM uses final DW baseline."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:8]
+    internal = internal[:8]
+    common = {
+        "external": external,
+        "internal": internal,
+        "n_samples": 8,
+        "n_reflections": 16,
+        "n_iterations": 2,
+        "n_cooldown": 1,
+        "device": torch.device("cpu"),
+        "dtype": torch.float32,
+        "save_cif": False,
+        "use_progress_bar": False,
+        "verbose": False,
+        "learning_rate_schedule": "constant",
+        "learning_rate": 0.01,
+    }
+    base = local.minimise(
+        _famotidine,
+        **common,
+        dw_annealing_boost=0.0,
+        dw_annealing_final_boost=0.0,
+    )
+    annealed = local.minimise(
+        _famotidine,
+        **common,
+        dw_annealing_boost=20.0,
+        dw_annealing_final_boost=0.0,
+    )
+    same_boost = local.minimise(
+        _famotidine,
+        **common,
+        dw_annealing_boost=20.0,
+        dw_annealing_final_boost=20.0,
+    )
+    assert base.metadata["dw_annealing_boost"] == pytest.approx(0.0)
+    assert base.metadata["dw_annealing_final_boost"] == pytest.approx(0.0)
+    assert annealed.metadata["dw_annealing_boost"] == pytest.approx(20.0)
+    assert annealed.metadata["dw_annealing_final_boost"] == pytest.approx(0.0)
+
+    def direct_chisqd(result: RunResult, boost: float) -> np.ndarray:
+        """Evaluate reference chi-squared at result coordinates with one DW boost."""
+        inputs = chisqd_inputs.build_chisqd_inputs(
+            _famotidine,
+            external=result.external,
+            internal=result.internal,
+            n_samples=8,
+            n_reflections=16,
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            verbose=False,
+            include_dw_factors=True,
+            dw_annealing_boost=boost,
+            requires_grad=False,
+        )
+        return chisqd.get_chisqd(inputs, backend="reference").detach().numpy()
+
+    final_expected = direct_chisqd(annealed, 0.0)
+    boosted_expected = direct_chisqd(annealed, 20.0)
+    assert np.allclose(annealed.chisqd, final_expected, rtol=1e-5, atol=1e-6)
+    assert not np.allclose(final_expected, boosted_expected)
+    assert np.allclose(
+        same_boost.chisqd,
+        direct_chisqd(same_boost, 20.0),
+        rtol=1e-5,
+        atol=1e-6,
+    )
+
+    best_index = int(np.argmin(annealed.chisqd))
+    best_crystal = copy.copy(_famotidine)
+    best_crystal.ignore_H_atoms = False
+    best_inputs = chisqd_inputs.build_chisqd_inputs(
+        best_crystal,
+        external=annealed.external[best_index : best_index + 1],
+        internal=annealed.internal[best_index : best_index + 1],
+        n_samples=1,
+        n_reflections=16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        include_dw_factors=True,
+        dw_annealing_boost=0.0,
+        requires_grad=False,
+    )
+    with torch.no_grad():
+        best_asym = geometry.asymmetric_coords(best_inputs, backend="reference")
+        best_intensities = intensities.calculate_intensities(
+            best_inputs, best_asym, backend="reference"
+        )
+        expected_h = chisqd.calc_int_chisqd(
+            best_intensities,
+            inverse_covariance_matrix=best_inputs.inv_cov,
+            observed_intensities=best_inputs.observed,
+            chisqd_scale_sum_1_1=best_inputs.chisqd_scale_sum_1_1,
+        )[0].item()
+    assert annealed.best_chisqd_with_h == pytest.approx(expected_h, rel=1e-5, abs=1e-6)
+
+
+def test_minimise_dw_annealing_separating_final_boost_uses_final_dw_for_fom(
+    _famotidine: Crystal,
+) -> None:
+    """A non-zero final boost separates strategy from the PSO FOM baseline."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:8]
+    internal = internal[:8]
+    result = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=8,
+        n_reflections=16,
+        n_iterations=2,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_cif=False,
+        use_progress_bar=False,
+        verbose=False,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+        dw_annealing_boost=20.0,
+        dw_annealing_final_boost=5.0,
+    )
+    assert result.metadata["dw_annealing_boost"] == pytest.approx(20.0)
+    assert result.metadata["dw_annealing_final_boost"] == pytest.approx(5.0)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        _famotidine,
+        external=result.external,
+        internal=result.internal,
+        n_samples=8,
+        n_reflections=16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        include_dw_factors=True,
+        dw_annealing_boost=5.0,
+        requires_grad=False,
+    )
+    expected = chisqd.get_chisqd(inputs, backend="reference").detach().numpy()
+    assert np.allclose(result.chisqd, expected, rtol=1e-5, atol=1e-6)
+    best_index = int(np.argmin(result.chisqd))
+    best_crystal = copy.copy(_famotidine)
+    best_crystal.ignore_H_atoms = False
+    best_inputs = chisqd_inputs.build_chisqd_inputs(
+        best_crystal,
+        external=result.external[best_index : best_index + 1],
+        internal=result.internal[best_index : best_index + 1],
+        n_samples=1,
+        n_reflections=16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        include_dw_factors=True,
+        dw_annealing_boost=5.0,
+        requires_grad=False,
+    )
+    with torch.no_grad():
+        best_asym = geometry.asymmetric_coords(best_inputs, backend="reference")
+        best_intensities = intensities.calculate_intensities(
+            best_inputs, best_asym, backend="reference"
+        )
+        expected_h = chisqd.calc_int_chisqd(
+            best_intensities,
+            inverse_covariance_matrix=best_inputs.inv_cov,
+            observed_intensities=best_inputs.observed,
+            chisqd_scale_sum_1_1=best_inputs.chisqd_scale_sum_1_1,
+        )[0].item()
+    assert result.best_chisqd_with_h == pytest.approx(expected_h, rel=1e-5, abs=1e-6)
+
+
+def test_minimise_dw_annealing_final_fom_with_profile_po_and_shadowing(
+    _famotidine: Crystal,
+) -> None:
+    """Final-DW FOM re-evaluation preserves profile, PO and torsion-shadowing paths."""
+    external, internal = _fixed_dofs(_famotidine)
+    external = external[:4]
+    internal = internal[:4]
+    result = local.minimise(
+        _famotidine,
+        external=external,
+        internal=internal,
+        n_samples=4,
+        n_reflections=16,
+        n_iterations=1,
+        n_cooldown=1,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        save_cif=False,
+        use_progress_bar=False,
+        verbose=False,
+        profile=True,
+        include_PO=True,
+        po_axis=(0, 0, 1),
+        torsion_shadowing=True,
+        Z_prime=1,
+        learning_rate_schedule="constant",
+        learning_rate=0.01,
+        dw_annealing_boost=20.0,
+        dw_annealing_final_boost=5.0,
+    )
+    assert result.metadata["dw_annealing_final_boost"] == pytest.approx(5.0)
+    inputs = chisqd_inputs.build_chisqd_inputs(
+        _famotidine,
+        external=result.external,
+        internal=result.internal,
+        n_samples=4,
+        n_reflections=16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        verbose=False,
+        include_dw_factors=True,
+        dw_annealing_boost=5.0,
+        requires_grad=False,
+    )
+    cos_p, sin_p, _factor = chisqd_inputs.get_po_tensors(
+        _famotidine,
+        (0, 0, 1),
+        16,
+        4,
+        torch.device("cpu"),
+        torch.float32,
+    )
+    assert result.md_factor is not None
+    po_factor = (
+        torch.from_numpy(np.sqrt(result.md_factor)).to(torch.float32).reshape(-1, 1)
+    )
+    profile_tensors = chisqd_inputs.get_profile_tensors(
+        _famotidine,
+        1,
+        torch.float32,
+        torch.device("cpu"),
+        n_reflections=16,
+    )
+    with torch.no_grad():
+        coords = geometry.asymmetric_coords(inputs, backend="reference")
+        calculated = intensities.calculate_intensities(
+            inputs, coords, backend="reference"
+        )
+        calculated = intensities.apply_md_po_correction(
+            calculated, cos_p, sin_p, po_factor
+        )
+        expected = chisqd.calc_prof_chisqd(calculated, **profile_tensors).numpy()
+    assert np.allclose(result.chisqd, expected, rtol=1e-5, atol=1e-5)
+    assert result.profile_chisqd is not None and np.isfinite(result.profile_chisqd)
 
 
 def test_minimise_postprocessing_honours_reflection_and_dw_options(

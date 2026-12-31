@@ -59,6 +59,27 @@ adapters are removed rather than aliased. See the migration table in
 
 ### Added
 
+- **Debye-Waller factor annealing (Phase 1, experimental, off by default):**
+  added `calculation.dw_annealing_enabled`, `dw_annealing_schedule`
+  (`"linear"` or `"cosine"`), `dw_annealing_start_boost` (default `20.0` Å²)
+  and `dw_annealing_end_boost` (default `0.0` Å²), mirrored in frozen
+  `Settings`, `Default.json` and expert UI schema metadata. When enabled, a
+  fixed global additive boost `ΔB(t)` is applied once per outer GALLOP
+  iteration per independent run by multiplying the existing scattering prefix
+  by `exp(-ΔB(t) s²)`; input DW factors stay unchanged and the unboosted prefix
+  cache is reused across iterations. The scheduled boost drives only the local
+  optimisation objective; the returned per-particle χ² FOM, best H-inclusive
+  χ² and profile references are evaluated with the final DW factors
+  (`dw_annealing_end_boost`, zero by default) before hand-off to the swarm, so
+  swarm updates compare every particle on a common baseline. Both objective and
+  final FOM boosts propagate through the local minimiser, learning-rate search
+  and multi-GPU worker configuration, annealing is a no-op when
+  `include_dw_factors=False`, and per-iteration result/run metadata and logs
+  record `dw_annealing` provenance (including `boost` and `final_boost`) plus
+  `dw_annealing_boost`/`dw_annealing_final_boost`. Disabled/default runs are
+  numerically unchanged; learned DW parameters, hydrogen/non-hydrogen split
+  schedules, per-atom DW and within-local-optimiser-step annealing remain
+  future phases.
 - **Particle-count throughput auto-tuning:** default
   `pso.particle_count_mode="auto_throughput"` (Manual remains selectable)
   probes the real local-optimisation path for a single CUDA device, selects on

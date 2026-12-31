@@ -168,6 +168,45 @@ def test_fused_end_to_end_chisqd_matches_reference_and_ranking(
 
 
 @pytest.mark.triton
+def test_fused_and_reference_chisqd_match_with_dw_annealing_boost(
+    data_dir: Path,
+) -> None:
+    """Fused and reference intensity paths agree on gradients with a global DW boost."""
+    structure, zm, _intt, _chit = _gpu_problem(data_dir, n_samples=8)
+    external = zm["external"].detach().cpu().numpy()
+    internal = zm["internal"].detach().cpu().numpy()
+
+    def build_inputs(boost: float) -> chisqd_inputs.ChisqdInputs:
+        """Build CUDA chisqd inputs at fixed coordinates with the requested DW boost."""
+        return chisqd_inputs.build_chisqd_inputs(
+            structure,
+            external=external,
+            internal=internal,
+            n_samples=8,
+            n_reflections=32,
+            device=torch.device("cuda"),
+            dtype=torch.float32,
+            verbose=False,
+            include_dw_factors=True,
+            dw_annealing_boost=boost,
+            requires_grad=True,
+        )
+
+    fused_inputs = build_inputs(20.0)
+    reference_inputs = build_inputs(20.0)
+    base_inputs = build_inputs(0.0)
+    assert not torch.allclose(fused_inputs.prefix_full, base_inputs.prefix_full)
+    fused = chisqd.get_chisqd(fused_inputs, backend="fused")
+    reference = chisqd.get_chisqd(reference_inputs, backend="reference")
+    assert _rel_max(fused, reference) <= 1e-6
+    weights = _nonuniform_weights(tuple(fused.shape), fused.device)
+    (fused * weights).sum().backward()
+    (reference * weights).sum().backward()
+    assert _rel_max(fused_inputs.external.grad, reference_inputs.external.grad) <= 2e-4
+    assert _rel_max(fused_inputs.internal.grad, reference_inputs.internal.grad) <= 2e-4
+
+
+@pytest.mark.triton
 def test_fused_n1_and_cif_chisqd_match_reference(
     data_dir: Path,
     test_data_dir: Path,

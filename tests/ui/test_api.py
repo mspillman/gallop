@@ -103,6 +103,16 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
     }
     assert "CUDA kernel" in all_fields["backend.triton_block_mode"]["description"]
     assert "CUDA kernel" in all_fields["backend.intensity_triton_blocks"]["label"]
+    assert all_fields["calculation.dw_annealing_enabled"]["level"] == "expert"
+    assert all_fields["calculation.dw_annealing_schedule"]["options"] == [
+        "linear",
+        "cosine",
+    ]
+    assert all_fields["calculation.dw_annealing_schedule"]["option_labels"] == {
+        "linear": "Linear",
+        "cosine": "Cosine",
+    }
+    assert all_fields["calculation.dw_annealing_start_boost"]["kind"] == "float"
     for path in (
         "optimiser.optim",
         "optimiser.learning_rate_schedule",
@@ -130,6 +140,10 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
     assert schema["defaults"]["pso"]["particle_count_mode"] == "auto_throughput"
     assert schema["defaults"]["backend"]["triton_block_mode"] == "auto"
     assert schema["defaults"]["backend"]["intensity_triton_blocks"] == "auto"
+    assert schema["defaults"]["calculation"]["dw_annealing_enabled"] is False
+    assert schema["defaults"]["calculation"]["dw_annealing_schedule"] == "linear"
+    assert schema["defaults"]["calculation"]["dw_annealing_start_boost"] == 20.0
+    assert schema["defaults"]["calculation"]["dw_annealing_end_boost"] == 0.0
 
     examples = client.get("/api/v1/examples").json()["examples"]
     names = {item["id"]: item for item in examples}

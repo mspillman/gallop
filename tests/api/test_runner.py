@@ -139,6 +139,12 @@ def test_runner_executes_loop_reports_updates_and_records_metadata(
     assert result.external.shape[0] == 300
     assert result.internal.shape[0] == 300
     assert result.metadata["resolved_backend"] == "reference"
+    assert result.metadata["dw_annealing"]["enabled"] is False
+    assert result.metadata["dw_annealing"]["active"] is False
+    assert result.metadata["dw_annealing"]["boost"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing"]["final_boost"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing_boost"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing_final_boost"] == pytest.approx(0.0)
     assert len(reporter.updates) == 2
     assert reporter.updates[0].result is None
     assert reporter.updates[1].result is result
@@ -300,6 +306,8 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
         *,
         pool: Any = None,
         start_time: float | None = None,
+        dw_annealing_boost: float = 0.0,
+        dw_annealing_final_boost: float = 0.0,
     ) -> RunResult:
         """Record multi-GPU backend dispatch arguments and return a merged result."""
         del structure, settings, start_time
@@ -310,6 +318,8 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
                 "external": external,
                 "internal": internal,
                 "pool": pool,
+                "dw_annealing_boost": dw_annealing_boost,
+                "dw_annealing_final_boost": dw_annealing_final_boost,
             }
         )
         return RunResult(
@@ -329,6 +339,11 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
         run={
             "device": "multi",
             "particle_division": [[0, 50.0], [1, 50.0]],
+        },
+        calculation={
+            "dw_annealing_enabled": True,
+            "dw_annealing_start_boost": 12.0,
+            "dw_annealing_end_boost": 2.0,
         },
         pso={"swarm_size": 4, "n_swarms": 1},
     )
@@ -355,6 +370,8 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
     assert captured["closed"] is True
     assert captured["joined"] is True
     assert captured["pool"] is not None
+    assert captured["dw_annealing_boost"] == pytest.approx(12.0)
+    assert captured["dw_annealing_final_boost"] == pytest.approx(2.0)
     backend = captured["backend"]
     assert backend is runner.multi_gpu_backend
     assert backend.devices == ((0, 50.0), (1, 50.0))
@@ -1356,9 +1373,19 @@ def test_runner_reflects_multigpu_worker_fallback_metadata(
         *,
         pool: Any = None,
         start_time: float | None = None,
+        dw_annealing_boost: float = 0.0,
+        dw_annealing_final_boost: float = 0.0,
     ) -> RunResult:
         """Return a result carrying worker fallback metadata."""
-        del self, structure, settings, pool, start_time
+        del (
+            self,
+            structure,
+            settings,
+            pool,
+            start_time,
+            dw_annealing_boost,
+            dw_annealing_final_boost,
+        )
         return RunResult(
             external=np.asarray(external),
             internal=np.asarray(internal),
@@ -1410,3 +1437,166 @@ def test_runner_reflects_multigpu_worker_fallback_metadata(
         [GEOMETRY_FUSED_FALLBACK_NOTE, COMPILE_FALLBACK_NOTE]
     )
     assert runner.metadata["geometry_backend"] == "reference"
+
+
+def test_runner_dw_annealing_schedule_resets_per_run_and_lr_uses_start_boost(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DW annealing boosts follow each independent run's outer iterations and LR uses start boost."""
+    _FakeSwarm.instances.clear()
+    captured_minimise: list[float] = []
+    captured_final: list[float] = []
+    captured_find_lr: dict[str, Any] = {}
+
+    def fake_find_lr(structure: Any, **kwargs: Any) -> Any:
+        """Capture the learning-rate search boost and return a fixed sweep."""
+        del structure
+        captured_find_lr.update(kwargs)
+        return runner_module.local_optimiser.LearningRateSweep(
+            np.array([0.01, 0.02]),
+            np.array([5.0, 2.0]),
+            0.75,
+            0.015,
+        )
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Capture each outer iteration boost and return a typed result."""
+        del structure
+        captured_minimise.append(float(kwargs["dw_annealing_boost"]))
+        captured_final.append(float(kwargs["dw_annealing_final_boost"]))
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=int(kwargs["run"]),
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(
+        runner_module.local_optimiser, "find_learning_rate", fake_find_lr
+    )
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    settings = _settings(
+        run={"n_GALLOP_runs": 2, "n_GALLOP_iters": 3, "device": "cpu", "seed": 123},
+        calculation={
+            "dw_annealing_enabled": True,
+            "dw_annealing_schedule": "cosine",
+            "dw_annealing_start_boost": 30.0,
+            "dw_annealing_end_boost": 0.0,
+        },
+        optimiser={
+            "find_lr": True,
+            "find_lr_auto_mult": True,
+            "n_LO_iters": 1,
+            "n_cooldown": 1,
+            "learning_rate_schedule": "constant",
+            "lr": 0.01,
+        },
+        pso={
+            "swarm_size": 4,
+            "n_swarms": 1,
+            "particle_count_mode": "manual",
+        },
+    )
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+        )
+    )
+    runner.run()
+    assert captured_find_lr["dw_annealing_boost"] == pytest.approx(30.0)
+    assert "dw_annealing_final_boost" not in captured_find_lr
+    assert captured_minimise == pytest.approx([30.0, 15.0, 0.0, 30.0, 15.0, 0.0])
+    assert captured_final == pytest.approx([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    first_run_boosts = [
+        result.metadata["dw_annealing"]["boost"] for result in runner.results[0]
+    ]
+    assert first_run_boosts == pytest.approx([30.0, 15.0, 0.0])
+    for run_index, run_results in enumerate(runner.results):
+        for iteration, result in enumerate(run_results):
+            state = result.metadata["dw_annealing"]
+            assert state["enabled"] is True
+            assert state["active"] is True
+            assert state["schedule"] == "cosine"
+            assert state["final_boost"] == pytest.approx(0.0)
+            assert state["run_index"] == run_index
+            assert state["iteration"] == iteration
+            assert state["n_iterations"] == 3
+            assert result.metadata["dw_annealing_boost"] == pytest.approx(
+                state["boost"]
+            )
+            assert result.metadata["dw_annealing_final_boost"] == pytest.approx(
+                state["final_boost"]
+            )
+    assert runner.metadata["dw_annealing"]["boost"] == pytest.approx(0.0)
+    assert runner.metadata["dw_annealing"]["iteration"] == 2
+
+
+def test_runner_dw_annealing_is_noop_without_dw_factors(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Enabling annealing while DW factors are excluded logs a no-op and sends zero boost."""
+    _FakeSwarm.instances.clear()
+    captured: list[float] = []
+    captured_final: list[float] = []
+
+    def fake_minimise(
+        structure: Any, *, external: np.ndarray, internal: np.ndarray, **kwargs: Any
+    ) -> RunResult:
+        """Capture the effective boost passed to local minimisation."""
+        del structure
+        captured.append(float(kwargs["dw_annealing_boost"]))
+        captured_final.append(float(kwargs["dw_annealing_final_boost"]))
+        return RunResult(
+            external=np.asarray(external),
+            internal=np.asarray(internal),
+            chisqd=np.ones(external.shape[0], dtype=np.float32),
+            iteration=int(kwargs["run"]),
+        )
+
+    monkeypatch.setattr(runner_module, "Swarm", _FakeSwarm)
+    monkeypatch.setattr(runner_module.local_optimiser, "minimise", fake_minimise)
+    settings = _settings(
+        run={"n_GALLOP_runs": 1, "n_GALLOP_iters": 2, "device": "cpu", "seed": 123},
+        calculation={
+            "include_dw_factors": False,
+            "dw_annealing_enabled": True,
+            "dw_annealing_start_boost": 30.0,
+            "dw_annealing_end_boost": 0.0,
+        },
+        pso={
+            "swarm_size": 4,
+            "n_swarms": 1,
+            "particle_count_mode": "manual",
+        },
+    )
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+        )
+    )
+    with caplog.at_level("WARNING", logger="gallop.api.runner"):
+        result = runner.run()
+    assert captured == pytest.approx([0.0, 0.0])
+    assert captured_final == pytest.approx([0.0, 0.0])
+    state = result.metadata["dw_annealing"]
+    assert state["enabled"] is True
+    assert state["active"] is False
+    assert state["boost"] == pytest.approx(0.0)
+    assert state["final_boost"] == pytest.approx(0.0)
+    assert state["inactive_reason"] == "include_dw_factors_disabled"
+    assert result.metadata["dw_annealing_boost"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing_final_boost"] == pytest.approx(0.0)
+    assert "no-op" in caplog.text

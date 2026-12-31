@@ -69,6 +69,7 @@ def find_learning_rate(
     use_progress_bar: bool = True,
     verbose: bool = False,
     progress_callback: Callable[[int, int, float], None] | None = None,
+    dw_annealing_boost: float | None = None,
     intensity_block_sizes: tuple[int, int, int, int] | None = None,
     intensity_fast_trig: bool | None = None,
 ) -> LearningRateSweep:
@@ -100,6 +101,9 @@ def find_learning_rate(
         use_progress_bar: Show the trial progress bar.
         verbose: Enable verbose local-minimiser logging.
         progress_callback: Optional per-iteration callback for UI progress.
+        dw_annealing_boost: Optional global additive Debye-Waller boost in Å²
+            applied during the trial minimisations; the search uses losses only
+            and mirrors this objective boost for the disposable trial FOM.
         intensity_block_sizes: Optional resolved intensity Triton block tuple
             forwarded to each trial minimisation.
         intensity_fast_trig: Optional resolved fast-trig flag forwarded to each
@@ -114,6 +118,12 @@ def find_learning_rate(
     """
     if settings is None:
         raise ValueError("settings are required for find_learning_rate")
+    if dw_annealing_boost is not None:
+        objective_boost = float(dw_annealing_boost)
+    elif settings.dw_annealing_enabled and settings.include_dw_factors:
+        objective_boost = float(settings.dw_annealing_start_boost)
+    else:
+        objective_boost = 0.0
     trial_values = np.logspace(min_lr, max_lr, n_trials)
     result = minimise(
         crystal,
@@ -135,6 +145,8 @@ def find_learning_rate(
         dtype=dtype,
         profile=profile,
         step=step,
+        dw_annealing_boost=dw_annealing_boost,
+        dw_annealing_final_boost=objective_boost,
         intensity_block_sizes=intensity_block_sizes,
         intensity_fast_trig=intensity_fast_trig,
     )
@@ -202,6 +214,8 @@ def minimise(
     save_grad: bool = False,
     save_loss: bool = False,
     include_dw_factors: bool | None = None,
+    dw_annealing_boost: float | None = None,
+    dw_annealing_final_boost: float | None = None,
     chisqd_solved: float | None = None,
     use_progress_bar: bool = True,
     save_cif: bool = True,
@@ -340,6 +354,17 @@ def minimise(
         include_dw_factors (bool, optional): Include Debye-Waller factors in
             the intensity calculations. Defaults to the configured settings
             value.
+        dw_annealing_boost (float, optional): Global additive Debye-Waller
+            boost in Å² applied to the scattering prefix during local
+            optimisation. When None, the settings enable flag selects the start
+            boost (or zero when disabled); ignored when ``include_dw_factors``
+            is false.
+        dw_annealing_final_boost (float, optional): Final global additive
+            Debye-Waller boost in Å² used to evaluate the returned chi-squared
+            FOM, best-particle reference and profile outputs on a common
+            baseline. When None, the settings enable flag selects the end boost
+            (or zero when disabled); ignored when ``include_dw_factors`` is
+            false.
         chisqd_solved (float, optional):  The value below which a structure is
             considered solved (if known). Used for some printed information.
             If None, then this is ignored. Defaults to None.
@@ -410,6 +435,8 @@ def minimise(
         save_grad=save_grad,
         save_loss=save_loss,
         include_dw_factors=include_dw_factors,
+        dw_annealing_boost=dw_annealing_boost,
+        dw_annealing_final_boost=dw_annealing_final_boost,
         chisqd_solved=chisqd_solved,
         use_progress_bar=use_progress_bar,
         save_cif=save_cif,
@@ -434,4 +461,4 @@ def minimise(
         n_samples=n_samples,
     )
     forward = run_forward_optimisation(config, prepared)
-    return postprocess_result(crystal, config, forward, prepared.po_tensors)
+    return postprocess_result(crystal, config, forward, prepared)

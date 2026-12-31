@@ -1590,6 +1590,30 @@ def test_cache_key_payload_contains_documented_components(
     assert payload["swarm_size"] == 100
     assert "requested_particles" not in payload
     assert "requested_n_swarms" not in payload
+    altered = _build_cache_key_payload(
+        structure,
+        _auto_settings(
+            dw_annealing_enabled=True,
+            dw_annealing_schedule="cosine",
+            dw_annealing_start_boost=12.0,
+            dw_annealing_end_boost=1.0,
+        ),
+        device=torch.device("cuda:0"),
+        dtype=torch.float32,
+        n_reflections=16,
+        profile=False,
+        step=1,
+        learning_rate=None,
+        probe_seconds=30.0,
+        warmup_steps=1,
+        timed_steps=3,
+        plateau_gain_threshold=0.03,
+        plateau_confirmations=2,
+        min_candidates=4,
+        min_timed_samples=3,
+        candidates=None,
+    )
+    assert altered["settings_fingerprint"] != payload["settings_fingerprint"]
 
 
 def test_probe_repeats_run_alternating_passes_and_combine_samples(

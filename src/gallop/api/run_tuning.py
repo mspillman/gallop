@@ -875,6 +875,8 @@ def _resolve_triton_selection_for_run(
         save_grad=False,
         save_loss=False,
         include_dw_factors=settings.include_dw_factors,
+        dw_annealing_boost=None,
+        dw_annealing_final_boost=None,
         chisqd_solved=None,
         use_progress_bar=False,
         save_cif=False,

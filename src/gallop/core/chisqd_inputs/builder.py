@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 import numpy as np
@@ -183,6 +184,60 @@ def _cached_reflection_tensors(
     )
 
 
+def _cached_reflection_s2_tensor(
+    crystal: Crystal,
+    n_reflections: int,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> Tensor:
+    """Return a cached reflection ``s²`` tensor matching the selected slice."""
+    key = (
+        "reflection_s2",
+        _static_input_key(crystal),
+        n_reflections,
+        str(dtype),
+        str(device),
+    )
+
+    def compute_s2() -> Tensor:
+        """Build the uncached reflection s² tensor from crystal scattering data."""
+        s2_np = scattering.reflection_s2(
+            np.asarray(crystal.hkl)[:n_reflections], crystal.lattice
+        )
+        return (
+            torch.from_numpy(np.ascontiguousarray(s2_np))
+            .type(dtype)
+            .to(device)
+            .contiguous()
+        )
+
+    return _cached_static_value(
+        key, crystal, _static_input_keepalive(crystal), compute_s2
+    )
+
+
+def _normalise_dw_annealing_boost(value: float) -> float:
+    """Validate and convert a global additive Debye-Waller boost to float."""
+    if isinstance(value, bool):
+        raise ValueError("dw_annealing_boost must be a finite non-negative number")
+    try:
+        boost = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "dw_annealing_boost must be a finite non-negative number"
+        ) from exc
+    if (
+        not math.isfinite(boost)
+        or boost < 0.0
+        or boost > scattering.DW_ANNEALING_MAX_BOOST
+    ):
+        raise ValueError(
+            "dw_annealing_boost must be finite and between 0 and "
+            f"{scattering.DW_ANNEALING_MAX_BOOST:g} Å²"
+        )
+    return boost
+
+
 def _cached_prefix_tensor(
     crystal: Crystal,
     dw_factors: dict[str, float],
@@ -248,6 +303,7 @@ def build_chisqd_inputs(
     n_reflections: int | None = None,
     verbose: bool = False,
     include_dw_factors: bool = True,
+    dw_annealing_boost: float = 0.0,
     requires_grad: bool = True,
     from_cif: bool = False,
 ) -> ChisqdInputs:
@@ -266,6 +322,9 @@ def build_chisqd_inputs(
         verbose: Whether to log reflection-slice information.
         include_dw_factors: Whether to include Debye-Waller factors in the
             atomic scattering prefix.
+        dw_annealing_boost: Optional non-negative global additive Debye-Waller
+            boost in Å² applied as ``exp(-boost * s²)`` to the scattering
+            prefix; ignored when ``include_dw_factors`` is false.
         requires_grad: Whether coordinate tensors require gradients.
         from_cif: If ``True``, use asymmetric fractional coordinates read from
             a CIF instead of Z-matrix degrees of freedom.
@@ -282,6 +341,7 @@ def build_chisqd_inputs(
         raise ValueError("No Z-matrices have been added!")
     resolved_device = resolve_device(device)
     resolved_dtype = torch.float32 if dtype is None else dtype
+    resolved_dw_boost = _normalise_dw_annealing_boost(dw_annealing_boost)
 
     external_tensor: Tensor | None = None
     internal_tensor: Tensor | None = None
@@ -394,6 +454,15 @@ def build_chisqd_inputs(
         device=resolved_device,
     )
     prefix_full = full_prefix_tensor[:n_reflections_resolved].contiguous()
+    if resolved_dw_boost > 0.0 and include_dw_factors:
+        s2_tensor = _cached_reflection_s2_tensor(
+            crystal,
+            n_reflections_resolved,
+            resolved_dtype,
+            resolved_device,
+        )
+        boost_factor = torch.exp(-resolved_dw_boost * s2_tensor).reshape(-1, 1)
+        prefix_full = (prefix_full * boost_factor).contiguous()
 
     empty_tuple: tuple[Tensor, ...] = ()
     empty_dof: tuple[int, ...] = ()

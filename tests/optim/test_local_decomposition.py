@@ -97,6 +97,8 @@ def _base_overrides(**overrides: Any) -> MinimiseOverrides:
         "save_grad": False,
         "save_loss": False,
         "include_dw_factors": None,
+        "dw_annealing_boost": None,
+        "dw_annealing_final_boost": None,
         "chisqd_solved": None,
         "use_progress_bar": False,
         "save_cif": False,
@@ -784,3 +786,53 @@ def test_one_cycle_window_validation_agrees_between_settings_and_local_config(
         shared_message = "n_cooldown >= 1 and at least 2 iterations outside cooldown"
         assert shared_message in settings_error
         assert shared_message in local_error
+
+
+def test_resolve_config_dw_annealing_boost_precedence_and_noop() -> None:
+    """Global additive DW boost resolves from overrides or settings and is a no-op without DW."""
+    default = _base_config()
+    assert default.model.dw_annealing_boost == 0.0
+    assert default.model.dw_annealing_final_boost == 0.0
+    explicit = _base_config(dw_annealing_boost=12.5)
+    assert explicit.model.dw_annealing_boost == pytest.approx(12.5)
+    assert explicit.model.dw_annealing_final_boost == 0.0
+    explicit_final = _base_config(dw_annealing_boost=12.5, dw_annealing_final_boost=3.5)
+    assert explicit_final.model.dw_annealing_final_boost == pytest.approx(3.5)
+    enabled_settings = Settings(
+        backend="reference",
+        dw_annealing_enabled=True,
+        dw_annealing_start_boost=25.0,
+        dw_annealing_end_boost=5.0,
+        dw_annealing_schedule="cosine",
+    )
+    configured = _base_config(settings=enabled_settings)
+    assert configured.model.dw_annealing_boost == pytest.approx(25.0)
+    assert configured.model.dw_annealing_final_boost == pytest.approx(5.0)
+    no_dw = _base_config(
+        settings=enabled_settings,
+        include_dw_factors=False,
+        dw_annealing_boost=12.5,
+        dw_annealing_final_boost=3.5,
+    )
+    assert no_dw.model.dw_annealing_boost == 0.0
+    assert no_dw.model.dw_annealing_final_boost == 0.0
+    for value, match in (
+        (-1.0, "dw_annealing_boost"),
+        (float("nan"), "dw_annealing_boost"),
+        (501.0, "dw_annealing_boost"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _base_config(dw_annealing_boost=value)
+    for value, match in (
+        (-1.0, "dw_annealing_final_boost"),
+        (float("nan"), "dw_annealing_final_boost"),
+        (501.0, "dw_annealing_final_boost"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _base_config(dw_annealing_final_boost=value)
+    with pytest.raises(ValueError, match="must not exceed"):
+        _base_config(dw_annealing_boost=5.0, dw_annealing_final_boost=10.0)
+    with pytest.raises(ValueError, match="dw_annealing_schedule"):
+        _base_config(
+            settings=Settings(backend="reference", dw_annealing_schedule="bogus")
+        )

@@ -52,7 +52,14 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
             "particle_division": [[0, 50.0], [1, 50.0]],
         },
         structure={"temperature": 100.0, "ignore_H_atoms": False},
-        calculation={"PO_axis": "1, 2, 3", "reflection_percentage": 80.0},
+        calculation={
+            "PO_axis": "1, 2, 3",
+            "reflection_percentage": 80.0,
+            "dw_annealing_enabled": True,
+            "dw_annealing_schedule": "cosine",
+            "dw_annealing_start_boost": 25.0,
+            "dw_annealing_end_boost": 2.5,
+        },
         optimiser={
             "optim": "diffgrad",
             "n_LO_iters": 120,
@@ -107,6 +114,10 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
     assert restored == settings
     assert restored.run.device == "cuda:0"
     assert restored.calculation.PO_axis == (1, 2, 3)
+    assert restored.calculation.dw_annealing_enabled is True
+    assert restored.calculation.dw_annealing_schedule == "cosine"
+    assert restored.calculation.dw_annealing_start_boost == pytest.approx(25.0)
+    assert restored.calculation.dw_annealing_end_boost == pytest.approx(2.5)
     assert restored.optimiser.optim.value == "DiffGrad"
     assert restored.optimiser.restraints[0].type == "distance"
     assert restored.backend.backend is Backend.REFERENCE
@@ -232,6 +243,63 @@ def test_tuning_settings_reject_invalid_modes_and_limits(
     """Invalid tuning modes, negative limits and out-of-range fractions fail validation."""
     with pytest.raises(ValidationError):
         RunSettings(**{section: payload})
+
+
+def test_dw_annealing_settings_defaults_validation_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DW annealing defaults are off and valid settings round-trip through env binding."""
+    settings = RunSettings()
+    assert settings.calculation.dw_annealing_enabled is False
+    assert settings.calculation.dw_annealing_schedule == "linear"
+    assert settings.calculation.dw_annealing_start_boost == pytest.approx(20.0)
+    assert settings.calculation.dw_annealing_end_boost == pytest.approx(0.0)
+    enabled = RunSettings(
+        calculation={
+            "dw_annealing_enabled": True,
+            "dw_annealing_schedule": "cosine",
+            "dw_annealing_start_boost": 40.0,
+            "dw_annealing_end_boost": 5.0,
+        }
+    )
+    assert enabled.calculation.dw_annealing_schedule == "cosine"
+    assert enabled.calculation.dw_annealing_start_boost == pytest.approx(40.0)
+    assert enabled.calculation.dw_annealing_end_boost == pytest.approx(5.0)
+    monkeypatch.setenv("GALLOP_DW_ANNEALING_ENABLED", "true")
+    monkeypatch.setenv("GALLOP_DW_ANNEALING_SCHEDULE", "cosine")
+    monkeypatch.setenv("GALLOP_DW_ANNEALING_START_BOOST", "15.5")
+    monkeypatch.setenv("GALLOP_DW_ANNEALING_END_BOOST", "1.5")
+    from_env = RunSettings()
+    assert from_env.calculation.dw_annealing_enabled is True
+    assert from_env.calculation.dw_annealing_schedule == "cosine"
+    assert from_env.calculation.dw_annealing_start_boost == pytest.approx(15.5)
+    assert from_env.calculation.dw_annealing_end_boost == pytest.approx(1.5)
+    for name in (
+        "GALLOP_DW_ANNEALING_ENABLED",
+        "GALLOP_DW_ANNEALING_SCHEDULE",
+        "GALLOP_DW_ANNEALING_START_BOOST",
+        "GALLOP_DW_ANNEALING_END_BOOST",
+    ):
+        monkeypatch.delenv(name)
+    with pytest.raises(ValidationError, match="end_boost"):
+        RunSettings(
+            calculation={
+                "dw_annealing_start_boost": 5.0,
+                "dw_annealing_end_boost": 10.0,
+            }
+        )
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"dw_annealing_schedule": "exponential"})
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"dw_annealing_start_boost": -1.0})
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"dw_annealing_end_boost": -1.0})
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"dw_annealing_start_boost": 501.0})
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"dw_annealing_start_boost": float("inf")})
+    with pytest.raises(ValidationError):
+        RunSettings(calculation={"dw_annealing_start_boost": float("nan")})
 
 
 def test_run_settings_rejects_nested_unknown_and_invalid_values(

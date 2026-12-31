@@ -100,6 +100,8 @@ def test_run_gpu_worker_restores_structure_and_returns_device_result(
         step=3,
         use_progress_bar=True,
         verbose=True,
+        dw_annealing_boost=7.5,
+        dw_annealing_final_boost=2.25,
     )
     external = np.array([[1.0], [2.0], [3.0]])
     internal = np.array([[4.0], [5.0], [6.0]])
@@ -124,6 +126,8 @@ def test_run_gpu_worker_restores_structure_and_returns_device_result(
     assert args["verbose"] is True
     assert args["profile"] is True
     assert args["step"] == 3
+    assert args["dw_annealing_boost"] == pytest.approx(7.5)
+    assert args["dw_annealing_final_boost"] == pytest.approx(2.25)
     assert empty_cache_calls == [True]
 
 
@@ -143,7 +147,14 @@ def test_build_tasks_splits_particles_with_ceil_semantics_and_config() -> None:
     )
     external = np.arange(20, dtype=np.float32).reshape(10, 2)
     internal = np.arange(30, dtype=np.float32).reshape(10, 3)
-    tasks = backend.build_tasks(_SerialisableStructure(), external, internal, settings)
+    tasks = backend.build_tasks(
+        _SerialisableStructure(),
+        external,
+        internal,
+        settings,
+        dw_annealing_boost=4.25,
+        dw_annealing_final_boost=1.25,
+    )
     assert [task.gpu for task in tasks] == [0, 1, 2]
     # ceil(0.5 * 10) = 5, ceil(0.3 * 10) = 3, ceil(0.2 * 10) = 2.
     slices = [(0, 5), (5, 8), (8, 10)]
@@ -160,6 +171,8 @@ def test_build_tasks_splits_particles_with_ceil_semantics_and_config() -> None:
         assert config.profile is True
         assert config.step == 2
         assert config.verbose is True
+        assert config.dw_annealing_boost == pytest.approx(4.25)
+        assert config.dw_annealing_final_boost == pytest.approx(1.25)
     assert tasks[0].config.use_progress_bar is True
     assert tasks[1].config.use_progress_bar is False
     assert tasks[2].config.use_progress_bar is False
@@ -174,6 +187,8 @@ def test_build_tasks_preserves_cumulative_ceil_overflow_clipping() -> None:
     )
     # ceil(3.33) = ceil(3.34) = 4, so slices are 0:4, 4:8 and 8:12 (clipped to 8:10).
     assert [task.external.shape[0] for task in tasks] == [4, 4, 2]
+    assert all(task.config.dw_annealing_boost is None for task in tasks)
+    assert all(task.config.dw_annealing_final_boost is None for task in tasks)
 
 
 def test_build_tasks_keeps_ui_default_thirds_non_empty_with_three_particles() -> None:
