@@ -54,6 +54,7 @@ class FileRef(ApiModel):
     sha256: str
     kind: str
     source: Literal["upload", "example"] = "upload"
+    derived_from: str | None = None
 
 
 class LaunchOptions(ApiModel):

@@ -12,6 +12,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
   const { draft, updateDraft, validation, schema, validating, workspaceId, applyDraft, pushToast, flushSave } = useApp();
   const [duplicatingFileId, setDuplicatingFileId] = useState<string | null>(null);
   const [breakingRing, setBreakingRing] = useState(false);
+  const [restoringFileId, setRestoringFileId] = useState<string | null>(null);
   if (!draft) return null;
   const structure = validation?.structure ?? null;
   const issues = validation?.issues ?? [];
@@ -49,6 +50,24 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
     }
   };
 
+  const restoreZmatrix = async (fileId: string | undefined) => {
+    if (!fileId || !workspaceId) return;
+    setRestoringFileId(fileId);
+    try {
+      await flushSave();
+      const envelope = await api.restoreZmatrix(workspaceId, fileId);
+      await applyDraft(envelope);
+      pushToast('Restored the original Z-matrix for this fragment.', 'success');
+    } catch (error) {
+      pushToast(
+        error instanceof Error ? error.message : 'Could not restore the original Z-matrix.',
+        'error',
+      );
+    } finally {
+      setRestoringFileId(null);
+    }
+  };
+
   const breakRing = async (
     fileId: string,
     atom1: number,
@@ -67,8 +86,8 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
       await applyDraft(envelope);
       pushToast(
         addRestraint
-          ? 'Ring bond opened and torsion restraint added across the ring.'
-          : 'Ring bond opened; the ring torsion is now refinable.',
+          ? 'Ring bond opened and distance restraint added; the original Z-matrix is preserved.'
+          : 'Ring bond opened; the original Z-matrix is preserved and can be restored from the fragments table.',
         'success',
       );
     } catch (error) {
@@ -298,7 +317,15 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                 <tbody>
                   {structure.fragments.map((fragment) => (
                     <tr key={fragment.filename}>
-                      <td className="mono">{fragment.filename}</td>
+                      <td className="mono">
+                        {fragment.filename}
+                        {fragment.derived_from && (
+                          <>
+                            {' '}
+                            <Badge tone="warning">Ring opened</Badge>
+                          </>
+                        )}
+                      </td>
                       <td className="numeric mono">{fragment.atoms}</td>
                       <td className="numeric mono">{fragment.dof}</td>
                       <td className="numeric mono">{fragment.internal_dof ?? fragment.dof}</td>
@@ -314,16 +341,30 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
                         )}
                       </td>
                       <td className="actions-col">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          icon="copy"
-                          loading={duplicatingFileId === fragment.file_id}
-                          disabled={!fragment.file_id || Boolean(duplicatingFileId)}
-                          onClick={() => void duplicateFragment(fragment.file_id, fragment.filename)}
-                        >
-                          Duplicate
-                        </Button>
+                        <div className="row-gap-sm wrap">
+                          {fragment.derived_from && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              icon="refresh"
+                              loading={restoringFileId === fragment.file_id}
+                              disabled={!fragment.file_id || Boolean(restoringFileId)}
+                              onClick={() => void restoreZmatrix(fragment.file_id)}
+                            >
+                              Restore original
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon="copy"
+                            loading={duplicatingFileId === fragment.file_id}
+                            disabled={!fragment.file_id || Boolean(duplicatingFileId)}
+                            onClick={() => void duplicateFragment(fragment.file_id, fragment.filename)}
+                          >
+                            Duplicate
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}

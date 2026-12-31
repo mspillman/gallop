@@ -31,6 +31,7 @@ export interface FileRef {
   sha256: string;
   kind: string;
   source: 'upload' | 'example';
+  derived_from?: string | null;
 }
 
 export interface LaunchOptions {
@@ -69,6 +70,7 @@ export interface FragmentSummary {
   internal_dof?: number;
   h_atom_torsion_defs: boolean;
   atom_labels?: string[];
+  derived_from?: string | null;
 }
 
 export interface PreviewAtom {

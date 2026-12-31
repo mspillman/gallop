@@ -111,13 +111,15 @@ adapters are removed rather than aliased. See the migration table in
   reused.
 
 - **Ring flexibility in Setup:** Structure & restraints can highlight inferred ring-closing bonds in the 3D
-  preview, select one from the list or by clicking an endpoint atom, and open the ring via a new
-  `POST /api/v1/workspaces/{id}/files/{file_id}/break-ring` endpoint. Opening preserves the Z-matrix atom
-  order/labels/coordinates/connections, marks one non-hydrogen ring torsion refinable, increases internal DoF
-  by one, removes the inferred closure from the preview, and can optionally append a distance restraint across
-  the opened ring at the selected atoms' current separation. Auto-generated ring restraints use exact per-Z-matrix
-  atom indices and filename selectors; uploaded Z-matrices with duplicate atom labels are auto-renamed
-  deterministically to unique labels with a visible warning, and ambiguous duplicate label selectors are rejected.
+  preview, select one from the ring-bond list, and open the ring via a new
+  `POST /api/v1/workspaces/{id}/files/{file_id}/break-ring` endpoint. Opening preserves the original uploaded
+  Z-matrix, stores the opened result as a derived draft file (`derived_from` recorded, **Ring opened** badge and
+  **Restore original** action via `restore-zmatrix`), preserves atom order/labels/coordinates/connections, marks one
+  non-hydrogen ring torsion refinable, increases internal DoF by one, removes the inferred closure from the preview,
+  and can optionally append a distance restraint across the opened ring at the selected atoms' current separation.
+  Auto-generated ring restraints use exact per-Z-matrix atom indices and filename selectors; uploaded Z-matrices with
+  duplicate atom labels are auto-renamed deterministically to unique labels with a visible warning, and ambiguous
+  duplicate label selectors are rejected. Atom picking in the viewer is never intercepted by ring-bond selection.
   General bond deletion/topology editing is intentionally out of scope.
 
 ### Fixed

@@ -170,6 +170,11 @@ export const api = {
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}/duplicate-zmatrix`,
     ),
+  restoreZmatrix: (workspaceId: string, fileId: string) =>
+    request<DraftEnvelope>(
+      'POST',
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}/restore-zmatrix`,
+    ),
   breakRing: (
     workspaceId: string,
     fileId: string,

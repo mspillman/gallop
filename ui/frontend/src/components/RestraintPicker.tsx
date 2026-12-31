@@ -192,12 +192,16 @@ export function RestraintPicker({
   }, [preview]);
   const selectedRingBond =
     ringBonds.find((bond) => bond.key === selectedRingBondKey) ?? null;
-  const highlightRingBondOptions = highlightRingBonds
-    ? ringBonds.map((bond) => ({
-        key: bond.key,
-        serials: [bond.serial1, bond.serial2] as [number, number],
-      }))
-    : [];
+  const highlightRingBondOptions = useMemo(
+    () =>
+      highlightRingBonds
+        ? ringBonds.map((bond) => ({
+            key: bond.key,
+            serials: [bond.serial1, bond.serial2] as [number, number],
+          }))
+        : [],
+    [highlightRingBonds, ringBonds],
+  );
   const breakSelectedRing = async () => {
     if (!selectedRingBond || !onBreakRing || breakingRing) return;
     await onBreakRing(
@@ -345,7 +349,6 @@ export function RestraintPicker({
         restraintVisuals={restraintVisuals}
         ringBondHighlights={highlightRingBondOptions}
         selectedRingBondKey={selectedRingBondKey}
-        onRingBondSelect={setSelectedRingBondKey}
         onAtomPick={onPick}
         showLabels={showLabels && !labelsLimited}
         theme={theme}
@@ -358,8 +361,8 @@ export function RestraintPicker({
           <div className="ring-bond-panel-head">
             <strong>Ring-closing bonds</strong>
             <span className="muted">
-              Select a bond in the list or click either atom in the viewer, then break it to allow the ring
-              to flex.
+              Select a bond from the list, then break it to allow the ring to flex. Atom picking remains
+              available in the viewer.
             </span>
           </div>
           <div className="ring-bond-list">

@@ -774,6 +774,7 @@ def _parse_structure(
                 "internal_dof": int(fragment.internal_degrees_of_freedom),
                 "h_atom_torsion_defs": has_h_torsions,
                 "atom_labels": labels,
+                "derived_from": zm.ref.derived_from,
             }
         )
 

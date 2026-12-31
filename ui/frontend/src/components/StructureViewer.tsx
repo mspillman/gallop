@@ -326,7 +326,6 @@ export function StructureViewer({
   restraintVisuals,
   ringBondHighlights,
   selectedRingBondKey,
-  onRingBondSelect,
   ariaLabel = 'Interactive 3D structure viewer',
   emptyMessage = 'Select a completed iteration to view its structure.',
   preview = null,
@@ -351,7 +350,6 @@ export function StructureViewer({
   restraintVisuals?: RestraintVisual[];
   ringBondHighlights?: Array<{ key: string; serials: [number, number] }>;
   selectedRingBondKey?: string | null;
-  onRingBondSelect?: (key: string) => void;
   ariaLabel?: string;
   emptyMessage?: string;
   preview?: StructurePreview | null;
@@ -376,10 +374,8 @@ export function StructureViewer({
   const lastModelSignatureRef = useRef('');
   const themeRef = useRef(theme);
   const onAtomPickRef = useRef(onAtomPick);
-  const onRingBondSelectRef = useRef(onRingBondSelect);
   themeRef.current = theme;
   onAtomPickRef.current = onAtomPick;
-  onRingBondSelectRef.current = onRingBondSelect;
 
   const storeCameraView = () => {
     const viewer = viewerRef.current;
@@ -853,15 +849,6 @@ export function StructureViewer({
             const serial = Number(
               atomObj?.properties?.previewSerial ?? atomObj?.serial,
             );
-            if (ringBondHighlights?.length && onRingBondSelectRef.current) {
-              const ringBond = ringBondHighlights.find((candidate) =>
-                candidate.serials.includes(serial),
-              );
-              if (ringBond) {
-                onRingBondSelectRef.current(ringBond.key);
-                return;
-              }
-            }
             const entry = lookup.get(serial);
             if (entry) onAtomPickRef.current?.(entry.atom, entry.fragment);
           });
@@ -881,14 +868,7 @@ export function StructureViewer({
     } catch {
       /* ignore interaction setup failures */
     }
-  }, [
-    viewerReady,
-    modelVersion,
-    pickMode,
-    hydrogensRemoved,
-    previewModel,
-    ringBondHighlights,
-  ]);
+  }, [viewerReady, modelVersion, pickMode, hydrogensRemoved, previewModel]);
 
   // Unit cell display toggles independently of the camera.
   useEffect(() => {

@@ -481,13 +481,19 @@ describe('RestraintPicker in restraint editor', () => {
     const bondButton = screen.getByRole('button', { name: 'C1–C2' });
     expect(bondButton.getAttribute('aria-pressed')).toBe('false');
 
-    // Clicking either endpoint atom in highlight mode selects the ring bond.
+    // Ring highlight mode never hijacks atom picking: clicking an endpoint
+    // atom still fills the active restraint slot.
     const activeClickable = [...mockViewer.setClickable.mock.calls]
       .reverse()
       .find((call: any[]) => call[1] === true);
     act(() => activeClickable![2]({ serial: 1, properties: { previewSerial: 1 } }));
+    await waitFor(() =>
+      expect(storeDraft.settings.optimiser.restraints[0]).toMatchObject({ atom1: 'C1' }),
+    );
+    expect(bondButton.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(bondButton);
     await waitFor(() => expect(bondButton.getAttribute('aria-pressed')).toBe('true'));
-    expect(storeDraft.settings.optimiser.restraints).toHaveLength(0);
     await waitFor(() =>
       expect(mockViewer.addCylinder).toHaveBeenCalledWith(
         expect.objectContaining({ color: '#dc2626', radius: 0.46, opacity: 0.95 }),

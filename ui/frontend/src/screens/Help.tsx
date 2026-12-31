@@ -232,16 +232,19 @@ function RestraintsHelp() {
         <p>
           Z-matrix bond connections form a spanning tree, so ring-closing bonds are inferred from geometry and shown
           in the structure preview. In Structure &amp; restraints, enable <strong>Highlight ring bonds</strong> to
-          highlight those inferred closures. Select a highlighted bond from the list or by clicking either endpoint
-          atom in the viewer.
+          highlight those inferred closures. Select a highlighted bond from the list; atom picking in the viewer
+          stays available.
         </p>
         <p>
           <strong>Break ring bond</strong> opens the ring by marking one non-hydrogen ring torsion as refinable: the
           Z-matrix atom order, labels, coordinates and other connections are preserved, internal degrees of freedom
-          increase by one, and the inferred ring-closing bond disappears from the preview. The updated Z-matrix is
-          written to the draft workspace file. You can optionally add a torsion restraint across the opened ring using
-          the current distance between the two ring-bond atoms and the source Z-matrix selectors; additional
-          angle, distance or torsion restraints can be added in the restraint editor below.
+          increase by one, and the inferred ring-closing bond disappears from the preview. The original uploaded
+          Z-matrix is preserved: the opened result is stored as a derived draft file marked <strong>Ring opened</strong>
+          with a <strong>Restore original</strong> action in the fragments table. You can optionally add a distance
+          restraint across the opened ring using the current distance between the two ring-bond atoms and the source
+          Z-matrix selectors; additional angle, distance or torsion restraints can be added in the restraint editor
+          below. Selecting a ring bond is done from the ring-bond list; atom picking in the viewer continues to work
+          normally.
         </p>
         <p className="field-hint">
           This is limited to detected single ring-closing bonds; arbitrary bond deletion or topology editing is not

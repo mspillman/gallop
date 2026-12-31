@@ -588,6 +588,8 @@ class WorkspaceStore:
         role_hint: FileRole | None = None,
         source: str = "upload",
         warnings: list[str] | None = None,
+        auto_rename_labels: bool = True,
+        derived_from: str | None = None,
     ) -> FileRef:
         """Validate and store one file under the workspace uploads directory.
 
@@ -651,7 +653,7 @@ class WorkspaceStore:
                 existing_stored = f"{file_id}__{existing.original_name}"
                 existing_path = uploads_dir / existing_stored
                 if existing_path.is_file():
-                    if role == "zmatrix":
+                    if role == "zmatrix" and auto_rename_labels:
                         try:
                             stored_text = existing_path.read_text(encoding="utf-8")
                             rewritten_existing, renamed_existing = (
@@ -673,7 +675,7 @@ class WorkspaceStore:
                             )
                             return updated
                     return existing
-            if role == "zmatrix":
+            if role == "zmatrix" and auto_rename_labels:
                 try:
                     rewritten_text, renamed = unique_dash_zmatrix_labels(
                         data.decode("utf-8"), reserved_zmatrix_labels()
@@ -703,6 +705,7 @@ class WorkspaceStore:
                 sha256=digest,
                 kind=kind,
                 source="example" if source == "example" else "upload",
+                derived_from=derived_from,
             )
             records[file_id] = record.model_dump(mode="json")
             self._write_uploads_index(workspace_dir, records)
@@ -874,8 +877,10 @@ class WorkspaceStore:
         Z-matrix bond tree. The Z-matrix atom order, coordinates, labels and
         all other fields are preserved; the chosen torsion row's refinement
         flag is set so the ring becomes flexible and the preview closure gap
-        opens. Optionally append a distance restraint between the selected
-        ring-bond atoms at their current separation to help keep the ring closed.
+        opens. The original uploaded Z-matrix is preserved; the opened result is
+        stored as a derived draft file that can be restored to the original.
+        Optionally append a distance restraint between the selected ring-bond
+        atoms at their current separation to help keep the ring closed.
 
         Args:
             workspace_id: Workspace containing the draft and Z-matrix file.
@@ -887,7 +892,7 @@ class WorkspaceStore:
                 selectors when True.
 
         Returns:
-            Updated draft envelope with the rewritten Z-matrix file record.
+            Updated draft envelope with the derived opened Z-matrix file record.
 
         Raises:
             NotFoundError: If the workspace, file or draft Z-matrix is missing.
@@ -921,11 +926,18 @@ class WorkspaceStore:
             updated_text = rewrite_dash_zmatrix_torsion_flag(
                 source_text, row_index, flag=1
             )
-            updated_ref = self.update_file_content(
-                workspace_id, file_id, updated_text.encode("utf-8")
+            derived_ref = self.add_file(
+                workspace_id,
+                source_ref.original_name,
+                updated_text.encode("utf-8"),
+                draft.program,
+                role_hint="zmatrix",
+                source="upload",
+                auto_rename_labels=False,
+                derived_from=source_ref.derived_from or source_ref.file_id,
             )
             draft.files = [
-                updated_ref if ref.file_id == file_id else ref for ref in draft.files
+                derived_ref if ref.file_id == file_id else ref for ref in draft.files
             ]
             if add_restraint:
                 fragment = fragment_from_zmatrix(source_data, source_ref.original_name)
@@ -937,8 +949,8 @@ class WorkspaceStore:
                     "type": "distance",
                     "atom1": int(atom1) + 1,
                     "atom2": int(atom2) + 1,
-                    "zm1": source_ref.original_name,
-                    "zm2": source_ref.original_name,
+                    "zm1": derived_ref.original_name,
+                    "zm2": derived_ref.original_name,
                     "value": round(distance, 4),
                     "weight": 0.5,
                 }
@@ -947,6 +959,40 @@ class WorkspaceStore:
                 restraints = optimiser.setdefault("restraints", [])
                 if isinstance(restraints, list):
                     restraints.append(validated.model_dump(mode="json"))
+            return self.write_draft(
+                workspace_id, draft, expected_version=envelope.version
+            )
+
+    def restore_zmatrix(self, workspace_id: str, file_id: str) -> DraftEnvelope:
+        """Restore the original uploaded Z-matrix behind a derived opened file.
+
+        Args:
+            workspace_id: Workspace containing the draft and derived file.
+            file_id: Draft file ID of a ring-opened derived Z-matrix.
+
+        Returns:
+            Updated draft envelope referencing the preserved original file.
+
+        Raises:
+            NotFoundError: If the derived or original upload is missing.
+            ValueError: If the file is not a ring-opened derived Z-matrix.
+        """
+        with self._lock:
+            envelope = self.read_draft(workspace_id)
+            draft = envelope.draft.model_copy(deep=True)
+            derived_ref = next(
+                (ref for ref in draft.files if ref.file_id == file_id),
+                None,
+            )
+            if derived_ref is None:
+                raise NotFoundError(f"Unknown draft file {file_id!r}")
+            original_id = derived_ref.derived_from
+            if not original_id:
+                raise ValueError("this Z-matrix is not a derived ring-opened file")
+            original_ref = self.get_file_record(workspace_id, original_id)
+            draft.files = [
+                original_ref if ref.file_id == file_id else ref for ref in draft.files
+            ]
             return self.write_draft(
                 workspace_id, draft, expected_version=envelope.version
             )

@@ -252,7 +252,7 @@ C 1.5 0 0 0 0 0 3 2 1 3.0 1.0 4 C2
 
 
 def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
-    client: TestClient,
+    client: TestClient, workspace_root: Path
 ) -> None:
     """Breaking a detected ring bond marks a ring torsion refinable and preserves draft validity."""
     envelope = load_example(client)
@@ -269,6 +269,25 @@ def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
     )
     assert response.status_code == 200, response.text
     updated = response.json()["draft"]
+    derived_zm = next(file for file in updated["files"] if file["role"] == "zmatrix")
+    assert derived_zm["file_id"] != zm["file_id"]
+    assert derived_zm["original_name"] == zm["original_name"]
+    assert derived_zm["derived_from"] == zm["file_id"]
+    original_path = (
+        workspace_root
+        / "workspaces"
+        / "default"
+        / "uploads"
+        / f"{zm['file_id']}__{zm['original_name']}"
+    )
+    assert original_path.is_file()
+    assert original_path.read_text(encoding="utf-8") != (
+        workspace_root
+        / "workspaces"
+        / "default"
+        / "uploads"
+        / f"{derived_zm['file_id']}__{derived_zm['original_name']}"
+    ).read_text(encoding="utf-8")
     restraints = updated["settings"]["optimiser"]["restraints"]
     assert len(restraints) == 1
     assert restraints[0]["type"] == "distance"
@@ -289,10 +308,19 @@ def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
     assert validation["structure"]["total_internal_dof"] == before_dof + 1
 
     bad = client.post(
-        f"/api/v1/workspaces/default/files/{zm['file_id']}/break-ring",
+        f"/api/v1/workspaces/default/files/{derived_zm['file_id']}/break-ring",
         json={"atom1": 0, "atom2": 1},
     )
     assert bad.status_code == 422
+
+    restored = client.post(
+        f"/api/v1/workspaces/default/files/{derived_zm['file_id']}/restore-zmatrix"
+    )
+    assert restored.status_code == 200, restored.text
+    restored_files = restored.json()["draft"]["files"]
+    restored_zm = next(file for file in restored_files if file["role"] == "zmatrix")
+    assert restored_zm["file_id"] == zm["file_id"]
+    assert restored_zm.get("derived_from") is None
 
 
 def test_empty_draft_blockers_and_invalid_settings(client: TestClient) -> None:

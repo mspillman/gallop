@@ -681,6 +681,16 @@ def create_app(
         except ValueError as exc:
             raise ApiError(422, str(exc)) from exc
 
+    @app.post("/api/v1/workspaces/{workspace_id}/files/{file_id}/restore-zmatrix")
+    def restore_zmatrix(workspace_id: str, file_id: str) -> DraftEnvelope:
+        """Restore the original Z-matrix behind a derived ring-opened file."""
+        try:
+            return store.restore_zmatrix(workspace_id, file_id)
+        except NotFoundError as exc:
+            raise ApiError(404, str(exc)) from exc
+        except ValueError as exc:
+            raise ApiError(422, str(exc)) from exc
+
     @app.post("/api/v1/workspaces/{workspace_id}/examples/{example_id}")
     def load_example(workspace_id: str, example_id: str) -> DraftEnvelope:
         """Load a packaged example into uploads and set it as the current draft."""
