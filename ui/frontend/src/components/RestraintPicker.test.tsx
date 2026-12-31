@@ -227,7 +227,7 @@ describe('RestraintPicker in restraint editor', () => {
     expect((screen.getByLabelText('Atom 1') as HTMLInputElement).value).toBe('');
     // Clicking an allowed atom in 3Dmol fills the next ordered slot.
     act(() => activeClickable![2]({ serial: 1, properties: { previewSerial: 1 } }));
-    fireEvent.click(screen.getByRole('button', { name: /^C2\b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pick C2\b/ }));
 
     expect((screen.getByLabelText('Atom 1') as HTMLInputElement).value).toBe('C1');
     expect((screen.getByLabelText('Atom 2') as HTMLInputElement).value).toBe('C2');
@@ -269,10 +269,10 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    fireEvent.click(screen.getByRole('button', { name: /^C1\b/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^C2\b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pick C1\b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pick C2\b/ }));
     for (const label of ['C1', 'C2', 'C3', 'C4']) {
-      fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^${label}\\b`) })[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^Pick ${label}\\b`) })[0]);
     }
 
     const restraints = storeDraft.settings.optimiser.restraints;
@@ -297,7 +297,7 @@ describe('RestraintPicker in restraint editor', () => {
     await waitForViewer();
 
     for (const label of ['C1', 'C2', 'C3', 'C4']) {
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}\\b`) }));
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Pick ${label}\\b`) }));
     }
     expect(storeDraft.settings.optimiser.restraints[0]).toMatchObject({
       type: 'angle',
@@ -353,13 +353,13 @@ describe('RestraintPicker in restraint editor', () => {
     render(<EditorHarness />);
     await waitForViewer();
 
-    fireEvent.click(screen.getByRole('button', { name: /^C1\b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pick C1\b/ }));
     expect(storeDraft.settings.optimiser.restraints).toHaveLength(1);
     expect(storeDraft.settings.optimiser.restraints[0]).toMatchObject({
       type: 'distance',
       atom1: 'C1',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^C2\b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Pick C2\b/ }));
     expect(storeDraft.settings.optimiser.restraints[0]).toMatchObject({
       type: 'distance',
       atom1: 'C1',
@@ -455,10 +455,10 @@ describe('StructureViewer hydrogen visibility', () => {
     render(<EditorHarness preview={PREVIEW_WITH_H} ignoreH={false} />);
     await waitForViewer();
 
-    expect(screen.getByRole('button', { name: /^H1\b/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Pick H1\b/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Hide hydrogens/i }));
     expect(screen.getByRole('button', { name: /Show hydrogens/i })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^H1\b/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Pick H1\b/ })).toBeTruthy();
   });
 });
 

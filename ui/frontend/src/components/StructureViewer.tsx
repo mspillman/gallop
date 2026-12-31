@@ -889,6 +889,11 @@ export function StructureViewer({
                       className={`viewer-pick-atom ${picked ? 'is-picked' : ''} ${disabled ? 'is-disabled' : ''}`}
                       disabled={disabled}
                       aria-pressed={picked}
+                      aria-label={
+                        disabled
+                          ? 'Hydrogens are removed for this run'
+                          : `Pick ${atom.label} (${atom.element})`
+                      }
                       title={
                         disabled
                           ? 'Hydrogens are removed for this run'

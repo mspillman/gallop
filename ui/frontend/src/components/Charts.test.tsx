@@ -392,9 +392,9 @@ describe('chart components', () => {
     const { container } = render(<SwarmPlot data={swarmData} height={200} />);
     const canvas = container.querySelector('.chart-canvas') as HTMLDivElement;
     expect(canvas).toBeTruthy();
-    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 40, clientY: 20 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 40, clientY: 20 });
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, button: 0, clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, isPrimary: true, clientX: 40, clientY: 20 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 40, clientY: 20 });
     expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
       type: 'dataZoom',
       dataZoomIndex: 0,
@@ -417,9 +417,9 @@ describe('chart components', () => {
       <PatternPreviewChart x={[10, 11, 12]} observed={[100, 110, 90]} xLabel="2θ (°)" />,
     );
     const canvas = container.querySelector('.chart-canvas') as HTMLDivElement;
-    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 40, clientY: 40 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 40, clientY: 40 });
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, button: 0, clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, isPrimary: true, clientX: 40, clientY: 40 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 40, clientY: 40 });
     expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
       type: 'dataZoom',
       dataZoomIndex: 0,
