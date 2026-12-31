@@ -147,6 +147,34 @@ describe('real ECharts option rendering (SSR)', () => {
     expect(series.samplingThreshold).toBeUndefined();
   });
 
+  it('renders the full profile series without chart downsampling', () => {
+    const n = 2500;
+    const x = Array.from({ length: n }, (_, index) => 5 + index * 0.01);
+    const observed = x.map((value) => 100 + Math.sin(value * 4) * 10);
+    const calculated = x.map((value) => 99 + Math.sin(value * 4) * 9.5);
+    const residual = observed.map((value, index) => (value - calculated[index]) / 2);
+    const option = buildProfileOption({
+      data: {
+        ...profile,
+        x,
+        observed,
+        calculated,
+        residual,
+        downsampled: false,
+        stride: 1,
+      },
+      palette,
+      visibility: { observed: true, calculated: true, residual: true },
+      height: 320,
+      zoom,
+    }) as any;
+    for (const series of option.series) {
+      expect(series.data).toHaveLength(n);
+      expect(series.sampling).toBeUndefined();
+      expect(series.samplingThreshold).toBeUndefined();
+    }
+  });
+
   it('places the canonical best-particle label in the top swarm row even on rounded ties', () => {
     const tied: SwarmSeries = {
       ...swarm,
