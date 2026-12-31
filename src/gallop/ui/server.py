@@ -606,6 +606,7 @@ def create_app(
                 ],
             )
         role_value = role if role else None
+        upload_warnings: list[str] = []
         try:
             record = store.add_file(
                 workspace_id,
@@ -614,6 +615,7 @@ def create_app(
                 program,
                 role_hint=role_value,  # type: ignore[arg-type]
                 source="upload",
+                warnings=upload_warnings,
             )
         except UnsupportedFile as exc:
             raise ApiError(
@@ -642,7 +644,7 @@ def create_app(
                     )
                 ],
             ) from exc
-        return UploadResult(file=record)
+        return UploadResult(file=record, warnings=upload_warnings)
 
     @app.delete("/api/v1/workspaces/{workspace_id}/files/{file_id}")
     def delete_file(workspace_id: str, file_id: str) -> DraftEnvelope:

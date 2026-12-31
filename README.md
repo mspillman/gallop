@@ -122,7 +122,9 @@ In the browser UI, rigid ring-closing bonds inferred from the Z-matrix geometry 
 Structure & restraints preview, selected by clicking either endpoint or the bond list, and opened with **Break ring
 bond**. This marks one non-hydrogen ring torsion as refinable (increasing internal degrees of freedom by one) and
 writes the updated DASH Z-matrix back to the draft workspace; an optional distance restraint between the selected
-ring-bond atoms at their current separation can be added at the same time to help keep the ring closed. General bond deletion or topology editing is not supported.
+ring-bond atoms at their current separation can be added at the same time to help keep the ring closed. Uploaded
+Z-matrices with duplicate atom labels are auto-renamed to unique labels with an on-page warning. General bond
+deletion or topology editing is not supported.
 
 A commonly encountered error in _GALLOP_ is when a Z-matrix has torsion angles to be refined that are defined in terms of one or more hydrogen atoms. This error is also encountered when using Mogul or MDB for torsion angle restraints in _DASH_. To fix this issue, use the following steps:
 1. Produce a CIF of the structure from which the Z-matrix is being generated

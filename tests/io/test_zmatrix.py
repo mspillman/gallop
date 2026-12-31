@@ -19,6 +19,7 @@ from gallop.io.zmatrix import (
     read_gaussian_zmatrix,
     rewrite_dash_zmatrix_torsion_flag,
     ring_opening_torsion,
+    unique_dash_zmatrix_labels,
 )
 
 
@@ -326,3 +327,30 @@ def test_ring_opening_torsion_rejects_non_ring_bond() -> None:
         ring_opening_torsion(data, 0, 1)
     with pytest.raises(ValueError, match="distinct valid atom indices"):
         ring_opening_torsion(data, 0, 0)
+
+
+def test_unique_dash_zmatrix_labels_rewrites_collisions_and_linked_labels() -> None:
+    """Duplicate atom labels and linked-label columns are auto-renamed deterministically."""
+    text = """header
+1 1 1 90 90 90
+4 0
+C 1.5 0 0 0 0 0 0 0 0 3.0 1.0 1 C1
+C 1.5 0 0 0 0 0 1 0 0 3.0 1.0 2 C1 C1
+C 1.5 0 0 0 0 0 2 1 0 3.0 1.0 3 C2 C1 C1
+C 1.5 0 0 0 0 0 3 2 1 3.0 1.0 4 C2 C2 C1 C1
+"""
+    updated, renamed = unique_dash_zmatrix_labels(text, {"C1"})
+    assert renamed == [
+        ("C1", "C1_2"),
+        ("C1", "C1_3"),
+        ("C2", "C2_2"),
+    ]
+    rows = [line.split() for line in updated.splitlines()[3:]]
+    assert [row[13] for row in rows] == ["C1_2", "C1_3", "C2", "C2_2"]
+    # Linked labels are updated from the connection indices rather than text substitution.
+    assert rows[1][14] == "C1_2"
+    assert rows[2][14:16] == ["C1_3", "C1_2"]
+    assert rows[3][14:17] == ["C2", "C1_3", "C1_2"]
+    unchanged, no_renames = unique_dash_zmatrix_labels(updated, set())
+    assert unchanged == updated
+    assert no_renames == []

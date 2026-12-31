@@ -34,6 +34,7 @@ from gallop.io.zmatrix import (
     rewrite_dash_zmatrix_atom_labels,
     rewrite_dash_zmatrix_torsion_flag,
     ring_opening_torsion,
+    unique_dash_zmatrix_labels,
 )
 
 from .models import (
@@ -586,8 +587,14 @@ class WorkspaceStore:
         *,
         role_hint: FileRole | None = None,
         source: str = "upload",
+        warnings: list[str] | None = None,
     ) -> FileRef:
-        """Validate and store one file under the workspace uploads directory."""
+        """Validate and store one file under the workspace uploads directory.
+
+        Duplicate atom labels in an incoming Z-matrix are auto-renamed against
+        other stored Z-matrices and within the file itself; any rename warning
+        is appended to ``warnings`` when supplied.
+        """
         if len(data) > MAX_UPLOAD_BYTES:
             raise PayloadTooLarge(
                 f"`{filename}` is larger than the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB upload limit."
@@ -602,11 +609,89 @@ class WorkspaceStore:
         uploads_dir = self._uploads_dir(workspace_dir)
         with self._lock:
             records = self._read_uploads_index(workspace_dir)
+
+            def reserved_zmatrix_labels(exclude_file_id: str | None = None) -> set[str]:
+                """Collect atom labels from other stored Z-matrix uploads."""
+                labels: set[str] = set()
+                for other in sorted(
+                    records.values(),
+                    key=lambda raw: (
+                        str(raw.get("original_name", "")),
+                        str(raw.get("file_id", "")),
+                    ),
+                ):
+                    if other.get("kind") != "zmatrix":
+                        continue
+                    if other.get("file_id") == exclude_file_id:
+                        continue
+                    other_path = uploads_dir / (
+                        f"{other.get('file_id')}__{other.get('original_name')}"
+                    )
+                    try:
+                        labels.update(read_dash_zmatrix(str(other_path)).atom_names)
+                    except Exception:
+                        continue
+                return labels
+
+            def append_rename_warning(
+                renamed: list[tuple[str, str]], display_name: str
+            ) -> None:
+                """Append a concise auto-rename warning when labels changed."""
+                if warnings is None or not renamed:
+                    return
+                pairs = ", ".join(f"{old} → {new}" for old, new in renamed[:6])
+                more = f" and {len(renamed) - 6} more" if len(renamed) > 6 else ""
+                warnings.append(
+                    f"Auto-renamed duplicate atom labels in `{display_name}` "
+                    f"to keep labels unique: {pairs}{more}."
+                )
+
             if file_id in records:
                 existing = FileRef.model_validate(records[file_id])
                 existing_stored = f"{file_id}__{existing.original_name}"
-                if (uploads_dir / existing_stored).is_file():
+                existing_path = uploads_dir / existing_stored
+                if existing_path.is_file():
+                    if role == "zmatrix":
+                        try:
+                            stored_text = existing_path.read_text(encoding="utf-8")
+                            rewritten_existing, renamed_existing = (
+                                unique_dash_zmatrix_labels(
+                                    stored_text,
+                                    reserved_zmatrix_labels(exclude_file_id=file_id),
+                                )
+                            )
+                        except (OSError, UnicodeDecodeError, ValueError):
+                            rewritten_existing, renamed_existing = "", []
+                        if renamed_existing:
+                            updated = self.update_file_content(
+                                workspace_id,
+                                file_id,
+                                rewritten_existing.encode("utf-8"),
+                            )
+                            append_rename_warning(
+                                renamed_existing, existing.original_name
+                            )
+                            return updated
                     return existing
+            if role == "zmatrix":
+                try:
+                    rewritten_text, renamed = unique_dash_zmatrix_labels(
+                        data.decode("utf-8"), reserved_zmatrix_labels()
+                    )
+                except (UnicodeDecodeError, ValueError):
+                    rewritten_text, renamed = "", []
+                if renamed:
+                    data = rewritten_text.encode("utf-8")
+                    digest = hashlib.sha256(data).hexdigest()
+                    file_id = hashlib.sha256(
+                        f"{safe_name}:{digest}".encode("utf-8")
+                    ).hexdigest()[:12]
+                    if file_id in records:
+                        existing = FileRef.model_validate(records[file_id])
+                        existing_stored = f"{file_id}__{existing.original_name}"
+                        if (uploads_dir / existing_stored).is_file():
+                            return existing
+                    append_rename_warning(renamed, safe_name)
             stored_name = f"{file_id}__{safe_name}"
             target = self._safe_child(uploads_dir, stored_name)
             target.write_bytes(data)
@@ -850,8 +935,8 @@ class WorkspaceStore:
                 )
                 restraint = {
                     "type": "distance",
-                    "atom1": str(source_data.atom_names[int(atom1)]),
-                    "atom2": str(source_data.atom_names[int(atom2)]),
+                    "atom1": int(atom1) + 1,
+                    "atom2": int(atom2) + 1,
                     "zm1": source_ref.original_name,
                     "zm2": source_ref.original_name,
                     "value": round(distance, 4),

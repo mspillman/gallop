@@ -39,6 +39,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState<string[]>([]);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
 
   if (!draft) return null;
   const required = programRequiredFiles(draft.program);
@@ -81,13 +82,21 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     for (const file of files) {
       setUploading((current) => [...current, file.name]);
       try {
-        const { file: stored } = await api.uploadFile(workspaceId, draft.program, file);
+        const { file: stored, warnings = [] } = await api.uploadFile(workspaceId, draft.program, file);
+        if (warnings.length > 0) {
+          setUploadWarnings((current) => Array.from(new Set([...current, ...warnings])));
+          for (const warning of warnings) pushToast(warning, 'warning');
+        }
         const singleRoles = ['primary', 'hkl', 'cell', 'mdb', 'settings'];
         updateDraft((next) => {
-          if (singleRoles.includes(stored.role)) {
+          if (next.files.some((item) => item.file_id === stored.file_id)) {
+            next.files = next.files.map((item) =>
+              item.file_id === stored.file_id ? stored : item,
+            );
+          } else if (singleRoles.includes(stored.role)) {
             next.files = next.files.filter((item) => item.role !== stored.role);
             next.files.push(stored);
-          } else if (!next.files.some((item) => item.file_id === stored.file_id)) {
+          } else {
             next.files.push(stored);
           }
           next.acknowledgements = pruneGsasPickleAcknowledgements(next.acknowledgements, next.files);
@@ -303,6 +312,15 @@ export function DataStep({ onNext }: { onNext: () => void }) {
           <Banner severity="danger" title="Some files were not accepted">
             <ul className="plain-list">
               {uploadErrors.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          </Banner>
+        )}
+        {uploadWarnings.length > 0 && (
+          <Banner severity="warning" title="Atom labels auto-renamed">
+            <ul className="plain-list">
+              {uploadWarnings.map((message) => (
                 <li key={message}>{message}</li>
               ))}
             </ul>

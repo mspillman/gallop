@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -469,6 +470,80 @@ def ring_opening_torsion(
     candidates.sort(key=lambda item: (item[0], item[1]))
     _rank, row_index, atoms = candidates[0]
     return row_index, atoms
+
+
+def unique_dash_zmatrix_labels(
+    text: str, reserved_labels: Iterable[str] = ()
+) -> tuple[str, list[tuple[str, str]]]:
+    """Auto-rename duplicate DASH Z-matrix atom labels deterministically.
+
+    Labels are made unique within the file and against ``reserved_labels`` by
+    appending numeric suffixes. Atom rows are processed in order; the first
+    occurrence of a free label is kept and later collisions become ``_2``,
+    ``_3``, and so on. The linked-atom label columns are rewritten from the
+    one-based connection indices so every row keeps referring to the same atom.
+
+    Args:
+        text: DASH Z-matrix file text.
+        reserved_labels: Atom labels already used by other Z-matrices that must
+            remain untouched.
+
+    Returns:
+        Tuple of ``(updated_text, renamed_pairs)`` where ``renamed_pairs`` lists
+        ``(old_label, new_label)`` for each renamed atom occurrence. When no
+        label changes, the original text is returned unchanged.
+
+    Raises:
+        ValueError: If an atom row has fewer than 14 fields or the file has no
+            atom rows.
+    """
+    lines = text.splitlines(keepends=True)
+    rows: list[tuple[int, list[str]]] = []
+    for line_no, line in enumerate(lines, start=1):
+        if line_no <= 3 or not line.strip():
+            continue
+        fields = line.split()
+        if len(fields) < 14:
+            raise ValueError(
+                f"Z-matrix atom row {len(rows) + 1} has fewer than 14 fields"
+            )
+        rows.append((line_no - 1, fields))
+    if not rows:
+        raise ValueError("Z-matrix contains no atoms")
+    used = {str(label) for label in reserved_labels}
+    assigned: list[str] = []
+    renamed: list[tuple[str, str]] = []
+    for _line_index, fields in rows:
+        original = fields[13]
+        candidate = original
+        suffix = 2
+        while candidate in used:
+            candidate = f"{original}_{suffix}"
+            suffix += 1
+        if candidate != original:
+            renamed.append((original, candidate))
+        used.add(candidate)
+        assigned.append(candidate)
+    if not renamed:
+        return text, []
+    for row_index, (line_index, fields) in enumerate(rows):
+        updated = list(fields)
+        updated[13] = assigned[row_index]
+        for connection_column, label_column in ((7, 14), (8, 15), (9, 16)):
+            if len(updated) <= label_column:
+                continue
+            try:
+                connection = int(fields[connection_column])
+            except ValueError:
+                continue
+            if 1 <= connection <= len(rows):
+                updated[label_column] = assigned[connection - 1]
+        if updated != fields:
+            line = lines[line_index]
+            indent = line[: len(line) - len(line.lstrip())]
+            newline = "\n" if line.endswith("\n") else ""
+            lines[line_index] = indent + "  ".join(updated) + newline
+    return "".join(lines), renamed
 
 
 def load_zmatrix_data(filename: str, zmformat: str = "DASH") -> ZMatrixData:

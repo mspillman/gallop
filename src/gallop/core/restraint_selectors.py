@@ -142,12 +142,19 @@ def resolve_zmatrix_atom_index(
         return index
     if not isinstance(selector, str):
         raise ValueError("Atom selector must be an integer index or string label")
-    try:
-        return zmat.atom_names.index(selector)
-    except ValueError as exc:
+    matches = [
+        index for index, label in enumerate(zmat.atom_names) if label == selector
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
         raise ValueError(
-            f"Atom label {selector!r} was not found in Z-matrix {zmat.filename!r}"
-        ) from exc
+            f"Atom label {selector!r} is ambiguous in Z-matrix {zmat.filename!r}; "
+            "use an integer atom index instead"
+        )
+    raise ValueError(
+        f"Atom label {selector!r} was not found in Z-matrix {zmat.filename!r}"
+    )
 
 
 def resolve_atom_label_indices(

@@ -138,7 +138,11 @@ export const api = {
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/examples/${encodeURIComponent(exampleId)}`,
     ),
-  uploadFile: async (workspaceId: string, program: string, file: File): Promise<{ file: Draft['files'][number] }> => {
+  uploadFile: async (
+    workspaceId: string,
+    program: string,
+    file: File,
+  ): Promise<{ file: Draft['files'][number]; warnings?: string[] }> => {
     const form = new FormData();
     form.append('file', file, file.name);
     form.append('program', program);
@@ -154,7 +158,7 @@ export const api = {
     if (!response.ok) {
       throw await parseError(response);
     }
-    return (await response.json()) as { file: Draft['files'][number] };
+    return (await response.json()) as { file: Draft['files'][number]; warnings?: string[] };
   },
   deleteFile: (workspaceId: string, fileId: string) =>
     request<DraftEnvelope>(

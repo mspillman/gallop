@@ -741,6 +741,29 @@ def test_add_restraint_zm_selector_edge_cases() -> None:
                 "weight": 0.5,
             }
         )
+    with pytest.raises(ValueError, match="ambiguous in Z-matrix"):
+        duplicate.add_restraint(
+            {
+                "type": "distance",
+                "zm1": 1,
+                "atom1": "C1",
+                "zm2": 1,
+                "atom2": "C1",
+                "value": 2.0,
+                "weight": 0.5,
+            }
+        )
+    duplicate.add_restraint(
+        {
+            "type": "distance",
+            "zm1": 1,
+            "atom1": 1,
+            "zm2": 1,
+            "atom2": 2,
+            "value": 2.0,
+            "weight": 0.5,
+        }
+    )
 
 
 def test_add_restraint_error_grammar_for_missing_angle_atom(data_dir: Path) -> None:

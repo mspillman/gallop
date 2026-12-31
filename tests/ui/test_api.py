@@ -217,6 +217,40 @@ def test_duplicate_zmatrix_rewrites_labels_and_updates_draft(
     assert structure["preview"]["labels_unique"] is True
 
 
+def test_upload_auto_renames_duplicate_zmatrix_atom_labels_with_warning(
+    client: TestClient, workspace_root: Path
+) -> None:
+    """Uploading a Z-matrix with duplicate labels rewrites them uniquely and returns a warning."""
+    payload = b"""header
+1 1 1 90 90 90
+4 0
+C 1.5 0 0 0 0 0 0 0 0 3.0 1.0 1 C1
+C 1.5 0 0 0 0 0 1 0 0 3.0 1.0 2 C1
+C 1.5 0 0 0 0 0 2 1 0 3.0 1.0 3 C2
+C 1.5 0 0 0 0 0 3 2 1 3.0 1.0 4 C2
+"""
+    response = client.post(
+        "/api/v1/workspaces/default/files",
+        data={"program": "DASH"},
+        files={"file": ("duplicate.zmatrix", payload, "application/octet-stream")},
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["warnings"]
+    assert "Auto-renamed duplicate atom labels" in result["warnings"][0]
+    stored = result["file"]
+    stored_path = (
+        workspace_root
+        / "workspaces"
+        / "default"
+        / "uploads"
+        / f"{stored['file_id']}__duplicate.zmatrix"
+    )
+    assert stored_path.is_file()
+    atoms = read_fragment(str(stored_path))
+    assert atoms.atom_names == ["C1", "C1_2", "C2", "C2_2"]
+
+
 def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
     client: TestClient,
 ) -> None:
@@ -238,8 +272,8 @@ def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
     restraints = updated["settings"]["optimiser"]["restraints"]
     assert len(restraints) == 1
     assert restraints[0]["type"] == "distance"
-    assert restraints[0]["atom1"] == "C7"
-    assert restraints[0]["atom2"] == "S3"
+    assert restraints[0]["atom1"] == 17
+    assert restraints[0]["atom2"] == 18
     assert restraints[0]["zm1"] == "FOGVIG03_1.zmatrix"
     assert restraints[0]["zm2"] == "FOGVIG03_1.zmatrix"
     fragment = read_fragment(str(EXAMPLE_DIR / "FOGVIG03_1.zmatrix"))

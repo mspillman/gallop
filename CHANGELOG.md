@@ -115,7 +115,10 @@ adapters are removed rather than aliased. See the migration table in
   `POST /api/v1/workspaces/{id}/files/{file_id}/break-ring` endpoint. Opening preserves the Z-matrix atom
   order/labels/coordinates/connections, marks one non-hydrogen ring torsion refinable, increases internal DoF
   by one, removes the inferred closure from the preview, and can optionally append a distance restraint across
-  the opened ring at the selected atoms' current separation. General bond deletion/topology editing is intentionally out of scope.
+  the opened ring at the selected atoms' current separation. Auto-generated ring restraints use exact per-Z-matrix
+  atom indices and filename selectors; uploaded Z-matrices with duplicate atom labels are auto-renamed
+  deterministically to unique labels with a visible warning, and ambiguous duplicate label selectors are rejected.
+  General bond deletion/topology editing is intentionally out of scope.
 
 ### Fixed
 

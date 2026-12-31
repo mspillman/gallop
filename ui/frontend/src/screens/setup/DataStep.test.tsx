@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
       putDraft: vi.fn(),
       validate: vi.fn(),
       listRuns: vi.fn(),
+      uploadFile: vi.fn(),
     },
     MockApiError,
   };
@@ -122,6 +123,18 @@ async function renderDataStep() {
   mocks.api.putDraft.mockResolvedValue(envelope);
   mocks.api.validate.mockResolvedValue(validation);
   mocks.api.listRuns.mockResolvedValue([]);
+  mocks.api.uploadFile.mockResolvedValue({
+    file: {
+      file_id: 'zm-new',
+      original_name: 'duplicate.zmatrix',
+      role: 'zmatrix',
+      size: 10,
+      sha256: 'zmhash',
+      kind: 'zmatrix',
+      source: 'upload',
+    },
+    warnings: ['Auto-renamed duplicate atom labels in `duplicate.zmatrix` to keep labels unique: C1 → C1_2.'],
+  });
   render(
     <AppStateProvider>
       <Harness />
@@ -155,5 +168,14 @@ describe('DataStep GSAS-II acknowledgement', () => {
 
     fireEvent.click(checkbox);
     await waitFor(() => expect(app?.draft?.acknowledgements).toEqual([]));
+  });
+
+  it('shows auto-rename warnings from uploaded Z-matrix files', async () => {
+    await renderDataStep();
+    const input = document.getElementById('file-upload-input') as HTMLInputElement;
+    const file = new File(['duplicate'], 'duplicate.zmatrix', { type: 'application/octet-stream' });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByText('Atom labels auto-renamed')).toBeTruthy());
+    expect(screen.getByText(/Auto-renamed duplicate atom labels/)).toBeTruthy();
   });
 });

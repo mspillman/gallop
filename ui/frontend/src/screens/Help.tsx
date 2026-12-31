@@ -221,6 +221,12 @@ function RestraintsHelp() {
           To regenerate: generate a CIF from the fragment, order all non-H atoms first, then regenerate the Z-matrix with{' '}
           <code>makeZmatrix.exe</code> (bundled with DASH). See the README data-preparation guidance for the same procedure.
         </p>
+        <p>
+          Duplicate atom labels in uploaded Z-matrices (within one file or across fragments) are auto-renamed with
+          numeric suffixes so labels stay unique, with an on-page warning summarising the changes. Auto-generated ring
+          distance restraints use exact per-Z-matrix atom indices and filename selectors, so they do not depend on
+          label uniqueness.
+        </p>
       </Card>
       <Card title="Ring flexibility (breaking ring-closing bonds)">
         <p>

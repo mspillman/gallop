@@ -107,6 +107,7 @@ class UploadResult(ApiModel):
     """Result of one uploaded file stored in the workspace."""
 
     file: FileRef
+    warnings: list[str] = Field(default_factory=list)
 
 
 class PreviewAtom(ApiModel):
