@@ -804,7 +804,7 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help=(
             "Workspace storage root. Precedence: --workspace-root > GALLOP_UI_WORKSPACE_ROOT "
-            "> platform default (Windows %USERPROFILE%/Documents/gallop; macOS "
+            "> platform default (Windows %%USERPROFILE%%/Documents/gallop; macOS "
             "~/Documents/gallop; Linux ~/Documents/gallop when Documents exists, else ~/gallop)."
         ),
     )
