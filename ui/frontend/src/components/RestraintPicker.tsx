@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { PreviewAtom, PreviewFragment, StructurePreview } from '../types';
-import { StructureViewer } from './StructureViewer';
+import { StructureViewer, type RestraintVisual } from './StructureViewer';
 import { Button, Toggle } from './ui';
 import './restraint-picker.css';
 
@@ -104,6 +104,7 @@ export function RestraintPicker({
   ignoreH = true,
   onPick,
   onClear,
+  restraintVisuals,
 }: {
   preview?: StructurePreview | null;
   theme?: 'light' | 'dark';
@@ -115,6 +116,7 @@ export function RestraintPicker({
   ignoreH?: boolean;
   onPick: (atom: PreviewAtom, fragment: PreviewFragment) => void;
   onClear: () => void;
+  restraintVisuals?: RestraintVisual[];
 }) {
   const [showLabels, setShowLabels] = useState(false);
   const hasPreview = Boolean(preview && preview.fragments.some((fragment) => fragment.atoms.length > 0));
@@ -253,6 +255,7 @@ export function RestraintPicker({
         pickMode
         ignoreHydrogens={ignoreH}
         pickedSerials={pickedSerials}
+        restraintVisuals={restraintVisuals}
         onAtomPick={onPick}
         showLabels={showLabels && !labelsLimited}
         theme={theme}

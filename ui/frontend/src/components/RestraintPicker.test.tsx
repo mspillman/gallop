@@ -151,6 +151,8 @@ function makeMockViewer() {
     addLabel: vi.fn(() => ({ id: Math.random() })),
     removeLabel: vi.fn(),
     removeAllLabels: vi.fn(),
+    addLine: vi.fn(),
+    removeAllShapes: vi.fn(),
     addUnitCell: vi.fn(),
     removeUnitCell: vi.fn(),
     setClickable: vi.fn(),
@@ -367,6 +369,64 @@ describe('RestraintPicker in restraint editor', () => {
       value: 1.75,
     });
   });
+
+  it('prepends a new restraint at the top when Add restraint is clicked', async () => {
+    storeDraft.settings.optimiser.restraints = [
+      { type: 'distance', atom1: 'C1', atom2: 'C2', value: 1.75, weight: 0.5 },
+    ];
+    render(<EditorHarness />);
+    await waitForViewer();
+
+    fireEvent.click(screen.getByRole('button', { name: /Add restraint/i }));
+    const restraints = storeDraft.settings.optimiser.restraints;
+    expect(restraints).toHaveLength(2);
+    expect(restraints[0]).toMatchObject({ type: 'distance', atom1: '', atom2: '', value: 1.5 });
+    expect(restraints[1]).toMatchObject({ type: 'distance', atom1: 'C1', atom2: 'C2', value: 1.75 });
+    expect((document.getElementById('restraint-0-atom1') as HTMLInputElement).value).toBe('');
+    expect((document.getElementById('restraint-1-atom1') as HTMLInputElement).value).toBe('C1');
+  });
+
+  it('draws persistent restraint lines in the preview viewer and clears them when removed', async () => {
+    storeDraft.settings.optimiser.restraints = [
+      { type: 'distance', atom1: 'C1', atom2: 'C2', value: 1.75, weight: 0.5 },
+    ];
+    render(<EditorHarness />);
+    await waitForViewer();
+
+    await waitFor(() => expect(mockViewer.addLine).toHaveBeenCalled());
+    expect(mockViewer.addLine).toHaveBeenCalledWith(
+      expect.objectContaining({
+        start: { x: 0, y: 0, z: 0 },
+        end: { x: 1.75, y: 0, z: 0 },
+        color: '#f97316',
+        dashed: true,
+      }),
+    );
+
+    mockViewer.addLine.mockClear();
+    mockViewer.removeAllShapes.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Delete restraint 1/i }));
+    await waitFor(() => expect(mockViewer.removeAllShapes).toHaveBeenCalled());
+    expect(mockViewer.addLine).not.toHaveBeenCalled();
+  });
+
+  it('draws angle and torsion restraint segment guides persistently', async () => {
+    storeDraft.settings.optimiser.restraints = [
+      { type: 'angle', atom1: 'C1', atom2: 'C2', atom3: 'C3', atom4: 'C4', value: 90, weight: 0.5 },
+      { type: 'torsion', atom1: 'C1', atom2: 'C2', atom3: 'C3', atom4: 'C4', value: 180, weight: 0.5 },
+    ];
+    render(<EditorHarness />);
+    await waitForViewer();
+
+    await waitFor(() =>
+      expect(
+        mockViewer.addLine.mock.calls.some((call: any[]) => call[0].color === '#8b5cf6'),
+      ).toBe(true),
+    );
+    const lastBatch = mockViewer.addLine.mock.calls.slice(-5);
+    expect(lastBatch.filter((call: any[]) => call[0].color === '#0f9f6e')).toHaveLength(2);
+    expect(lastBatch.filter((call: any[]) => call[0].color === '#8b5cf6')).toHaveLength(3);
+  });
 });
 
 describe('StructureViewer hydrogen visibility', () => {
@@ -493,6 +553,24 @@ describe('StructureViewer lifecycle', () => {
     );
     await waitFor(() => expect(mockViewer.zoomTo).toHaveBeenCalledTimes(2));
     expect(window.$3Dmol!.createViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets the camera and clears the persisted pose on double-click', async () => {
+    const { unmount } = render(
+      <StructureViewer cif="data_one" showCell={false} viewKey="run:dblclick:structure" />,
+    );
+    await waitFor(() => expect(mockViewer.addModel).toHaveBeenCalledTimes(1));
+    mockViewer.zoomTo.mockClear();
+    const resetPose = [0, 0, 0, 0.9, 0.1, 0.2, 0.3, 0.4];
+    mockViewer.getView.mockImplementation(() => resetPose);
+
+    fireEvent.doubleClick(screen.getByRole('img', { name: /Interactive 3D structure viewer/i }));
+    await waitFor(() => expect(mockViewer.zoomTo).toHaveBeenCalledTimes(1));
+
+    mockViewer.setView.mockClear();
+    unmount();
+    render(<StructureViewer cif="data_one" showCell={false} viewKey="run:dblclick:structure" />);
+    await waitFor(() => expect(mockViewer.setView).toHaveBeenCalledWith(resetPose));
   });
 
   it('preserves the user camera pose across CIF updates and viewer remounts with viewKey', async () => {

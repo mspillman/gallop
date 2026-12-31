@@ -11,6 +11,7 @@ import {
   type SelectorValue,
 } from '../../components/RestraintPicker';
 import type { Issue, PreviewAtom, PreviewFragment, StructurePreview } from '../../types';
+import type { RestraintVisual } from '../../components/StructureViewer';
 
 type RestraintType = 'distance' | 'angle' | 'torsion';
 
@@ -247,9 +248,18 @@ export function RestraintEditor({
     commit(next);
   };
 
+  const shiftMetaOnPrepend = () => {
+    const next: Record<number, Array<string | undefined>> = {};
+    for (const [key, value] of Object.entries(pickFragmentsRef.current)) {
+      next[Number(key) + 1] = value;
+    }
+    pickFragmentsRef.current = next;
+  };
+
   const addRow = () => {
-    setActiveRowIndex(rows.length);
-    commit([...rows, newDistanceRow()]);
+    shiftMetaOnPrepend();
+    commit([newDistanceRow(), ...rows]);
+    setActiveRowIndex(0);
   };
 
   const shiftMetaOnRemove = (index: number) => {
@@ -307,21 +317,18 @@ export function RestraintEditor({
     if (ignoreHydrogens && atom.is_hydrogen) return;
     let workingRows = rows;
     let targetIndex = currentActive;
-    if (targetIndex == null || !workingRows[targetIndex]) {
+    if (
+      targetIndex == null ||
+      !workingRows[targetIndex] ||
+      !rowHasBlankAtom(workingRows[targetIndex])
+    ) {
       const incomplete = workingRows.findIndex((row) => rowHasBlankAtom(row));
       if (incomplete >= 0) {
         targetIndex = incomplete;
       } else {
-        workingRows = [...workingRows, newDistanceRow()];
-        targetIndex = workingRows.length - 1;
-      }
-    } else if (!rowHasBlankAtom(workingRows[targetIndex])) {
-      const incomplete = workingRows.findIndex((row) => rowHasBlankAtom(row));
-      if (incomplete >= 0) {
-        targetIndex = incomplete;
-      } else {
-        workingRows = [...workingRows, newDistanceRow()];
-        targetIndex = workingRows.length - 1;
+        shiftMetaOnPrepend();
+        workingRows = [newDistanceRow(), ...workingRows];
+        targetIndex = 0;
       }
     }
     if (targetIndex == null) return;
@@ -385,6 +392,29 @@ export function RestraintEditor({
       })
     : [];
 
+  const restraintVisuals: RestraintVisual[] = [];
+  if (preview) {
+    rows.forEach((row, index) => {
+      const count = ATOM_COUNTS[row.type];
+      const serials: number[] = [];
+      for (let slot = 0; slot < count; slot += 1) {
+        const atomValue = row[ATOM_KEYS[slot]];
+        if (isBlankSelector(atomValue)) return;
+        const pickedFragment = pickFragmentsRef.current[index]?.[slot];
+        const zmValue = !isBlankSelector(pickedFragment) ? pickedFragment : row[ZM_KEYS[slot]];
+        const resolved = resolvePreviewAtom(preview, atomValue, zmValue);
+        if (!resolved) return;
+        serials.push(resolved.atom.serial);
+      }
+      restraintVisuals.push({
+        id: `restraint-${index}`,
+        type: row.type,
+        serials,
+        value: typeof row.value === 'number' ? row.value : null,
+      });
+    });
+  }
+
   return (
     <div className="restraint-editor">
       <datalist id="restraint-atom-labels">
@@ -406,6 +436,7 @@ export function RestraintEditor({
         onClear={() => {
           if (currentActive != null) clearPicks(currentActive);
         }}
+        restraintVisuals={restraintVisuals}
       />
 
 

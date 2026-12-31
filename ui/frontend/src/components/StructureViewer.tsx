@@ -28,6 +28,14 @@ function load3Dmol(): Promise<boolean> {
 
 export type ViewerStyle = 'sphere-stick' | 'stick' | 'line';
 
+/** One persistent restraint guide drawn in the preview viewer. */
+export interface RestraintVisual {
+  id: string;
+  type: 'distance' | 'angle' | 'torsion';
+  serials: number[];
+  value?: number | null;
+}
+
 interface PreviewModelAtom {
   atom: PreviewAtom;
   fragment: PreviewFragment;
@@ -315,6 +323,7 @@ export function StructureViewer({
   theme = 'light',
   resetSignal = 0,
   viewKey,
+  restraintVisuals,
   ariaLabel = 'Interactive 3D structure viewer',
   emptyMessage = 'Select a completed iteration to view its structure.',
   preview = null,
@@ -336,6 +345,7 @@ export function StructureViewer({
   theme?: 'light' | 'dark';
   resetSignal?: number;
   viewKey?: string;
+  restraintVisuals?: RestraintVisual[];
   ariaLabel?: string;
   emptyMessage?: string;
   preview?: StructurePreview | null;
@@ -381,6 +391,19 @@ export function StructureViewer({
   const clearStoredCameraView = () => {
     savedViewRef.current = null;
     if (viewKey) savedCameraViews.delete(viewKey);
+  };
+
+  const resetCameraView = () => {
+    const viewer = viewerRef.current;
+    if (!viewer || !modelRef.current) return;
+    try {
+      clearStoredCameraView();
+      viewer.zoomTo?.();
+      storeCameraView();
+      viewer.render?.();
+    } catch {
+      /* ignore camera reset failures */
+    }
   };
 
   const [engineReady, setEngineReady] = useState<'loading' | 'ready' | 'unavailable'>('loading');
@@ -588,6 +611,19 @@ export function StructureViewer({
     setModelVersion((version) => version + 1);
   }, [viewerReady, modelSignature, previewModel, visibleCif, pickMode]);
 
+  // Explicit double-click reset keeps the viewer camera-reset gesture reliable
+  // even when 3Dmol's own canvas handlers consume the event.
+  useEffect(() => {
+    if (engineReady !== 'ready' || !containerRef.current) return;
+    const container = containerRef.current;
+    const handleDoubleClick = (event: MouseEvent) => {
+      event.preventDefault();
+      resetCameraView();
+    };
+    container.addEventListener('dblclick', handleDoubleClick, true);
+    return () => container.removeEventListener('dblclick', handleDoubleClick, true);
+  }, [engineReady, viewKey]);
+
   // Apply style, highlight, labels and pick callbacks without touching the camera.
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -678,6 +714,44 @@ export function StructureViewer({
         }
       }
 
+      try {
+        viewer.removeAllShapes?.();
+      } catch {
+        /* ignore stale shape cleanup failures */
+      }
+      if (previewModel && restraintVisuals?.length) {
+        const colors: Record<RestraintVisual['type'], string> = {
+          distance: '#f97316',
+          angle: '#0f9f6e',
+          torsion: '#8b5cf6',
+        };
+        for (const visual of restraintVisuals) {
+          const entries = visual.serials.map((serial) => entryBySerial.get(serial));
+          if (entries.some((entry) => !entry)) continue;
+          const points = entries.map((entry) => previewAtomPosition(entry!));
+          const segments: Array<[number, number]> =
+            visual.type === 'distance'
+              ? [[0, 1]]
+              : visual.type === 'angle'
+                ? [[0, 1], [2, 3]]
+                : [[0, 1], [1, 2], [2, 3]];
+          for (const [fromIndex, toIndex] of segments) {
+            const start = points[fromIndex];
+            const end = points[toIndex];
+            if (!start || !end) continue;
+            viewer.addLine?.({
+              start,
+              end,
+              color: colors[visual.type],
+              dashed: true,
+              dashLength: 0.25,
+              gapLength: 0.15,
+              linewidth: 2,
+              opacity: 0.9,
+            });
+          }
+        }
+      }
       viewer.render?.();
     } catch {
       setRenderError(
@@ -695,6 +769,7 @@ export function StructureViewer({
     showLabels,
     theme,
     internalHovered,
+    restraintVisuals,
   ]);
 
   // Register clickable/hoverable atoms for picking without re-running style updates on hover.
@@ -775,14 +850,7 @@ export function StructureViewer({
       resetRequestedRef.current = true;
       return;
     }
-    try {
-      clearStoredCameraView();
-      viewer.zoomTo?.();
-      storeCameraView();
-      viewer.render?.();
-    } catch {
-      /* ignore */
-    }
+    resetCameraView();
   }, [resetSignal, viewerReady, viewKey]);
 
   useEffect(
