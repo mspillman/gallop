@@ -25,11 +25,11 @@ ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {
 
 
 def _python_files() -> list[Path]:
-    """Return active project Python files, excluding the historical repro archive."""
+    """Return active project Python files."""
     files: list[Path] = []
     for base in ACTIVE_ROOTS:
         for path in sorted(base.rglob("*.py")):
-            if "__pycache__" in path.parts or "tests/tools/repro" in path.as_posix():
+            if "__pycache__" in path.parts:
                 continue
             files.append(path)
     return files

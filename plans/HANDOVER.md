@@ -10,7 +10,7 @@ It is intended to be self-contained: no prior context needed.
 > **Status note (refactor prep).** This is a historical handover; the live plan
 > is `plans/TODO.md` / `plans/plan.md`. Harness scripts cited below under
 > `tests/tools/` were promoted from `triton_kernels/` in Phase 1.1 (archived
-> probes under `tests/tools/repro/`); the work is committed on `refactor`, so
+> probes under `tests/tools/repro/`, since removed as unmaintained); the work is committed on `refactor`, so
 > the "uncommitted" statements in the appendices are historical. Phase 1.2/1.3
 > golden fixtures are in `tests/fixtures/` + `tests/baselines/`; F8 is fixed
 > (bounded LRU cache, lazy `M,b,c,D`); the pytest suite lives under `tests/`

@@ -8,7 +8,7 @@ contract tests live under `tests/ui/`. Shared infrastructure is deliberately **n
 `tests/baselines/` (golden metadata JSON) and `tests/tools/` (harness scripts).
 
 `tests/tools/` is **not** collected by pytest: it contains benchmark/analysis
-tools and historical probes, including `tests/tools/repro/test_triton_zm.py`.
+tools.
 The canonical local/CI CPU command is:
 
 ```bash
@@ -71,9 +71,6 @@ backend/dataset/flag modes instead of loops.
   numbers, or phase/workstream labels in test names, docstrings, comments,
   or READMEs. Refer to the actual crystal/optimiser behaviour (e.g. "SG 5
   systematic-absence leakage") instead.
-* The historical archive `tests/tools/repro/` is exempt from the
-  docstring/language rule: it is unmaintained reproduction material and is not
-  collected by pytest.
 * Pin suspected defects with both `@pytest.mark.xfail(..., strict=True)` and
   `@pytest.mark.xfail_bug`; `strict=True` turns an unexpected pass into a
   failure once the defect is fixed.
@@ -139,6 +136,5 @@ Do not silently widen a tolerance gate.
 
 `tests/tools/` retains the promoted benchmark/analysis scripts (not pytest
 tests), with shared helpers in `tests/tools/tool_inputs.py` and
-`tests/tools/tool_data.py`. `tests/tools/repro/` contains archived probes and
-superseded experiments. See `tests/tools/README.md` for the tool inventory,
+`tests/tools/tool_data.py`. See `tests/tools/README.md` for the tool inventory,
 baseline regeneration instructions, and data-policy notes.

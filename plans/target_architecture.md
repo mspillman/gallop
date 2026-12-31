@@ -269,7 +269,8 @@ Notes:
   dictionary/JSON keys, enum values, settings values, baseline/tool metadata,
   UI/log strings, comments, docstrings, tests, tools and README/help). Only
   genuinely external format field names and historical plan prose retain their
-  source spelling; `tests/tools/repro/` is exempt. The renamed module and key
+  source spelling; the historical `tests/tools/repro/` archive has since been
+  removed. The renamed module and key
   public identifiers are: `gallop/core/chisqd.py` (was
   `gallop/chi2.py`), `get_chisqd` (was `get_chi_2`), `get_chisqd_from_cif`
   (was `get_chi2_from_CIF`), locals `chi_2`/`chi2` → `chisqd`, plus

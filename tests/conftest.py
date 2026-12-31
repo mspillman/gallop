@@ -48,9 +48,8 @@ TEST_DATA_DIR = TESTS_ROOT / "data"  # synthetic test inputs
 FIXTURES_DIR = TESTS_ROOT / "fixtures"  # golden npz arrays
 BASELINES_DIR = TESTS_ROOT / "baselines"  # golden metadata
 
-# Shared harness/benchmark scripts are not pytest tests. The repro archive
-# contains historical `test_*.py` scripts; keep the whole directory uncollected
-# even when a path under tests/tools is passed explicitly to pytest.
+# Shared harness/benchmark scripts are not pytest tests; keep the whole
+# directory uncollected even when a path under tests/tools is passed explicitly.
 TESTS_TOOLS = TESTS_ROOT / "tools"
 collect_ignore = ["tools"]
 

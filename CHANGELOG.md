@@ -32,6 +32,16 @@ adapters are removed rather than aliased. See the migration table in
   unreachable Library route and expose previously hidden expert optimiser
   settings.
 
+### Removed
+
+- **Archived historical probes:** removed the tracked `tests/tools/repro/`
+  directory (96 legacy scripts and result JSONs, including the old Langevin/
+  reheat experiments and superseded `triton_zm` prototype harnesses). These
+  files were unmaintained, excluded from package builds and normal test/lint
+  gates, and are superseded by the promoted `tests/tools/` scripts and pytest
+  backend/optimiser coverage. Ruff configuration, code-rule audits, test/tool
+  documentation and collection comments no longer reference the archive.
+
 ### Dependencies and tooling
 
 - Refreshed the Python dependency lock to current releases compatible with
@@ -261,9 +271,9 @@ adapters are removed rather than aliased. See the migration table in
   promoted comparison/profiling tools, and CI gates for lint, format, strict
   mypy, import-linter contracts, packaging (wheel/sdist build, distribution
   content verification and isolated wheel import), the CPU suite and a combined
-  CPU+UI coverage run with a package-level 80% floor over the whole package. The
-  historical `tests/tools/repro/` archive is retained as unmaintained reference
-  material.
+  CPU+UI coverage run with a package-level 80% floor over the whole package.
+  (The temporary archived-probe directory from the original refactor has since
+  been removed; see the Unreleased section.)
 - **Typing:** `py.typed` ships with the package; mypy runs in strict mode for
   every package area (`core`, `io`, `config`, `api`, `optim`, `app`, `report`
   and the shared result/errors modules), including a UI-dependency type-check

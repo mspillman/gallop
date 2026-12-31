@@ -99,17 +99,6 @@ intensity branches were deleted. Space-group expansion, systematic absences and
 setting-aware affine behaviour are covered by `tests/core/test_intensities.py`
 and `tests/core/test_space_group.py`.
 
-## `repro/` — archived probes and negative results
-
-`tests/tools/repro/` holds the archived probe scripts and result folders kept
-for reproducibility: the Langevin/anneal/reheat experiments (negative — do not
-promote), the old self-contained `triton_zm.py` prototype with its
-`test_triton_zm.py` / `bench_triton_zm.py` / `debug_fwd.py` harnesses, and
-earlier probe scripts (`chisqd_*`, `pso_*_probe`, `dsorbitol_check.py`,
-`selexipag_check.py`, `intensity_check.py`, `fallback_bench.py`,
-`split_probe.py`, `prep_intensity_probe.py`). They are not maintained and are exempt from the docstring/plan-jargon
-rule; use the promoted tools above for current checks.
-
 ## Notes
 
 * The heavy `tests/tools` scripts are **not** pytest tests; they are run

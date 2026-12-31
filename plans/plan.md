@@ -322,7 +322,7 @@ policy; `.gitignore` has `!tests/data/**/*.cif` and trailing newline.
 `package-data` recursive (`example_data/**/*`); `tests*`/`triton_kernels*`
 excluded from the wheel; `triton_kernels/pso_bench_results/` tracked (no
 longer ignored), Langevin result dirs kept as tracked archive; harness
-inventory = 19 keep→promote, 24 repro/archive, 0 delete (`triton_zm.py` was archived with its dependent harnesses; corrected in 1.1).
+inventory = 19 keep→promote, 24 repro/archive, 0 delete (`triton_zm.py` was archived with its dependent harnesses; corrected in 1.1; the archive was later removed as unmaintained).
 Version single-sourced in `gallop.__version__ = 0.1.13` via setuptools
 `dynamic` (F26); `gallop/reset.py` deleted (runtime-generated `pkill` helper,
 not source).
@@ -332,7 +332,7 @@ not source).
 **1.1 outcome (done in worktree `refactor`).** Harness promoted from
 `triton_kernels/` to `tests/tools/`: 19 scripts + `pso_bench_results/` +
 `fast_trig_matrix_results.json` + `sg_oracle_probe.py`; 24 archived under
-`tests/tools/repro/` (incl. the superseded `triton_zm.py` prototype with its
+`tests/tools/repro/` (later removed; incl. the superseded `triton_zm.py` prototype with its
 three dependent harnesses — `test_triton_zm.py` was promoted in the original
 inventory, but it imports `triton_zm`); `tests/tools/README.md` rewritten;
 `tests/tools/reconcile_sg.py` skeleton fails loudly (exit 1) on the 22
@@ -624,7 +624,7 @@ baseline metadata/array keys (`chi2_*`), UI/log strings, comments, docstrings
 and test names/data. Handle `.npz`/JSON fixture key renames deterministically
 with values unchanged (or a reviewed re-base if a key rename is not separable;
 never widen golden tolerances). Keep only genuinely external format metadata
-field names and historical plan prose; `tests/tools/repro/` remains exempt.
+field names and historical plan prose; the historical archive was later removed.
 
 *Exit:* active source/tests/tools/README/metadata grep clean for `chi_?2`
 (case-insensitive, excluding historical plans and archived repro); all 12

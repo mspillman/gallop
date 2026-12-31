@@ -271,7 +271,7 @@ at the package root (`cli.py`, `__init__.py`) get top-level tests
 mirrored. **Pytest collection policy:** mirrored dirs repeat basenames
 (`test_restraints.py` in config/core/optim; `test_cif.py` in io/report) →
 `--import-mode=importlib` or `__init__.py` per dir; `norecursedirs` excludes
-`tests/tools` (its `repro/test_triton_zm.py` must not be collected);
+`tests/tools`;
 `conftest.py` inserts repo root (later `src/`) at `sys.path[0]` and asserts
 `gallop.__file__` resolves inside the repo (the shared venv's editable install
 currently points at the main checkout). The package moves to `src/gallop/` in the Phase 4 layout commit; the
@@ -286,7 +286,7 @@ without `plans/`. Every function, method, fixture, helper, and nested function
 annotations on all parameters and return values (`-> None` for no return;
 precise domain types where practical, `typing.Any`/`collections.abc.Callable`
 only when genuinely dynamic). New code is typed as written; existing active
-code is backfilled; the historical `tests/tools/repro/` archive is exempt.
+code is backfilled (the historical probe archive has since been removed).
 
 Shipped example data is referenced through a `DATA_DIR` constant resolved from `os.path.dirname(gallop.__file__)` so tests run from any working directory (unaffected by the src-layout move).
 

@@ -96,7 +96,7 @@ story), and CI's CPU job must collect — not error on — the full suite.
    domain behaviour directly and do not use internal plan IDs or jargon
    (`T-Dn`, `Dn`, `F**`, `SW-8`, `CH-6`, `INT-3a`, `PS-6`, `DT-x`, `A.11`,
    phase/workstream numbers, "Phase N"). Plan documents keep IDs for
-   coordination only; the historical `tests/tools/repro/` archive is exempt.
+   coordination only; the historical `tests/tools/repro/` archive has since been removed.
 
 ## A.4 New test IDs (backend/dispatcher family, `DT-*`)
 
