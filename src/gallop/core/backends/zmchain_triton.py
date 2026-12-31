@@ -481,8 +481,11 @@ def get_asymmetric_coords(
     n_samples = external.shape[0]
     if internal.shape[0] != n_samples:
         raise Unsupported("external/internal sample count mismatch")
-    if block_s <= 0:
+    block = int(block_s)
+    if block <= 0:
         raise Unsupported("block size must be positive")
+    if block & (block - 1):
+        raise Unsupported("block size must be a power of two")
 
     flexible = [i for i, dof in enumerate(zmatrices_degrees_of_freedom) if dof > 7]
     total_tors = sum(int(torsion_refinable_indices[i].numel()) for i in flexible)
@@ -493,7 +496,7 @@ def get_asymmetric_coords(
             "(torsion shadowing?)"
         )
 
-    _announce(block_s)
+    _announce(block)
 
     asymmetric_unit = []
     for i, zm_dof in enumerate(zmatrices_degrees_of_freedom):
@@ -542,7 +545,7 @@ def get_asymmetric_coords(
                     frag.tors,
                     frag.n_atoms,
                     frag.n_tors,
-                    block_s,
+                    block,
                     atom_major,
                 )
             else:
@@ -565,7 +568,7 @@ def get_asymmetric_coords(
                             rot_in,
                             t_c,
                             lattice_inv_matrix,
-                            block_s,
+                            block,
                             atom_major,
                         )
                     except Unsupported:

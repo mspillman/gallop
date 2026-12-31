@@ -38,9 +38,12 @@ Additional bandwidth/launch savings:
 Kernel dispatch is selected through the backend configuration.
 """
 
+from __future__ import annotations
+
 import logging
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, cast
 
 import numpy as np
@@ -74,6 +77,8 @@ def calculate_intensities(
     affine_matrices: torch.Tensor,
     centrosymmetric: bool,
     coords_sample_major: bool = True,
+    *,
+    kernel_options: IntensityKernelOptions | None = None,
 ) -> torch.Tensor:
     """Reference-compatible entry point, for any space group.
 
@@ -85,6 +90,9 @@ def calculate_intensities(
     (n_atoms, 3, n_samples) layout the kernels use internally, skipping the
     permute+contiguous copy - this is the layout the fused ZM->Cart chain can
     emit directly.
+
+    kernel_options overrides the process-default fast-trig mode and block
+    sizes for this call.
 
     Raises Unsupported if the input cannot be handled, in which case the caller
     in gallop.core.intensities falls back to the compiled or eager reference
@@ -101,6 +109,7 @@ def calculate_intensities(
         affine_matrices,
         centrosymmetric,
         coords_sample_major=coords_sample_major,
+        kernel_options=kernel_options,
     )
 
 
@@ -149,11 +158,63 @@ BLOCK_R_FB_ACC = 16
 BLOCK_S_FBB_ACC = 128
 BLOCK_A_FB_ACC = 4
 
-# Kernel tuning knobs for benchmarks and tests. Production uses the defaults
-# from RunSettings; tools may call configure_kernel_options before launching
-# kernels in a fresh process.
+IntensityBlockSizes = tuple[int, int, int, int]
+_BLOCK_LABELS = (
+    "forward sample",
+    "forward reflection",
+    "backward sample",
+    "backward atom",
+)
+
+
+def _validate_intensity_blocks(blocks: tuple[int, ...]) -> IntensityBlockSizes:
+    """Validate the four intensity block sizes and return them as a typed tuple."""
+    try:
+        values = tuple(blocks)
+    except TypeError as exc:
+        raise TypeError("blocks must be a sequence of four positive integers") from exc
+    if len(values) != 4:
+        raise ValueError("blocks must contain four positive integers")
+    for position, (label, value) in enumerate(zip(_BLOCK_LABELS, values)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(
+                f"block size {label} at index {position} must be an integer, "
+                f"got {type(value).__name__}"
+            )
+        if value <= 0:
+            raise ValueError(
+                f"block size {label} at index {position} must be positive, got {value}"
+            )
+        if value & (value - 1):
+            raise ValueError(
+                f"block size {label} at index {position} must be a power of two, "
+                f"got {value}"
+            )
+    return (values[0], values[1], values[2], values[3])
+
+
+@dataclass(frozen=True, slots=True)
+class IntensityKernelOptions:
+    """Resolved fast-trig mode and forward/backward block sizes for the intensity kernels.
+
+    ``blocks`` is ordered as ``(forward samples, forward reflections, backward
+    samples, backward atoms)``. Every block extent must be a positive power of
+    two because Triton tiles are built with ``tl.arange``.
+    """
+
+    fast_trig: bool
+    blocks: IntensityBlockSizes
+
+    def __post_init__(self) -> None:
+        """Normalise the trig flag and validate the block tuple."""
+        object.__setattr__(self, "fast_trig", bool(self.fast_trig))
+        object.__setattr__(self, "blocks", _validate_intensity_blocks(self.blocks))
+
+
+# Process defaults for benchmarks and tests; callers that need per-call control
+# should resolve an IntensityKernelOptions and pass it explicitly.
 _FAST_TRIG = True
-_BLOCKS_OVERRIDE: tuple[int, int, int, int] | None = None
+_BLOCKS_OVERRIDE: IntensityBlockSizes | None = None
 
 
 def configure_kernel_options(
@@ -163,23 +224,43 @@ def configure_kernel_options(
 ) -> None:
     """Configure fast-trig selection and optional block-size overrides for this process."""
     global _FAST_TRIG, _BLOCKS_OVERRIDE
-    if blocks is not None and (len(blocks) != 4 or any(int(v) <= 0 for v in blocks)):
-        raise ValueError("blocks must contain four positive integers")
     _FAST_TRIG = bool(fast_trig)
-    _BLOCKS_OVERRIDE = (
-        None
-        if blocks is None
-        else cast(tuple[int, int, int, int], tuple(int(v) for v in blocks))
-    )
+    _BLOCKS_OVERRIDE = None if blocks is None else _validate_intensity_blocks(blocks)
 
 
-def _select_blocks(fast_trig: bool) -> tuple[int, int, int, int]:
-    """Return forward/backward block sizes for the active trig path."""
-    if _BLOCKS_OVERRIDE is not None:
-        return _BLOCKS_OVERRIDE
+def _default_blocks(fast_trig: bool) -> IntensityBlockSizes:
+    """Return the shipped forward/backward block sizes for the active trig path."""
     if fast_trig:
-        return BLOCK_S_FB, BLOCK_R_FB, BLOCK_S_FBB, BLOCK_A_FB
-    return BLOCK_S_FB_ACC, BLOCK_R_FB_ACC, BLOCK_S_FBB_ACC, BLOCK_A_FB_ACC
+        return (BLOCK_S_FB, BLOCK_R_FB, BLOCK_S_FBB, BLOCK_A_FB)
+    return (BLOCK_S_FB_ACC, BLOCK_R_FB_ACC, BLOCK_S_FBB_ACC, BLOCK_A_FB_ACC)
+
+
+def resolve_intensity_kernel_options(
+    *,
+    fast_trig: bool | None = None,
+    blocks: tuple[int, int, int, int] | None = None,
+) -> IntensityKernelOptions:
+    """Resolve and validate intensity kernel options without mutating process defaults.
+
+    Explicit ``fast_trig`` and ``blocks`` values take precedence; omitted values
+    come from the active trig path, the process override set by
+    :func:`configure_kernel_options`, and the module block constants. A tuning
+    caller can resolve one configuration here and pass the resulting
+    :class:`IntensityKernelOptions` to the fused intensity entry points.
+    """
+    resolved_fast = _FAST_TRIG if fast_trig is None else bool(fast_trig)
+    if blocks is not None:
+        resolved_blocks = _validate_intensity_blocks(blocks)
+    elif _BLOCKS_OVERRIDE is not None:
+        resolved_blocks = _validate_intensity_blocks(_BLOCKS_OVERRIDE)
+    else:
+        resolved_blocks = _validate_intensity_blocks(_default_blocks(resolved_fast))
+    return IntensityKernelOptions(fast_trig=resolved_fast, blocks=resolved_blocks)
+
+
+def _select_blocks(fast_trig: bool) -> IntensityBlockSizes:
+    """Return forward/backward block sizes for the active trig path."""
+    return resolve_intensity_kernel_options(fast_trig=fast_trig).blocks
 
 
 def _coset_halving(affine: torch.Tensor) -> tuple[Any, ...]:
@@ -339,7 +420,7 @@ class _FusedFallback(torch.autograd.Function):
         prefixf: torch.Tensor,
         centric: bool,
         sample_major: bool,
-        fast_trig: bool,
+        kernel_options: IntensityKernelOptions,
     ) -> torch.Tensor:
         """Run the fused fallback forward kernel and save tensors for backward."""
         # coords: (n_samples, n_atoms, 3) when sample_major,
@@ -352,7 +433,7 @@ class _FusedFallback(torch.autograd.Function):
         n_atoms_asym, _, n_samples = coords_t.shape
         n_used = rep.numel()
         centric = bool(centric)
-        ctx.fast_trig = bool(fast_trig)
+        ctx.fast_trig = kernel_options.fast_trig
         A = torch.empty(
             (n_refl, n_samples), dtype=torch.float32, device=coords_t.device
         )
@@ -366,7 +447,7 @@ class _FusedFallback(torch.autograd.Function):
         I = torch.empty(
             (n_samples, n_refl), dtype=torch.float32, device=coords_t.device
         )
-        bs, br, sbb, ba = _select_blocks(ctx.fast_trig)
+        bs, br, sbb, ba = kernel_options.blocks
         ctx.blocks = (sbb, ba)
         grid = (triton.cdiv(n_samples, bs), triton.cdiv(n_refl, br))
         _fallback_forward_kernel[grid](
@@ -405,7 +486,7 @@ class _FusedFallback(torch.autograd.Function):
         grad_p = torch.empty(
             (n_atoms_asym, 3, n_samples), dtype=torch.float32, device=coords_t.device
         )
-        sbb, ba = getattr(ctx, "blocks", _select_blocks(ctx.fast_trig)[2:])
+        sbb, ba = ctx.blocks
         grid = (triton.cdiv(n_samples, sbb), triton.cdiv(n_atoms_asym, ba))
         _fallback_backward_kernel[grid](
             coords_t,
@@ -441,13 +522,21 @@ def calculate_fallback_intensities(
     affine_matrices: torch.Tensor,
     centrosymmetric: bool,
     coords_sample_major: bool = True,
+    *,
+    kernel_options: IntensityKernelOptions | None = None,
 ) -> torch.Tensor:
     """P1/P-1 over the full cell contents, for any space group.
 
     coords_sample_major=False means the coordinates arrive as
     (n_atoms, 3, n_samples) already - the layout the fused ZM->Cart chain can
     emit directly - skipping the permute+contiguous copy.
+
+    kernel_options overrides the process-default fast-trig mode and block
+    sizes for this call.
     """
+    options = (
+        resolve_intensity_kernel_options() if kernel_options is None else kernel_options
+    )
     if (
         not torch.is_tensor(asymmetric_frac_coords)
         or not asymmetric_frac_coords.is_cuda
@@ -481,8 +570,7 @@ def calculate_fallback_intensities(
             if halving
             else ", no halving",
         )
-    fast_trig = _FAST_TRIG
-    if fast_trig and backend_state.announce_once(
+    if options.fast_trig and backend_state.announce_once(
         BackendAnnouncement.INTENSITY_FAST_TRIG
     ):
         logger.info("fast-trig intensity kernels active")
@@ -497,5 +585,5 @@ def calculate_fallback_intensities(
         prefixf,
         bool(centrosymmetric),
         coords_sample_major,
-        fast_trig,
+        options,
     )

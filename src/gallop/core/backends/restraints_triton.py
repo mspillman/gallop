@@ -229,8 +229,11 @@ def calculate_restraint_penalties(
         raise Unsupported("not a tensor")
     if asymmetric_frac_coords.ndim != 3:
         raise Unsupported("coordinates must be a three-dimensional tensor")
-    if block_s <= 0:
+    block = int(block_s)
+    if block <= 0:
         raise Unsupported("block size must be positive")
+    if block & (block - 1):
+        raise Unsupported("block size must be a power of two")
     if coords_sample_major:
         if asymmetric_frac_coords.shape[2] != 3:
             raise Unsupported("coords must be (n_samples, n_atoms, 3)")
@@ -274,5 +277,5 @@ def calculate_restraint_penalties(
         sin_torsions,
         cos_torsions,
         torsion_weights,
-        block_s,
+        block,
     )
