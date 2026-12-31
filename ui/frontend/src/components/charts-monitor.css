@@ -3,7 +3,11 @@
 .chart-canvas {
   user-select: none;
   touch-action: none;
-  cursor: crosshair;
+  cursor: default;
+}
+
+.chart-canvas canvas {
+  cursor: default !important;
 }
 
 .chart-zoom-box {
