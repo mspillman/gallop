@@ -494,14 +494,29 @@ configuration using the tables below.
 
 ------------------------------
 ## **Local Installation**
-Some users may wish to make use of _GALLOP_ locally. Whilst these instructions are specific to Windows, the libraries used are cross-platform and therefore it *should* be possible to run _GALLOP_ on Linux or Mac OS environments - the colab notebooks linked above run on a Linux virtual machine for example. The below instructions assume a Windows-based system - the only expected major difference with other platforms will be the C++ build tools. Administrator privileges may be required.
+Some users may wish to make use of _GALLOP_ locally. Whilst these instructions are specific to Windows, the libraries used are cross-platform and should also work on Linux or macOS - the colab notebooks linked above run on a Linux virtual machine for example. The main platform difference is the C++ build tools. Administrator privileges may be required.
 
 **Hardware requirements:**
 For optimal performance, an Nvidia GPU is recommended. However, it may be possible to use some AMD GPUs, provided that [ROCm](https://pytorch.org/blog/pytorch-for-amd-rocm-platform-now-available-as-python-package/) is compatible with the GPU. This has not been tested - if using ROCm, please get in touch!
 
-Older Nvidia GPUs may not work with PyTorch. Your GPU should have a compute capability of 3.5 or higher. See [here](https://developer.nvidia.com/cuda-gpus) to check your GPU. It is _recommended_ that your GPU have a large amount of on-board memory (> 6 GB) in order to be able to tackle high-complexity structures in a reasonable time.
+A GPU with compute capability 7.5 or higher (Turing or newer, such as the RTX 20-series/GTX 16-series and later) is recommended for the Triton-accelerated CUDA path; older NVIDIA GPUs can still use the CPU/reference path, or a manually selected older PyTorch/CUDA stack. See [here](https://developer.nvidia.com/cuda-gpus) to check your GPU. It is _recommended_ that your GPU have a large amount of on-board memory (> 6 GB) in order to be able to tackle high-complexity structures in a reasonable time. You do not need to install the CUDA toolkit separately: the CUDA runtime is supplied by the PyTorch wheel selected below.
 
-**Windows (64-bit) + CUDA 12+ compatible GPU:**
+### **Choosing PyTorch, Triton and CUDA versions**
+
+GALLOP deliberately keeps its GPU dependency ranges open (`torch>=2.6,<3`, `triton>=3.2,<4`, and `triton-windows>=3.2,<4` on Windows) so users can install a stack compatible with their GPU, driver and Python version. GALLOP detects the available CUDA/Triton capability at runtime and falls back to the CPU/reference backend when the CUDA stack is unavailable.
+
+The default installation resolves the latest documented stack. If you have older hardware, an older driver, or need CUDA 12/11.8 wheels, install the corresponding PyTorch and Triton versions manually as shown in the table.
+
+| Profile | PyTorch | Triton (Linux/macOS) | Triton (Windows) | CUDA wheel index | Python | Notes |
+|---|---|---|---|---|---|---|
+| **Latest / default** | 2.16.0 | 3.9.0 | `triton-windows 3.9.0.post30` | `cu132` (CUDA 13.2) | 3.11-3.15 | Turing or newer; requires NVIDIA driver 580+. Triton upstream lists Ampere+ since 3.3, but GALLOP's kernels do not use `tl.dot`; Turing remains supported in practice outside Triton's official list. |
+| **Latest CUDA 12.6** | 2.14.1 | 3.8.0 | `triton-windows 3.8.0.post29` | `cu126` | 3.11-3.14 | Last PyTorch release with CUDA 12.x wheels; use when a CUDA 13.2 driver is not available. |
+| **Official Turing stack** | 2.6.0 | 3.2.0 | `triton-windows 3.2.0.post21` | `cu118`, `cu124` or `cu126` | 3.11-3.13 | Last Triton line officially listing Compute Capability 7.0+ (Turing/Volta); best choice for older Turing/Volta drivers. Python 3.14+ is not supported by these wheels. |
+| **CPU-only** | any supported version | not installed | not installed | n/a | 3.11+ | Base install without the `cuda` extra; uses the reference CPU path. |
+
+The CUDA wheel indexes are listed at `https://download.pytorch.org/whl/` (for example `.../cu132`, `.../cu126`, `.../cu118`, `.../cu124`). Choose the wheel that matches your NVIDIA driver: CUDA 13.2 requires driver 580 or newer, while CUDA 12.x and 11.8 wheels work with older drivers. Install the CUDA runtime only through the PyTorch wheel index; do not install a separate system CUDA toolkit unless you need it for other software.
+
+**Windows (64-bit) + NVIDIA GPU:**
 
 The simplest way to get started with _GALLOP_ is to use the [uv package management system](https://docs.astral.sh/uv/getting-started/installation/). Please follow the instructions on the UV website to install it to your machine. You do not need to download and install CUDA separately. You will need approximately 10 GB of disk space available to proceed, and ideally local administrator privileges. Also make sure that you have C++ build tools installed - on Windows, this will be the visual C++ build tools which you can obtain from [here](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
@@ -513,15 +528,38 @@ The simplest way to get started with _GALLOP_ is to use the [uv package manageme
 6. Once the installer has finished running, you can then run gallop by double clicking the run-gallop.bat file.
 7. Confirm it works by running one of the example datasets. If GALLOP runs, and it makes use of your GPU (check your system monitor to confirm) then everything should be running smoothly.
 
-**Other environments:**
+The bundled installer uses the latest default stack and installs the base package; to install the optional Triton kernels or to use older GPU/CUDA stacks, follow the manual commands below.
 
-On linux or mac (not tested) environments, it should be possible to install gallop into an environment of your choice by running:
+**Manual install (any platform, including older CUDA/Turing):**
 
+Clone the repository and create a virtual environment with a supported Python version (Python 3.13 is a good choice because it is supported by all three GPU profiles; Python 3.14-3.15 require the latest or CUDA 12.6 profile):
+
+```bash
+git clone https://github.com/mspillman/gallop.git
+cd gallop
+uv venv --python 3.13 .venv
 ```
-git clone https://github.com/mspillman/gallop.git && cd gallop && pip install .
+
+Activate the virtual environment (Windows: `.venv\Scripts\activate`; Linux/macOS: `source .venv/bin/activate`), then install the desired profile. These examples use `uv pip install`; the same versions can be installed with `pip` and the corresponding `--index-url`/`--extra-index-url`.
+
+```bash
+# Latest/default stack (CUDA 13.2, Torch 2.16, Triton 3.9; Turing+, driver 580+)
+uv pip install ".[cuda]"
+
+# Latest CUDA 12.6 stack (Torch 2.14.1, Triton 3.8; older drivers)
+# Windows:
+uv pip install --no-sources --index https://download.pytorch.org/whl/cu126 --index-strategy unsafe-best-match "torch==2.14.1" "triton-windows==3.8.0.post29" ".[cuda]"
+# Linux/macOS: replace triton-windows with "triton==3.8.0"
+
+# Official Turing stack (Torch 2.6, Triton 3.2; CUDA 11.8/12.4/12.6 wheels)
+# Windows (Python 3.11-3.13):
+uv pip install --no-sources --index https://download.pytorch.org/whl/cu126 --index-strategy unsafe-best-match "torch==2.6.0" "triton-windows==3.2.0.post21" ".[cuda]"
+# Linux/macOS: replace triton-windows with "triton==3.2.0"
 ```
 
-The base install includes the FastAPI/Uvicorn browser backend and visualization dependencies; install the `cuda` extra for the optional Triton kernels. The prebuilt frontend assets are included in the package, so Node is not needed at runtime.
+`--no-sources` tells uv to ignore the default Windows `cu132` wheel source in `pyproject.toml` so the explicit `cu126` index can be used. On Windows, `cu118`, `cu124` and `cu126` all have PyTorch 2.6 wheels; change the `--index` URL to `.../cu118` or `.../cu124` if your driver only supports those CUDA versions. On Linux/macOS, replace `triton-windows` with `triton` in the commands above. If you use plain `pip`, install the exact PyTorch and Triton wheels first with the appropriate `--index-url`, then run `pip install ".[cuda]"`.
+
+For CPU-only use, omit the `cuda` extra (`uv pip install .`), or install the base package without Triton. The base install includes the FastAPI/Uvicorn browser backend and visualization dependencies; the prebuilt frontend assets are included in the package, so Node is not needed at runtime.
 
 Regardless of platform, if C++ build tools are not available, attempting installation is likely to result in an error.
 

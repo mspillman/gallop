@@ -48,8 +48,16 @@ adapters are removed rather than aliased. See the migration table in
   Python >=3.11: `monty 2026.10.21`, `numpy 2.4.6` (2.6 on Python >=3.12),
   `scipy 1.17.1` (1.18 on Python >=3.12), `pymatgen 2026.10.24`,
   `spglib 2.8.0`, `tqdm 4.70.2`, plus updated development and UI/viz
-  dependencies. The GPU stack remains pinned to the validated
-  `torch 2.7.1` / `triton 3.3.x` pair pending full revalidation.
+  dependencies.
+- **Flexible GPU dependency ranges:** relaxed `torch` to `torch>=2.6,<3` and
+  the `cuda` extra to `triton>=3.2,<4` / `triton-windows>=3.2,<4` so users can
+  select older PyTorch/CUDA/Triton stacks for older GPUs and drivers. The
+  default resolved stack is now Torch 2.16 / Triton 3.9 / CUDA 13.2, with the
+  Windows `uv` wheel source moved from `pytorch-cu118` to `pytorch-cu132`.
+  README installation documentation now lists supported profiles for the latest
+  stack, CUDA 12.6, the official Turing stack (Torch 2.6 / Triton 3.2, CUDA
+  11.8/12.4/12.6) and CPU-only installs, including manual `uv`/`pip` commands
+  for overriding the default wheel index.
 - Updated the frontend dependency stack to React 19.3, ECharts 6.1, Vite 8,
   Vitest 5, TypeScript 7 and current testing-library/jsdom packages; removed
   the unused `3dmol` npm package (the viewer uses the vendored 3Dmol.js).

@@ -41,6 +41,9 @@ tests/tools/ui_smoke.py # Live-server end-to-end smoke test
 
 The UI backend and visualization dependencies are part of the base package
 install declared in `pyproject.toml`; no separate requirements file is needed.
+For GPU/CUDA version selection, including older Turing and CUDA 11.8/12.x
+stacks, see [Local Installation](../README.md#local-installation) in the main
+README.
 
 ```bash
 pip install -e .

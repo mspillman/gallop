@@ -27,10 +27,10 @@ dependencies = [
     "python-multipart>=0.0.37",
     "scipy>=1.17.1",
     "spglib>=2.8.0",
-    # Validated GPU stack: torch 2.7.1 with triton 3.3.x (see the cuda extra).
-    # Upgrade the GPU stack together only after revalidating on the target
-    # architectures (the dev GPU is sm_75 / RTX 2060).
-    "torch==2.7.1",
+    # Torch is intentionally ranged so users can install a wheel matching
+    # their GPU, CUDA driver and Python version. The validated default stack
+    # and older-hardware combinations are documented in README.md.
+    "torch>=2.6,<3",
     "torch-optimizer>=0.3.0",
     "tqdm>=4.70.2",
     "uvicorn>=0.58.0",
@@ -38,8 +38,8 @@ dependencies = [
 
 [project.optional-dependencies]
 cuda = [
-    "triton==3.3.*; sys_platform != 'win32'",
-    "triton-windows==3.3.*; sys_platform == 'win32'",
+    "triton>=3.2,<4; sys_platform != 'win32'",
+    "triton-windows>=3.2,<4; sys_platform == 'win32'",
 ]
 
 
@@ -76,16 +76,19 @@ gallop = [
 ]
 
 
-# Windows CUDA wheels use the cu118 index; the universal lock carries both the
-# cu118 Windows resolution and the default index resolution for other platforms.
+# The default Windows CUDA wheels use the cu132 index (CUDA 13.2, Turing+,
+# driver 580+). Users with older GPUs or drivers can install a different
+# PyTorch wheel/index manually as documented in README.md. The universal lock
+# carries both the cu132 Windows resolution and the default index resolution
+# for other platforms.
 [[tool.uv.index]]
-name = "pytorch-cu118"
-url = "https://download.pytorch.org/whl/cu118"
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
 [tool.uv.sources]
 torch = [
-  { index = "pytorch-cu118", marker = "sys_platform == 'win32'" },
+  { index = "pytorch-cu132", marker = "sys_platform == 'win32'" },
 ]
 
 [dependency-groups]
