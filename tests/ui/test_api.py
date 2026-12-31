@@ -87,10 +87,37 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
         "sqrt",
         "constant",
     ]
+    assert all_fields["pso.particle_count_mode"]["option_labels"] == {
+        "manual": "Manual",
+        "auto_throughput": "Auto",
+    }
+    assert all_fields["backend.triton_block_mode"]["option_labels"] == {
+        "manual": "Manual",
+        "auto": "Auto",
+    }
+    assert all_fields["backend.intensity_triton_blocks"]["option_labels"] == {
+        "default": "Tested defaults",
+        "auto": "Auto",
+    }
+    assert "CUDA kernel" in all_fields["backend.triton_block_mode"]["description"]
+    assert "CUDA kernel" in all_fields["backend.intensity_triton_blocks"]["label"]
+    for path in (
+        "optimiser.optim",
+        "optimiser.learning_rate_schedule",
+        "optimiser.loss",
+        "optimiser.restraint_weight_type",
+        "pso.inertia_type",
+        "pso.pso_representation",
+        "backend.backend",
+        "backend.compile_mode",
+    ):
+        labels = all_fields[path]["option_labels"]
+        assert isinstance(labels, dict) and labels
     for section in schema["sections"]:
         for field in section["fields"]:
             assert field["label"] and field["description"]
             assert field["level"] in {"standard", "advanced", "expert"}
+            assert "option_labels" in field
 
     default_doc = json.loads(
         (
@@ -98,6 +125,9 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
         ).read_text(encoding="utf-8")
     )
     assert schema["defaults"] == default_doc["run_settings"]
+    assert schema["defaults"]["pso"]["particle_count_mode"] == "auto_throughput"
+    assert schema["defaults"]["backend"]["triton_block_mode"] == "auto"
+    assert schema["defaults"]["backend"]["intensity_triton_blocks"] == "auto"
 
     examples = client.get("/api/v1/examples").json()["examples"]
     names = {item["id"]: item for item in examples}
@@ -136,7 +166,7 @@ def test_example_validation_builds_structure_preview(client: TestClient) -> None
     assert result["ready"] is True, result["issues"]
     assert all(issue["severity"] != "error" for issue in result["issues"])
     assert all(
-        issue["code"] == "triton_auto_fallback"
+        issue["code"] in {"triton_auto_fallback", "particle_tuning_unsupported"}
         for issue in result["issues"]
         if issue["severity"] == "warning"
     )

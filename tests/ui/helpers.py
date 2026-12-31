@@ -33,7 +33,9 @@ def make_tiny_settings(settings: dict[str, Any]) -> dict[str, Any]:
             "lr": 0.01,
         }
     )
-    tiny["pso"].update({"n_swarms": 1, "swarm_size": 50})
+    tiny["pso"].update(
+        {"n_swarms": 1, "swarm_size": 50, "particle_count_mode": "manual"}
+    )
     tiny["backend"].update({"backend": "reference", "allow_compile": False})
     return tiny
 

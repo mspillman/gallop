@@ -7,6 +7,8 @@ from typing import Literal, cast
 import pytest
 
 from gallop.tuning import (
+    MIN_SELECTION_SAMPLES,
+    SELECTION_ALGORITHM_VERSION,
     CandidateMeasurement,
     derive_swarm_count,
     predict_iteration_seconds,
@@ -80,6 +82,27 @@ def test_plateau_includes_candidate_exactly_at_tolerance_boundary() -> None:
     selected = select_plateau_candidate(measurements, tolerance=0.05)
     assert selected is not None
     assert selected.candidate == 1000
+
+
+def test_plateau_ignores_low_sample_successful_candidates() -> None:
+    """Successful measurements with fewer than the minimum timed samples cannot win."""
+    assert MIN_SELECTION_SAMPLES == 3
+    low_sample_high = CandidateMeasurement(
+        candidate=1000,
+        throughput=5000.0,
+        sample_count=2,
+        succeeded=True,
+    )
+    eligible = CandidateMeasurement(
+        candidate=4000,
+        throughput=1000.0,
+        sample_count=3,
+        succeeded=True,
+    )
+    selected = select_plateau_candidate([low_sample_high, eligible])
+    assert selected is eligible
+    assert select_plateau_candidate([low_sample_high]) is None
+    assert SELECTION_ALGORITHM_VERSION
 
 
 def test_plateau_duplicate_candidate_prefers_higher_throughput() -> None:

@@ -44,7 +44,7 @@ SECTION_META: dict[str, dict[str, str]] = {
     },
     "backend": {
         "title": "Backend & compilation",
-        "description": "Kernel backend selection, Triton block size and compilation policy.",
+        "description": "Kernel backend selection, CUDA kernel block size and compilation policy.",
     },
 }
 
@@ -146,6 +146,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "standard",
         "kind": "enum",
         "options": ["Adam", "DiffGrad", "Yogi"],
+        "option_labels": {"Adam": "Adam", "DiffGrad": "DiffGrad", "Yogi": "Yogi"},
     },
     "optimiser.n_LO_iters": {
         "label": "LO steps per iteration",
@@ -189,6 +190,11 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "advanced",
         "kind": "enum",
         "options": ["1cycle", "sqrt", "constant"],
+        "option_labels": {
+            "1cycle": "1-cycle",
+            "sqrt": "Square root",
+            "constant": "Constant",
+        },
     },
     "optimiser.n_cooldown": {
         "label": "Cooldown iterations",
@@ -204,6 +210,13 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "advanced",
         "kind": "enum",
         "options": ["sum", "sse", "xlogx", "log_sum", "log_mean"],
+        "option_labels": {
+            "sum": "Sum",
+            "sse": "Sum of squares",
+            "xlogx": "x log x",
+            "log_sum": "Log sum",
+            "log_mean": "Log mean",
+        },
     },
     "optimiser.restraint_weight_type": {
         "label": "Restraint weight type",
@@ -211,6 +224,11 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "standard",
         "kind": "enum",
         "options": ["min_chisqd", "chisqd", "constant"],
+        "option_labels": {
+            "min_chisqd": "Best-particle χ²",
+            "chisqd": "Particle χ²",
+            "constant": "Constant",
+        },
     },
     "optimiser.restraints": {
         "label": "Restraints",
@@ -242,7 +260,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "pso.n_swarms": {
         "label": "Swarms",
-        "description": "Number of independent particle sub-swarms. Automatic particle-count mode treats this as the requested starting count and selects the resolved number of swarms while keeping particles per swarm fixed.",
+        "description": "Number of independent particle sub-swarms in Manual particle-count mode and as the fallback count. Ignored and hidden in Auto mode, which resolves the swarm count automatically while keeping particles per swarm fixed.",
         "level": "standard",
         "kind": "int",
         "min": 1,
@@ -250,7 +268,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "pso.swarm_size": {
         "label": "Particles per swarm",
-        "description": "Particles in each sub-swarm. Total particles = swarms × particles per swarm. Automatic particle-count mode keeps this value fixed and chooses the number of swarms in whole-swarm multiples.",
+        "description": "Particles in each sub-swarm. Total particles = swarms × particles per swarm. Automatic particle-count mode keeps this value fixed and chooses the number of whole swarms.",
         "level": "standard",
         "kind": "int",
         "min": 1,
@@ -316,6 +334,11 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "advanced",
         "kind": "enum",
         "options": ["ranked", "random", "constant"],
+        "option_labels": {
+            "ranked": "Ranked",
+            "random": "Random",
+            "constant": "Constant",
+        },
     },
     "pso.inertia": {
         "label": "Constant inertia",
@@ -351,6 +374,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "expert",
         "kind": "enum",
         "options": ["angles", "sincos"],
+        "option_labels": {"angles": "Wrapped angles", "sincos": "Sine/cosine pairs"},
     },
     "pso.pso_quat_correct": {
         "label": "Quaternion correction",
@@ -387,14 +411,15 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "pso.particle_count_mode": {
         "label": "Particle count mode",
-        "description": "How the particle population is chosen: Manual uses the configured swarms and particles per swarm; Auto measures throughput for this structure and device, keeps particles per swarm fixed and selects the number of swarms. Manual is the default.",
+        "description": "How the particle population is chosen. Auto (the default) measures per-local-step throughput for this structure and device, keeps particles per swarm fixed and selects the number of swarms; if a single CUDA device is unavailable it falls back to the configured counts with a warning. Manual always uses the configured swarms and particles per swarm.",
         "level": "advanced",
         "kind": "enum",
         "options": ["manual", "auto_throughput"],
+        "option_labels": {"manual": "Manual", "auto_throughput": "Auto"},
     },
     "pso.auto_max_particles": {
         "label": "Maximum particles for auto mode",
-        "description": "Upper bound on total particles when the particle count mode is automatic; automatic selection is floored to a whole multiple of the fixed particles per swarm. Use 0 for no limit.",
+        "description": "Upper bound on total particles when the particle count mode is automatic; automatic selection stays on the whole-swarm grid and memory and probe-time budgets still bound growth. Use 0 for no explicit user limit.",
         "level": "advanced",
         "kind": "int",
         "min": 0,
@@ -424,6 +449,12 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "expert",
         "kind": "enum",
         "options": ["auto", "fused", "compile", "reference"],
+        "option_labels": {
+            "auto": "Auto",
+            "fused": "Fused CUDA kernels",
+            "compile": "Compiled",
+            "reference": "Reference",
+        },
     },
     "backend.geometry_backend": {
         "label": "Geometry backend override",
@@ -431,6 +462,11 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "expert",
         "kind": "nullable_enum",
         "options": [None, "fused", "compile", "reference"],
+        "option_labels": {
+            "null": "Auto",
+            "fused": "Fused CUDA kernels",
+            "reference": "Reference",
+        },
     },
     "backend.intensities_backend": {
         "label": "Intensities backend override",
@@ -438,28 +474,36 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "expert",
         "kind": "nullable_enum",
         "options": [None, "fused", "compile", "reference"],
+        "option_labels": {
+            "null": "Auto",
+            "fused": "Fused CUDA kernels",
+            "compile": "Compiled",
+            "reference": "Reference",
+        },
     },
     "backend.triton_block_s": {
-        "label": "Triton block size",
-        "description": "Block size for Triton kernels when fused backends are used.",
+        "label": "CUDA kernel block size",
+        "description": "Sample block size for fused CUDA kernels when the block-size mode is Manual.",
         "level": "expert",
         "kind": "int",
         "min": 1,
         "step": 1,
     },
     "backend.triton_block_mode": {
-        "label": "Triton block size mode",
-        "description": "How the sample block size for fused geometry, restraint and Z-matrix Triton kernels is set: Auto selects a block size for this structure and device and is the default; Manual uses the configured Triton block size.",
+        "label": "CUDA kernel block size mode",
+        "description": "How the sample block size for fused geometry, restraint and Z-matrix CUDA kernels is set: Auto selects a block size for this structure and device and is the default; Manual uses the configured CUDA kernel block size.",
         "level": "expert",
         "kind": "enum",
         "options": ["manual", "auto"],
+        "option_labels": {"manual": "Manual", "auto": "Auto"},
     },
     "backend.intensity_triton_blocks": {
-        "label": "Intensity Triton block sizes",
-        "description": "How tile block sizes for intensity Triton kernels are set: Auto selects block sizes for this structure and device and is the default; Default uses the tested constants.",
+        "label": "Intensity CUDA kernel block sizes",
+        "description": "How tile block sizes for intensity CUDA kernels are set: Auto selects block sizes for this structure and device and is the default; Default uses the tested constants.",
         "level": "expert",
         "kind": "enum",
         "options": ["default", "auto"],
+        "option_labels": {"default": "Tested defaults", "auto": "Auto"},
     },
     "backend.allow_compile": {
         "label": "Allow compilation",
@@ -473,6 +517,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "level": "expert",
         "kind": "enum",
         "options": ["default", "reduce-overhead"],
+        "option_labels": {"default": "Default", "reduce-overhead": "Reduce overhead"},
     },
 }
 
@@ -537,6 +582,7 @@ def settings_schema() -> dict[str, Any]:
                     "max": meta.get("max"),
                     "step": meta.get("step"),
                     "options": meta.get("options"),
+                    "option_labels": meta.get("option_labels"),
                     "default": copy.deepcopy(defaults[section_id][key]),
                 }
             )

@@ -16,17 +16,23 @@ from gallop.tuning import (
 
 
 def test_successful_candidate_measurement_records_timings_and_memory() -> None:
-    """A successful measurement stores candidate throughput, timing and memory."""
+    """A successful measurement stores throughput, timing, dispersion and memory."""
     measurement = CandidateMeasurement(
         candidate=20000,
         throughput=3080.0,
         step_time_seconds=0.000325,
         predicted_iteration_seconds=0.41,
         peak_memory_bytes=512_000_000,
+        sample_count=15,
+        step_time_mad_seconds=0.00001,
+        step_time_range_seconds=0.00004,
     )
     assert measurement.succeeded is True
     assert measurement.failure_reason is None
     assert measurement.predicted_iteration_seconds == 0.41
+    assert measurement.sample_count == 15
+    assert measurement.step_time_mad_seconds == 0.00001
+    assert measurement.step_time_range_seconds == 0.00004
 
 
 def test_failed_candidate_factory_records_reason_and_peak_memory() -> None:
@@ -57,6 +63,10 @@ def test_failed_candidate_factory_records_reason_and_peak_memory() -> None:
         {"candidate": 1000, "throughput": 1.0, "step_time_seconds": 0.0},
         {"candidate": 1000, "throughput": 1.0, "predicted_iteration_seconds": -1.0},
         {"candidate": 1000, "throughput": 1.0, "peak_memory_bytes": -1},
+        {"candidate": 1000, "throughput": 1.0, "sample_count": 0},
+        {"candidate": 1000, "throughput": 1.0, "sample_count": True},
+        {"candidate": 1000, "throughput": 1.0, "step_time_mad_seconds": -0.1},
+        {"candidate": 1000, "throughput": 1.0, "step_time_range_seconds": float("nan")},
     ],
 )
 def test_candidate_measurement_rejects_invalid_fields(
@@ -101,6 +111,27 @@ def test_particle_tuning_result_validates_swarm_population_consistency() -> None
     assert result.selected_particles == 20000
     assert result.selected_swarm_size == 1000
     assert result.n_swarms == 20
+    detailed = ParticleTuningResult(
+        selected_particles=20000,
+        provenance=provenance,
+        selected_measurement=measurement,
+        measurements=(measurement,),
+        predicted_iteration_seconds=0.5,
+        predicted_throughput=3000.0,
+        peak_memory_bytes=100_000_000,
+        n_swarms=20,
+        selected_swarm_size=1000,
+        stop_reason="plateau",
+        probe_elapsed_seconds=1.25,
+        probe_triton_block_s=128,
+        probe_intensity_blocks=(128, 16, 128, 8),
+        probe_fast_trig=True,
+    )
+    assert detailed.stop_reason == "plateau"
+    assert detailed.probe_elapsed_seconds == 1.25
+    assert detailed.probe_triton_block_s == 128
+    assert detailed.probe_intensity_blocks == (128, 16, 128, 8)
+    assert detailed.probe_fast_trig is True
     with pytest.raises(ValueError, match="multiple of n_swarms"):
         ParticleTuningResult(
             selected_particles=2005,
@@ -116,6 +147,30 @@ def test_particle_tuning_result_validates_swarm_population_consistency() -> None
         )
     with pytest.raises(ValueError):
         ParticleTuningResult(selected_particles=0, provenance=provenance)
+    with pytest.raises(ValueError, match="stop_reason"):
+        ParticleTuningResult(
+            selected_particles=20000,
+            provenance=provenance,
+            stop_reason="",
+        )
+    with pytest.raises(ValueError, match="probe_elapsed_seconds"):
+        ParticleTuningResult(
+            selected_particles=20000,
+            provenance=provenance,
+            probe_elapsed_seconds=-1.0,
+        )
+    with pytest.raises(ValueError, match="probe_triton_block_s"):
+        ParticleTuningResult(
+            selected_particles=20000,
+            provenance=provenance,
+            probe_triton_block_s=0,
+        )
+    with pytest.raises(ValueError, match="probe_intensity_blocks"):
+        ParticleTuningResult(
+            selected_particles=20000,
+            provenance=provenance,
+            probe_intensity_blocks=(128, 16, 128),
+        )
 
 
 def test_triton_block_result_copies_mapping_and_validates_sizes() -> None:

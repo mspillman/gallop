@@ -925,7 +925,11 @@ def test_runner_accepts_minimal_reporter_without_optional_hooks(
         _request(
             data_dir,
             optimiser={"find_lr": True, "find_lr_auto_mult": True},
-            pso={"swarm_size": 4, "n_swarms": 1},
+            pso={
+                "swarm_size": 4,
+                "n_swarms": 1,
+                "particle_count_mode": "manual",
+            },
         ),
         reporter=reporter,
     )

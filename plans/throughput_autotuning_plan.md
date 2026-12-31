@@ -1,20 +1,36 @@
 # Throughput and Triton Auto-Tuning Plan
 
-**Status:** implemented and verified (Triton auto defaults; particle auto opt-in).
+**Status:** implemented and verified (Triton and particle auto defaults; tuning correctness fixes).
 **Related work:** `plans/TODO.md`, `plans/local_optimiser_benchmark_plan.md`,
 `plans/HANDOVER.md`.
 
 ### Implementation summary
 
-- **Particle auto population:** opt-in `pso.particle_count_mode="auto_throughput"`
-  (`auto_max_particles`, `auto_memory_fraction`, `auto_probe_seconds`) uses the
-  real local step path on a single CUDA device, selects the smallest candidate
-  within the throughput plateau, keeps particles per swarm (`swarm_size`) fixed
-  and selects the number of swarms (`n_swarms`) in whole-swarm multiples
-  (`selected_particles = n_swarms × swarm_size`), persists cache/provenance, and
-  falls back to the configured population on probe failure. Internal particle
-  chunking, time-budget selection and multi-GPU tuning remain out of scope for
-  v1. Manual mode remains the default and applies no population override.
+- **Particle auto population:** default
+  `pso.particle_count_mode="auto_throughput"` (`auto_max_particles`,
+  `auto_memory_fraction`, `auto_probe_seconds`; Manual remains selectable)
+  optimises strict per-local-optimiser-step throughput
+  (`candidate_particles / median_step_seconds`) through the real local step
+  path on a single CUDA device. It probes a fixed whole-swarm grid independent
+  of hidden manual `n_swarms`, keeps `swarm_size` fixed and selects the
+  smallest successful candidate within 5% of observed maximum per-step
+  throughput; `n_swarms` is resolved in whole-swarm multiples. Measurements use
+  3 warm-ups, 15 timed samples by default, require at least 3 timed samples, and
+  record sample count, MAD and range. Plateau stopping uses a running-best
+  3% gain with 2 confirmations and a minimum candidate count, with time/memory
+  pre-estimate/OOM stops. CPU, multi-GPU and any probe/runtime failure return
+  the configured population with `fallback` provenance and a non-blocking
+  warning. The particle cache key uses content-only structure fingerprints
+  (no filenames/paths), deterministic backend metadata and all Triton/backend
+  settings, so estimates are reusable by matching runs and Triton/backend
+  changes invalidate them. Provenance records effective `n_swarms`,
+  `swarm_size`, `total_particles`, stop reason, probe elapsed time, sample
+  dispersion, and probe versus run CUDA kernel block configuration. The probe
+  measures with the configured sample block size and default intensity blocks;
+  when automatic Triton block resolution selects different run blocks,
+  provenance records both configurations and the `triton_config_matches_run`
+  flag instead of introducing circular re-probing. Internal particle chunking,
+  time-budget selection and multi-GPU tuning remain out of scope for v1.
 - **Triton block tuning:** `backend.triton_block_mode="auto"` and
   `backend.intensity_triton_blocks="auto"` are the defaults and tune
   geometry/restraint/ZM sample blocks and fast/accurate intensity block tuples
@@ -28,12 +44,13 @@
   selection, fingerprinting and atomic cache; `gallop.api.particle_tuning` and
   `gallop.core.backends.triton_tuning` provide probing/tuning;
   `gallop.api.run_tuning` resolves both in `Runner`/preflight; the browser UI
-  exposes Estimate/Recompute, tuning phase/provenance and resolved requested
-  versus selected swarm counts/totals in snapshots and manifests.
+  exposes Estimate/Recompute, tuning phase/provenance and effective swarm
+  counts/totals in snapshots and manifests. Schema metadata carries friendly
+  `option_labels` and CUDA-kernel wording for tuning enums.
 - **Tools/tests:** `tests/tools/throughput_probe.py`,
   `tests/tools/triton_block_bench.py`, CPU/GPU-focused tests, and CI/audit gates
-  cover manual/default equivalence, fallbacks, cache invalidation, JSON
-  provenance and UI workflows.
+  cover manual/default equivalence, fallbacks, cache invalidation, recorded
+  knife-edge replay, noise robustness, JSON provenance and UI workflows.
 
 **Original plan (kept below for reference).**
 
@@ -335,4 +352,4 @@ kernels.
 - Neither should be included in timed optimisation iterations or silently
   alter scientific settings. Triton block auto modes now default to Auto with
   tested-default fallback on unsupported hardware; particle auto population
-  remains opt-in and manual remains the default population mode.
+  is now the default population mode with manual override.

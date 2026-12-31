@@ -33,15 +33,12 @@ def _tiny_draft(client: TestClient) -> tuple[dict[str, Any], int]:
 
 def _tuning_summary(
     *,
-    requested_n_swarms: int = 1,
-    requested_swarm_size: int = 50,
-    requested_particles: int = 50,
-    selected_n_swarms: int = 4,
-    selected_swarm_size: int = 50,
-    selected_particles: int = 200,
+    n_swarms: int = 4,
+    swarm_size: int = 50,
+    total_particles: int = 200,
     triton_block_s: int = 64,
 ) -> dict[str, Any]:
-    """Return a strict-JSON tuning provenance summary with resolved values."""
+    """Return a strict-JSON tuning provenance summary with effective resolved values."""
     return {
         "requested_modes": {
             "particle_count_mode": "auto_throughput",
@@ -53,21 +50,28 @@ def _tuning_summary(
         "tuning_performed": True,
         "particle": {
             "requested_mode": "auto_throughput",
-            "requested_n_swarms": requested_n_swarms,
-            "requested_swarm_size": requested_swarm_size,
-            "requested_particles": requested_particles,
-            "selected_n_swarms": selected_n_swarms,
-            "selected_swarm_size": selected_swarm_size,
-            "selected_particles": selected_particles,
             "source": "probe",
+            "n_swarms": n_swarms,
+            "swarm_size": swarm_size,
+            "total_particles": total_particles,
             "cache_key": None,
             "cache_age_seconds": None,
             "fallback_reason": None,
             "predicted_iteration_seconds": None,
+            "predicted_iteration_scope": "local_optimisation_phase",
             "predicted_throughput": None,
             "peak_memory_bytes": None,
+            "stop_reason": "completed",
+            "probe_elapsed_seconds": None,
+            "probe_triton": None,
+            "run_triton": {
+                "triton_block_s": triton_block_s,
+                "intensity_blocks": [128, 16, 128, 8],
+                "fast_trig": True,
+            },
+            "triton_config_matches_run": None,
             "selected_measurement": None,
-            "measurements": [],
+            "measurements": {"count": 0, "succeeded": 0, "failed": 0, "candidates": []},
         },
         "triton": {
             "requested_modes": {
@@ -117,15 +121,17 @@ def test_validation_tuning_modes_against_device_and_backend(
     cpu_result = client.post(
         "/api/v1/workspaces/default/validate", json=particle
     ).json()
-    assert cpu_result["ready"] is False
+    assert cpu_result["ready"] is True
     cpu_issue = next(
         issue
         for issue in cpu_result["issues"]
         if issue["code"] == "particle_tuning_unsupported"
     )
     assert cpu_issue["path"] == "pso.particle_count_mode"
-    assert cpu_issue["severity"] == "error"
+    assert cpu_issue["severity"] == "warning"
     assert "single CUDA device" in cpu_issue["message"]
+    assert "configured particle counts" in cpu_issue["message"]
+    assert "will be used" in cpu_issue["message"]
     assert "Manual" in cpu_issue["action"]
 
     multi = copy.deepcopy(particle)
@@ -133,14 +139,15 @@ def test_validation_tuning_modes_against_device_and_backend(
         {"device": "multi", "particle_division": [[0, 50], [1, 50]]}
     )
     multi_result = client.post("/api/v1/workspaces/default/validate", json=multi).json()
-    assert multi_result["ready"] is False
     multi_issue = next(
         issue
         for issue in multi_result["issues"]
         if issue["code"] == "particle_tuning_unsupported"
     )
     assert multi_issue["path"] == "pso.particle_count_mode"
+    assert multi_issue["severity"] == "warning"
     assert "multi-GPU" in multi_issue["message"]
+    assert "will be used" in multi_issue["message"]
 
     triton_auto = copy.deepcopy(draft)
     triton_auto["settings"]["backend"].update(
@@ -222,16 +229,23 @@ def test_estimate_endpoint_manual_shape_cache_forwarding_and_cleanup(
     assert summary["n_GALLOP_runs"] == 1
     assert summary["n_GALLOP_iters"] == 2
     assert summary["swarms"] == 1
-    assert summary["resolved_swarms"] == 1
-    assert summary["requested_swarms"] == 1
     assert summary["swarm_size"] == 50
     assert summary["total_particles"] == 50
-    assert summary["requested_swarm_size"] == 50
-    assert summary["requested_total_particles"] == 50
-    assert summary["resolved_swarm_size"] == 50
-    assert summary["resolved_total_particles"] == 50
+    assert "requested_swarms" not in summary
+    assert "requested_swarm_size" not in summary
+    assert "requested_total_particles" not in summary
+    assert "resolved_swarms" not in summary
+    assert "resolved_swarm_size" not in summary
+    assert "resolved_total_particles" not in summary
     assert summary["particle_source"] == "manual"
     assert summary["particle_count_mode"] == "manual"
+    particle = resolution["particle"]
+    assert particle["n_swarms"] == 1
+    assert particle["swarm_size"] == 50
+    assert particle["total_particles"] == 50
+    assert "requested_n_swarms" not in particle
+    assert "requested_particles" not in particle
+    assert "selected_n_swarms" not in particle
     assert summary["triton_block_mode"] == "manual"
     assert summary["intensity_triton_blocks"] == "default"
     assert summary["triton_block_s"] == resolution["triton"]["triton_block_s"]
@@ -357,15 +371,15 @@ def test_create_run_payload_cache_and_tuning_phase_supervisor_mapping(
     assert record.snapshot["metadata"]["tuning"] == summary
     assert record.snapshot["provenance"]["metadata"]["tuning"] == summary
     settings_summary = record.snapshot["settings_summary"]
-    assert settings_summary["requested_swarms"] == 1
-    assert settings_summary["resolved_swarms"] == 4
     assert settings_summary["swarms"] == 4
-    assert settings_summary["requested_swarm_size"] == 50
-    assert settings_summary["requested_total_particles"] == 50
     assert settings_summary["swarm_size"] == 50
     assert settings_summary["total_particles"] == 200
-    assert settings_summary["resolved_swarm_size"] == 50
-    assert settings_summary["resolved_total_particles"] == 200
+    assert "requested_swarms" not in settings_summary
+    assert "requested_swarm_size" not in settings_summary
+    assert "requested_total_particles" not in settings_summary
+    assert "resolved_swarms" not in settings_summary
+    assert "resolved_swarm_size" not in settings_summary
+    assert "resolved_total_particles" not in settings_summary
     assert settings_summary["particle_source"] == "probe"
     assert settings_summary["requested_triton_block_s"] == 128
     assert settings_summary["triton_block_s"] == 64
@@ -417,8 +431,6 @@ def test_worker_passes_cache_and_prepares_tuning_before_metadata(
 
     class _FakeResolution:
         warnings = ("tuning fallback warning",)
-        requested_n_swarms = 1
-        requested_swarm_size = 50
         resolved_n_swarms = 4
         resolved_swarm_size = 50
         resolved_particles = 200
@@ -556,11 +568,11 @@ def test_cpu_triton_auto_launch_persists_tuning_snapshot_and_manifest(
     assert summary["intensity_triton_blocks"] == "auto"
     assert summary["resolved_triton_block_s"] == 128
     assert summary["triton_block_s"] == 128
-    assert summary["requested_swarms"] == 1
-    assert summary["resolved_swarms"] == 1
-    assert summary["requested_swarm_size"] == 50
+    assert summary["swarms"] == 1
     assert summary["swarm_size"] == 50
     assert summary["total_particles"] == 50
+    assert "requested_total_particles" not in summary
+    assert "resolved_total_particles" not in summary
 
     run_dir = workspace_root / "workspaces" / "default" / "runs" / run_id
     events = [
@@ -621,3 +633,66 @@ def test_rerun_and_duplicate_preserve_tuning_modes_and_cache(
     duplicated_settings = duplicate.json()["draft"]["draft"]["settings"]
     assert duplicated_settings["backend"]["triton_block_mode"] == "auto"
     assert duplicated_settings["backend"]["intensity_triton_blocks"] == "auto"
+
+
+def test_estimate_endpoint_cpu_auto_returns_fallback_resolution(
+    client: TestClient,
+) -> None:
+    """CPU particle-auto estimate returns a normal 200 fallback instead of 422."""
+    draft, _version = _tiny_draft(client)
+    draft["settings"]["pso"]["particle_count_mode"] = "auto_throughput"
+    draft["settings"]["backend"].update(
+        {"triton_block_mode": "manual", "intensity_triton_blocks": "default"}
+    )
+    response = client.post(
+        "/api/v1/workspaces/default/tuning/estimate", json={"draft": draft}
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["warnings"]
+    assert any(
+        "configured population" in warning and "single CUDA device" in warning
+        for warning in payload["warnings"]
+    )
+    resolution = payload["resolution"]
+    assert resolution["requested_modes"]["particle_count_mode"] == "auto_throughput"
+    particle = resolution["particle"]
+    assert particle["n_swarms"] == 1
+    assert particle["swarm_size"] == 50
+    assert particle["total_particles"] == 50
+    assert particle["source"] == "fallback"
+    assert particle["fallback_reason"]
+    assert "requested_n_swarms" not in particle
+    assert "requested_particles" not in particle
+    assert "selected_n_swarms" not in particle
+    summary = payload["settings_summary"]
+    assert summary["swarms"] == 1
+    assert summary["swarm_size"] == 50
+    assert summary["total_particles"] == 50
+    assert summary["particle_count_mode"] == "auto_throughput"
+    assert summary["particle_source"] == "fallback"
+    assert "requested_swarms" not in summary
+    assert not list(client.app.state.store.root.glob(".validate-*"))
+
+
+def test_validation_default_particle_auto_on_cpu_is_non_blocking_warning(
+    client: TestClient,
+) -> None:
+    """Packaged default particle-auto on a CPU run validates ready with a warning."""
+    load_example(client)
+    envelope = client.get("/api/v1/workspaces/default/draft").json()
+    draft = copy.deepcopy(envelope["draft"])
+    assert draft["settings"]["pso"]["particle_count_mode"] == "auto_throughput"
+    draft["settings"]["run"]["device"] = "cpu"
+    response = client.post("/api/v1/workspaces/default/validate", json=draft)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ready"] is True, payload["issues"]
+    particle_issues = [
+        issue
+        for issue in payload["issues"]
+        if issue["path"] == "pso.particle_count_mode"
+    ]
+    assert particle_issues
+    assert all(issue["severity"] == "warning" for issue in particle_issues)
+    assert all("will be used" in issue["message"] for issue in particle_issues)

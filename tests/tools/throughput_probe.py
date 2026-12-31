@@ -68,7 +68,7 @@ def _parse_args() -> argparse.Namespace:
         "--n-swarms",
         type=int,
         default=10,
-        help="requested number of PSO swarms; auto selects the resolved swarm count",
+        help="manual/fallback number of PSO swarms; auto ignores it for the grid, cache key and selection",
     )
     parser.add_argument(
         "--swarm-size",
@@ -82,11 +82,13 @@ def _parse_args() -> argparse.Namespace:
         default=20000,
         help="user particle cap for generated or explicit candidates; 0 means no cap",
     )
-    parser.add_argument("--warmup-steps", type=int, default=1)
-    parser.add_argument("--timed-steps", type=int, default=3)
+    parser.add_argument("--warmup-steps", type=int, default=3)
+    parser.add_argument("--timed-steps", type=int, default=15)
     parser.add_argument("--probe-seconds", type=float, default=30.0)
     parser.add_argument("--memory-fraction", type=float, default=0.8)
     parser.add_argument("--plateau-gain", type=float, default=0.03)
+    parser.add_argument("--plateau-confirmations", type=int, default=2)
+    parser.add_argument("--min-candidates", type=int, default=4)
     parser.add_argument("--n-reflections", type=int, default=None)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--step", type=int, default=1)
@@ -186,6 +188,8 @@ def _result_summary(
     for item in result.measurements:
         step_time = item.step_time_seconds
         memory = item.peak_memory_bytes
+        mad = item.step_time_mad_seconds
+        spread = item.step_time_range_seconds
         measurements.append(
             {
                 "candidate": item.candidate,
@@ -194,6 +198,11 @@ def _result_summary(
                 "step_time_ms": (
                     None if step_time is None else round(step_time * 1000.0, 4)
                 ),
+                "step_time_mad_ms": (None if mad is None else round(mad * 1000.0, 4)),
+                "step_time_range_ms": (
+                    None if spread is None else round(spread * 1000.0, 4)
+                ),
+                "sample_count": item.sample_count,
                 "throughput_particles_per_s": (
                     None if not item.succeeded else round(item.throughput, 2)
                 ),
@@ -206,6 +215,21 @@ def _result_summary(
             }
         )
     provenance = result.provenance
+    probe_triton = None
+    if (
+        result.probe_triton_block_s is not None
+        or result.probe_intensity_blocks is not None
+        or result.probe_fast_trig is not None
+    ):
+        probe_triton = {
+            "triton_block_s": result.probe_triton_block_s,
+            "intensity_blocks": (
+                None
+                if result.probe_intensity_blocks is None
+                else list(result.probe_intensity_blocks)
+            ),
+            "fast_trig": result.probe_fast_trig,
+        }
     return {
         "measurement": "particle_throughput_probe",
         "dataset": args.dataset,
@@ -221,9 +245,7 @@ def _result_summary(
             "allow_compile": args.allow_compile,
             "compile_mode": args.compile_mode,
             "loss": args.loss,
-            "requested_n_swarms": args.n_swarms,
             "swarm_size": args.swarm_size,
-            "requested_particles": args.n_swarms * args.swarm_size,
             "max_particles": args.max_particles,
             "n_reflections": args.n_reflections,
             "profile": args.profile,
@@ -233,18 +255,24 @@ def _result_summary(
             "probe_seconds": args.probe_seconds,
             "memory_fraction": args.memory_fraction,
             "plateau_gain": args.plateau_gain,
+            "plateau_confirmations": args.plateau_confirmations,
+            "min_candidates": args.min_candidates,
             "explicit_candidates": None if candidates is None else list(candidates),
         },
-        "selected_n_swarms": result.n_swarms,
-        "selected_swarm_size": result.selected_swarm_size,
-        "selected_particles": result.selected_particles,
+        "n_swarms": result.n_swarms,
+        "swarm_size": result.selected_swarm_size,
+        "total_particles": result.selected_particles,
         "predicted_iteration_seconds": result.predicted_iteration_seconds,
+        "predicted_iteration_scope": "local_optimisation_phase",
         "predicted_throughput_particles_per_s": (
             None
             if result.predicted_throughput is None
             else round(result.predicted_throughput, 2)
         ),
         "peak_memory_bytes": result.peak_memory_bytes,
+        "stop_reason": result.stop_reason,
+        "probe_elapsed_seconds": result.probe_elapsed_seconds,
+        "probe_triton": probe_triton,
         "provenance": {
             "source": str(provenance.source.value),
             "cache_key": provenance.cache_key,
@@ -281,15 +309,17 @@ def _format_table(summary: dict[str, Any]) -> str:
             f"profile={settings['profile']} n_refl={settings['n_reflections']}"
         ),
         (
-            f"selected_particles={summary['selected_particles']} "
-            f"selected_n_swarms={summary['selected_n_swarms']} "
-            f"selected_swarm_size={summary['selected_swarm_size']} "
-            f"predicted_iteration_s={_format_optional(summary['predicted_iteration_seconds'], '.6f')} "
+            f"total_particles={summary['total_particles']} "
+            f"n_swarms={summary['n_swarms']} "
+            f"swarm_size={summary['swarm_size']} "
+            f"predicted_local_phase_s={_format_optional(summary['predicted_iteration_seconds'], '.6f')} "
+            f"stop_reason={summary['stop_reason']} "
             f"source={summary['provenance']['source']}"
         ),
         (
             f"{'candidate':>10} {'status':>8} {'step_ms':>10} "
-            f"{'particles/s':>12} {'pred_iter_s':>12} {'peak_MiB':>10}"
+            f"{'particles/s':>12} {'pred_iter_s':>12} {'peak_MiB':>10} "
+            f"{'samples':>8}"
         ),
     ]
     for item in summary["measurements"]:
@@ -299,7 +329,8 @@ def _format_table(summary: dict[str, Any]) -> str:
             f"{_format_optional(item['step_time_ms'], '.4f'):>10} "
             f"{_format_optional(item['throughput_particles_per_s'], '.2f'):>12} "
             f"{_format_optional(item['predicted_iteration_seconds'], '.6f'):>12} "
-            f"{_format_optional(item['peak_memory_mib'], '.2f'):>10}"
+            f"{_format_optional(item['peak_memory_mib'], '.2f'):>10} "
+            f"{_format_optional(item['sample_count'], '.0f'):>8}"
         )
         if item["failure_reason"] is not None:
             lines.append(f"  failure: {item['failure_reason']}")
@@ -352,6 +383,8 @@ def main() -> None:
             timed_steps=args.timed_steps,
             probe_seconds=args.probe_seconds,
             plateau_gain_threshold=args.plateau_gain,
+            plateau_confirmations=args.plateau_confirmations,
+            min_candidates=args.min_candidates,
         )
     except ParticleTuningValidationError as exc:
         raise SystemExit(f"ERROR: {exc}") from exc

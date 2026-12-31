@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import math
 import random
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -24,8 +24,8 @@ import torch
 
 from gallop.api.metadata import resolved_backend_metadata
 from gallop.api.particle_tuning import (
+    PROBE_PREDICTION_SCOPE,
     tune_particle_count,
-    validate_particle_tuning_context,
 )
 from gallop.api.runner_models import Reporter
 from gallop.core.backends import (
@@ -75,8 +75,6 @@ class RunTuningResolution:
         particle_mode: Requested particle-count mode.
         triton_block_mode: Requested sample-block mode.
         intensity_triton_blocks: Requested intensity-block mode.
-        requested_n_swarms: Configured number of PSO swarms before tuning.
-        requested_swarm_size: Configured fixed particles per swarm.
         resolved_n_swarms: Effective number of PSO swarms for execution.
         resolved_swarm_size: Effective fixed particles per swarm for execution.
         particle_source: How the effective particle population was resolved.
@@ -92,8 +90,6 @@ class RunTuningResolution:
     particle_mode: str
     triton_block_mode: str
     intensity_triton_blocks: str
-    requested_n_swarms: int
-    requested_swarm_size: int
     resolved_n_swarms: int
     resolved_swarm_size: int
     particle_source: TuningSource
@@ -103,11 +99,6 @@ class RunTuningResolution:
     use_resolved_intensity_options: bool
     cache_dir: Path | str | None = None
     warnings: tuple[str, ...] = ()
-
-    @property
-    def requested_particles(self) -> int:
-        """Return the configured total particle count before tuning."""
-        return self.requested_n_swarms * self.requested_swarm_size
 
     @property
     def resolved_particles(self) -> int:
@@ -151,23 +142,34 @@ class RunTuningResolution:
         """Return a compact strict-JSON tuning summary for metadata and snapshots."""
         particle = self.particle_result
         selection = self.triton_selection
+        probe_triton = _probe_triton_summary(particle)
+        run_triton = {
+            "triton_block_s": selection.triton_block_s,
+            "intensity_blocks": list(selection.intensity_blocks),
+            "fast_trig": selection.fast_trig,
+        }
         particle_summary: dict[str, Any] = {
             "requested_mode": self.particle_mode,
-            "requested_n_swarms": self.requested_n_swarms,
-            "requested_swarm_size": self.requested_swarm_size,
-            "requested_particles": self.requested_particles,
-            "selected_n_swarms": self.resolved_n_swarms,
-            "selected_swarm_size": self.resolved_swarm_size,
-            "selected_particles": self.resolved_particles,
             "source": particle.provenance.source.value,
+            "n_swarms": self.resolved_n_swarms,
+            "swarm_size": self.resolved_swarm_size,
+            "total_particles": self.resolved_particles,
             "cache_key": particle.provenance.cache_key,
             "cache_age_seconds": _finite_or_none(particle.provenance.cache_age_seconds),
             "fallback_reason": particle.provenance.fallback_reason,
             "predicted_iteration_seconds": _finite_or_none(
                 particle.predicted_iteration_seconds
             ),
+            "predicted_iteration_scope": PROBE_PREDICTION_SCOPE,
             "predicted_throughput": _finite_or_none(particle.predicted_throughput),
             "peak_memory_bytes": particle.peak_memory_bytes,
+            "stop_reason": particle.stop_reason,
+            "probe_elapsed_seconds": _finite_or_none(particle.probe_elapsed_seconds),
+            "probe_triton": probe_triton,
+            "run_triton": run_triton,
+            "triton_config_matches_run": _triton_config_matches(
+                probe_triton, run_triton
+            ),
             "selected_measurement": _measurement_to_dict(particle.selected_measurement),
             "measurements": _measurements_summary(particle.measurements),
         }
@@ -253,64 +255,70 @@ def resolve_run_tuning(
     particle_auto = particle_mode == "auto_throughput"
     triton_auto = triton_mode == "auto" or intensity_mode == "auto"
     tuning_performed = particle_auto or triton_auto
-    requested_n_swarms = int(settings.n_swarms)
-    requested_swarm_size = int(settings.swarm_size)
-    requested_particles = requested_n_swarms * requested_swarm_size
+    configured_n_swarms = int(settings.n_swarms)
+    configured_swarm_size = int(settings.swarm_size)
     warnings: list[str] = []
-    tune_device: torch.device | None = None
-    if particle_auto:
-        tune_device = validate_particle_tuning_context(settings, resolved_device)
     if tuning_performed:
         _report_phase(reporter, "tuning")
 
     if particle_auto:
-        assert tune_device is not None
-        with _preserve_rng_state():
-            particle_result = tune_particle_count(
-                structure,
-                settings,
-                cache_dir=cache_dir,
-                requested_n_swarms=requested_n_swarms,
-                device=tune_device,
-                dtype=dtype,
-                n_reflections=n_reflections,
-                profile=profile,
-                step=step,
-                learning_rate=learning_rate,
-                force_refresh=force_refresh,
+        try:
+            with _preserve_rng_state():
+                particle_result = tune_particle_count(
+                    structure,
+                    settings,
+                    cache_dir=cache_dir,
+                    requested_n_swarms=configured_n_swarms,
+                    device=resolved_device,
+                    dtype=dtype,
+                    n_reflections=n_reflections,
+                    profile=profile,
+                    step=step,
+                    learning_rate=learning_rate,
+                    force_refresh=force_refresh,
+                )
+        except Exception as exc:
+            reason = f"particle throughput probe failed ({type(exc).__name__}: {exc})"
+            particle_result = _fallback_particle_result(
+                configured_n_swarms,
+                configured_swarm_size,
+                requested_mode=particle_mode,
+                fallback_reason=reason,
             )
         if particle_result.provenance.source is TuningSource.FALLBACK:
+            resolved_n_swarms, resolved_swarm_size = _resolved_swarm_population(
+                particle_result,
+                fallback_swarm_size=configured_swarm_size,
+            )
             reason = (
                 particle_result.provenance.fallback_reason
                 or "particle throughput probe unavailable"
             )
             message = (
                 "Particle-count auto-tuning fell back to the configured population "
-                f"({requested_n_swarms} swarms x {requested_swarm_size} particles per swarm): "
+                f"({resolved_n_swarms} swarms x {resolved_swarm_size} particles per swarm): "
                 f"{reason}"
             )
             warnings.append(message)
             _warn(reporter, message)
-            resolved_n_swarms = requested_n_swarms
-            resolved_swarm_size = requested_swarm_size
         else:
             resolved_n_swarms, resolved_swarm_size = _resolved_swarm_population(
                 particle_result,
-                fallback_swarm_size=requested_swarm_size,
+                fallback_swarm_size=configured_swarm_size,
             )
         particle_source = particle_result.provenance.source
     else:
-        resolved_n_swarms = requested_n_swarms
-        resolved_swarm_size = requested_swarm_size
+        resolved_n_swarms = configured_n_swarms
+        resolved_swarm_size = configured_swarm_size
         particle_source = TuningSource.MANUAL
         particle_result = ParticleTuningResult(
-            selected_particles=requested_particles,
+            selected_particles=configured_n_swarms * configured_swarm_size,
             provenance=TuningProvenance(
                 source=TuningSource.MANUAL,
                 requested_mode=particle_mode,
             ),
-            n_swarms=requested_n_swarms,
-            selected_swarm_size=requested_swarm_size,
+            n_swarms=configured_n_swarms,
+            selected_swarm_size=configured_swarm_size,
         )
 
     if particle_source in (TuningSource.PROBE, TuningSource.CACHE):
@@ -386,8 +394,6 @@ def resolve_run_tuning(
         particle_mode=particle_mode,
         triton_block_mode=triton_mode,
         intensity_triton_blocks=intensity_mode,
-        requested_n_swarms=requested_n_swarms,
-        requested_swarm_size=requested_swarm_size,
         resolved_n_swarms=resolved_n_swarms,
         resolved_swarm_size=resolved_swarm_size,
         particle_source=particle_source,
@@ -431,6 +437,26 @@ def prepare_tuning_for_request(
         tuning_cache_dir=tuning_cache_dir,
     )
     return runner.prepare_tuning(force_refresh=force_refresh)
+
+
+def _fallback_particle_result(
+    configured_n_swarms: int,
+    configured_swarm_size: int,
+    *,
+    requested_mode: str,
+    fallback_reason: str,
+) -> ParticleTuningResult:
+    """Build a clean manual-count fallback result for an automatic particle failure."""
+    return ParticleTuningResult(
+        selected_particles=configured_n_swarms * configured_swarm_size,
+        provenance=TuningProvenance(
+            source=TuningSource.FALLBACK,
+            fallback_reason=fallback_reason,
+            requested_mode=requested_mode,
+        ),
+        n_swarms=configured_n_swarms,
+        selected_swarm_size=configured_swarm_size,
+    )
 
 
 def _resolved_swarm_population(
@@ -803,6 +829,38 @@ def _finite_or_none(value: float | None) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _probe_triton_summary(particle: ParticleTuningResult) -> dict[str, Any] | None:
+    """Return the CUDA kernel block configuration used during particle probing."""
+    if (
+        particle.probe_triton_block_s is None
+        and particle.probe_intensity_blocks is None
+        and particle.probe_fast_trig is None
+    ):
+        return None
+    return {
+        "triton_block_s": particle.probe_triton_block_s,
+        "intensity_blocks": (
+            None
+            if particle.probe_intensity_blocks is None
+            else list(particle.probe_intensity_blocks)
+        ),
+        "fast_trig": particle.probe_fast_trig,
+    }
+
+
+def _triton_config_matches(
+    probe_triton: Mapping[str, Any] | None, run_triton: Mapping[str, Any]
+) -> bool | None:
+    """Return whether the probe-time and run-resolved CUDA kernel configs match."""
+    if probe_triton is None:
+        return None
+    return (
+        probe_triton.get("triton_block_s") == run_triton.get("triton_block_s")
+        and probe_triton.get("intensity_blocks") == run_triton.get("intensity_blocks")
+        and probe_triton.get("fast_trig") == run_triton.get("fast_trig")
+    )
+
+
 def _measurement_to_dict(
     measurement: CandidateMeasurement | None,
 ) -> dict[str, Any] | None:
@@ -817,6 +875,9 @@ def _measurement_to_dict(
             measurement.predicted_iteration_seconds
         ),
         "peak_memory_bytes": measurement.peak_memory_bytes,
+        "sample_count": measurement.sample_count,
+        "step_time_mad_seconds": _finite_or_none(measurement.step_time_mad_seconds),
+        "step_time_range_seconds": _finite_or_none(measurement.step_time_range_seconds),
         "succeeded": bool(measurement.succeeded),
         "failure_reason": measurement.failure_reason,
     }

@@ -74,7 +74,7 @@ class Settings:
     pso_asu: bool = True
     pso_perm: bool = False
     pso_clamp_frac: float = 0.10
-    particle_count_mode: str = "manual"
+    particle_count_mode: str = "auto_throughput"
     auto_max_particles: int = 0
     auto_memory_fraction: float = 0.8
     auto_probe_seconds: float = 30.0

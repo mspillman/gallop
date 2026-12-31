@@ -53,9 +53,13 @@ class CandidateMeasurement:
             (particles per second for particle-count tuning or samples/calls per
             second for block tuning). Ignored when ``succeeded`` is False.
         step_time_seconds: Optional measured local-step or kernel-call duration.
-        predicted_iteration_seconds: Optional predicted full-iteration time
-            derived from the step timing and overhead inputs.
+        predicted_iteration_seconds: Optional predicted
+            local-optimisation-phase time (``n_LO_iters * median_step``) when
+            derived from a local-step measurement.
         peak_memory_bytes: Optional peak memory observed during the probe.
+        sample_count: Number of valid timed samples behind the measurement.
+        step_time_mad_seconds: Optional median absolute deviation of timed steps.
+        step_time_range_seconds: Optional max-minus-min range of timed steps.
         succeeded: Whether the candidate completed timing without error.
         failure_reason: Error description for failed candidates; None on
             successful measurements.
@@ -66,6 +70,9 @@ class CandidateMeasurement:
     step_time_seconds: float | None = None
     predicted_iteration_seconds: float | None = None
     peak_memory_bytes: int | None = None
+    sample_count: int | None = None
+    step_time_mad_seconds: float | None = None
+    step_time_range_seconds: float | None = None
     succeeded: bool = True
     failure_reason: str | None = None
 
@@ -89,6 +96,16 @@ class CandidateMeasurement:
             "predicted_iteration_seconds", self.predicted_iteration_seconds
         )
         _validate_optional_memory_bytes(self.peak_memory_bytes)
+        if self.sample_count is not None and (
+            isinstance(self.sample_count, bool) or self.sample_count <= 0
+        ):
+            raise ValueError("sample_count must be a positive integer when supplied")
+        _validate_optional_nonnegative_seconds(
+            "step_time_mad_seconds", self.step_time_mad_seconds
+        )
+        _validate_optional_nonnegative_seconds(
+            "step_time_range_seconds", self.step_time_range_seconds
+        )
 
     @classmethod
     def failed(
@@ -163,10 +180,12 @@ class ParticleTuningResult:
         selected_measurement: Measurement for the selected candidate, if the
             count came from a probe.
         measurements: All candidate measurements collected during the probe.
-        predicted_iteration_seconds: Predicted full-iteration time for the
-            selected count, if modelled.
-        predicted_throughput: Predicted particles per second for the selected
-            count, if modelled.
+        predicted_iteration_seconds: Predicted local-optimisation-phase time
+            (``n_LO_iters * median_step_seconds``) for the selected count, if
+            modelled.
+        predicted_throughput: Measured per-local-step particles per second for
+            the selected count, consistent with the selected candidate
+            measurement, if modelled.
         peak_memory_bytes: Estimated or measured peak memory for the selected
             count, if known.
         n_swarms: Resolved number of PSO swarms for the selected population.
@@ -174,6 +193,13 @@ class ParticleTuningResult:
             chooses this swarm count.
         selected_swarm_size: Fixed particles per swarm for the selected
             population; ``selected_particles == n_swarms * selected_swarm_size``.
+        stop_reason: Why a particle probe sweep stopped, if it probed.
+        probe_elapsed_seconds: Wall-clock duration of a particle probe sweep,
+            if it probed.
+        probe_triton_block_s: Sample block size used while probing, if probed.
+        probe_intensity_blocks: Intensity CUDA kernel block tuple used while
+            probing, if probed.
+        probe_fast_trig: Intensity fast-trig mode used while probing, if probed.
     """
 
     selected_particles: int
@@ -185,6 +211,11 @@ class ParticleTuningResult:
     peak_memory_bytes: int | None = None
     n_swarms: int | None = None
     selected_swarm_size: int | None = None
+    stop_reason: str | None = None
+    probe_elapsed_seconds: float | None = None
+    probe_triton_block_s: int | None = None
+    probe_intensity_blocks: tuple[int, int, int, int] | None = None
+    probe_fast_trig: bool | None = None
 
     def __post_init__(self) -> None:
         """Validate positive counts, timing estimates and swarm consistency."""
@@ -216,6 +247,26 @@ class ParticleTuningResult:
             "predicted_throughput", self.predicted_throughput
         )
         _validate_optional_memory_bytes(self.peak_memory_bytes)
+        if self.stop_reason is not None and not self.stop_reason:
+            raise ValueError("stop_reason must be non-empty when supplied")
+        _validate_optional_nonnegative_seconds(
+            "probe_elapsed_seconds", self.probe_elapsed_seconds
+        )
+        if self.probe_triton_block_s is not None and (
+            isinstance(self.probe_triton_block_s, bool)
+            or self.probe_triton_block_s <= 0
+        ):
+            raise ValueError(
+                "probe_triton_block_s must be a positive integer when supplied"
+            )
+        if self.probe_intensity_blocks is not None:
+            if len(self.probe_intensity_blocks) != 4 or any(
+                isinstance(value, bool) or value <= 0
+                for value in self.probe_intensity_blocks
+            ):
+                raise ValueError(
+                    "probe_intensity_blocks must contain four positive integers"
+                )
 
 
 @dataclass(frozen=True, slots=True)

@@ -839,10 +839,8 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 f"{resolution.resolved_particles} particles "
                 f"({resolution.resolved_n_swarms} swarms x "
                 f"{resolution.resolved_swarm_size} per swarm; "
-                f"requested {resolution.requested_n_swarms} swarms x "
-                f"{resolution.requested_swarm_size} per swarm; "
                 f"source {resolution.particle_source.value}); "
-                f"triton block {resolution.triton_selection.triton_block_s}, "
+                f"CUDA kernel block {resolution.triton_selection.triton_block_s}, "
                 f"intensity blocks {list(resolution.triton_selection.intensity_blocks)}.",
             )
             pso_payload["swarm_size"] = int(resolution.resolved_swarm_size)

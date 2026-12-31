@@ -148,15 +148,18 @@ class Runner:
         """Resolve automatic tuning once and return the concrete run resolution.
 
         The method is idempotent: repeated calls return the cached resolution
-        unless ``force_refresh`` requests a fresh probe. Manual and default
-        modes perform no probe or cache work and leave settings unchanged.
+        unless ``force_refresh`` requests a fresh probe. Automatic particle
+        tuning optimises per-local-step throughput and falls back to the
+        configured population with warning provenance on CPU, multi-GPU,
+        non-CUDA and probe/runtime failure contexts. Manual particle and
+        manual/default Triton modes perform no probe or cache work.
 
         Args:
             force_refresh: Ignore cached tuning results and recompute.
 
         Returns:
-            Typed :class:`RunTuningResolution` with concrete values and JSON
-            provenance recorded in ``metadata['tuning']``.
+            Typed :class:`RunTuningResolution` with effective concrete values
+            and JSON provenance recorded in ``metadata['tuning']``.
         """
         if self.tuning_resolution is not None and not force_refresh:
             return self.tuning_resolution

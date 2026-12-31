@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 import torch
 
+from gallop.api import particle_tuning as particle_tuning_module
 from gallop.api import run_tuning as run_tuning_module
 from gallop.api import runner as runner_module
-from gallop.api.particle_tuning import ParticleTuningValidationError
 from gallop.api.results import RunResult
 from gallop.api.run_tuning import (
     RunTuningResolution,
@@ -56,7 +56,11 @@ def _settings(**overrides: Any) -> RunSettings:
             "lr": 0.01,
         },
         "calculation": {"reflection_percentage": 100.0},
-        "pso": {"n_swarms": 1, "swarm_size": 4},
+        "pso": {
+            "n_swarms": 1,
+            "swarm_size": 4,
+            "particle_count_mode": "manual",
+        },
         "backend": {
             "backend": "reference",
             "allow_compile": False,
@@ -163,6 +167,13 @@ def _particle_result(
     fallback_reason: str | None = None,
     measurements: tuple[CandidateMeasurement, ...] | None = None,
     selected_measurement: CandidateMeasurement | None = None,
+    predicted_iteration_seconds: float | None = 1.5,
+    predicted_throughput: float | None = None,
+    stop_reason: str | None = "completed",
+    probe_elapsed_seconds: float | None = 0.5,
+    probe_triton_block_s: int | None = None,
+    probe_intensity_blocks: tuple[int, int, int, int] | None = None,
+    probe_fast_trig: bool | None = None,
 ) -> ParticleTuningResult:
     """Build a synthetic particle tuning result with provenance and optional measurements."""
     candidate_measurement = (
@@ -176,6 +187,12 @@ def _particle_result(
             peak_memory_bytes=4096,
         )
     )
+    if predicted_throughput is None:
+        predicted_throughput = (
+            candidate_measurement.throughput
+            if candidate_measurement.succeeded
+            else None
+        )
     return ParticleTuningResult(
         selected_particles=selected_particles,
         provenance=TuningProvenance(
@@ -189,11 +206,16 @@ def _particle_result(
         measurements=(
             (candidate_measurement,) if measurements is None else measurements
         ),
-        predicted_iteration_seconds=1.5,
-        predicted_throughput=float(selected_particles) / 1.5,
+        predicted_iteration_seconds=predicted_iteration_seconds,
+        predicted_throughput=predicted_throughput,
         peak_memory_bytes=4096,
         n_swarms=n_swarms,
         selected_swarm_size=selected_swarm_size,
+        stop_reason=stop_reason,
+        probe_elapsed_seconds=probe_elapsed_seconds,
+        probe_triton_block_s=probe_triton_block_s,
+        probe_intensity_blocks=probe_intensity_blocks,
+        probe_fast_trig=probe_fast_trig,
     )
 
 
@@ -356,12 +378,16 @@ def test_manual_modes_skip_tuners_and_preserve_settings(
     particle = payload["particle"]
     assert isinstance(particle, dict)
     assert particle["source"] == "manual"
-    assert particle["requested_n_swarms"] == 1
-    assert particle["requested_swarm_size"] == 4
-    assert particle["requested_particles"] == 4
-    assert particle["selected_n_swarms"] == 1
-    assert particle["selected_swarm_size"] == 4
-    assert particle["selected_particles"] == 4
+    assert particle["n_swarms"] == 1
+    assert particle["swarm_size"] == 4
+    assert particle["total_particles"] == 4
+    assert "requested_n_swarms" not in particle
+    assert "requested_particles" not in particle
+    assert "selected_n_swarms" not in particle
+    assert particle["predicted_iteration_scope"] == "local_optimisation_phase"
+    assert particle["probe_triton"] is None
+    assert particle["run_triton"]["triton_block_s"] == base_settings.triton_block_s
+    assert particle["triton_config_matches_run"] is None
     triton = payload["triton"]
     assert isinstance(triton, dict)
     assert triton["triton_block_s"] == base_settings.triton_block_s
@@ -387,7 +413,7 @@ def test_default_triton_modes_are_auto_and_fallback_on_cpu(
             "learning_rate_schedule": "constant",
             "lr": 0.01,
         },
-        pso={"n_swarms": 1, "swarm_size": 4},
+        pso={"n_swarms": 1, "swarm_size": 4, "particle_count_mode": "manual"},
         backend={"backend": "reference", "allow_compile": False},
     )
     assert settings.backend.triton_block_mode == "auto"
@@ -432,11 +458,6 @@ def test_particle_auto_applies_resolved_population_and_provenance(
 ) -> None:
     """Auto particle tuning resolves swarms with fixed swarm_size and records provenance."""
     reporter = _RecordingReporter()
-    monkeypatch.setattr(
-        run_tuning_module,
-        "validate_particle_tuning_context",
-        lambda settings, device=None: torch.device("cuda:0"),
-    )
     tune_calls: list[dict[str, Any]] = []
     failed = CandidateMeasurement.failed(1000, "out of memory: simulated")
     selected = CandidateMeasurement(
@@ -488,7 +509,7 @@ def test_particle_auto_applies_resolved_population_and_provenance(
     assert call["settings"] is runner._base_settings
     assert call["cache_dir"] == tmp_path
     assert call["requested_n_swarms"] == 10
-    assert call["device"] == torch.device("cuda:0")
+    assert call["device"] == torch.device("cpu")
     assert call["dtype"] is torch.float32
     assert call["n_reflections"] == runner.n_reflections
     assert call["profile"] is runner.request.profile
@@ -509,18 +530,24 @@ def test_particle_auto_applies_resolved_population_and_provenance(
     assert runner.metadata["tuning"] == payload
     particle = payload["particle"]
     assert isinstance(particle, dict)
-    assert particle["requested_n_swarms"] == 10
-    assert particle["requested_swarm_size"] == 100
-    assert particle["requested_particles"] == 1000
-    assert particle["selected_n_swarms"] == 20
-    assert particle["selected_swarm_size"] == 100
-    assert particle["selected_particles"] == 2000
+    assert particle["n_swarms"] == 20
+    assert particle["swarm_size"] == 100
+    assert particle["total_particles"] == 2000
+    assert "requested_n_swarms" not in particle
+    assert "requested_particles" not in particle
+    assert "selected_n_swarms" not in particle
     assert particle["source"] == "probe"
     assert particle["cache_key"] == "a" * 64
     assert particle["fallback_reason"] is None
+    assert particle["predicted_iteration_scope"] == "local_optimisation_phase"
     assert particle["predicted_iteration_seconds"] == pytest.approx(1.5)
-    assert particle["predicted_throughput"] == pytest.approx(2000.0 / 1.5)
+    assert particle["predicted_throughput"] == pytest.approx(2500.0)
     assert particle["peak_memory_bytes"] == 4096
+    assert particle["stop_reason"] == "completed"
+    assert particle["probe_elapsed_seconds"] == pytest.approx(0.5)
+    assert particle["probe_triton"] is None
+    assert particle["run_triton"]["triton_block_s"] == DEFAULT_SAMPLE_BLOCK_S
+    assert particle["triton_config_matches_run"] is None
     assert particle["selected_measurement"]["candidate"] == 2000
     measurements = particle["measurements"]
     assert measurements["count"] == 2
@@ -544,11 +571,6 @@ def test_particle_auto_fallback_keeps_configured_population_and_warns(
 ) -> None:
     """Particle tuning fallback retains configured settings and emits a warning and provenance."""
     reporter = _RecordingReporter()
-    monkeypatch.setattr(
-        run_tuning_module,
-        "validate_particle_tuning_context",
-        lambda settings, device=None: torch.device("cuda:0"),
-    )
     failed = CandidateMeasurement.failed(1000, "out of memory: simulated")
     result = _particle_result(
         source=TuningSource.FALLBACK,
@@ -595,24 +617,27 @@ def test_particle_auto_fallback_keeps_configured_population_and_warns(
     assert isinstance(particle, dict)
     assert particle["source"] == "fallback"
     assert particle["fallback_reason"] == "probe produced no usable candidate"
-    assert particle["requested_n_swarms"] == 10
-    assert particle["selected_n_swarms"] == 10
-    assert particle["selected_swarm_size"] == 100
-    assert particle["selected_particles"] == 1000
+    assert particle["n_swarms"] == 10
+    assert particle["swarm_size"] == 100
+    assert particle["total_particles"] == 1000
+    assert "requested_n_swarms" not in particle
+    assert "requested_particles" not in particle
+    assert "selected_n_swarms" not in particle
     assert particle["measurements"]["failed"] == 1
 
 
-def test_particle_auto_rejects_cpu_and_multi_gpu_contexts(
+def test_particle_auto_falls_back_on_cpu_and_multi_gpu_contexts(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Automatic particle tuning rejects CPU and multi-GPU execution with clear errors."""
+    """Automatic particle tuning falls back to configured counts on CPU and multi-GPU."""
+    reporter = _RecordingReporter()
 
-    def fail_tune(*args: Any, **kwargs: Any) -> Any:
-        """Fail if tuning is attempted in an unsupported context."""
+    def fail_probe(*args: Any, **kwargs: Any) -> Any:
+        """Fail if unsupported contexts attempt to probe."""
         del args, kwargs
-        raise AssertionError("unsupported contexts must fail before tuning")
+        raise AssertionError("unsupported contexts must not probe")
 
-    monkeypatch.setattr(run_tuning_module, "tune_particle_count", fail_tune)
+    monkeypatch.setattr(particle_tuning_module, "probe_particle_throughput", fail_probe)
     cpu_runner = Runner(
         _request(
             data_dir,
@@ -622,11 +647,23 @@ def test_particle_auto_rejects_cpu_and_multi_gpu_contexts(
                 "swarm_size": 100,
                 "particle_count_mode": "auto_throughput",
             },
-        )
+        ),
+        reporter=reporter,
     )
-    with pytest.raises(ParticleTuningValidationError, match="CUDA"):
-        cpu_runner.prepare_tuning()
+    cpu_resolution = cpu_runner.prepare_tuning()
+    assert cpu_resolution.particle_source is TuningSource.FALLBACK
+    assert cpu_resolution.resolved_particles == 1000
+    assert cpu_resolution.resolved_n_swarms == 10
+    assert cpu_resolution.resolved_swarm_size == 100
+    assert "configured population" in reporter.warnings[0]
+    assert "single CUDA device" in reporter.warnings[0]
+    payload = _strict_json(cpu_resolution.to_dict())
+    assert payload["particle"]["source"] == "fallback"
+    assert payload["particle"]["n_swarms"] == 10
+    assert payload["particle"]["total_particles"] == 1000
+    assert payload["particle"]["fallback_reason"]
 
+    reporter_multi = _RecordingReporter()
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(runner_module, "cuda_arch", lambda _device: "sm_fake")
@@ -642,11 +679,179 @@ def test_particle_auto_rejects_cpu_and_multi_gpu_contexts(
                 "swarm_size": 100,
                 "particle_count_mode": "auto_throughput",
             },
-        )
+        ),
+        reporter=reporter_multi,
     )
     assert multi_runner.use_multi_gpu is True
-    with pytest.raises(ParticleTuningValidationError, match="multi-GPU"):
-        multi_runner.prepare_tuning()
+    multi_resolution = multi_runner.prepare_tuning()
+    assert multi_resolution.particle_source is TuningSource.FALLBACK
+    assert multi_resolution.resolved_particles == 1000
+    assert multi_resolution.resolved_n_swarms == 10
+    assert any("multi-GPU" in warning for warning in reporter_multi.warnings)
+
+
+def test_particle_auto_non_oom_tune_exception_falls_back_with_warning(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unexpected tune exception becomes fallback provenance instead of failing the run."""
+    reporter = _RecordingReporter()
+
+    def fail_tune(*args: Any, **kwargs: Any) -> Any:
+        """Simulate an unexpected non-OOM tuning failure."""
+        del args, kwargs
+        raise RuntimeError("CUDA kernel launch failed")
+
+    monkeypatch.setattr(run_tuning_module, "tune_particle_count", fail_tune)
+    runner = Runner(
+        _request(
+            data_dir,
+            pso={
+                "n_swarms": 10,
+                "swarm_size": 100,
+                "particle_count_mode": "auto_throughput",
+            },
+        ),
+        reporter=reporter,
+    )
+    resolution = runner.prepare_tuning()
+    assert resolution.particle_source is TuningSource.FALLBACK
+    assert resolution.resolved_n_swarms == 10
+    assert resolution.resolved_swarm_size == 100
+    assert runner.settings.swarm_size == 100
+    assert any("CUDA kernel launch failed" in warning for warning in reporter.warnings)
+    payload = _strict_json(resolution.to_dict())
+    assert payload["particle"]["source"] == "fallback"
+    assert payload["particle"]["n_swarms"] == 10
+
+
+def test_default_particle_auto_falls_back_on_cpu_with_warning(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RunSettings defaults enable particle auto and fall back on CPU without raising."""
+    reporter = _RecordingReporter()
+
+    def fail_tune(*args: Any, **kwargs: Any) -> Any:
+        """Fail if the CPU fallback path attempts to probe."""
+        del args, kwargs
+        raise AssertionError("CPU auto fallback must not probe")
+
+    monkeypatch.setattr(run_tuning_module, "tune_particle_count", fail_tune)
+    defaults = RunSettings(
+        run={"n_GALLOP_iters": 1, "device": "cpu", "seed": 123},
+        optimiser={
+            "find_lr": False,
+            "n_LO_iters": 1,
+            "n_cooldown": 1,
+            "learning_rate_schedule": "constant",
+            "lr": 0.01,
+        },
+        pso={"n_swarms": 2, "swarm_size": 4},
+        backend={"backend": "reference", "allow_compile": False},
+    )
+    assert defaults.pso.particle_count_mode == "auto_throughput"
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=defaults,
+            save_cif=False,
+            save_trajectories=False,
+        ),
+        reporter=reporter,
+    )
+    resolution = runner.prepare_tuning()
+    assert resolution.particle_mode == "auto_throughput"
+    assert resolution.particle_source is TuningSource.FALLBACK
+    assert resolution.resolved_n_swarms == 2
+    assert resolution.resolved_swarm_size == 4
+    assert any(
+        "Particle-count auto-tuning fell back" in warning
+        for warning in reporter.warnings
+    )
+    payload = _strict_json(resolution.to_dict())
+    assert payload["particle"]["source"] == "fallback"
+    assert payload["particle"]["n_swarms"] == 2
+    assert payload["particle"]["total_particles"] == 8
+
+
+def test_particle_probe_triton_config_is_recorded_and_compared_with_run(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Particle provenance records probe and run CUDA kernel block configurations."""
+    reporter = _RecordingReporter()
+    selected = CandidateMeasurement(
+        candidate=2000,
+        throughput=2500.0,
+        step_time_seconds=0.4,
+        predicted_iteration_seconds=2.0,
+        peak_memory_bytes=8192,
+    )
+    result = _particle_result(
+        source=TuningSource.PROBE,
+        selected_particles=2000,
+        selected_swarm_size=100,
+        n_swarms=20,
+        selected_measurement=selected,
+        measurements=(selected,),
+        probe_triton_block_s=128,
+        probe_intensity_blocks=(128, 16, 128, 8),
+        probe_fast_trig=True,
+    )
+    monkeypatch.setattr(
+        run_tuning_module, "tune_particle_count", lambda *a, **k: result
+    )
+    selection = _triton_selection(
+        block_s=64,
+        intensity_blocks=(32, 8, 64, 4),
+        fast_trig=False,
+        source=TuningSource.PROBE,
+    )
+
+    def allow_probe(**kwargs: Any) -> None:
+        """Permit the active Triton probe path."""
+        del kwargs
+        return None
+
+    monkeypatch.setattr(
+        run_tuning_module, "_triton_probe_unavailable_reason", allow_probe
+    )
+    monkeypatch.setattr(
+        run_tuning_module, "resolve_triton_blocks", lambda inputs, **k: selection
+    )
+    runner = Runner(
+        _request(
+            data_dir,
+            pso={
+                "n_swarms": 10,
+                "swarm_size": 100,
+                "particle_count_mode": "auto_throughput",
+            },
+            backend={
+                "backend": "reference",
+                "allow_compile": False,
+                "triton_block_s": 128,
+                "triton_block_mode": "auto",
+                "intensity_triton_blocks": "auto",
+            },
+        ),
+        reporter=reporter,
+    )
+    resolution = runner.prepare_tuning()
+    payload = _strict_json(resolution.to_dict())
+    particle = payload["particle"]
+    assert particle["probe_triton"] == {
+        "triton_block_s": 128,
+        "intensity_blocks": [128, 16, 128, 8],
+        "fast_trig": True,
+    }
+    assert particle["run_triton"] == {
+        "triton_block_s": 64,
+        "intensity_blocks": [32, 8, 64, 4],
+        "fast_trig": False,
+    }
+    assert particle["triton_config_matches_run"] is False
+    assert payload["triton"]["triton_block_s"] == 64
 
 
 def test_triton_auto_resolves_once_and_forwards_to_local_loop(

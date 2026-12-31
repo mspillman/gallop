@@ -13,6 +13,8 @@ from typing import Literal
 from gallop.tuning.results import CandidateMeasurement
 
 DEFAULT_PLATEAU_TOLERANCE = 0.05
+SELECTION_ALGORITHM_VERSION = "smallest-within-tolerance-v1"
+MIN_SELECTION_SAMPLES = 3
 
 
 def select_plateau_candidate(
@@ -22,11 +24,12 @@ def select_plateau_candidate(
 ) -> CandidateMeasurement | None:
     """Choose the smallest successful candidate within tolerance of peak throughput.
 
-    Failed candidates are ignored. A successful candidate qualifies when its
-    throughput is at least ``(1 - tolerance)`` times the maximum throughput
-    among successful candidates; the qualifying candidate with the smallest
-    candidate value wins, preferring the higher throughput if the same
-    candidate value appears more than once.
+    Failed candidates and successful candidates measured with fewer than
+    :data:`MIN_SELECTION_SAMPLES` timed samples are ignored. A successful
+    candidate qualifies when its throughput is at least ``(1 - tolerance)``
+    times the maximum throughput among eligible successful candidates; the
+    qualifying candidate with the smallest candidate value wins, preferring the
+    higher throughput if the same candidate value appears more than once.
 
     Args:
         measurements: Candidate measurements in any order.
@@ -42,7 +45,15 @@ def select_plateau_candidate(
     """
     if not math.isfinite(tolerance) or tolerance < 0.0 or tolerance > 1.0:
         raise ValueError("tolerance must be a finite number between 0 and 1")
-    successful = [measurement for measurement in measurements if measurement.succeeded]
+    successful = [
+        measurement
+        for measurement in measurements
+        if measurement.succeeded
+        and (
+            measurement.sample_count is None
+            or measurement.sample_count >= MIN_SELECTION_SAMPLES
+        )
+    ]
     if not successful:
         return None
     maximum = max(measurement.throughput for measurement in successful)
@@ -129,10 +140,12 @@ def predict_iteration_seconds(
     pso_overhead_seconds: float = 0.0,
     host_overhead_seconds: float = 0.0,
 ) -> float:
-    """Predict full-iteration time from local-step timing and overhead inputs.
+    """Predict local-optimisation-phase time from local-step timing and overheads.
 
     Implements ``n_local_iterations * local_step_seconds +
-    pso_overhead_seconds + host_overhead_seconds``.
+    pso_overhead_seconds + host_overhead_seconds``. Particle-throughput tuning
+    calls this with overheads left at zero because PSO overhead is negligible
+    for the per-local-step objective.
 
     Args:
         local_step_seconds: Measured duration of one local-optimiser step for

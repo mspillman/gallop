@@ -49,14 +49,15 @@ adapters are removed rather than aliased. See the migration table in
 
 ### Added
 
-- **Particle-count throughput auto-tuning:** opt-in `pso.particle_count_mode
-  = "auto_throughput"` probes the real local-optimisation path for a
-  single CUDA device, selects the smallest candidate within the throughput
-  plateau, keeps particles per swarm (`swarm_size`) fixed, selects the number
-  of swarms (`n_swarms`) in whole-swarm multiples, and records cache/fallback
-  provenance. It includes memory/time/OOM handling, `auto_max_particles`,
-  `auto_memory_fraction`, `auto_probe_seconds`, workspace tuning cache, and a
-  standalone `tests/tools/throughput_probe.py`.
+- **Particle-count throughput auto-tuning:** default
+  `pso.particle_count_mode="auto_throughput"` (Manual remains selectable)
+  probes the real local-optimisation path for a single CUDA device, selects on
+  per-local-step throughput, keeps particles per swarm (`swarm_size`) fixed,
+  selects the number of swarms (`n_swarms`) in whole-swarm multiples, and
+  records cache/fallback provenance. It includes robust multi-sample timing,
+  memory/time/OOM handling, `auto_max_particles`, `auto_memory_fraction`,
+  `auto_probe_seconds`, workspace tuning cache, and a standalone
+  `tests/tools/throughput_probe.py`.
 - **Triton kernel block auto-tuning:** `backend.triton_block_mode = "auto"`
   and `backend.intensity_triton_blocks = "auto"` are now the defaults and tune
   fused geometry/restraint/ZM and intensity block sizes (fast- and
@@ -73,23 +74,54 @@ adapters are removed rather than aliased. See the migration table in
 
 ### Changed
 
+- **Particle auto defaults and semantics:** `pso.particle_count_mode` now
+  defaults to `"auto_throughput"` in `RunSettings`, frozen `Settings`,
+  `Default.json`, schema metadata, tests and docs; Manual remains selectable.
+  Automatic resolution optimises strictly per-local-step throughput
+  (`candidate_particles / median_step_seconds`), probes a fixed whole-swarm
+  grid independent of hidden manual `n_swarms`, and reports effective
+  `n_swarms`/`swarm_size`/`total_particles` without requested-versus-selected
+  particle fields. `predicted_iteration_seconds` is explicitly labelled as a
+  local-optimisation-phase estimate (`n_LO_iters × median_step_seconds`), PSO
+  overhead probing is removed from the probe path, and
+  `predicted_throughput` equals the selected candidate's per-step
+  particles/second. CPU, multi-GPU and unsupported contexts emit a
+  non-blocking UI warning and resolve to the configured counts with fallback
+  provenance instead of blocking validation/launch/estimate. The particle cache
+  layer payload version is bumped to 3, selection constants/algorithm and
+  generator versions are included in the key, and schema metadata returns
+  friendly `option_labels` with CUDA-kernel wording for tuning enums.
 - **Triton auto defaults:** `backend.triton_block_mode` and
   `backend.intensity_triton_blocks` now default to `"auto"` in `RunSettings`,
   the frozen runtime `Settings`, `Default.json` and UI metadata. Manual/default
   overrides remain selectable and unchanged; CPU, reference, no-Triton and
   multi-GPU runs resolve auto modes to tested defaults with fallback
   provenance and warnings.
-- **Particle auto semantics:** automatic particle population tuning now keeps
-  particles per swarm (`swarm_size`) fixed and selects the resolved number of
-  swarms (`n_swarms`) in whole-swarm multiples, instead of keeping `n_swarms`
-  fixed and changing `swarm_size`. Tuning results, run-preflight provenance,
-  caches, UI summaries and the browser monitor now report requested versus
-  selected swarm counts, fixed per-swarm size and total particles. The particle
-  tuning cache layer/payload version changed, so old semantically different
-  entries are not reused.
+- **Particle auto swarm-count semantics:** automatic particle population
+  tuning keeps particles per swarm (`swarm_size`) fixed and selects the
+  resolved number of swarms (`n_swarms`) in whole-swarm multiples. Tuning
+  results, run-preflight provenance, caches and settings summaries now report
+  only effective `n_swarms`, `swarm_size` and `total_particles` (Manual and
+  fallback report the configured counts as effective), without
+  requested-versus-selected particle fields. The particle tuning cache
+  layer/payload version changed, so old semantically different entries are not
+  reused.
 
 ### Fixed
 
+- **Particle tuning estimator correctness:** structure fingerprints are now
+  content-only and exclude Z-matrix/input filenames and absolute paths, so
+  estimates staged in temporary directories reuse cache entries in worker run
+  directories; backend metadata in the particle cache key ignores process-local
+  disable flags and includes all Triton/backend settings; changing hidden
+  `n_swarms` no longer changes candidates, keys or selection; the knife-edge
+  single-pair plateau stop is replaced with running-best confirmed plateau
+  detection; low-sample/truncated candidates (<3 samples) are rejected; memory
+  growth is pre-estimated before oversized allocations; non-OOM probe/runtime
+  failures return a clean fallback; and selected count/timing always refer to
+  one actual in-bounds candidate. Particle provenance now records stop reason,
+  probe elapsed time, sample count/dispersion, and probe versus run CUDA kernel
+  block configurations.
 - **Browser UI audit hardening:** streaming upload-size enforcement before
   buffering, Host/Origin validation and `nosniff` headers, exception-safe run
   supervision/finalisation, atomic workspace draft/upload index updates,

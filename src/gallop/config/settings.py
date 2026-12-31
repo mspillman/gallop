@@ -285,11 +285,13 @@ class ParticleSwarmSettings(_TypedSection):
         ),
     )
     particle_count_mode: Literal["manual", "auto_throughput"] = Field(
-        default="manual",
+        default="auto_throughput",
         description=(
-            "Particle-count selection mode: manual uses the configured swarms "
-            "and particles per swarm; auto_throughput measures throughput and "
-            "selects the number of swarms while keeping particles per swarm fixed."
+            "Particle-count selection mode: auto_throughput measures per-local-step "
+            "throughput and selects the number of swarms while keeping particles per "
+            "swarm fixed (falling back to the configured counts when no single CUDA "
+            "device is available); manual uses the configured swarms and particles "
+            "per swarm."
         ),
     )
     auto_max_particles: int = Field(
@@ -337,17 +339,17 @@ class BackendSettings(_TypedSection):
     triton_block_mode: Literal["manual", "auto"] = Field(
         default="auto",
         description=(
-            "Block-size selection for fused geometry, restraint and Z-matrix "
-            "Triton kernels: auto selects a block size for this structure and "
-            "device, while manual uses triton_block_s."
+            "Block-size selection for fused geometry, restraint and Z-matrix CUDA "
+            "kernels: auto selects a block size for this structure and device, "
+            "while manual uses triton_block_s."
         ),
     )
     intensity_triton_blocks: Literal["default", "auto"] = Field(
         default="auto",
         description=(
-            "Block-size selection for intensity Triton kernels: auto selects "
-            "block sizes for this structure and device, while default uses the "
-            "tested constants."
+            "Block-size selection for intensity CUDA kernels: auto selects block "
+            "sizes for this structure and device, while default uses the tested "
+            "constants."
         ),
     )
     allow_compile: bool = True

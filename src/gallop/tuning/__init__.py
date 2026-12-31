@@ -21,6 +21,8 @@ from gallop.tuning.results import (
 )
 from gallop.tuning.selection import (
     DEFAULT_PLATEAU_TOLERANCE,
+    MIN_SELECTION_SAMPLES,
+    SELECTION_ALGORITHM_VERSION,
     derive_swarm_count,
     predict_iteration_seconds,
     round_particles_to_swarm_size_multiple,
@@ -30,7 +32,9 @@ from gallop.tuning.selection import (
 __all__ = [
     "CandidateMeasurement",
     "DEFAULT_PLATEAU_TOLERANCE",
+    "MIN_SELECTION_SAMPLES",
     "ParticleTuningResult",
+    "SELECTION_ALGORITHM_VERSION",
     "TUNING_CACHE_SCHEMA_VERSION",
     "TritonBlockTuningResult",
     "TuningCache",

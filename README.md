@@ -136,33 +136,47 @@ This starts a local FastAPI server on `127.0.0.1` and opens the browser UI unles
 
 See **[ui/README.md](ui/README.md)** for the current interface guide, screens, workspace layout, command-line flags, development setup and remote-access notes.
 
-#### **Auto-tuning particle count and Triton blocks in the browser UI**
+#### **Auto-tuning particle count and CUDA kernel blocks in the browser UI**
 
 Run settings expose tuning modes in addition to manual values; manual/default
-overrides always win. Triton block auto-tuning is the default for both Triton
-block modes, while automatic particle-count tuning is opt-in:
+overrides always win. Both particle-count auto-tuning and CUDA kernel block
+auto-tuning are enabled by default:
 
-- `pso.particle_count_mode = auto_throughput` (manual remains the default)
-  measures particles per second for the current structure, settings and single
-  CUDA device, keeps particles per swarm (`swarm_size`) fixed and selects the
-  resolved number of swarms (`n_swarms`) in whole-swarm multiples. Automatic
-  particle count is blocked on CPU and multi-GPU runs, and v1 does not add
-  internal local-step chunking or multi-GPU tuning.
+- `pso.particle_count_mode = auto_throughput` (the default; `manual` remains
+  selectable) optimises per-local-optimiser-step throughput
+  (`candidate_particles / median_step_seconds`) for the current structure,
+  settings and single CUDA device. It probes a fixed whole-swarm grid
+  independent of the hidden manual `n_swarms`, keeps particles per swarm
+  (`swarm_size`) fixed and selects the smallest candidate within 5% of the
+  observed maximum per-step throughput. On CPU, multi-GPU or unsupported
+  contexts, and on any probe/runtime failure, it falls back to the configured
+  counts with a non-blocking warning and fallback provenance. In Auto mode the
+  manual `n_swarms` value is ignored for candidates, cache keys and selection;
+  v1 does not add internal local-step chunking or multi-GPU tuning.
 - `backend.triton_block_mode = auto` and
   `backend.intensity_triton_blocks = auto` are the defaults and tune fused
-  Triton kernel block sizes for this structure and device. Manual sample blocks
+  CUDA kernel block sizes for this structure and device. Manual sample blocks
   and tested-default intensity blocks remain selectable; on CPU, reference
   backends or unsupported hardware auto falls back to tested defaults with
   warnings.
 
 Setup provides **Estimate throughput** and **Recompute** actions that resolve the
 current draft without launching a run or changing the draft, showing the
-measured candidate table, selected value, source (manual/cache/probe/fallback),
-cache key/age, predicted iteration time, throughput, peak memory and per-family
-Triton blocks. Probe results are cached under the workspace `tuning_cache/`
-directory; resolved concrete values and provenance are frozen into the run
-snapshot at preparation/launch. The run monitor shows a tuning preparation phase
-and a persistent provenance panel with any fallback warnings.
+measured candidate table, active effective population, source
+(manual/cache/probe/fallback), cache key/age, local-optimisation-phase predicted
+time, per-step throughput, peak memory, sample counts/dispersion, stop reason,
+probe versus run CUDA kernel blocks and per-family blocks. Probe results are
+cached under the workspace `tuning_cache/` using content-only structure
+fingerprints, deterministic backend metadata and all Triton/backend settings, so
+an estimate is reusable by the actual run when settings match and any
+Triton/backend setting change invalidates it. Resolved concrete values and
+provenance are frozen into the run snapshot at preparation/launch; the
+particle probe is measured with the configured sample block and default
+intensity blocks, so when automatic Triton block resolution later selects
+different blocks both the probe and run block configurations are recorded and
+compared (`triton_config_matches_run`). The run
+monitor shows a tuning preparation phase and a persistent provenance panel with
+any fallback warnings.
 
 ### **Run _GALLOP_ via Python scripts / Jupyter notebooks**
 

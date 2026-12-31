@@ -122,7 +122,7 @@ focus rings.
 | **Start** | `/` | New run, packaged examples (open in Setup or solve immediately with defaults), system readiness and recent runs. |
 | **Setup — Data** | `/setup/data` | Program cards for DASH, GSAS-II, TOPAS and SHELX; drag-and-drop and labelled keyboard upload controls; role table with hashes/sizes; content-bound GSAS `.gpx` trust acknowledgement; observed-pattern preview (DASH and GSAS-II) and dataset statistics; optional `.dbf` role; no same-name overwrite. |
 | **Setup — Structure** | `/setup/structure` | Display name, temperature, Remove-H toggle, H-torsion conflict resolution, live cell/space-group and fragment DoF summary, duplicate Z-matrix and structured restraint editor. |
-| **Setup — Run settings** | `/setup/settings` | Preset selector with diff preview modal (including launch-option diffs), Standard/Advanced/Expert disclosure, changed-field markers, section reset, run plan, device cards and multi-GPU split, resolved backend preview, optimiser/LR controls (profile χ² optimisation is DASH-only), particle-count/Triton auto-tuning settings, PSO and compile options, and a Tuning estimate panel with Estimate throughput / Recompute actions, candidate table and provenance. |
+| **Setup — Run settings** | `/setup/settings` | Preset selector with diff preview modal (including launch-option diffs), Standard/Advanced/Expert disclosure, changed-field markers, section reset, run plan, device cards and multi-GPU split, resolved backend preview, optimiser/LR controls (profile χ² optimisation is DASH-only), particle-count/CUDA kernel auto-tuning settings, PSO and compile options, and a Tuning estimate panel with Estimate throughput / Recompute actions, candidate table and provenance. |
 | **Setup — Review & launch** | `/setup/review` | Blocking issues, per-file GSAS `.gpx` acknowledgement, input hashes, structure snapshot, run plan, tuning status (configured modes versus resolved values/source when an estimate is available), hardware/backend notes, warnings, settings diff, save preset and launch (automatically queues behind an active run). |
 | **Runs** | `/runs`, `/runs/:id` | Active/queue and history tabs, search/filter, compare cart (2–4 runs), cancel/delete confirmations, rerun, duplicate, archive download, live SSE monitor with reconnect and snapshot fallback, tuning phase and provenance panel (requested modes, resolved values, cache/fallback warnings), convergence/event timeline, OOM recovery and logs. |
 | **Results** | `/results/:id` | Metric tiles; Structure (vendored 3Dmol.js viewer + text fallback), Convergence, Swarms, Profile (DASH profile χ²; static extracted GSAS-II `.gpx` profile), Iterations and Files tabs; provenance drawer with downloads. |
@@ -168,19 +168,26 @@ focus rings.
 - **Tuning preflight and provenance:** `POST /api/v1/workspaces/{id}/tuning/estimate`
   accepts `{draft, force_refresh}` and returns the resolved tuning summary,
   warnings and effective settings summary without launching a run or mutating
-  the draft. Manual/default overrides always win; Triton block auto-tuning is
-  the default for both Triton block modes. Auto particle count
-  (`pso.particle_count_mode=auto_throughput`, opt-in) requires a single CUDA
-  device (blocked on CPU/multi-GPU), keeps particles per swarm (`swarm_size`)
-  fixed and selects the number of swarms (`n_swarms`); v1 does not implement
-  internal step chunking or multi-GPU tuning. Auto Triton blocks
+  the draft. Manual overrides always win; particle-count auto-tuning and CUDA
+  kernel block auto-tuning are both default. Auto particle count
+  (`pso.particle_count_mode=auto_throughput`) optimises per-local-step
+  throughput on a single CUDA device, probes a fixed whole-swarm grid
+  independent of the hidden manual `n_swarms`, keeps particles per swarm
+  (`swarm_size`) fixed and selects the number of swarms (`n_swarms`); on CPU,
+  multi-GPU or probe failure it falls back to configured counts with a
+  non-blocking warning. v1 does not implement internal step chunking or
+  multi-GPU tuning. Auto CUDA kernel blocks
   (`backend.triton_block_mode=auto`, `backend.intensity_triton_blocks=auto`)
   tune fused kernels and fall back to tested defaults with warnings on
   unsupported hardware/backends. Probe results are cached under
-  `<workspace>/tuning_cache/`; resolved concrete values and provenance (source,
-  cache key/age, fallback reason, timings and memory) are recorded in
-  `metadata.tuning`, `provenance.metadata.tuning`, `settings_summary` and the
-  run snapshot at preparation/launch.
+  `<workspace>/tuning_cache/` with content-only structure fingerprints,
+  deterministic backend metadata and all Triton/backend settings, so estimates
+  are reusable by matching runs and Triton/backend changes invalidate them.
+  Resolved effective values and provenance (source, cache key/age, fallback
+  reason, stop reason, probe/run kernel blocks, sample dispersion, timings and
+  memory) are recorded in `metadata.tuning`,
+  `provenance.metadata.tuning`, `settings_summary` and the run snapshot at
+  preparation/launch.
 - **Backend preview:** capabilities mirror `Runner._build_metadata` so hardware
   and review screens show requested vs resolved backend, device, compile and
   Triton availability with concrete blocking errors.
@@ -246,11 +253,13 @@ while idle.
 - Compare accepts 2–4 runs; the UI and backend both enforce the limit.
 - Upload size is capped at 50 MB per file.
 - Presets marked illustrative are not domain-approved scientific presets.
-- Automatic particle-count tuning supports single CUDA devices only; CPU and
-  multi-GPU auto population are blocked and must use manual mode. v1 auto
-  population keeps particles per swarm (`swarm_size`) fixed and selects the
-  number of swarms (`n_swarms`), and does not implement internal local-step
-  chunking or multi-GPU tuning. Triton block auto-tuning (the default) falls
-  back to tested defaults on unsupported hardware/backends.
+- Automatic particle-count tuning supports single CUDA devices only; on CPU,
+  multi-GPU, other unsupported contexts or probe failure auto population falls
+  back to the configured counts with a non-blocking warning and fallback
+  provenance. v1 auto population keeps particles per swarm (`swarm_size`)
+  fixed and selects the number of swarms (`n_swarms`), and does not implement
+  internal local-step chunking or multi-GPU tuning. CUDA kernel block
+  auto-tuning (the default) falls back to tested defaults on unsupported
+  hardware/backends.
 - Frontend types are hand-maintained against the Pydantic API models rather
   than generated from OpenAPI.

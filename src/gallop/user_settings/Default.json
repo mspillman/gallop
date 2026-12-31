@@ -64,7 +64,7 @@
             "pso_asu": true,
             "pso_perm": false,
             "pso_clamp_frac": 0.1,
-            "particle_count_mode": "manual",
+            "particle_count_mode": "auto_throughput",
             "auto_max_particles": 0,
             "auto_memory_fraction": 0.8,
             "auto_probe_seconds": 30.0

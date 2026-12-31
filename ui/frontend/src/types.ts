@@ -248,6 +248,7 @@ export interface SettingsFieldMeta {
   max?: number | null;
   step?: number | null;
   options?: (string | null)[] | null;
+  option_labels?: Record<string, string> | null;
   default: any;
 }
 

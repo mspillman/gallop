@@ -253,15 +253,24 @@ def _tuning_issues(
         uses_multi_gpu = settings.run.device == "multi"
         resolved_device = preview.device
         is_cuda = resolved_device is not None and resolved_device.startswith("cuda")
+        configured_swarms = int(settings.pso.n_swarms)
+        configured_swarm_size = int(settings.pso.swarm_size)
+        configured_total = configured_swarms * configured_swarm_size
+        fallback_note = (
+            "The configured particle counts "
+            f"({configured_swarms} swarms x {configured_swarm_size} particles per swarm "
+            f"= {configured_total} particles) will be used."
+        )
         if uses_multi_gpu:
             message = (
                 "Automatic particle-count tuning requires a single CUDA device; "
-                "this run is configured for multi-GPU execution."
+                "this run is configured for multi-GPU execution. " + fallback_note
             )
         elif not is_cuda:
             message = (
                 "Automatic particle-count tuning requires a single CUDA device; "
-                f"this run resolves to {resolved_device or 'an unavailable device'}."
+                f"this run resolves to {resolved_device or 'an unavailable device'}. "
+                + fallback_note
             )
         else:
             message = ""
@@ -269,12 +278,12 @@ def _tuning_issues(
             issues.append(
                 Issue(
                     path="pso.particle_count_mode",
-                    severity="error",
+                    severity="warning",
                     code="particle_tuning_unsupported",
                     message=message,
                     action=(
-                        "Use Manual particle count mode, or select a single CUDA "
-                        "device for this run."
+                        "Select a single CUDA device to enable particle-count "
+                        "probing, or switch particle count mode to Manual."
                     ),
                 )
             )
