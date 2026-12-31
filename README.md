@@ -136,6 +136,30 @@ This starts a local FastAPI server on `127.0.0.1` and opens the browser UI unles
 
 See **[ui/README.md](ui/README.md)** for the current interface guide, screens, workspace layout, command-line flags, development setup and remote-access notes.
 
+#### **Auto-tuning particle count and Triton blocks in the browser UI**
+
+Run settings expose opt-in tuning modes in addition to manual values (manual
+remains the default and always wins):
+
+- `pso.particle_count_mode = auto_throughput` measures particles per second for
+  the current structure, settings and single CUDA device, keeps `n_swarms`
+  fixed and derives the resolved `swarm_size`. Automatic particle count is
+  blocked on CPU and multi-GPU runs, and v1 does not add internal local-step
+  chunking or multi-GPU tuning.
+- `backend.triton_block_mode = auto` and
+  `backend.intensity_triton_blocks = auto` tune fused Triton kernel block sizes
+  for this structure and device. On CPU, reference backends or unsupported
+  hardware they fall back to tested defaults with warnings.
+
+Setup provides **Estimate throughput** and **Recompute** actions that resolve the
+current draft without launching a run or changing the draft, showing the
+measured candidate table, selected value, source (manual/cache/probe/fallback),
+cache key/age, predicted iteration time, throughput, peak memory and per-family
+Triton blocks. Probe results are cached under the workspace `tuning_cache/`
+directory; resolved concrete values and provenance are frozen into the run
+snapshot at preparation/launch. The run monitor shows a tuning preparation phase
+and a persistent provenance panel with any fallback warnings.
+
 ### **Run _GALLOP_ via Python scripts / Jupyter notebooks**
 
 #### **Cloud operation:**

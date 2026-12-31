@@ -18,9 +18,11 @@ import type {
   RunSnapshot,
   SettingsSchema,
   SystemInfo,
+  TuningEstimateResponse,
   ValidationResult,
   WorkspaceOverview,
 } from './types';
+import { tuningDraftKey, type StoredTuningEstimate } from './tuning';
 import { changedSettingsPaths, deepClone, valuesEqual } from './utils';
 
 export interface ToastItem {
@@ -91,6 +93,12 @@ interface AppStateValue {
   refreshValidation: () => Promise<void>;
   flushSave: () => Promise<void>;
 
+  tuningEstimate: StoredTuningEstimate | null;
+  tuningEstimateLoading: boolean;
+  tuningEstimateError: string | null;
+  tuningEstimateIssues: Issue[];
+  estimateTuning: (forceRefresh?: boolean) => Promise<void>;
+
   activeRun: RunSnapshot | null;
   refreshActiveRun: () => Promise<void>;
 }
@@ -124,6 +132,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [activeRun, setActiveRun] = useState<RunSnapshot | null>(null);
+  const [tuningEstimate, setTuningEstimate] = useState<StoredTuningEstimate | null>(null);
+  const [tuningEstimateLoading, setTuningEstimateLoading] = useState(false);
+  const [tuningEstimateError, setTuningEstimateError] = useState<string | null>(null);
+  const [tuningEstimateIssues, setTuningEstimateIssues] = useState<Issue[]>([]);
 
   const draftRef = useRef<Draft | null>(null);
   const versionRef = useRef<number | null>(null);
@@ -136,6 +148,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const draftWorkspaceRef = useRef<string | null>(null);
   const workspaceLoadSeq = useRef(0);
   const workspaceSwitchSeq = useRef(0);
+  const tuningEstimateSeq = useRef(0);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((current) => current.filter((item) => item.id !== id));
@@ -246,6 +259,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         validateTimer.current = null;
       }
       invalidateValidation();
+      tuningEstimateSeq.current += 1;
+      setTuningEstimate(null);
+      setTuningEstimateLoading(false);
+      setTuningEstimateError(null);
+      setTuningEstimateIssues([]);
       setSavingState('idle');
       setSaveError(null);
       setSaveIssues([]);
@@ -550,6 +568,45 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (ws && current) await validateDraft(ws, current);
   }, [validateDraft]);
 
+  /**
+   * Request a preflight tuning estimate for the current workspace draft.
+   *
+   * Responses are ignored when a newer request starts, the workspace changes,
+   * or the draft was edited while the request was in flight. The estimate call
+   * never mutates or saves the draft.
+   */
+  const estimateTuning = useCallback(async (forceRefresh = false): Promise<void> => {
+    const ws = workspaceIdRef.current;
+    const current = draftRef.current;
+    if (!ws || !current) return;
+    const seq = tuningEstimateSeq.current + 1;
+    tuningEstimateSeq.current = seq;
+    const draftKey = tuningDraftKey(current);
+    setTuningEstimateLoading(true);
+    setTuningEstimateError(null);
+    setTuningEstimateIssues([]);
+    try {
+      const response: TuningEstimateResponse = await api.estimateTuning(ws, current, forceRefresh);
+      if (tuningEstimateSeq.current !== seq) return;
+      if (workspaceIdRef.current !== ws) return;
+      const latest = draftRef.current;
+      if (!latest || tuningDraftKey(latest) !== draftKey) return;
+      setTuningEstimate({ workspaceId: ws, draftKey, response });
+    } catch (error) {
+      if (tuningEstimateSeq.current !== seq) return;
+      if (workspaceIdRef.current !== ws) return;
+      if (error instanceof ApiError) {
+        setTuningEstimateError(error.message);
+        setTuningEstimateIssues(error.issues ?? []);
+      } else {
+        setTuningEstimateError(error instanceof Error ? error.message : 'Could not estimate tuning.');
+        setTuningEstimateIssues([]);
+      }
+    } finally {
+      if (tuningEstimateSeq.current === seq) setTuningEstimateLoading(false);
+    }
+  }, []);
+
   const setWorkspaceId = useCallback(
     (id: string) => {
       if (id === workspaceIdRef.current) {
@@ -709,6 +766,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       resetDraft,
       refreshValidation,
       flushSave,
+      tuningEstimate,
+      tuningEstimateLoading,
+      tuningEstimateError,
+      tuningEstimateIssues,
+      estimateTuning,
       activeRun,
       refreshActiveRun,
     }),
@@ -750,6 +812,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       resetDraft,
       refreshValidation,
       flushSave,
+      tuningEstimate,
+      tuningEstimateLoading,
+      tuningEstimateError,
+      tuningEstimateIssues,
+      estimateTuning,
       activeRun,
       refreshActiveRun,
     ],

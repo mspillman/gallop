@@ -266,6 +266,98 @@ export interface SettingsSchema {
   app?: { name: string; version: string };
 }
 
+/** How a resolved tuning value was obtained (mirrors gallop.tuning.TuningSource). */
+export type TuningSource = 'default' | 'manual' | 'cache' | 'probe' | 'fallback';
+
+export interface TuningRequestedModes {
+  particle_count_mode: string;
+  triton_block_mode: string;
+  intensity_triton_blocks: string;
+}
+
+export interface TuningMeasurement {
+  candidate: number;
+  throughput: number | null;
+  step_time_seconds: number | null;
+  predicted_iteration_seconds: number | null;
+  peak_memory_bytes: number | null;
+  succeeded: boolean;
+  failure_reason: string | null;
+}
+
+export interface TuningMeasurementsSummary {
+  count: number;
+  succeeded: number;
+  failed: number;
+  candidates: TuningMeasurement[];
+}
+
+export interface TuningParticleSummary {
+  requested_mode: string;
+  requested_particles: number;
+  requested_swarm_size: number;
+  n_swarms: number;
+  selected_particles: number;
+  selected_swarm_size: number;
+  source: TuningSource;
+  cache_key: string | null;
+  cache_age_seconds: number | null;
+  fallback_reason: string | null;
+  predicted_iteration_seconds: number | null;
+  predicted_throughput: number | null;
+  peak_memory_bytes: number | null;
+  selected_measurement: TuningMeasurement | null;
+  measurements: TuningMeasurementsSummary;
+}
+
+export interface TuningTritonFamilySummary {
+  kernel: string | null;
+  block_sizes: Record<string, number>;
+  source: TuningSource;
+  requested_mode: string | null;
+  cache_key: string | null;
+  cache_age_seconds: number | null;
+  fallback_reason: string | null;
+  selected_candidate: number | null;
+  selected_step_seconds: number | null;
+  predicted_step_seconds: number | null;
+  predicted_iteration_seconds: number | null;
+  predicted_throughput: number | null;
+  measurements: TuningMeasurementsSummary;
+}
+
+export interface TuningTritonSummary {
+  requested_modes: {
+    triton_block_mode: string;
+    intensity_triton_blocks: string;
+  };
+  triton_block_s: number;
+  intensity_blocks: number[];
+  fast_trig: boolean;
+  families: Record<string, TuningTritonFamilySummary>;
+}
+
+export interface TuningResolution {
+  requested_modes: TuningRequestedModes;
+  cache_dir_present: boolean;
+  cache_dir: string | null;
+  tuning_performed: boolean;
+  particle: TuningParticleSummary;
+  triton: TuningTritonSummary;
+  warnings: string[];
+}
+
+export interface TuningEstimateRequest {
+  draft: Draft | null;
+  force_refresh: boolean;
+}
+
+export interface TuningEstimateResponse {
+  resolution: TuningResolution;
+  warnings: string[];
+  settings_summary: Record<string, any>;
+}
+
 export interface Preset {
   id: string;
   name: string;

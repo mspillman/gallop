@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ReviewStep } from './ReviewStep';
-import type { Draft, RunSnapshot, ValidationResult } from '../../types';
+import { tuningDraftKey } from '../../tuning';
+import type { Draft, RunSnapshot, TuningEstimateResponse, ValidationResult } from '../../types';
 
 const mocks = vi.hoisted(() => ({
   api: { listRuns: vi.fn() },
@@ -90,6 +91,12 @@ describe('ReviewStep acknowledgements and queue notice', () => {
       schema: { sections: [], defaults: {}, launch_defaults: draft.launch, field_order: [] },
       system: null,
       activeRun,
+      workspaceId: 'ws-1',
+      tuningEstimate: null,
+      tuningEstimateLoading: false,
+      tuningEstimateError: null,
+      tuningEstimateIssues: [],
+      estimateTuning: vi.fn(),
     };
   });
 
@@ -127,5 +134,126 @@ describe('ReviewStep acknowledgements and queue notice', () => {
     expect(onLaunch).toHaveBeenCalledTimes(1);
     expect(onLaunch).toHaveBeenCalledWith();
     await waitFor(() => expect(mocks.api.listRuns).toHaveBeenCalled());
+  });
+
+  it('states that automatic tuning resolves during preparation when no current estimate exists', async () => {
+    const autoDraft: Draft = {
+      ...draft,
+      settings: {
+        pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput' },
+        backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+      },
+    };
+    mocks.state.value = {
+      ...mocks.state.value,
+      draft: autoDraft,
+      validation: { ...validation, structure: null },
+      workspaceId: 'ws-1',
+      tuningEstimate: null,
+      estimateTuning: vi.fn(),
+    };
+    render(
+      <ReviewStep
+        onEdit={() => undefined}
+        onBack={() => undefined}
+        onLaunch={() => undefined}
+        onSavePreset={() => undefined}
+        launching={false}
+        launchError={null}
+        launchIssues={[]}
+      />,
+    );
+
+    expect(await screen.findByText('Tuning & auto-resolution')).toBeTruthy();
+    expect(screen.getByText(/Automatic modes resolve before timed iterations during run preparation/)).toBeTruthy();
+    expect(screen.getByText(/No estimate has been computed for the current draft/)).toBeTruthy();
+    expect(screen.getAllByText(/Auto \(throughput probe\)/).length).toBeGreaterThan(0);
+  });
+
+  it('shows resolved values and source when a current preflight estimate is available', async () => {
+    const autoDraft: Draft = {
+      ...draft,
+      settings: {
+        pso: { n_swarms: 2, swarm_size: 100, particle_count_mode: 'auto_throughput' },
+        backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+      },
+    };
+    const response: TuningEstimateResponse = {
+      resolution: {
+        requested_modes: {
+          particle_count_mode: 'auto_throughput',
+          triton_block_mode: 'auto',
+          intensity_triton_blocks: 'auto',
+        },
+        cache_dir_present: true,
+        cache_dir: '/tmp/ws-1/tuning_cache',
+        tuning_performed: true,
+        particle: {
+          requested_mode: 'auto_throughput',
+          requested_particles: 200,
+          requested_swarm_size: 100,
+          n_swarms: 2,
+          selected_particles: 400,
+          selected_swarm_size: 200,
+          source: 'cache',
+          cache_key: 'learned-key',
+          cache_age_seconds: 60,
+          fallback_reason: null,
+          predicted_iteration_seconds: 2.5,
+          predicted_throughput: 160,
+          peak_memory_bytes: 1000,
+          selected_measurement: null,
+          measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+        },
+        triton: {
+          requested_modes: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+          triton_block_s: 64,
+          intensity_blocks: [128, 16, 128, 8],
+          fast_trig: true,
+          families: {
+            geometry: {
+              kernel: 'geometry',
+              block_sizes: { triton_block_s: 64 },
+              source: 'cache',
+              requested_mode: 'auto',
+              cache_key: 'triton-key',
+              cache_age_seconds: 30,
+              fallback_reason: null,
+              selected_candidate: 64,
+              selected_step_seconds: 0.2,
+              predicted_step_seconds: 0.2,
+              predicted_iteration_seconds: 1.0,
+              predicted_throughput: 500,
+              measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+            },
+          },
+        },
+        warnings: [],
+      },
+      warnings: [],
+      settings_summary: {},
+    };
+    mocks.state.value = {
+      ...mocks.state.value,
+      draft: autoDraft,
+      workspaceId: 'ws-1',
+      tuningEstimate: { workspaceId: 'ws-1', draftKey: tuningDraftKey(autoDraft), response },
+    };
+    render(
+      <ReviewStep
+        onEdit={() => undefined}
+        onBack={() => undefined}
+        onLaunch={() => undefined}
+        onSavePreset={() => undefined}
+        launching={false}
+        launchError={null}
+        launchIssues={[]}
+      />,
+    );
+
+    expect(await screen.findByText(/400 total · 200 per swarm/)).toBeTruthy();
+    expect(screen.getAllByText('Cache').length).toBeGreaterThan(0);
+    expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
+    expect(screen.getByText(/Manual particle and Triton values always win/)).toBeTruthy();
   });
 });

@@ -13,6 +13,8 @@ import type {
   StructureResponse,
   SwarmSeries,
   SystemInfo,
+  TuningEstimateRequest,
+  TuningEstimateResponse,
   ValidationResult,
   WorkspaceOverview,
 } from './types';
@@ -94,6 +96,17 @@ export const api = {
     }),
   validate: (workspaceId: string, draft?: Draft) =>
     request<ValidationResult>('POST', `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/validate`, draft ?? null),
+  estimateTuning: (workspaceId: string, draft?: Draft | null, forceRefresh = false) => {
+    const payload: TuningEstimateRequest = {
+      draft: draft ?? null,
+      force_refresh: forceRefresh,
+    };
+    return request<TuningEstimateResponse>(
+      'POST',
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tuning/estimate`,
+      payload,
+    );
+  },
   loadExample: (workspaceId: string, exampleId: string) =>
     request<DraftEnvelope>(
       'POST',

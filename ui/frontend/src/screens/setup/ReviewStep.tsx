@@ -5,6 +5,7 @@ import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Banner, Button, Card, Drawer, IssueList } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { Issue, RunSnapshot } from '../../types';
+import { TuningEstimatePanel } from './TuningEstimatePanel';
 import {
   changedSettingsPaths,
   formatBytes,
@@ -311,6 +312,12 @@ export function ReviewStep({
             </div>
           </dl>
         </Card>
+
+        <TuningEstimatePanel
+          className="review-card"
+          title="Tuning & auto-resolution"
+          subtitle="Configured tuning modes versus resolved values and provenance for this draft."
+        />
 
         <Card
           className="review-card review-hardware-card"

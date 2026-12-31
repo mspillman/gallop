@@ -20,7 +20,23 @@ import { Icon } from '../components/Icon';
 import { LearningRateChart, LineChart } from '../components/Charts';
 import { LivePlots } from '../components/LivePlots';
 import { IterationsTable } from '../components/IterationsTable';
-import type { LocalProgress, ResourceStats, RunSnapshot } from '../types';
+import type { LocalProgress, ResourceStats, RunSnapshot, TuningResolution } from '../types';
+import {
+  applyTuningResolvedEvent,
+  formatCacheAge,
+  formatPeakMemory,
+  formatThroughput,
+  formatTuningSeconds,
+  intensityBlocksModeLabel,
+  isAutoParticleMode,
+  particleModeLabel,
+  readSnapshotTuning,
+  snapshotRequestedModes,
+  tritonBlockModeLabel,
+  tuningHasFallback,
+  tuningSourceLabel,
+  tuningSourceTone,
+} from '../tuning';
 import {
   ACTIVE_STATUSES,
   applyOutOfMemoryReductions,
@@ -493,6 +509,8 @@ function phaseText(status: string, phase: string): string {
       return 'Queued — waiting for the active run slot';
     case 'preparing':
       return 'Preparing — loading structure, resolving backend';
+    case 'tuning':
+      return 'Tuning — measuring particle count and Triton blocks';
     case 'learning_rate':
       return 'Learning-rate search in progress';
     case 'running':
@@ -502,6 +520,156 @@ function phaseText(status: string, phase: string): string {
     default:
       return phase || status;
   }
+}
+
+function formatFamilyBlocks(blockSizes: Record<string, number>): string {
+  const entries = Object.entries(blockSizes ?? {});
+  if (entries.length === 0) return '—';
+  return entries.map(([name, value]) => `${name}=${value}`).join(', ');
+}
+
+/**
+ * Show compact resolved tuning provenance and fallback warnings recorded on a run.
+ *
+ * While preparation is still in progress, auto modes display a pending notice
+ * until the `tuning.resolved` event or snapshot metadata supplies concrete values.
+ */
+function RunTuningProvenance({ snapshot }: { snapshot: RunSnapshot }) {
+  const resolution: TuningResolution | null = readSnapshotTuning(snapshot);
+  const summary = snapshot.settings_summary ?? {};
+  if (!resolution) {
+    const { particle, tritonBlock, intensityBlocks } = snapshotRequestedModes(snapshot, null);
+    const autoRequested =
+      isAutoParticleMode(particle) || tritonBlock === 'auto' || intensityBlocks === 'auto';
+    if (!autoRequested && !summary.tuning_performed) return null;
+    return (
+      <Card
+        title="Tuning provenance"
+        subtitle="Requested tuning modes resolved during run preparation."
+        className="tuning-provenance-card"
+      >
+        <Banner severity="info" title="Automatic tuning is resolving">
+          Particle count: {particleModeLabel(particle)} · Triton sample blocks: {tritonBlockModeLabel(tritonBlock)} ·
+          Intensity blocks: {intensityBlocksModeLabel(intensityBlocks)}. Concrete values and source provenance appear
+          here after preparation completes.
+        </Banner>
+      </Card>
+    );
+  }
+  const particle = resolution.particle;
+  const triton = resolution.triton;
+  const families = Object.entries(triton.families ?? {});
+  const warnings = Array.from(new Set([...(resolution.warnings ?? []), ...(snapshot.warnings ?? [])].filter(Boolean)));
+  const fallback = tuningHasFallback(resolution);
+  return (
+    <Card
+      title="Tuning provenance"
+      subtitle="Resolved particle count, Triton block sizes, source and fallback context recorded for this run."
+      className={classNames('tuning-provenance-card', fallback && 'is-fallback')}
+      actions={
+        <>
+          <Badge tone={tuningSourceTone(particle.source)}>
+            particle {tuningSourceLabel(particle.source)}
+          </Badge>
+          <Badge tone="neutral">
+            {particleModeLabel(resolution.requested_modes.particle_count_mode)}
+          </Badge>
+        </>
+      }
+    >
+      {fallback && (
+        <Banner severity="warning" title="Tuning fallback recorded">
+          One or more automatic tuning layers fell back to tested defaults. Resolved values remain frozen in this run's
+          snapshot; check the reasons below before comparing timings.
+        </Banner>
+      )}
+      <div className="provenance-grid">
+        <dl className="review-dl">
+          <div>
+            <dt>Particle count</dt>
+            <dd className="mono">
+              {formatCompact(particle.requested_particles)} requested →{' '}
+              {formatCompact(particle.selected_particles)} resolved · {particle.selected_swarm_size} per swarm ×{' '}
+              {particle.n_swarms} swarms
+            </dd>
+          </div>
+          <div>
+            <dt>Requested modes</dt>
+            <dd>
+              particle {particleModeLabel(resolution.requested_modes.particle_count_mode)} · Triton sample{' '}
+              {tritonBlockModeLabel(resolution.requested_modes.triton_block_mode)} · intensity{' '}
+              {intensityBlocksModeLabel(resolution.requested_modes.intensity_triton_blocks)}
+            </dd>
+          </div>
+          <div>
+            <dt>Source / cache</dt>
+            <dd>
+              {tuningSourceLabel(particle.source)}
+              {particle.cache_key
+                ? ` · cache ${particle.cache_key.slice(0, 20)}${particle.cache_key.length > 20 ? '…' : ''} (age ${formatCacheAge(particle.cache_age_seconds)})`
+                : ' · no cache entry'}
+            </dd>
+          </div>
+          {particle.fallback_reason && (
+            <div>
+              <dt>Particle fallback</dt>
+              <dd>{particle.fallback_reason}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Predicted timing / memory</dt>
+            <dd className="mono">
+              iteration {formatTuningSeconds(particle.predicted_iteration_seconds)} ·{' '}
+              {formatThroughput(particle.predicted_throughput)} · peak {formatPeakMemory(particle.peak_memory_bytes)}
+            </dd>
+          </div>
+        </dl>
+        <dl className="review-dl">
+          <div>
+            <dt>Triton sample block</dt>
+            <dd className="mono">
+              {triton.triton_block_s} · intensity [{triton.intensity_blocks.join(', ') || '—'}] · fast trig{' '}
+              {triton.fast_trig ? 'on' : 'off'}
+            </dd>
+          </div>
+          {families.length === 0 ? (
+            <div>
+              <dt>Triton families</dt>
+              <dd className="muted">No per-family provenance recorded.</dd>
+            </div>
+          ) : (
+            families.map(([name, family]) => (
+              <div key={name}>
+                <dt className="mono">{name}</dt>
+                <dd>
+                  <span className="mono">{formatFamilyBlocks(family.block_sizes)}</span>{' '}
+                  <Badge tone={tuningSourceTone(family.source)}>{tuningSourceLabel(family.source)}</Badge>
+                  {family.fallback_reason && (
+                    <div className="tuning-failure">Fallback: {family.fallback_reason}</div>
+                  )}
+                </dd>
+              </div>
+            ))
+          )}
+          <div>
+            <dt>Resolved values</dt>
+            <dd className="mono">
+              tuning {resolution.tuning_performed ? 'performed' : 'not performed'} · summary{' '}
+              {summary.resolved_total_particles ?? summary.total_particles ?? '—'} particles, block{' '}
+              {summary.resolved_triton_block_s ?? summary.triton_block_s ?? '—'}
+            </dd>
+          </div>
+        </dl>
+      </div>
+      {warnings.length > 0 && (
+        <ul className="plain-list tuning-warning-list">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
 }
 
 export function RunMonitorScreen({ runId }: { runId: string }) {
@@ -658,6 +826,11 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             localProgressSink.current?.(progress);
           }
           return;
+        }
+        if (payload.type === 'tuning.resolved') {
+          // Apply the same resolution the server records so provenance appears
+          // immediately, then coalesce a snapshot refetch for related metadata.
+          setSnapshot((current) => (current ? applyTuningResolvedEvent(current, payload) : current));
         }
         if (TERMINAL.has(payload.type)) {
           if (terminalHandled) return;
@@ -955,6 +1128,8 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         </Banner>
       )}
 
+      <RunTuningProvenance snapshot={snapshot} />
+
       {failed && error && (
         <Card
           title={error.code === 'oom' ? 'GPU ran out of memory' : snapshot.status === 'interrupted' ? 'Run interrupted' : 'Optimisation failed'}
@@ -1058,7 +1233,10 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
                     </>
                   )}
                   {snapshot.status === 'learning_rate' && 'Selected learning rate will be recorded when the search completes.'}
-                  {snapshot.status === 'preparing' && 'Parsing inputs and building the structure on the server.'}
+                  {snapshot.status === 'preparing' &&
+                    (snapshot.phase === 'tuning'
+                      ? 'Resolving automatic particle count and Triton block sizes before timed iterations.'
+                      : 'Parsing inputs and building the structure on the server.')}
                   {snapshot.status === 'finalising' && 'Writing best CIF, manifest, log, convergence CSV and archive.'}
                   {['completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status) &&
                     `${completedIterations} of ${snapshot.total_runs * snapshot.total_iterations} iterations completed`}
@@ -1310,9 +1488,25 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             <div>
               <dt>Particles / reflections</dt>
               <dd>
-                {formatCompact(summary.total_particles ?? null)} particles · {summary.reflection_percentage ?? '—'}% reflections
+                {formatCompact(summary.total_particles ?? null)} particles
+                {summary.requested_total_particles != null &&
+                  summary.requested_total_particles !== summary.total_particles && (
+                    <> (requested {formatCompact(summary.requested_total_particles)})</>
+                  )}{' '}
+                · {summary.reflection_percentage ?? '—'}% reflections
               </dd>
             </div>
+            {(summary.particle_source || summary.tuning_performed != null) && (
+              <div>
+                <dt>Tuning modes</dt>
+                <dd className="mono">
+                  particle {summary.particle_count_mode ?? 'manual'} ({summary.particle_source ?? '—'}) · sample{' '}
+                  {summary.triton_block_mode ?? 'manual'} · intensity{' '}
+                  {summary.intensity_triton_blocks ?? 'default'}
+                  {summary.tuning_performed ? ' · tuned during preparation' : ''}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Seed / profile</dt>
               <dd className="mono">

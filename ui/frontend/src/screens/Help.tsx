@@ -407,6 +407,51 @@ function ResultsHelp() {
           geometry/intensity backends and blocks incapable explicit requests.
         </p>
       </Card>
+      <Card title="Throughput and Triton auto-tuning">
+        <p>
+          Auto-tuning is opt-in and only runs when the corresponding mode is selected in Run settings. Manual values
+          always win: manual particle count applies no population override, and manual Triton modes use the configured
+          sample block size and tested default intensity block sizes.
+        </p>
+        <ul className="help-list">
+          <li>
+            <strong>Auto particle count</strong> (<code>pso.particle_count_mode = auto_throughput</code>) measures
+            particles per second for the current structure, settings and device, then selects a conservative plateau
+            count. It keeps <code>n_swarms</code> fixed and derives <code>swarm_size</code> from the resolved total;
+            it does not add internal local-step chunking and does not tune multi-GPU particle splits.
+          </li>
+          <li>
+            <strong>Device limits</strong> — automatic particle-count tuning requires a single CUDA device. Validation
+            blocks auto particle mode on CPU and multi-GPU runs; choose Manual mode for those configurations.
+          </li>
+          <li>
+            <strong>Triton blocks</strong> — <code>backend.triton_block_mode = auto</code> tunes the fused
+            geometry/restraint/Z-matrix sample block size, and <code>backend.intensity_triton_blocks = auto</code>{' '}
+            tunes intensity kernel tiles for this structure and device. On CPU, reference backends or unsupported
+            hardware both fall back to tested defaults and emit a warning instead of failing the run.
+          </li>
+          <li>
+            <strong>Estimate and recompute</strong> — Setup provides an <em>Estimate throughput</em> action that
+            resolves the current draft without launching a run or mutating/saving the draft. The result panel shows
+            requested versus selected particles and swarm size, source, cache key and age, predicted iteration time,
+            throughput, peak memory, the measured candidate table (including failed candidates) and per-family Triton
+            blocks. <em>Recompute</em> bypasses the workspace cache with a fresh probe.
+          </li>
+          <li>
+            <strong>Cache and provenance</strong> — probe results persist under the workspace{' '}
+            <code>tuning_cache/</code> directory keyed by hardware, runtime, structure and performance-relevant
+            settings. Resolved concrete values and provenance (source manual/cache/probe/fallback, cache key/age,
+            fallback reason, predicted timing and memory) are frozen into the run snapshot and manifest at launch or
+            preparation.
+          </li>
+          <li>
+            <strong>Monitor</strong> — runs with auto modes show a tuning phase during preparation and stream a{' '}
+            <code>tuning.resolved</code> event. The monitor’s tuning provenance panel displays requested modes, resolved
+            particles and Triton blocks, source/cache context and any fallback warnings, which remain visible after the
+            run finishes or the page reconnects.
+          </li>
+        </ul>
+      </Card>
       <Card title="UI limits">
         <ul className="help-list">
           <li>Local-optimiser step progress is streamed during single-device runs; per-device multi-GPU local progress is not yet streamed and multi-GPU runs report aggregate iteration progress only.</li>
@@ -447,6 +492,15 @@ function TroubleshootingHelp() {
           active queues the new run automatically behind it. If the server restarts mid-run, startup marks stale runs{' '}
           <strong>Interrupted</strong> with inputs and artifacts intact and writes a final log and manifest; duplicate
           or rerun to start a new run.
+        </p>
+      </Card>
+      <Card title="Tuning fallback or blocked auto mode">
+        <p>
+          If Triton block auto-tuning is requested on CPU, reference backends or unsupported hardware, preparation falls
+          back to tested default block sizes and records a persistent warning in the monitor and provenance; the run
+          is not failed and no global reset is needed. Automatic particle-count tuning on CPU or multi-GPU runs is
+          blocked by validation before launch — switch <code>pso.particle_count_mode</code> to <code>manual</code> or
+          select a single CUDA device. Use <em>Recompute</em> in Setup to bypass a stale cached probe.
         </p>
       </Card>
       <Card title="Learning-rate search failure">

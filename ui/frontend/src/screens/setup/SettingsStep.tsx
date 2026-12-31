@@ -17,6 +17,13 @@ import {
 import { Icon } from '../../components/Icon';
 import type { Issue, Preset, SettingsFieldMeta } from '../../types';
 import {
+  intensityBlocksModeLabel,
+  isAutoParticleMode,
+  particleModeLabel,
+  tritonBlockModeLabel,
+} from '../../tuning';
+import { TuningEstimatePanel } from './TuningEstimatePanel';
+import {
   changedSettingsPaths,
   deepClone,
   formatBytes,
@@ -338,6 +345,9 @@ export function SettingsStep({
   );
   const backendPreview = preview;
   const totalParticles = Number(settings.pso?.n_swarms ?? 0) * Number(settings.pso?.swarm_size ?? 0);
+  const particleMode = settings.pso?.particle_count_mode ?? 'manual';
+  const tritonBlockMode = settings.backend?.triton_block_mode ?? 'manual';
+  const intensityBlocksMode = settings.backend?.intensity_triton_blocks ?? 'default';
   const totalIterations = Number(settings.run?.n_GALLOP_runs ?? 0) * Number(settings.run?.n_GALLOP_iters ?? 0);
   const memoryOptChanged = !valuesEqual(
     Boolean(draft.launch.memory_opt),
@@ -748,6 +758,15 @@ export function SettingsStep({
             )}
           </div>
 
+          <div className="plan-callout tuning-card-note">
+            <Icon name="sparkle" size={15} />
+            <span>
+              Triton tuning: sample blocks <strong>{tritonBlockModeLabel(tritonBlockMode)}</strong> · intensity blocks{' '}
+              <strong>{intensityBlocksModeLabel(intensityBlocksMode)}</strong>. Auto block tuning runs during run
+              preparation or preflight estimation; unsupported hardware/backends fall back to tested defaults with a
+              warning. Manual values always win.
+            </span>
+          </div>
           {level === 'expert' && (
             <Toggle
               checked={Boolean(draft.launch.memory_opt)}
@@ -762,6 +781,8 @@ export function SettingsStep({
             />
           )}
         </Card>
+
+        <TuningEstimatePanel />
 
         <Card
           title="Local optimiser"
@@ -935,6 +956,15 @@ export function SettingsStep({
               Total particles{' '}
               <strong className="tabular">{formatCompact(totalParticles)}</strong> = {settings.pso?.n_swarms ?? '—'} swarms ×{' '}
               {settings.pso?.swarm_size ?? '—'} particles
+            </span>
+          </div>
+          <div className="plan-callout tuning-card-note">
+            <Icon name="sparkle" size={15} />
+            <span>
+              Particle count selection: <strong>{particleModeLabel(particleMode)}</strong>.{' '}
+              {isAutoParticleMode(particleMode)
+                ? 'Auto mode measures throughput for this structure and single CUDA device during estimation or run preparation, keeps n_swarms fixed and derives swarm_size; it does not add internal chunking or tune multi-GPU splits. CPU/multi-GPU runs are blocked and must use Manual.'
+                : 'Manual mode uses the configured swarm size and applies no population override.'}
             </span>
           </div>
           {level !== 'standard' && (

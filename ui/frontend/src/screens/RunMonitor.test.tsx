@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RouterProvider } from '../router';
 import { RunMonitorScreen } from './RunMonitor';
-import type { Draft, DraftEnvelope, RunSnapshot } from '../types';
+import type { Draft, DraftEnvelope, RunSnapshot, TuningResolution } from '../types';
 
 const mocks = vi.hoisted(() => {
   class MockApiError extends Error {
@@ -154,5 +154,198 @@ describe('RunMonitor OOM duplicate with reduced load', () => {
     expect(mocks.state.value.setWorkspaceId).toHaveBeenCalledWith('ws-other');
     expect(mocks.state.value.applyDraft).not.toHaveBeenCalled();
     await waitFor(() => expect(window.location.pathname).toBe('/setup/settings'));
+  });
+});
+
+
+const tuningResolution: TuningResolution = {
+  requested_modes: {
+    particle_count_mode: 'auto_throughput',
+    triton_block_mode: 'auto',
+    intensity_triton_blocks: 'auto',
+  },
+  cache_dir_present: true,
+  cache_dir: '/tmp/ws/tuning_cache',
+  tuning_performed: true,
+  particle: {
+    requested_mode: 'auto_throughput',
+    requested_particles: 200,
+    requested_swarm_size: 100,
+    n_swarms: 2,
+    selected_particles: 800,
+    selected_swarm_size: 400,
+    source: 'cache',
+    cache_key: 'cachekey0000000000000000000',
+    cache_age_seconds: 120,
+    fallback_reason: null,
+    predicted_iteration_seconds: 1.4,
+    predicted_throughput: 571,
+    peak_memory_bytes: 2048,
+    selected_measurement: null,
+    measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+  },
+  triton: {
+    requested_modes: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+    triton_block_s: 64,
+    intensity_blocks: [128, 16, 128, 8],
+    fast_trig: true,
+    families: {
+      geometry: {
+        kernel: 'geometry',
+        block_sizes: { triton_block_s: 64 },
+        source: 'fallback',
+        requested_mode: 'auto',
+        cache_key: null,
+        cache_age_seconds: null,
+        fallback_reason: 'CPU fallback uses tested defaults',
+        selected_candidate: null,
+        selected_step_seconds: null,
+        predicted_step_seconds: null,
+        predicted_iteration_seconds: null,
+        predicted_throughput: null,
+        measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+      },
+    },
+  },
+  warnings: ['Triton block auto-tuning fell back to tested defaults'],
+};
+
+const preparingRun = {
+  ...oomRun,
+  id: 'run-tuning',
+  workspace_id: 'ws-1',
+  name: 'Tuning run',
+  slug: 'tuning-run',
+  status: 'preparing',
+  phase: 'tuning',
+  iteration: 0,
+  total_iterations: 4,
+  elapsed_seconds: 1,
+  error: null,
+  metadata: {},
+  warnings: [],
+  settings_summary: {
+    total_particles: 200,
+    requested_total_particles: 200,
+    particle_count_mode: 'auto_throughput',
+    triton_block_mode: 'auto',
+    intensity_triton_blocks: 'auto',
+  },
+  provenance: {
+    program: 'DASH',
+    structure_name: 'Tuning run',
+    input_files: [],
+    request: {},
+    settings: draft.settings,
+    launch: draft.launch,
+    metadata: {},
+    warnings: [],
+    h_torsion_override: false,
+  },
+} as unknown as RunSnapshot;
+
+describe('RunMonitor tuning phase and provenance', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.values(mocks.api).forEach((mock) => mock.mockReset());
+    mocks.state.value = {
+      workspaceId: 'ws-1',
+      setWorkspaceId: vi.fn(),
+      applyDraft: vi.fn().mockResolvedValue(undefined),
+      updateDraft: vi.fn(),
+      pushToast: vi.fn(),
+      refreshActiveRun: vi.fn().mockResolvedValue(undefined),
+      theme: 'light',
+    };
+    mocks.api.eventsUrl.mockImplementation((runId: string) => `/api/v1/runs/${runId}/events?after=0`);
+    mocks.api.getProfileSeries.mockResolvedValue({});
+    mocks.api.getSwarmSeries.mockResolvedValue({});
+    mocks.api.artifactUrl.mockImplementation((runId: string, key: string) => `/api/v1/runs/${runId}/artifacts/${key}`);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the tuning phase and frozen metadata provenance with fallback warnings', async () => {
+    const withTuning = {
+      ...preparingRun,
+      metadata: { tuning: tuningResolution },
+      warnings: tuningResolution.warnings,
+      settings_summary: {
+        ...preparingRun.settings_summary,
+        total_particles: 800,
+        resolved_total_particles: 800,
+        resolved_triton_block_s: 64,
+        triton_block_s: 64,
+        particle_source: 'cache',
+      },
+    };
+    mocks.api.getRun.mockResolvedValue(withTuning);
+    mocks.api.getLog.mockRejectedValue(new Error('no log'));
+    let source: any = null;
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      constructor(_url: string) {
+        source = this;
+      }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    window.history.replaceState(null, '', '/runs/run-tuning');
+    render(
+      <RouterProvider>
+        <RunMonitorScreen runId="run-tuning" />
+      </RouterProvider>,
+    );
+
+    expect(await screen.findByText('Tuning — measuring particle count and Triton blocks')).toBeTruthy();
+    expect(screen.getByText(/Resolving automatic particle count and Triton block sizes/)).toBeTruthy();
+    expect(screen.getByText('Tuning provenance')).toBeTruthy();
+    expect(screen.getByText(/800 resolved · 400 per swarm × 2 swarms/)).toBeTruthy();
+    expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
+    expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
+    expect(screen.getAllByText(/Triton block auto-tuning fell back to tested defaults/).length).toBeGreaterThan(0);
+    expect(source).toBeTruthy();
+  });
+
+  it('applies a tuning.resolved SSE event immediately without waiting for a snapshot refetch', async () => {
+    mocks.api.getRun.mockResolvedValue(preparingRun);
+    mocks.api.getLog.mockRejectedValue(new Error('no log'));
+    let source: any = null;
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      constructor(_url: string) {
+        source = this;
+      }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    window.history.replaceState(null, '', '/runs/run-tuning');
+    render(
+      <RouterProvider>
+        <RunMonitorScreen runId="run-tuning" />
+      </RouterProvider>,
+    );
+
+    await screen.findByText('Tuning — measuring particle count and Triton blocks');
+    await waitFor(() => expect(source?.onmessage).toBeTruthy());
+    source?.onmessage?.({
+      data: JSON.stringify({
+        type: 'tuning.resolved',
+        data: { tuning: tuningResolution, warnings: tuningResolution.warnings },
+        timestamp: '2026-05-01T10:00:01Z',
+      }),
+    });
+
+    expect(await screen.findByText('Tuning provenance')).toBeTruthy();
+    expect(await screen.findByText(/800 resolved · 400 per swarm/)).toBeTruthy();
+    expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
+    expect(screen.queryByText(/Automatic tuning is resolving/)).toBeNull();
   });
 });
