@@ -733,14 +733,46 @@ export function StructureViewer({
           const endEntry = entryBySerial.get(ringBond.serials[1]);
           if (!startEntry || !endEntry) continue;
           const selected = ringBond.key === selectedRingBondKey;
-          viewer.addLine?.({
-            start: previewAtomPosition(startEntry),
-            end: previewAtomPosition(endEntry),
-            color: selected ? '#dc2626' : '#f59e0b',
-            dashed: false,
-            linewidth: selected ? 5 : 3.5,
-            opacity: 0.95,
-          });
+          const color = selected ? '#dc2626' : '#f59e0b';
+          const start = previewAtomPosition(startEntry);
+          const end = previewAtomPosition(endEntry);
+          const radius = selected ? 0.46 : 0.36;
+          if (typeof viewer.addCylinder === 'function') {
+            viewer.addCylinder({
+              start,
+              end,
+              radius,
+              color,
+              opacity: 0.95,
+              dashed: false,
+            });
+          } else {
+            viewer.addLine?.({
+              start,
+              end,
+              color,
+              dashed: false,
+              linewidth: selected ? 6 : 4,
+              opacity: 0.95,
+            });
+          }
+          const label = viewer.addLabel?.(
+            `${startEntry.atom.label}–${endEntry.atom.label}`,
+            {
+              position: {
+                x: (start.x + end.x) / 2,
+                y: (start.y + end.y) / 2,
+                z: (start.z + end.z) / 2,
+              },
+              fontSize: 13,
+              fontColor: '#ffffff',
+              backgroundColor: color,
+              backgroundOpacity: 0.96,
+              borderThickness: 0,
+              inFront: true,
+            },
+          );
+          if (label) managedLabelsRef.current.push(label);
         }
       }
       if (previewModel && restraintVisuals?.length) {

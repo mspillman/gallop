@@ -234,8 +234,8 @@ function RestraintsHelp() {
           Z-matrix atom order, labels, coordinates and other connections are preserved, internal degrees of freedom
           increase by one, and the inferred ring-closing bond disappears from the preview. The updated Z-matrix is
           written to the draft workspace file. You can optionally add a torsion restraint across the opened ring using
-          the current dihedral value and the source Z-matrix selectors; additional angle, distance or torsion
-          restraints can be added in the restraint editor below.
+          the current distance between the two ring-bond atoms and the source Z-matrix selectors; additional
+          angle, distance or torsion restraints can be added in the restraint editor below.
         </p>
         <p className="field-hint">
           This is limited to detected single ring-closing bonds; arbitrary bond deletion or topology editing is not

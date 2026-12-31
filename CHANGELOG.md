@@ -114,8 +114,8 @@ adapters are removed rather than aliased. See the migration table in
   preview, select one from the list or by clicking an endpoint atom, and open the ring via a new
   `POST /api/v1/workspaces/{id}/files/{file_id}/break-ring` endpoint. Opening preserves the Z-matrix atom
   order/labels/coordinates/connections, marks one non-hydrogen ring torsion refinable, increases internal DoF
-  by one, removes the inferred closure from the preview, and can optionally append a torsion restraint on the
-  opened ring. General bond deletion/topology editing is intentionally out of scope.
+  by one, removes the inferred closure from the preview, and can optionally append a distance restraint across
+  the opened ring at the selected atoms' current separation. General bond deletion/topology editing is intentionally out of scope.
 
 ### Fixed
 

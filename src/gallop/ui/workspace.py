@@ -21,12 +21,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from pydantic import TypeAdapter
 
 import gallop
 from gallop.config import RunSettings
 from gallop.config.restraints import Restraint
 from gallop.io.zmatrix import (
+    fragment_from_zmatrix,
     read_dash_zmatrix,
     read_fragment,
     rewrite_dash_zmatrix_atom_labels,
@@ -787,15 +789,17 @@ class WorkspaceStore:
         Z-matrix bond tree. The Z-matrix atom order, coordinates, labels and
         all other fields are preserved; the chosen torsion row's refinement
         flag is set so the ring becomes flexible and the preview closure gap
-        opens. Optionally append a torsion restraint on that row.
+        opens. Optionally append a distance restraint between the selected
+        ring-bond atoms at their current separation to help keep the ring closed.
 
         Args:
             workspace_id: Workspace containing the draft and Z-matrix file.
             file_id: Draft Z-matrix file ID whose ring should be opened.
             atom1: Zero-based local atom index of the first ring bond endpoint.
             atom2: Zero-based local atom index of the second ring bond endpoint.
-            add_restraint: Append a torsion restraint with the current torsion
-                value and the source Z-matrix selectors when True.
+            add_restraint: Append a distance restraint between the selected
+                ring-bond atoms with their current distance and source Z-matrix
+                selectors when True.
 
         Returns:
             Updated draft envelope with the rewritten Z-matrix file record.
@@ -826,7 +830,7 @@ class WorkspaceStore:
                 raise ValueError(
                     f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}"
                 ) from exc
-            row_index, torsion_atoms = ring_opening_torsion(
+            row_index, _torsion_atoms = ring_opening_torsion(
                 source_data, int(atom1), int(atom2)
             )
             updated_text = rewrite_dash_zmatrix_torsion_flag(
@@ -839,18 +843,18 @@ class WorkspaceStore:
                 updated_ref if ref.file_id == file_id else ref for ref in draft.files
             ]
             if add_restraint:
-                labels = [str(source_data.atom_names[index]) for index in torsion_atoms]
+                fragment = fragment_from_zmatrix(source_data, source_ref.original_name)
+                coords = np.asarray(fragment.initial_cartesian, dtype=float)
+                distance = float(
+                    np.linalg.norm(coords[int(atom1)] - coords[int(atom2)])
+                )
                 restraint = {
-                    "type": "torsion",
-                    "atom1": labels[0],
-                    "atom2": labels[1],
-                    "atom3": labels[2],
-                    "atom4": labels[3],
+                    "type": "distance",
+                    "atom1": str(source_data.atom_names[int(atom1)]),
+                    "atom2": str(source_data.atom_names[int(atom2)]),
                     "zm1": source_ref.original_name,
                     "zm2": source_ref.original_name,
-                    "zm3": source_ref.original_name,
-                    "zm4": source_ref.original_name,
-                    "value": round(float(source_data.coords[row_index, 2]), 4),
+                    "value": round(distance, 4),
                     "weight": 0.5,
                 }
                 validated = _RESTRAINT_ADAPTER.validate_python(restraint)

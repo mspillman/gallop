@@ -391,7 +391,7 @@ export function RestraintPicker({
                   checked={addRingRestraint}
                   onChange={(event) => setAddRingRestraint(event.target.checked)}
                 />
-                <span>Add a torsion restraint across the opened ring using the current dihedral value</span>
+                <span>Add a distance restraint across the opened ring using the current atom separation</span>
               </label>
               <Button
                 variant="primary"

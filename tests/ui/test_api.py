@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import math
 import zipfile
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from helpers import apply_tiny_draft, load_example, make_tiny_settings, poll_run
 
 import gallop
+from gallop.io.zmatrix import read_fragment
 from gallop.ui import workspace
 
 EXAMPLE_DIR = Path(gallop.__file__).resolve().parent / "example_data"
@@ -235,9 +237,16 @@ def test_break_ring_opens_famotidine_ring_and_optionally_adds_restraint(
     updated = response.json()["draft"]
     restraints = updated["settings"]["optimiser"]["restraints"]
     assert len(restraints) == 1
-    assert restraints[0]["type"] == "torsion"
+    assert restraints[0]["type"] == "distance"
+    assert restraints[0]["atom1"] == "C7"
+    assert restraints[0]["atom2"] == "S3"
     assert restraints[0]["zm1"] == "FOGVIG03_1.zmatrix"
-    assert abs(float(restraints[0]["value"])) <= 180.0
+    assert restraints[0]["zm2"] == "FOGVIG03_1.zmatrix"
+    fragment = read_fragment(str(EXAMPLE_DIR / "FOGVIG03_1.zmatrix"))
+    expected_distance = math.dist(
+        fragment.initial_cartesian[16], fragment.initial_cartesian[17]
+    )
+    assert float(restraints[0]["value"]) == pytest.approx(expected_distance, abs=0.001)
     validation = client.post("/api/v1/workspaces/default/validate", json=updated).json()
     assert validation["ready"] is True, validation["issues"]
     after_preview = validation["structure"]["preview"]["fragments"][0]

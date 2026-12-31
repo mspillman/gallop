@@ -152,6 +152,7 @@ function makeMockViewer() {
     removeLabel: vi.fn(),
     removeAllLabels: vi.fn(),
     addLine: vi.fn(),
+    addCylinder: vi.fn(),
     removeAllShapes: vi.fn(),
     addUnitCell: vi.fn(),
     removeUnitCell: vi.fn(),
@@ -468,10 +469,13 @@ describe('RestraintPicker in restraint editor', () => {
     const ringToggle = screen.getByRole('switch', { name: /Highlight ring bonds/i });
     fireEvent.click(ringToggle);
     await waitFor(() =>
-      expect(mockViewer.addLine).toHaveBeenCalledWith(
-        expect.objectContaining({ color: '#f59e0b', dashed: false }),
+      expect(mockViewer.addCylinder).toHaveBeenCalledWith(
+        expect.objectContaining({ color: '#f59e0b', radius: 0.36, opacity: 0.95 }),
       ),
     );
+    expect(
+      mockViewer.addLabel.mock.calls.some((call: any[]) => call[0] === 'C1–C2'),
+    ).toBe(true);
 
     expect(screen.getByRole('group', { name: /Ring-closing bonds/i })).toBeTruthy();
     const bondButton = screen.getByRole('button', { name: 'C1–C2' });
@@ -485,12 +489,12 @@ describe('RestraintPicker in restraint editor', () => {
     await waitFor(() => expect(bondButton.getAttribute('aria-pressed')).toBe('true'));
     expect(storeDraft.settings.optimiser.restraints).toHaveLength(0);
     await waitFor(() =>
-      expect(mockViewer.addLine).toHaveBeenCalledWith(
-        expect.objectContaining({ color: '#dc2626', linewidth: 5 }),
+      expect(mockViewer.addCylinder).toHaveBeenCalledWith(
+        expect.objectContaining({ color: '#dc2626', radius: 0.46, opacity: 0.95 }),
       ),
     );
 
-    fireEvent.click(screen.getByLabelText(/Add a torsion restraint across the opened ring/i));
+    fireEvent.click(screen.getByLabelText(/Add a distance restraint across the opened ring/i));
     fireEvent.click(screen.getByRole('button', { name: /Break ring bond/i }));
     await waitFor(() =>
       expect(onBreakRing).toHaveBeenCalledWith('zm-file-1', 0, 1, true),
