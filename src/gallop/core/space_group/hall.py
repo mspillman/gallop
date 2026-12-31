@@ -21,8 +21,8 @@ from gallop.core.space_group.operations import (
     same_symmetry_operations,
 )
 
-get_spacegroup_type = spglib.get_spacegroup_type  # type: ignore[attr-defined]
-get_symmetry_from_database = spglib.get_symmetry_from_database  # type: ignore[attr-defined]
+get_spacegroup_type = spglib.get_spacegroup_type
+get_symmetry_from_database = spglib.get_symmetry_from_database
 
 
 @dataclass(frozen=True, slots=True)

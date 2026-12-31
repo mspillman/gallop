@@ -115,7 +115,7 @@ def same_symmetry_operations(left: Sequence[SymmOp], right: Sequence[SymmOp]) ->
 def _cell_metric(lattice: Lattice) -> NDArray[np.float64]:
     """Return the direct-space metric tensor for a pymatgen lattice."""
     matrix = np.asarray(lattice.matrix, dtype=np.float64)
-    return matrix @ matrix.T
+    return np.asarray(matrix @ matrix.T, dtype=np.float64)
 
 
 def validate_cell_compatibility(
