@@ -26,6 +26,21 @@ adapters are removed rather than aliased. See the migration table in
   `launch_options` instead of `ui_state`; legacy documents remain importable
   through the browser UI settings importer.
 
+### Dependencies and tooling
+
+- Refreshed the Python dependency lock to current releases compatible with
+  Python >=3.11: `monty 2026.10.21`, `numpy 2.4.6` (2.6 on Python >=3.12),
+  `scipy 1.17.1` (1.18 on Python >=3.12), `pymatgen 2026.10.24`,
+  `spglib 2.8.0`, `tqdm 4.70.2`, plus updated development and UI/viz
+  dependencies. The GPU stack remains pinned to the validated
+  `torch 2.7.1` / `triton 3.3.x` pair pending full revalidation.
+- Updated the frontend dependency stack to React 19.3, ECharts 6.1, Vite 8,
+  Vitest 5, TypeScript 7 and current testing-library/jsdom packages; removed
+  the unused `3dmol` npm package (the viewer uses the vendored 3Dmol.js).
+- Added separate CI jobs for frontend typecheck/tests/build and the live browser
+  UI smoke test, and updated packaging checks for the UI package data and
+  `gallop-ui` entry point.
+
 ## [0.2.0] - 2026-12-17
 
 ### Breaking changes
