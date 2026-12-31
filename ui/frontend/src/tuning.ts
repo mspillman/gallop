@@ -647,7 +647,13 @@ export interface EffectiveParticleSummary {
   sourceLabel: string | null;
 }
 
-/** Build the effective particle population summary from settings and an optional resolution. */
+/**
+ * Build the effective particle population summary from settings and an optional resolution.
+ *
+ * A stale resolution is never presented as the effective population: shared summaries
+ * fall back to the current Manual counts or an “Auto — pending” placeholder, while the
+ * Performance check panel keeps the stale estimate visible with explicit stale labelling.
+ */
 export function effectiveParticleSummary(
   settings: Record<string, any> | null | undefined,
   resolution?: TuningResolution | null,
@@ -655,14 +661,15 @@ export function effectiveParticleSummary(
 ): EffectiveParticleSummary {
   const modes = requestedTuningModes(settings);
   const auto = isAutoParticleMode(modes.particle);
-  const stale = Boolean(options?.stale);
-  if (resolution) {
-    const particle = resolution.particle;
+  const staleResolution = Boolean(options?.stale && resolution);
+  const usableResolution = staleResolution ? null : resolution;
+  if (usableResolution) {
+    const particle = usableResolution.particle;
     return {
       mode: modes.particle,
       auto,
       resolved: true,
-      stale,
+      stale: false,
       nSwarms: particle.n_swarms,
       swarmSize: particle.swarm_size,
       totalParticles: particle.total_particles,
@@ -678,15 +685,15 @@ export function effectiveParticleSummary(
       mode: modes.particle,
       auto,
       resolved: false,
-      stale,
+      stale: staleResolution,
       nSwarms: null,
       swarmSize,
       totalParticles: null,
       source: null,
       text:
         swarmSize != null
-          ? `Auto — ${formatCompact(swarmSize)} per swarm`
-          : 'Auto — swarm count chosen at preparation',
+          ? `Auto — pending (${formatCompact(swarmSize)} per swarm)`
+          : 'Auto — pending (swarm count chosen at preparation)',
       sourceLabel: null,
     };
   }
@@ -697,7 +704,7 @@ export function effectiveParticleSummary(
     mode: modes.particle,
     auto,
     resolved: false,
-    stale,
+    stale: staleResolution,
     nSwarms,
     swarmSize,
     totalParticles: total,
@@ -760,10 +767,7 @@ export function effectiveParticleSummaryFromSnapshot(
       swarmSize,
       totalParticles: null,
       source: null,
-      text:
-        swarmSize != null
-          ? `Auto — ${formatCompact(swarmSize)} per swarm`
-          : 'Auto — swarm count chosen at preparation',
+      text: 'Auto — resolving…',
       sourceLabel: null,
     };
   }
@@ -796,19 +800,28 @@ export interface EffectiveKernelSummary {
   intensityMode: string;
   auto: boolean;
   resolved: boolean;
+  stale: boolean;
   text: string;
   resolvedText: string | null;
 }
 
-/** Build the effective CUDA kernel block summary from settings and an optional resolution. */
+/**
+ * Build the effective CUDA kernel block summary from settings and an optional resolution.
+ *
+ * Stale resolutions are ignored here just like particle summaries: the current
+ * configured Auto/Manual text is returned with `stale: true` so callers can mark
+ * that an estimate exists but is not effective.
+ */
 export function effectiveKernelSummary(
   settings: Record<string, any> | null | undefined,
   resolution?: TuningResolution | null,
+  options?: { stale?: boolean },
 ): EffectiveKernelSummary {
   const modes = requestedTuningModes(settings);
   const auto = isAutoTritonRequested(modes.tritonBlock, modes.intensityBlocks);
+  const stale = Boolean(options?.stale && resolution);
   const configuredBlock = settings?.backend?.triton_block_s;
-  if (resolution) {
+  if (resolution && !stale) {
     const triton = resolution.triton;
     const intensity = triton.intensity_blocks.length ? triton.intensity_blocks.join(', ') : '—';
     const resolvedText = `sample block ${triton.triton_block_s} · intensity blocks ${intensity}`;
@@ -817,6 +830,7 @@ export function effectiveKernelSummary(
       intensityMode: modes.intensityBlocks,
       auto,
       resolved: true,
+      stale: false,
       text: resolvedText,
       resolvedText,
     };
@@ -832,9 +846,58 @@ export function effectiveKernelSummary(
     intensityMode: modes.intensityBlocks,
     auto,
     resolved: false,
+    stale,
     text: `${blockPart} · intensity blocks ${intensityPart}`,
     resolvedText: null,
   };
+}
+
+function finiteBudgetValue(value: unknown): number | null {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+function readProbeBudget(response: TuningEstimateResponse | null | undefined, keys: string[]): number | null {
+  if (!response) return null;
+  const topLevel = response as unknown as Record<string, unknown>;
+  const containers: Record<string, unknown>[] = [topLevel];
+  if (isRecord(topLevel.probe_budgets)) containers.push(topLevel.probe_budgets);
+  for (const container of containers) {
+    for (const key of keys) {
+      const value = finiteBudgetValue(container[key]);
+      if (value != null) return value;
+    }
+  }
+  return null;
+}
+
+/**
+ * Describe what bounds the Performance check probe without promising a total wall time.
+ *
+ * Particle probing uses `pso.auto_probe_seconds`; CUDA kernel block tuning uses separate
+ * per-family policies and may probe/cache on first use, so the panel must not claim the
+ * whole estimate finishes within the particle budget.
+ */
+export function probeBudgetDescription(
+  settings: Record<string, any> | null | undefined,
+  response?: TuningEstimateResponse | null,
+): string {
+  const configuredParticle = finiteBudgetValue(settings?.pso?.auto_probe_seconds);
+  const responseParticle = readProbeBudget(response, ['particle_probe_seconds', 'particle_probe_budget_seconds']);
+  const particleBudget = responseParticle ?? configuredParticle ?? 30;
+  const cudaFamilyBudget = readProbeBudget(response, [
+    'cuda_kernel_probe_seconds_per_family',
+    'cuda_kernel_family_probe_seconds',
+    'cuda_kernel_probe_budget_seconds',
+    'cuda_probe_time_budget_seconds',
+    'triton_probe_time_budget_seconds',
+  ]);
+  const particleClause = `Particle probing is bounded by the configured auto_probe_seconds budget (currently ${formatDuration(particleBudget)}).`;
+  const cudaClause =
+    cudaFamilyBudget != null
+      ? `CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets (up to ${formatDuration(cudaFamilyBudget)} per kernel family).`
+      : 'CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets.';
+  return `${particleClause} ${cudaClause}`;
 }
 
 /** Return the current or stale estimate response for a draft, preferring a matching key. */

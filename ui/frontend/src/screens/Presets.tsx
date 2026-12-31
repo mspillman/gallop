@@ -3,9 +3,10 @@ import { api, triggerDownload } from '../api';
 import { useApp } from '../state';
 import { useRoute } from '../router';
 import { Badge, Button, Card, IconButton, Modal } from '../components/ui';
+import { PresetApplyModal } from '../components/PresetApplyModal';
 import { SavePresetModal } from '../components/SavePresetModal';
 import type { Preset } from '../types';
-import { deepClone, formatCompact, mergeLaunchOptions } from '../utils';
+import { formatCompact } from '../utils';
 
 export function PresetsScreen() {
   const { draft } = useApp();
@@ -17,8 +18,8 @@ export function PresetsScreen() {
         <div>
           <h1>Presets</h1>
           <p className="screen-sub">
-            Reusable bundles of run settings and launch options. Apply a preset to the current draft run, or save the
-            current draft run as a new preset.
+            Reusable bundles of run settings and launch options. Preview a preset's changes and warnings before
+            applying it to the current draft run, or save the current draft run as a new preset.
           </p>
         </div>
         <div className="head-actions">
@@ -34,34 +35,11 @@ export function PresetsScreen() {
 }
 
 export function PresetsSection() {
-  const { presets, reloadPresets, draft, updateDraft, pushToast, schema } = useApp();
+  const { presets, reloadPresets, draft, pushToast, schema } = useApp();
   const { navigate } = useRoute();
   const [deleting, setDeleting] = useState<Preset | null>(null);
+  const [previewPreset, setPreviewPreset] = useState<Preset | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const applyPreset = (preset: Preset) => {
-    if (!draft) return;
-    const previousSettings = deepClone(draft.settings);
-    const previousLaunch = deepClone(draft.launch);
-    const previousPreset = draft.preset_id ?? null;
-    updateDraft((next) => {
-      next.settings = deepClone(preset.settings);
-      next.launch = mergeLaunchOptions(next.launch, preset.launch, schema?.launch_defaults);
-      next.preset_id = preset.id;
-    });
-    pushToast(`Applied preset “${preset.name}” to the draft run.`, 'success', {
-      action: {
-        label: 'Undo',
-        onClick: () =>
-          updateDraft((next) => {
-            next.settings = previousSettings;
-            next.launch = previousLaunch;
-            next.preset_id = previousPreset;
-          }),
-      },
-    });
-    navigate('/setup/settings');
-  };
 
   const deletePreset = async () => {
     if (!deleting) return;
@@ -151,7 +129,12 @@ export function PresetsSection() {
                 )}
               </dl>
               <div className="library-card-actions">
-                <Button variant="primary" icon="check" onClick={() => applyPreset(preset)}>
+                <Button
+                  variant="primary"
+                  icon="check"
+                  disabled={!draft}
+                  onClick={() => setPreviewPreset(preset)}
+                >
                   Apply to draft run
                 </Button>
                 <Button
@@ -175,6 +158,12 @@ export function PresetsSection() {
           ))}
         </div>
       </Card>
+
+      <PresetApplyModal
+        preset={previewPreset}
+        onClose={() => setPreviewPreset(null)}
+        onApplied={() => navigate('/setup/settings')}
+      />
 
       <Modal
         open={Boolean(deleting)}

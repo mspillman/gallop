@@ -2,16 +2,25 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useApp } from '../state';
 import { Banner, Button, Field, IssueList, Modal, TextInput, Toggle } from './ui';
-import type { Issue } from '../types';
-import { deepClone } from '../utils';
+import type { Issue, LaunchOptions } from '../types';
+import {
+  LAUNCH_OPTION_KEYS,
+  LAUNCH_OPTION_LABELS,
+  deepClone,
+  formatValue,
+  valuesEqual,
+} from '../utils';
 
 export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { draft, schema, reloadPresets, updateDraft, pushToast } = useApp();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [overwrite, setOverwrite] = useState(false);
+  const [overwriteRequired, setOverwriteRequired] = useState(false);
   const [includeRestraints, setIncludeRestraints] = useState(true);
   const [includeTemperature, setIncludeTemperature] = useState(true);
+  const [includeStructureName, setIncludeStructureName] = useState(false);
+  const [excludedLaunchKeys, setExcludedLaunchKeys] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issues, setIssues] = useState<Issue[]>([]);
@@ -21,8 +30,11 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
     setError(null);
     setIssues([]);
     setOverwrite(false);
+    setOverwriteRequired(false);
     setIncludeRestraints(true);
     setIncludeTemperature(true);
+    setIncludeStructureName(false);
+    setExcludedLaunchKeys([]);
     setName('');
     setDescription('');
   }, [open]);
@@ -33,6 +45,25 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
   const hasRestraints = restraintsCount > 0;
   const temperature = Number(draft?.settings.structure?.temperature ?? 0);
   const hasTemperature = Number.isFinite(temperature) && temperature !== 0;
+  const launchDefaults: LaunchOptions = (schema?.launch_defaults ?? {
+    structure_name: '',
+    profile: false,
+    step: 1,
+    save_trajectories: false,
+    memory_opt: false,
+  }) as LaunchOptions;
+  const structureName = draft?.launch.structure_name ?? '';
+  const hasStructureName = Boolean(structureName.trim());
+  const changedLaunchKeys = draft
+    ? LAUNCH_OPTION_KEYS.filter(
+        (key) => key !== 'structure_name' && !valuesEqual(draft.launch[key], launchDefaults[key]),
+      )
+    : [];
+  const toggleLaunchKey = (key: string, included: boolean) => {
+    setExcludedLaunchKeys((current) =>
+      included ? current.filter((item) => item !== key) : Array.from(new Set([...current, key])),
+    );
+  };
 
   const savePreset = async () => {
     if (!draft) return;
@@ -55,11 +86,19 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
         submittedSettings.structure = submittedSettings.structure ?? {};
         submittedSettings.structure.temperature = schema?.defaults?.structure?.temperature ?? 0;
       }
+      const submittedLaunch = deepClone(draft.launch);
+      const launchRecord = submittedLaunch as unknown as Record<string, unknown>;
+      if (!hasStructureName || !includeStructureName) {
+        launchRecord.structure_name = launchDefaults.structure_name ?? '';
+      }
+      for (const key of excludedLaunchKeys) {
+        launchRecord[key] = deepClone((launchDefaults as unknown as Record<string, unknown>)[key] ?? null);
+      }
       const preset = await api.createPreset({
         name: name.trim(),
         description: description.trim(),
         settings: submittedSettings,
-        launch: draft.launch,
+        launch: submittedLaunch,
         overwrite,
       });
       await reloadPresets();
@@ -72,7 +111,7 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
       if (err instanceof ApiError) {
         setError(err.message);
         setIssues(err.issues);
-        if (err.extra?.code === 'overwrite_required') setOverwrite(true);
+        if (err.extra?.code === 'overwrite_required') setOverwriteRequired(true);
       } else {
         setError(err instanceof Error ? err.message : 'Could not save preset.');
       }
@@ -160,6 +199,45 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
             </div>
           </Banner>
         )}
+        {(hasStructureName || changedLaunchKeys.length > 0) && (
+          <Banner severity="warning" title="Launch identity and launch options in this draft">
+            <p>
+              Presets also copy launch options. Applying this preset to another draft can change its structure name or
+              launch behaviour. Choose what to include; the current draft is never changed by this choice.
+            </p>
+            <div className="stack-xs">
+              {hasStructureName && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={includeStructureName}
+                    onChange={(event) => setIncludeStructureName(event.target.checked)}
+                  />
+                  <span>
+                    Include structure name “{structureName}” in the saved preset
+                    {includeStructureName ? '' : ' (keeps each draft’s own name when applied)'}
+                  </span>
+                </label>
+              )}
+              {changedLaunchKeys.map((key) => {
+                const included = !excludedLaunchKeys.includes(key);
+                return (
+                  <label key={key} className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={included}
+                      onChange={(event) => toggleLaunchKey(key, event.target.checked)}
+                    />
+                    <span>
+                      Include {LAUNCH_OPTION_LABELS[key] ?? key} ({formatValue(draft?.launch[key])}) in the saved
+                      preset{included ? '' : ' (saved with the library default)'}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </Banner>
+        )}
         {error && (
           <Banner severity="danger" title="Could not save preset">
             <div className="stack-xs">
@@ -168,7 +246,7 @@ export function SavePresetModal({ open, onClose }: { open: boolean; onClose: () 
             </div>
           </Banner>
         )}
-        {(error || overwrite) && (
+        {(overwriteRequired || overwrite) && (
           <Toggle
             checked={overwrite}
             onChange={setOverwrite}

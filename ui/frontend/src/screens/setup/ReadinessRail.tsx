@@ -51,15 +51,16 @@ export function ReadinessRail({
       : [];
   const estimate = selectTuningEstimate(tuningEstimate, workspaceId, draft);
   const estimateResolution = estimate.response?.resolution ?? null;
+  const effectiveResolution = estimate.stale ? null : estimateResolution;
   const particleSummary = effectiveParticleSummary(draft?.settings, estimateResolution, { stale: estimate.stale });
-  const kernelSummary = effectiveKernelSummary(draft?.settings, estimateResolution);
+  const kernelSummary = effectiveKernelSummary(draft?.settings, estimateResolution, { stale: estimate.stale });
   const masterState = tuningMasterState(draft?.settings);
   const totalRuns = Number(planned.n_GALLOP_runs ?? draft?.settings.run?.n_GALLOP_runs ?? 0);
   const totalIters = Number(planned.n_GALLOP_iters ?? draft?.settings.run?.n_GALLOP_iters ?? 0);
   const totalIterations = totalRuns * totalIters;
-  const totalLoSeconds = estimateResolution
+  const totalLoSeconds = effectiveResolution
     ? estimatedLocalOptimisationTotalSeconds(
-        estimateResolution.particle.predicted_iteration_seconds,
+        effectiveResolution.particle.predicted_iteration_seconds,
         totalIterations || null,
       )
     : null;
@@ -158,9 +159,8 @@ export function ReadinessRail({
                 <dt>Particles</dt>
                 <dd>
                   {particleSummary.text}
-                  {particleSummary.sourceLabel
-                    ? ` · ${particleSummary.sourceLabel}${particleSummary.stale ? ' (stale)' : ''}`
-                    : ''}
+                  {particleSummary.sourceLabel ? ` · ${particleSummary.sourceLabel}` : ''}
+                  {particleSummary.stale ? ' · stale estimate ignored' : ''}
                 </dd>
               </div>
               <div>
@@ -177,7 +177,10 @@ export function ReadinessRail({
                   {tuningMasterStateLabel(masterState)}
                   {totalLoSeconds != null
                     ? ` · ≈ ${formatDuration(totalLoSeconds)} local-optimisation time`
-                    : ` · CUDA kernel blocks ${kernelSummary.text}`}
+                    : estimate.stale
+                      ? ' · time estimate stale — re-estimate'
+                      : ` · CUDA kernel blocks ${kernelSummary.text}`}
+                  {estimate.stale && kernelSummary.stale ? ' (previous kernel estimate stale)' : ''}
                 </dd>
               </div>
             </dl>
@@ -252,12 +255,12 @@ export function ReadinessRail({
           </p>
           <p>
             <strong>Performance tuning:</strong> {tuningMasterStateLabel(masterState)} · {kernelSummary.text}
+            {kernelSummary.stale ? ' (previous kernel estimate stale)' : ''}
           </p>
           <p>
             <strong>Effective particles:</strong> {particleSummary.text}
-            {particleSummary.sourceLabel
-              ? ` (${particleSummary.sourceLabel}${particleSummary.stale ? ', stale estimate' : ''})`
-              : ''}
+            {particleSummary.sourceLabel ? ` (${particleSummary.sourceLabel})` : ''}
+            {particleSummary.stale ? ' — previous estimate stale, showing current settings' : ''}
           </p>
           <p>
             <strong>Queue:</strong>{' '}

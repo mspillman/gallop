@@ -90,8 +90,20 @@ describe('formatting and issue routing', () => {
     expect(issueStepForField({ severity: 'warning', code: 'x', message: '', path: 'backend.backend' })).toBe(
       'settings',
     );
+    expect(
+      issueStepForField({ severity: 'error', code: 'x', message: '', path: 'optimiser.restraint_weight_type' }),
+    ).toBe('structure');
+    expect(issueStepForField({ severity: 'warning', code: 'x', message: '', path: 'launch.profile' })).toBe(
+      'settings',
+    );
     expect(issueStepForField({ severity: 'warning', code: 'x', message: '', path: 'launch.save_trajectories' })).toBe(
-      'review',
+      'settings',
+    );
+    expect(issueStepForField({ severity: 'info', code: 'x', message: '', path: 'launch.memory_opt' })).toBe(
+      'settings',
+    );
+    expect(issueStepForField({ severity: 'warning', code: 'x', message: '', path: 'launch.structure_name' })).toBe(
+      'structure',
     );
   });
 });
@@ -192,6 +204,7 @@ describe('out-of-memory reduced load', () => {
     } as unknown as Draft;
     applyOutOfMemoryReductions(draft);
     expect(draft.settings.pso.swarm_size).toBe(500);
+    expect(draft.settings.pso.particle_count_mode).toBe('manual');
     expect(draft.settings.calculation.reflection_percentage).toBe(12.5);
     expect(draft.launch.memory_opt).toBe(true);
 
@@ -204,6 +217,53 @@ describe('out-of-memory reduced load', () => {
     expect(high.settings.pso.swarm_size).toBe(1);
     expect(high.settings.calculation.reflection_percentage).toBe(50);
     expect(high.launch.memory_opt).toBe(true);
+  });
+
+  it('guarantees a reduced effective population in default Auto mode and uses resolved counts', () => {
+    const autoDraft = {
+      source: 'upload',
+      example_id: null,
+      program: 'DASH',
+      files: [],
+      settings: {
+        pso: {
+          particle_count_mode: 'auto_throughput',
+          n_swarms: 10,
+          swarm_size: 1000,
+          auto_max_particles: 0,
+          auto_memory_fraction: 0.8,
+        },
+        calculation: { reflection_percentage: 80 },
+      },
+      launch: {
+        structure_name: '',
+        profile: false,
+        step: 1,
+        save_trajectories: false,
+        memory_opt: false,
+      },
+      h_torsion_choice: null,
+      acknowledgements: [],
+      preset_id: null,
+    } as unknown as Draft;
+    applyOutOfMemoryReductions(autoDraft);
+    expect(autoDraft.settings.pso.particle_count_mode).toBe('manual');
+    expect(autoDraft.settings.pso.n_swarms).toBe(5);
+    expect(autoDraft.settings.pso.swarm_size).toBe(1000);
+    expect(autoDraft.settings.pso.n_swarms * autoDraft.settings.pso.swarm_size).toBeLessThanOrEqual(5000);
+    expect(autoDraft.settings.pso.auto_max_particles).toBe(5000);
+    expect(autoDraft.settings.pso.auto_memory_fraction).toBeLessThan(0.8);
+    expect(autoDraft.settings.calculation.reflection_percentage).toBe(40);
+
+    const resolvedAuto = structuredClone(autoDraft);
+    resolvedAuto.settings.pso.particle_count_mode = 'auto_throughput';
+    resolvedAuto.settings.pso.n_swarms = 10;
+    resolvedAuto.settings.pso.swarm_size = 1000;
+    applyOutOfMemoryReductions(resolvedAuto, { nSwarms: 20, swarmSize: 1000 });
+    expect(resolvedAuto.settings.pso.particle_count_mode).toBe('manual');
+    expect(resolvedAuto.settings.pso.n_swarms * resolvedAuto.settings.pso.swarm_size).toBeLessThanOrEqual(
+      10000,
+    );
   });
 
   it('detects editable keyboard targets', () => {

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ReadinessRail } from './ReadinessRail';
+import { tuningPerformanceKey } from '../../tuning';
 import type { Draft, RunSnapshot, SettingsSchema, TuningResolution, ValidationResult } from '../../types';
 
 const mocks = vi.hoisted(() => ({
@@ -181,11 +182,27 @@ describe('ReadinessRail', () => {
     expect(screen.queryByText('Reflections')).toBeNull();
     expect(screen.queryByText('Restraints')).toBeNull();
     expect(screen.queryByText('Profile χ² (DASH)')).toBeNull();
-    expect(screen.getByText('Auto — 100 per swarm')).toBeTruthy();
+    expect(screen.getByText('Auto — pending (100 per swarm)')).toBeTruthy();
     expect(screen.getByText(/CUDA kernel blocks Auto \(measured for this structure and device\)/)).toBeTruthy();
   });
 
-  it('uses resolved effective particles and LO time when an estimate is available', () => {
+  it('uses resolved effective particles and LO time when the estimate matches the draft', () => {
+    const draft = autoDraft();
+    renderRail({
+      state: {
+        draft,
+        tuningEstimate: {
+          workspaceId: 'ws-1',
+          draftKey: tuningPerformanceKey(draft),
+          response: { resolution, warnings: [], settings_summary: {} },
+        },
+      },
+    });
+    expect(screen.getAllByText(/400 particles \(4 swarms × 100 per swarm\)/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/· Cache/)).toBeTruthy();
+  });
+
+  it('ignores stale resolutions in shared summaries and marks LO time stale', async () => {
     renderRail({
       state: {
         tuningEstimate: {
@@ -195,9 +212,51 @@ describe('ReadinessRail', () => {
         },
       },
     });
-    // draftKey '' does not match the draft performance key, so the stale result is still shown.
-    expect(screen.getAllByText(/400 particles \(4 swarms × 100 per swarm\)/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Cache \(stale\)/)).toBeTruthy();
+    expect(screen.queryByText(/400 particles \(4 swarms × 100 per swarm\)/)).toBeNull();
+    expect(screen.getByText(/Auto — pending \(100 per swarm\) · stale estimate ignored/)).toBeTruthy();
+    expect(screen.getByText(/time estimate stale — re-estimate/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Skip review & launch/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Auto — pending (100 per swarm)');
+    expect(dialog.textContent).toContain('previous estimate stale, showing current settings');
+    expect(dialog.textContent).not.toContain('400 particles');
+  });
+
+  it('routes issue clicks to the step that renders the offending control', () => {
+    const onNavigate = vi.fn();
+    const navigationValidation: ValidationResult = {
+      ...validation,
+      ready: false,
+      issues: [
+        {
+          path: 'optimiser.restraint_weight_type',
+          severity: 'error',
+          code: 'invalid_restraint_weight',
+          message: 'Invalid restraint weight type.',
+        },
+        {
+          path: 'launch.memory_opt',
+          severity: 'warning',
+          code: 'memory_warmup_note',
+          message: 'Memory warm-up note.',
+        },
+      ],
+    };
+    mocks.state.value = stateWith();
+    render(
+      <ReadinessRail
+        step="settings"
+        validation={navigationValidation}
+        validating={false}
+        onNavigate={onNavigate}
+        onQuickSolve={() => undefined}
+        quickSolving={false}
+      />,
+    );
+    fireEvent.click(screen.getByText('Invalid restraint weight type.'));
+    expect(onNavigate).toHaveBeenLastCalledWith('structure');
+    fireEvent.click(screen.getByText('Memory warm-up note.'));
+    expect(onNavigate).toHaveBeenLastCalledWith('settings');
   });
 
   it('uses a secondary Skip review & launch action that always confirms tuning and queue status', async () => {
@@ -211,7 +270,7 @@ describe('ReadinessRail', () => {
     expect(dialog.textContent).toContain('Performance tuning:');
     expect(dialog.textContent).toContain('Auto');
     expect(dialog.textContent).toContain('Effective particles:');
-    expect(dialog.textContent).toContain('Auto — 100 per swarm');
+    expect(dialog.textContent).toContain('Auto — pending (100 per swarm)');
     expect(dialog.textContent).toMatch(/a run is already active \(Active run\); this run will queue behind it/);
     fireEvent.click(screen.getByRole('button', { name: 'Launch run' }));
     await waitFor(() => expect(onQuickSolve).toHaveBeenCalledTimes(1));

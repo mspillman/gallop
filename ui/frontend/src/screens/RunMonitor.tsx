@@ -24,8 +24,8 @@ import type { LocalProgress, ResourceStats, RunSnapshot, TuningResolution } from
 import {
   TUNING_LABELS,
   applyTuningResolvedEvent,
+  effectiveParticleSummaryFromSnapshot,
   formatCacheAge,
-  formatEffectiveParticlePopulation,
   formatKernelConfig,
   formatKernelConfigMismatch,
   formatParticleResolution,
@@ -89,10 +89,14 @@ function finiteNumber(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 /** Accept both the SSE envelope ({type, data, timestamp}) and a flat payload. */
-function parseLocalProgress(payload: any): LocalProgress | null {
-  const raw = payload && typeof payload.data === 'object' && payload.data !== null ? payload.data : payload;
-  if (!raw || typeof raw !== 'object') return null;
+function parseLocalProgress(payload: unknown): LocalProgress | null {
+  if (!isRecord(payload)) return null;
+  const raw = isRecord(payload.data) ? payload.data : payload;
   const localIteration = finiteNumber(raw.local_iteration ?? raw.iteration);
   const localTotal = finiteNumber(raw.local_total_iterations ?? raw.total_iterations);
   if (localIteration == null || localTotal == null || localTotal <= 0) return null;
@@ -106,7 +110,7 @@ function parseLocalProgress(payload: any): LocalProgress | null {
     updated_at:
       typeof raw.updated_at === 'string'
         ? raw.updated_at
-        : typeof payload?.timestamp === 'string'
+        : typeof payload.timestamp === 'string'
           ? payload.timestamp
           : null,
   };
@@ -240,27 +244,25 @@ function usageFraction(used: number | null | undefined, total: number | null | u
   return Math.max(0, Math.min(1, used / total));
 }
 
-function normaliseResourceStats(payload: any): ResourceStats | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const raw = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+function normaliseResourceStats(payload: unknown): ResourceStats | null {
+  if (!isRecord(payload)) return null;
+  const raw = isRecord(payload.data) ? payload.data : payload;
   const cpuPercent = finiteNumber(raw.cpu_percent);
   const memoryUsed = finiteNumber(raw.memory_used_bytes);
   const memoryTotal = finiteNumber(raw.memory_total_bytes);
   const rawGpus = Array.isArray(raw.gpus) ? raw.gpus : [];
-  const gpus = rawGpus
-    .filter((gpu: any) => gpu && typeof gpu === 'object')
-    .map((gpu: any, index: number) => ({
-      index: finiteNumber(gpu.index) ?? index,
-      name: typeof gpu.name === 'string' && gpu.name ? gpu.name : `GPU ${index}`,
-      memory_used_bytes: finiteNumber(gpu.memory_used_bytes),
-      memory_total_bytes: finiteNumber(gpu.memory_total_bytes),
-      utilization_percent: finiteNumber(gpu.utilization_percent),
-    }));
+  const gpus = rawGpus.filter(isRecord).map((gpu, index) => ({
+    index: finiteNumber(gpu.index) ?? index,
+    name: typeof gpu.name === 'string' && gpu.name ? gpu.name : `GPU ${index}`,
+    memory_used_bytes: finiteNumber(gpu.memory_used_bytes),
+    memory_total_bytes: finiteNumber(gpu.memory_total_bytes),
+    utilization_percent: finiteNumber(gpu.utilization_percent),
+  }));
   if (cpuPercent == null && memoryUsed == null && gpus.length === 0) return null;
   const loadAverage = Array.isArray(raw.load_average)
     ? raw.load_average
-        .map((value: unknown) => finiteNumber(value))
-        .filter((value: number | null): value is number => value != null)
+        .map((value) => finiteNumber(value))
+        .filter((value): value is number => value != null)
     : null;
   return {
     timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : '',
@@ -574,7 +576,7 @@ function RunTuningProvenance({ snapshot }: { snapshot: RunSnapshot }) {
   const particle = resolution.particle;
   const triton = resolution.triton;
   const families = Object.entries(triton.families ?? {});
-  const warnings = Array.from(new Set([...(resolution.warnings ?? []), ...(snapshot.warnings ?? [])].filter(Boolean)));
+  const warnings = Array.from(new Set((resolution.warnings ?? []).filter(Boolean)));
   const mismatch = formatKernelConfigMismatch(particle);
   return (
     <Card
@@ -893,22 +895,25 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
       };
       source.onmessage = (event) => {
         if (cancelled) return;
-        let payload: any;
+        let payload: unknown;
         try {
           payload = JSON.parse(event.data);
         } catch {
           return;
         }
-        if (payload.type === 'log') {
-          const data = payload.data ?? {};
+        if (!isRecord(payload)) return;
+        const payloadType = typeof payload.type === 'string' ? payload.type : '';
+        const payloadData = isRecord(payload.data) ? payload.data : {};
+        const timestamp = typeof payload.timestamp === 'string' ? payload.timestamp : '';
+        if (payloadType === 'log') {
           appendLog({
-            timestamp: payload.timestamp ?? '',
-            level: String(data.level ?? 'info'),
-            message: String(data.message ?? ''),
+            timestamp,
+            level: String(payloadData.level ?? 'info'),
+            message: String(payloadData.message ?? ''),
           });
           return;
         }
-        if (payload.type === 'local.progress') {
+        if (payloadType === 'local.progress') {
           const progress = parseLocalProgress(payload);
           if (progress) {
             localProgressRef.current = progress;
@@ -916,12 +921,12 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           }
           return;
         }
-        if (payload.type === 'tuning.resolved') {
+        if (payloadType === 'tuning.resolved') {
           // Apply the same resolution the server records so provenance appears
           // immediately, then coalesce a snapshot refetch for related metadata.
           setSnapshot((current) => (current ? applyTuningResolvedEvent(current, payload) : current));
         }
-        if (TERMINAL.has(payload.type)) {
+        if (TERMINAL.has(payloadType)) {
           if (terminalHandled) return;
           terminalHandled = true;
           stopPolling();
@@ -942,8 +947,8 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
           }, 180);
           return;
         }
-        if (payload.type === 'iteration.completed') {
-          const rawIndex = payload.data?.index ?? payload.index;
+        if (payloadType === 'iteration.completed') {
+          const rawIndex = payloadData.index ?? payload.index;
           const index = finiteNumber(rawIndex);
           if (index != null && index >= 0) {
             setEventIterationIndex((current) => (current == null ? index : Math.max(current, index)));
@@ -1022,16 +1027,29 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
       const result = await api.duplicateRun(snapshot.id);
       const targetWorkspace = result.workspace_id;
       const targetDraft = deepClone(result.draft.draft);
-      if (reduced) applyOutOfMemoryReductions(targetDraft);
+      if (reduced) {
+        const resolution = readSnapshotTuning(snapshot);
+        const summaryData = snapshot.settings_summary ?? {};
+        const summarySwarms = Number(summaryData.swarms);
+        const summarySwarmSize = Number(summaryData.swarm_size);
+        const effectivePopulation = resolution
+          ? { nSwarms: resolution.particle.n_swarms, swarmSize: resolution.particle.swarm_size }
+          : summaryData.particle_source && Number.isFinite(summarySwarms) && Number.isFinite(summarySwarmSize)
+            ? { nSwarms: summarySwarms, swarmSize: summarySwarmSize }
+            : undefined;
+        applyOutOfMemoryReductions(targetDraft, effectivePopulation);
+      }
       let savedEnvelope = result.draft;
       if (reduced) {
         savedEnvelope = await api.putDraft(targetWorkspace, targetDraft, result.draft.version);
       }
+      const reducedSummary =
+        'particle count switched to Manual at half or less of the previous effective population, reflections halved and capped at 50%, Auto particle/memory caps lowered and memory warm-up enabled (Expert setting)';
       if (targetWorkspace !== workspaceId) {
         setWorkspaceId(targetWorkspace);
         pushToast(
           reduced
-            ? `Duplicated into workspace ${targetWorkspace} with reduced load — particles halved, reflection percentage halved and capped at 50%, memory warm-up enabled (Expert setting). Review before launching.`
+            ? `Duplicated into workspace ${targetWorkspace} with reduced load — ${reducedSummary}. Review before launching.`
             : `Duplicated into workspace ${targetWorkspace}.`,
           reduced ? 'info' : 'success',
         );
@@ -1041,7 +1059,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
       await applyDraft(savedEnvelope);
       pushToast(
         reduced
-          ? 'Duplicated with reduced load — particles halved, reflection percentage halved and capped at 50%, memory warm-up enabled (Expert setting). Review the changed settings before launching.'
+          ? `Duplicated with reduced load — ${reducedSummary}. Review the changed settings before launching.`
           : 'Duplicated run into a new editable draft.',
         reduced ? 'info' : 'success',
       );
@@ -1099,6 +1117,12 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   }
 
   const summary = snapshot.settings_summary ?? {};
+  const snapshotResolution = readSnapshotTuning(snapshot);
+  const particleSummary = effectiveParticleSummaryFromSnapshot(snapshot, snapshotResolution);
+  const tuningWarningSet = new Set((snapshotResolution?.warnings ?? []).filter(Boolean));
+  const runnerWarnings = Array.from(
+    new Set((snapshot.warnings ?? []).filter((warning) => warning && !tuningWarningSet.has(warning))),
+  );
   const progress = snapshot.progress_fraction;
   const indeterminate = ['preparing', 'learning_rate', 'finalising'].includes(snapshot.status);
   const artifacts = [...(snapshot.artifacts ?? [])].sort((left, right) => {
@@ -1202,9 +1226,9 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         </div>
       </header>
 
-      {snapshot.warnings.length > 0 && (
+      {runnerWarnings.length > 0 && (
         <div className="stack-sm">
-          {snapshot.warnings.map((warning) => (
+          {runnerWarnings.map((warning) => (
             <Banner key={warning} severity="warning" title="Runner warning">
               {warning}
             </Banner>
@@ -1373,7 +1397,11 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
               </div>
               <div>
                 <span className="fact-label">Particles</span>
-                <strong className="tabular">{formatCompact(summary.total_particles ?? null)}</strong>
+                <strong className="tabular">
+                  {particleSummary.totalParticles != null
+                    ? formatCompact(particleSummary.totalParticles)
+                    : particleSummary.text}
+                </strong>
               </div>
             </div>
             <LiveLocalProgress
@@ -1577,14 +1605,9 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
             <div>
               <dt>Particles / reflections</dt>
               <dd>
-                {summary.swarms != null && summary.swarm_size != null && summary.total_particles != null
-                  ? formatEffectiveParticlePopulation(
-                      Number(summary.total_particles),
-                      Number(summary.swarm_size),
-                      Number(summary.swarms),
-                    )
-                  : `${formatCompact(summary.total_particles ?? null)} particles`}{' '}
-                · {summary.reflection_percentage ?? '—'}% reflections
+                {particleSummary.text}
+                {particleSummary.sourceLabel ? ` · ${particleSummary.sourceLabel}` : ''} ·{' '}
+                {summary.reflection_percentage ?? '—'}% reflections
               </dd>
             </div>
             {(summary.particle_source || summary.tuning_performed != null) && (

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { RouterProvider } from '../../router';
 import { AppStateProvider, useApp } from '../../state';
 import { TuningEstimatePanel } from './TuningEstimatePanel';
 import type {
@@ -236,7 +237,7 @@ function Harness() {
   return <TuningEstimatePanel />;
 }
 
-async function mountPanel(draft: Draft, validationResult: ValidationResult = validation) {
+async function mountPanel(draft: Draft, validationResult: ValidationResult = validation, runs: unknown[] = []) {
   mocks.api.getSystem.mockResolvedValue(system);
   mocks.api.getSettingsSchema.mockResolvedValue(schema);
   mocks.api.getExamples.mockResolvedValue([]);
@@ -246,11 +247,13 @@ async function mountPanel(draft: Draft, validationResult: ValidationResult = val
   mocks.api.getDraft.mockResolvedValue({ draft, version: 1, updated_at: '2026-05-01T00:00:00Z' });
   mocks.api.putDraft.mockResolvedValue({ draft, version: 2, updated_at: '2026-05-01T00:00:00Z' });
   mocks.api.validate.mockResolvedValue(validationResult);
-  mocks.api.listRuns.mockResolvedValue([]);
+  mocks.api.listRuns.mockResolvedValue(runs);
   render(
-    <AppStateProvider>
-      <Harness />
-    </AppStateProvider>,
+    <RouterProvider>
+      <AppStateProvider>
+        <Harness />
+      </AppStateProvider>
+    </RouterProvider>,
   );
   await screen.findByText('Performance check');
   await waitFor(() => expect(app?.draft).not.toBeNull());
@@ -271,6 +274,7 @@ describe('TuningEstimatePanel (Performance check)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     Object.values(mocks.api).forEach((mock) => mock.mockReset());
+    window.history.replaceState(null, '', '/setup/settings');
     app = null;
   });
 
@@ -282,8 +286,12 @@ describe('TuningEstimatePanel (Performance check)', () => {
     expect(
       screen.getByText(/Resolves automatic particle count and CUDA kernel block sizes/),
     ).toBeTruthy();
-    expect(screen.getByText(/Takes up to ~30 s when probing/)).toBeTruthy();
-    expect(screen.getByText(/Auto — 100 per swarm/)).toBeTruthy();
+    expect(
+      screen.getByText(/Particle probing is bounded by the configured auto_probe_seconds budget/),
+    ).toBeTruthy();
+    expect(screen.getByText(/CUDA kernel block tuning may additionally probe and cache on first use/)).toBeTruthy();
+    expect(screen.queryByText(/Takes up to ~30 s/)).toBeNull();
+    expect(screen.getByText(/Auto — pending \(100 per swarm\)/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Estimate' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Recompute ignoring cache' })).toBeTruthy();
     expect(screen.getByText(/Estimate reuses cached probe results/)).toBeTruthy();
@@ -296,7 +304,8 @@ describe('TuningEstimatePanel (Performance check)', () => {
     mocks.api.estimateTuning.mockReturnValue(pending.promise);
     const response = makeResponse();
     fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
-    expect(mocks.api.estimateTuning).toHaveBeenCalledWith('ws-1', autoDraft, false);
+    expect(mocks.api.estimateTuning.mock.calls[0].slice(0, 3)).toEqual(['ws-1', autoDraft, false]);
+    expect(mocks.api.estimateTuning.mock.calls[0][3]).toBeInstanceOf(AbortSignal);
     expect(await screen.findByText(/Estimating performance for this structure and device/)).toBeTruthy();
 
     pending.resolve(response);
@@ -368,7 +377,9 @@ describe('TuningEstimatePanel (Performance check)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
     expect((await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Recompute ignoring cache' }));
-    await waitFor(() => expect(mocks.api.estimateTuning).toHaveBeenLastCalledWith('ws-1', autoDraft, true));
+    await waitFor(() =>
+      expect(mocks.api.estimateTuning.mock.calls.at(-1)?.slice(0, 3)).toEqual(['ws-1', autoDraft, true]),
+    );
     expect((await screen.findAllByText('30,000 particles (30 swarms × 1,000 per swarm)')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Fresh probe/).length).toBeGreaterThan(0);
   });
@@ -414,6 +425,102 @@ describe('TuningEstimatePanel (Performance check)', () => {
     expect(screen.getAllByText('20,000 particles (20 swarms × 1,000 per swarm)').length).toBeGreaterThan(0);
     expect(screen.queryByText(/No performance estimate has been computed/)).toBeNull();
     expect(screen.getByText(/Performance-relevant settings changed after this estimate/)).toBeTruthy();
+  });
+
+  it('disables Estimate and Recompute and warns while a queued run exists', async () => {
+    const queuedRun = {
+      id: 'run-queued',
+      workspace_id: 'ws-1',
+      name: 'Queued run',
+      slug: 'queued-run',
+      status: 'queued',
+      phase: 'queued',
+      created_at: '2026-05-01T10:00:00Z',
+      run_index: 1,
+      total_runs: 1,
+      iteration: 0,
+      total_iterations: 1,
+      elapsed_seconds: 0,
+      metadata: {},
+      warnings: [],
+      markers: [],
+      artifacts: [],
+      events_revision: 0,
+      cancel_requested: false,
+      provenance: { input_files: [], request: {}, settings: {}, launch: {}, metadata: {}, warnings: [], h_torsion_override: false },
+      series: [],
+      settings_summary: {},
+      input_hashes: {},
+    };
+    await mountPanel(autoDraft, validation, [queuedRun]);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Estimate' }) as HTMLButtonElement).disabled).toBe(true));
+    expect((screen.getByRole('button', { name: 'Recompute ignoring cache' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByText('A run is active or queued')).toBeTruthy();
+    expect(screen.getAllByText(/Performance probing is disabled/).length).toBeGreaterThan(0);
+  });
+
+  it('surfaces a structured 409 active-run conflict as a warning and re-enables actions', async () => {
+    await mountPanel(autoDraft);
+    mocks.api.estimateTuning.mockRejectedValue(
+      new mocks.MockApiError(
+        'Performance estimation is unavailable while a run is active or queued.',
+        409,
+        [
+          {
+            path: 'pso.particle_count_mode',
+            severity: 'warning',
+            code: 'estimate_busy',
+            message: 'Wait for the active run to finish before estimating performance.',
+          },
+        ],
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect(await screen.findByText('Performance check unavailable')).toBeTruthy();
+    expect(
+      screen.getAllByText('Performance estimation is unavailable while a run is active or queued.').length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText('Wait for the active run to finish before estimating performance.')).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Estimate' }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('shows each tuning warning once across the panel banner and measurement details', async () => {
+    await mountPanel(autoDraft);
+    const response = makeResponse({
+      warnings: ['CUDA kernel fallback warning', 'Extra tuning warning'],
+    });
+    response.resolution.warnings = ['CUDA kernel fallback warning'];
+    mocks.api.estimateTuning.mockResolvedValue(response);
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)');
+    expect(screen.getAllByText('CUDA kernel fallback warning')).toHaveLength(1);
+    expect(screen.getAllByText('Extra tuning warning')).toHaveLength(1);
+    const disclosure = screen.getByText('How these numbers were measured').closest('details') as HTMLDetailsElement;
+    expect(within(disclosure).queryByText('CUDA kernel fallback warning')).toBeNull();
+  });
+
+  it('cancels an in-flight estimate and aborts its request', async () => {
+    await mountPanel(autoDraft);
+    const pending = deferred<TuningEstimateResponse>();
+    mocks.api.estimateTuning.mockReturnValue(pending.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    expect(await screen.findByText(/Estimating performance for this structure and device/)).toBeTruthy();
+    const signal = mocks.api.estimateTuning.mock.calls[0][3] as AbortSignal;
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(signal.aborted).toBe(true));
+    await waitFor(() =>
+      expect(screen.queryByText(/Estimating performance for this structure and device/)).toBeNull(),
+    );
+  });
+
+  it('flushes pending draft saves and navigates in-app from the analytics help link', async () => {
+    await mountPanel(manualDraft);
+    mocks.api.estimateTuning.mockResolvedValue(makeResponse());
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)');
+    fireEvent.click(screen.getByText('Help: performance tuning'));
+    await waitFor(() => expect(mocks.api.putDraft).toHaveBeenCalled());
+    expect(window.location.pathname).toBe('/help/results');
   });
 
   it('shows structured estimate errors without treating them as an estimate', async () => {

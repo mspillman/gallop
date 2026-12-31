@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RouterProvider } from '../../router';
 import { AppStateProvider, useApp } from '../../state';
 import { SettingsStep } from './SettingsStep';
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
       putDraft: vi.fn(),
       validate: vi.fn(),
       listRuns: vi.fn(),
+      estimateTuning: vi.fn(),
     },
     MockApiError,
   };
@@ -107,6 +108,10 @@ const schema = {
           option_labels: { sum: 'Sum loss', sse: 'Sum of squares loss' },
         }),
         field('optimiser.restraints', 'Restraints', 'standard', 'restraints'),
+        field('optimiser.restraint_weight_type', 'Restraint weight type', 'standard', 'enum', {
+          options: ['min_chisqd', 'chisqd', 'constant'],
+          option_labels: { min_chisqd: 'Best-particle χ²', chisqd: 'Particle χ²', constant: 'Constant' },
+        }),
         field('optimiser.torsion_shadowing', 'Torsion shadowing', 'expert', 'bool'),
         field('optimiser.shadow_iters', 'Shadow iterations', 'expert'),
         field('optimiser.Z_prime', 'Z prime', 'expert'),
@@ -145,6 +150,7 @@ const schema = {
       learning_rate_schedule: '1cycle',
       loss: 'sum',
       restraints: [],
+      restraint_weight_type: 'chisqd',
       torsion_shadowing: false,
       shadow_iters: 10,
       Z_prime: 1,
@@ -174,6 +180,7 @@ const schema = {
     'optimiser.learning_rate_schedule',
     'optimiser.loss',
     'optimiser.restraints',
+    'optimiser.restraint_weight_type',
     'optimiser.torsion_shadowing',
     'optimiser.shadow_iters',
     'optimiser.Z_prime',
@@ -204,6 +211,7 @@ const quickPreset: Preset = {
       learning_rate_schedule: '1cycle',
       loss: 'sum',
       restraints: [],
+      restraint_weight_type: 'chisqd',
       torsion_shadowing: false,
       shadow_iters: 10,
       Z_prime: 1,
@@ -243,6 +251,7 @@ function makeDraft(overrides?: (draft: Draft) => void): Draft {
         learning_rate_schedule: 'array',
         loss: 'sum',
         restraints: [],
+        restraint_weight_type: 'chisqd',
         torsion_shadowing: false,
         shadow_iters: 10,
         Z_prime: 1,
@@ -299,18 +308,26 @@ const validation: ValidationResult = {
 };
 
 let app: ReturnType<typeof useApp> | null = null;
+let backHandler: () => void = () => undefined;
 function Harness() {
   app = useApp();
-  return <SettingsStep onNext={() => undefined} onBack={() => undefined} onSavePreset={() => undefined} />;
+  return <SettingsStep onNext={() => undefined} onBack={() => backHandler()} onSavePreset={() => undefined} />;
 }
 
 async function renderSettingsStep(
-  options?: { draft?: Draft; presets?: Preset[]; level?: 'standard' | 'advanced' | 'expert' },
+  options?: {
+    draft?: Draft;
+    presets?: Preset[];
+    level?: 'standard' | 'advanced' | 'expert';
+    system?: SystemInfo;
+    onBack?: () => void;
+  },
 ) {
   const draft = options?.draft ?? makeDraft();
+  backHandler = options?.onBack ?? (() => undefined);
   if (options?.level) localStorage.setItem('gallop-detail-level', options.level);
   const envelope = { draft, version: 1, updated_at: '2026-05-01T00:00:00Z' };
-  mocks.api.getSystem.mockResolvedValue(system);
+  mocks.api.getSystem.mockResolvedValue(options?.system ?? system);
   mocks.api.getSettingsSchema.mockResolvedValue(schema);
   mocks.api.getExamples.mockResolvedValue([]);
   mocks.api.listPresets.mockResolvedValue(options?.presets ?? [quickPreset]);
@@ -339,6 +356,46 @@ function autoDraft(): Draft {
     draft.settings.optimiser.learning_rate_schedule = '1cycle';
   });
 }
+
+const staleResolution = {
+  requested_modes: {
+    particle_count_mode: 'auto_throughput',
+    triton_block_mode: 'auto',
+    intensity_triton_blocks: 'auto',
+  },
+  cache_dir_present: true,
+  cache_dir: '/tmp/ws-1/tuning_cache',
+  tuning_performed: true,
+  particle: {
+    requested_mode: 'auto_throughput',
+    source: 'cache',
+    n_swarms: 4,
+    swarm_size: 100,
+    total_particles: 400,
+    cache_key: 'key',
+    cache_age_seconds: 10,
+    fallback_reason: null,
+    predicted_iteration_seconds: 1,
+    predicted_iteration_scope: 'local_optimisation_phase',
+    predicted_throughput: 400,
+    peak_memory_bytes: 1000,
+    stop_reason: 'completed',
+    probe_elapsed_seconds: 2,
+    probe_triton: null,
+    run_triton: null,
+    triton_config_matches_run: null,
+    selected_measurement: null,
+    measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+  },
+  triton: {
+    requested_modes: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+    triton_block_s: 64,
+    intensity_blocks: [128, 16, 128, 8],
+    fast_trig: true,
+    families: {},
+  },
+  warnings: [],
+};
 
 describe('SettingsStep', () => {
   beforeEach(() => {
@@ -432,7 +489,7 @@ describe('SettingsStep', () => {
     expect(screen.queryByLabelText('Swarms')).toBeNull();
     expect(screen.getByLabelText('Particles per swarm')).toBeTruthy();
     expect(screen.getByText(/Auto resolves the number of swarms automatically/)).toBeTruthy();
-    expect(screen.getAllByText('Auto — 100 per swarm').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Auto — pending (100 per swarm)').length).toBeGreaterThan(0);
 
     fireEvent.click(master);
     await waitFor(() => expect(app?.draft?.settings.pso.particle_count_mode).toBe('manual'));
@@ -540,5 +597,160 @@ describe('SettingsStep', () => {
     fireEvent.click(within(hardwareCard).getByRole('button', { name: 'Change' }));
     await waitFor(() => expect(screen.getByText('CUDA kernel block size mode')).toBeTruthy());
     expect(screen.getByRole('radio', { name: 'Expert' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('resets only Local optimisation controls and preserves restraints and restraint weight type', async () => {
+    const draftWithRestraints = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.optimiser.n_LO_iters = 40;
+      draft.settings.optimiser.restraints = [{ type: 'distance', atoms: ['C1', 'C2'], target: 1.5 }];
+      draft.settings.optimiser.restraint_weight_type = 'constant';
+    });
+    await renderSettingsStep({ draft: draftWithRestraints });
+    const localCard = screen.getByRole('heading', { name: 'Local optimisation' }).closest('section') as HTMLElement;
+    expect(within(localCard).getByText('1 changed')).toBeTruthy();
+    fireEvent.click(within(localCard).getByRole('button', { name: 'Reset section' }));
+    await waitFor(() => expect(app?.draft?.settings.optimiser.n_LO_iters).toBe(25));
+    expect(app?.draft?.settings.optimiser.restraints).toEqual([
+      { type: 'distance', atoms: ['C1', 'C2'], target: 1.5 },
+    ]);
+    expect(app?.draft?.settings.optimiser.restraint_weight_type).toBe('constant');
+  });
+
+  it('does not count cross-step fields as hidden by detail level and links structure changes to Structure', async () => {
+    const onBack = vi.fn();
+    const draftWithTemperature = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+      draft.settings.structure.temperature = 298;
+    });
+    await renderSettingsStep({ draft: draftWithTemperature, onBack });
+    expect(screen.queryByRole('button', { name: /hidden by detail level/ })).toBeNull();
+    const structureButton = screen.getByRole('button', { name: /1 structure\/restraint change/ });
+    fireEvent.click(structureButton);
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Multiple GPUs on hosts with fewer than two CUDA devices and never counts its split as hidden', async () => {
+    await renderSettingsStep();
+    expect(screen.queryByRole('radio', { name: /Multiple GPUs/ })).toBeNull();
+
+    cleanup();
+    const oneGpuSystem = {
+      ...system,
+      cuda_available: true,
+      device_count: 1,
+      devices: [{ index: 0, name: 'Only GPU', total_memory_bytes: 8_000_000_000, capability: '8.6', available: true }],
+      default_device: 'cuda:0',
+    } as unknown as SystemInfo;
+    await renderSettingsStep({ system: oneGpuSystem });
+    expect(screen.queryByRole('radio', { name: /Multiple GPUs/ })).toBeNull();
+
+    cleanup();
+    const twoGpuSystem = {
+      ...system,
+      cuda_available: true,
+      device_count: 2,
+      devices: [
+        { index: 0, name: 'GPU zero', total_memory_bytes: 8_000_000_000, capability: '8.6', available: true },
+        { index: 1, name: 'GPU one', total_memory_bytes: 8_000_000_000, capability: '8.6', available: true },
+      ],
+      default_device: 'cuda:0',
+    } as unknown as SystemInfo;
+    const multiDraft = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+      draft.settings.run.device = 'multi';
+      draft.settings.run.particle_division = [
+        [0, 60],
+        [1, 40],
+      ];
+    });
+    await renderSettingsStep({ draft: multiDraft, system: twoGpuSystem });
+    expect(screen.getByRole('radio', { name: /Multiple GPUs/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /hidden by detail level/ })).toBeNull();
+
+    cleanup();
+    await renderSettingsStep({ system: twoGpuSystem });
+    fireEvent.click(screen.getByRole('radio', { name: /Multiple GPUs/ }));
+    await waitFor(() => expect(app?.draft?.settings.run.device).toBe('multi'));
+    expect(app?.draft?.settings.run.particle_division).toEqual([
+      [0, 50],
+      [1, 50],
+    ]);
+  });
+
+  it('adds focus ids to launch toggles so hidden-by-detail reveal can focus them', async () => {
+    const draftWithTrajectory = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+      draft.launch.save_trajectories = true;
+    });
+    await renderSettingsStep({ draft: draftWithTrajectory });
+    fireEvent.click(screen.getByRole('button', { name: '1 hidden by detail level' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: /Save trajectory animation/ })).toBeTruthy());
+    await waitFor(() => expect(document.activeElement?.id).toBe('field-launch-save_trajectories'));
+  });
+
+  it('ignores stale estimates in Plan, Search population and Hardware while marking them stale', async () => {
+    await renderSettingsStep({ draft: autoDraft() });
+    mocks.api.estimateTuning.mockResolvedValue({
+      resolution: staleResolution,
+      warnings: [],
+      settings_summary: {},
+    });
+    await act(async () => {
+      await app?.estimateTuning();
+    });
+    await waitFor(() => expect(app?.tuningEstimate).not.toBeNull());
+    act(() => {
+      app?.updateDraft((next) => {
+        next.settings.pso.swarm_size = 300;
+      });
+    });
+    await waitFor(() => expect(app?.draft?.settings.pso.swarm_size).toBe(300));
+
+    const planCard = screen.getByRole('heading', { name: 'Plan' }).closest('section') as HTMLElement;
+    const searchCard = screen.getByRole('heading', { name: 'Search population' }).closest('section') as HTMLElement;
+    const hardwareCard = screen.getByRole('heading', { name: 'Hardware' }).closest('section') as HTMLElement;
+    expect(within(planCard).getByText('Particles: Auto — pending (300 per swarm)')).toBeTruthy();
+    expect(within(planCard).getByText('Stale estimate')).toBeTruthy();
+    expect(within(planCard).getByText(/LO time estimate stale — re-estimate/)).toBeTruthy();
+    expect(within(planCard).queryByText(/400 particles/)).toBeNull();
+    expect(within(searchCard).getByText(/Auto — pending \(300 per swarm\)/)).toBeTruthy();
+    expect(within(searchCard).queryByText(/400 particles/)).toBeNull();
+    expect(within(hardwareCard).getByText(/Auto \(measured for this structure and device\)/)).toBeTruthy();
+    expect(within(hardwareCard).getByText('Stale estimate')).toBeTruthy();
+    expect(within(hardwareCard).queryByText(/sample block 64/)).toBeNull();
+  });
+
+  it('warns when a preset replaces equal-count restraints with different definitions', async () => {
+    const draftWithTwo = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.optimiser.restraints = [
+        { type: 'distance', atoms: ['C1', 'C2'], target: 1.5 },
+        { type: 'distance', atoms: ['C2', 'C3'], target: 1.4 },
+      ];
+    });
+    const presetWithTwo: Preset = {
+      ...quickPreset,
+      settings: {
+        ...quickPreset.settings,
+        optimiser: {
+          ...quickPreset.settings.optimiser,
+          restraints: [
+            { type: 'distance', atoms: ['N1', 'N2'], target: 1.3 },
+            { type: 'distance', atoms: ['N2', 'N3'], target: 1.35 },
+          ],
+        },
+      },
+    };
+    await renderSettingsStep({ draft: draftWithTwo, presets: [presetWithTwo] });
+    fireEvent.change(screen.getByLabelText('Preset'), { target: { value: presetWithTwo.id } });
+    expect(await screen.findByText('Applying this preset will reset current work')).toBeTruthy();
+    expect(screen.getByText(/current draft's 2 restraints will be replaced by 2 restraints/)).toBeTruthy();
   });
 });

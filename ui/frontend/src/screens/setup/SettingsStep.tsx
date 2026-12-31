@@ -6,13 +6,13 @@ import {
   Button,
   Card,
   Field,
-  Modal,
   NumberInput,
   Segmented,
   SelectInput,
   Toggle,
 } from '../../components/ui';
 import { Icon } from '../../components/Icon';
+import { PresetApplyModal } from '../../components/PresetApplyModal';
 import type { Issue, Preset, SettingsFieldMeta } from '../../types';
 import {
   TUNING_LABELS,
@@ -22,7 +22,6 @@ import {
   intensityBlocksModeLabel,
   isAutoParticleMode,
   particleModeLabel,
-  requestedTuningModes,
   selectTuningEstimate,
   tritonBlockModeLabel,
   tuningMasterState,
@@ -30,21 +29,15 @@ import {
 } from '../../tuning';
 import { TuningEstimatePanel } from './TuningEstimatePanel';
 import {
-  LAUNCH_OPTION_LABELS,
   LAUNCH_OPTION_LEVELS,
   allChangedPaths,
   changedLaunchPaths,
   changedSettingsPaths,
-  deepClone,
-  detailLevelRank,
   enumOptionLabel,
   formatBytes,
   formatCompact,
   formatDuration,
-  formatValue,
   getPath,
-  launchOptionChanges,
-  mergeLaunchOptions,
   readStoredDetailLevel,
   setPath,
   valuesEqual,
@@ -52,6 +45,19 @@ import {
 } from '../../utils';
 
 const LEVEL_ORDER: Record<DetailLevel, number> = { standard: 0, advanced: 1, expert: 2 };
+
+// Fields from the schema's optimiser/run/structure sections whose controls live in
+// Structure & restraints or the Hardware multi-GPU panel, never in this step's cards.
+const STRUCTURE_STEP_FIELDS = new Set([
+  'structure.temperature',
+  'structure.ignore_H_atoms',
+  'optimiser.restraints',
+  'optimiser.restraint_weight_type',
+]);
+const LOCAL_OPTIMISATION_CROSS_STEP_PATHS = new Set([
+  'optimiser.restraints',
+  'optimiser.restraint_weight_type',
+]);
 
 function fieldError(issues: Issue[], path: string): { error?: string; warning?: string } {
   const matches = issues.filter(
@@ -78,91 +84,6 @@ function equalSplit(indices: number[]): [number, number][] {
     }
     return [index, base];
   });
-}
-
-function presetDiffRows(
-  preset: Preset,
-  currentSettings: Record<string, any>,
-  defaults: Record<string, any>,
-  fieldMap: Map<string, SettingsFieldMeta>,
-): {
-  path: string;
-  label: string;
-  section: string;
-  value: any;
-  current: any;
-  default: any;
-  action: 'preset' | 'reset';
-}[] {
-  const rows: {
-    path: string;
-    label: string;
-    section: string;
-    value: any;
-    current: any;
-    default: any;
-    action: 'preset' | 'reset';
-  }[] = [];
-  for (const [path, field] of fieldMap.entries()) {
-    const presetValue = getPath(preset.settings, path);
-    const currentValue = getPath(currentSettings, path);
-    const defaultValue = getPath(defaults, path);
-    const presetDiffers = !valuesEqual(presetValue, defaultValue);
-    const currentDiffers = !valuesEqual(currentValue, presetValue);
-    if (!presetDiffers && !currentDiffers) continue;
-    rows.push({
-      path,
-      label: field.label,
-      section: field.section,
-      value: presetValue,
-      current: currentValue,
-      default: defaultValue,
-      action: presetDiffers ? 'preset' : 'reset',
-    });
-  }
-  return rows;
-}
-
-function presetRemovalWarnings(
-  preset: Preset,
-  currentSettings: Record<string, any>,
-): string[] {
-  const warnings: string[] = [];
-  const currentRestraints = Array.isArray(currentSettings.optimiser?.restraints)
-    ? currentSettings.optimiser.restraints.length
-    : 0;
-  const presetRestraints = Array.isArray(preset.settings.optimiser?.restraints)
-    ? preset.settings.optimiser.restraints.length
-    : 0;
-  if (currentRestraints > 0 && presetRestraints < currentRestraints) {
-    const removed = currentRestraints - presetRestraints;
-    warnings.push(
-      `${removed} restraint${removed === 1 ? '' : 's'} in the current draft will be removed by this preset.`,
-    );
-  }
-  const currentTemperature = Number(currentSettings.structure?.temperature ?? 0);
-  const presetTemperature = Number(preset.settings.structure?.temperature ?? 0);
-  if (currentTemperature !== 0 && presetTemperature === 0) {
-    warnings.push(`Collection temperature (${currentTemperature} K) will be reset to 0 K.`);
-  }
-  const currentModes = requestedTuningModes(currentSettings);
-  const presetModes = requestedTuningModes(preset.settings);
-  const tuningChanges: string[] = [];
-  if (currentModes.particle === 'auto_throughput' && presetModes.particle !== 'auto_throughput') {
-    tuningChanges.push('automatic particle count');
-  }
-  if (currentModes.tritonBlock === 'auto' && presetModes.tritonBlock !== 'auto') {
-    tuningChanges.push('automatic CUDA kernel sample blocks');
-  }
-  if (currentModes.intensityBlocks === 'auto' && presetModes.intensityBlocks !== 'auto') {
-    tuningChanges.push('automatic intensity CUDA kernel blocks');
-  }
-  if (tuningChanges.length > 0) {
-    warnings.push(
-      `Performance tuning will stop using: ${tuningChanges.join(', ')} (the preset switches to manual/tested defaults).`,
-    );
-  }
-  return warnings;
 }
 
 export function SettingsStep({
@@ -196,20 +117,24 @@ export function SettingsStep({
   const preview = validation?.backend_preview ?? null;
   const estimate = selectTuningEstimate(tuningEstimate, workspaceId, draft);
   const estimateResolution = estimate.response?.resolution ?? null;
+  const effectiveResolution = estimate.stale ? null : estimateResolution;
   const particleMode = settings.pso?.particle_count_mode ?? 'manual';
   const tritonBlockMode = settings.backend?.triton_block_mode ?? 'auto';
   const intensityBlocksMode = settings.backend?.intensity_triton_blocks ?? 'auto';
   const autoParticle = isAutoParticleMode(particleMode);
   const masterState = tuningMasterState(settings);
   const particleSummary = effectiveParticleSummary(settings, estimateResolution, { stale: estimate.stale });
-  const kernelSummary = effectiveKernelSummary(settings, estimateResolution);
+  const kernelSummary = effectiveKernelSummary(settings, estimateResolution, { stale: estimate.stale });
   const totalIterations = Number(settings.run?.n_GALLOP_runs ?? 0) * Number(settings.run?.n_GALLOP_iters ?? 0);
-  const totalLoSeconds = estimateResolution
+  const totalLoSeconds = effectiveResolution
     ? estimatedLocalOptimisationTotalSeconds(
-        estimateResolution.particle.predicted_iteration_seconds,
+        effectiveResolution.particle.predicted_iteration_seconds,
         totalIterations || null,
       )
     : null;
+  const staleLoTime = Boolean(
+    estimate.stale && estimateResolution?.particle.predicted_iteration_seconds != null,
+  );
 
   const setLevel = (next: DetailLevel) => {
     setLevelState(next);
@@ -287,11 +212,45 @@ export function SettingsStep({
     return !meta || LEVEL_ORDER[meta.level] <= LEVEL_ORDER[level];
   };
 
+  const structureStepChanged = changedSettings.filter(
+    (path) => path.startsWith('structure.') || path.startsWith('optimiser.restraints') || path === 'optimiser.restraint_weight_type',
+  );
+
   const hiddenChanges = (() => {
     const hidden: { path: string; level: DetailLevel }[] = [];
+    const currentFindLr = Boolean(settings.optimiser?.find_lr);
+    const currentSchedule = settings.optimiser?.learning_rate_schedule ?? '1cycle';
+    const currentInertiaType = settings.pso?.inertia_type ?? 'ranked';
+    const renderedInSettings = (path: string): boolean => {
+      if (STRUCTURE_STEP_FIELDS.has(path) || path === 'run.particle_division') return false;
+      switch (path) {
+        case 'pso.n_swarms':
+          return !autoParticle;
+        case 'pso.auto_max_particles':
+        case 'pso.auto_memory_fraction':
+        case 'pso.auto_probe_seconds':
+          return autoParticle;
+        case 'pso.global_update_freq':
+          return Boolean(settings.pso?.global_update);
+        case 'pso.randomise_percentage':
+        case 'pso.randomise_freq':
+          return Boolean(settings.pso?.randomise_worst);
+        case 'pso.inertia':
+          return currentInertiaType === 'constant';
+        case 'pso.inertia_bounds':
+          return currentInertiaType !== 'constant';
+        case 'optimiser.find_lr_auto_mult':
+        case 'optimiser.mult':
+          return currentFindLr;
+        case 'optimiser.n_cooldown':
+          return currentSchedule === '1cycle';
+        default:
+          return true;
+      }
+    };
     for (const path of changedSettings) {
       const meta = fieldMap.get(path);
-      if (!meta) continue;
+      if (!meta || !renderedInSettings(path)) continue;
       if (LEVEL_ORDER[meta.level] > LEVEL_ORDER[level]) hidden.push({ path, level: meta.level });
     }
     for (const key of Object.keys(LAUNCH_OPTION_LEVELS)) {
@@ -506,7 +465,11 @@ export function SettingsStep({
   const inertiaType = settings.pso?.inertia_type ?? 'ranked';
   const includePo = Boolean(settings.calculation?.include_PO);
   const device = settings.run?.device ?? 'auto';
-  const availableDevices = (system?.devices ?? []).filter((deviceInfo) => deviceInfo.available);
+  const availableDevices = (system?.devices ?? []).filter(
+    (deviceInfo) => deviceInfo.available && deviceInfo.index != null,
+  );
+  const multiGpuSupported = availableDevices.length >= 2;
+  const multiGpuUnavailable = device === 'multi' && !multiGpuSupported;
   const multiDivision: [number, number][] = Array.isArray(settings.run?.particle_division)
     ? settings.run.particle_division
     : [];
@@ -523,19 +486,18 @@ export function SettingsStep({
     Boolean(draft.launch.save_trajectories),
     Boolean(schema?.launch_defaults?.save_trajectories),
   );
-  const previewLaunchKeys = previewPreset
-    ? launchOptionChanges(previewPreset.launch, schema?.launch_defaults)
-    : [];
-
   const setDevice = (nextDevice: string) => {
+    if (nextDevice === 'multi' && !multiGpuSupported) return;
     updateDraft((next) => {
       next.settings = setPath(next.settings, 'run.device', nextDevice);
       if (nextDevice === 'multi') {
         const existing = next.settings.run.particle_division;
         if (!Array.isArray(existing) || existing.length === 0) {
-          const indices = availableDevices.map((item) => item.index).filter((idx): idx is number => idx != null);
-          const chosen = indices.length >= 2 ? indices.slice(0, 2) : indices.length === 1 ? [indices[0], 1] : [0, 1];
-          next.settings = setPath(next.settings, 'run.particle_division', equalSplit(chosen));
+          const indices = availableDevices
+            .map((item) => item.index)
+            .filter((idx): idx is number => idx != null)
+            .slice(0, 2);
+          next.settings = setPath(next.settings, 'run.particle_division', equalSplit(indices));
         }
       }
     });
@@ -553,41 +515,18 @@ export function SettingsStep({
     }
   };
 
-  const applyPreset = (preset: Preset) => {
-    const previousSettings = deepClone(draft.settings);
-    const previousLaunch = deepClone(draft.launch);
-    const previousPreset = draft.preset_id ?? null;
-    updateDraft((next) => {
-      next.settings = deepClone(preset.settings);
-      next.launch = mergeLaunchOptions(next.launch, preset.launch, schema?.launch_defaults);
-      next.preset_id = preset.id;
-    });
-    setPreviewPreset(null);
-    pushToast(`Applied preset “${preset.name}”.`, 'success', {
-      action: {
-        label: 'Undo',
-        onClick: () =>
-          updateDraft((next) => {
-            next.settings = previousSettings;
-            next.launch = previousLaunch;
-            next.preset_id = previousPreset;
-          }),
-      },
-    });
-  };
-
   const runPaths = sectionChanged('run').filter(
     (path) => path !== 'run.device' && path !== 'run.particle_division',
   );
-  const optimiserPaths = sectionChanged('optimiser');
+  const optimiserPaths = sectionChanged('optimiser').filter(
+    (path) => !LOCAL_OPTIMISATION_CROSS_STEP_PATHS.has(path),
+  );
   const psoPaths = sectionChanged('pso');
   const calculationPaths = sectionChanged('calculation');
   const hardwarePaths = sectionChanged('run').filter(
     (path) => path === 'run.device' || path === 'run.particle_division',
   );
   const backendPaths = sectionChanged('backend');
-  const presetRows = previewPreset ? presetDiffRows(previewPreset, settings, defaults, fieldMap) : [];
-  const presetWarnings = previewPreset ? presetRemovalWarnings(previewPreset, settings) : [];
 
   return (
     <div className="step-content">
@@ -647,6 +586,18 @@ export function SettingsStep({
               {hiddenChanges.length} hidden by detail level
             </Button>
           )}
+          {structureStepChanged.length > 0 && onBack && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="cube"
+              onClick={onBack}
+              title="Structure temperature, hydrogen handling and restraints are edited in Structure & restraints"
+            >
+              {structureStepChanged.length} structure/restraint change
+              {structureStepChanged.length === 1 ? '' : 's'} · Edit in Structure
+            </Button>
+          )}
           {level === 'expert' && <Badge tone="violet">Expert settings visible</Badge>}
           <Button variant="secondary" size="sm" icon="plus" onClick={onSavePreset}>
             Save as preset
@@ -692,6 +643,7 @@ export function SettingsStep({
           )}
           {level !== 'standard' && (
             <Toggle
+              id="field-launch-save_trajectories"
               checked={Boolean(draft.launch.save_trajectories)}
               onChange={(checked) =>
                 updateDraft((next) => {
@@ -699,6 +651,7 @@ export function SettingsStep({
                 })
               }
               label="Save trajectory animation"
+              changed={trajectoryChanged}
               description="Passed to Runner to record best-particle trajectory data. Animation playback and HTML artifacts are not yet available and may slow the local optimisation."
             />
           )}
@@ -708,19 +661,21 @@ export function SettingsStep({
               {settings.run?.n_GALLOP_iters ?? '—'} iterations = {formatCompact(totalIterations)} iterations
             </Badge>
             <Badge tone="neutral">Particles: {particleSummary.text}</Badge>
-            {particleSummary.sourceLabel && (
-              <Badge tone={particleSummary.stale ? 'warning' : 'primary'}>
-                {particleSummary.sourceLabel}
-                {particleSummary.stale ? ' · stale' : ''}
+            {particleSummary.sourceLabel && <Badge tone="primary">{particleSummary.sourceLabel}</Badge>}
+            {particleSummary.stale && (
+              <Badge tone="warning" title="A previous estimate is stale; showing current settings instead">
+                Stale estimate
               </Badge>
             )}
             <Badge tone="neutral">
               Device: {planned.device ?? device}
               {backendPreview?.resolved ? ` · ${backendPreview.resolved}` : ''}
             </Badge>
-            {totalLoSeconds != null && (
+            {totalLoSeconds != null ? (
               <Badge tone="neutral">Est. local-optimisation time ≈ {formatDuration(totalLoSeconds)}</Badge>
-            )}
+            ) : staleLoTime ? (
+              <Badge tone="warning">LO time estimate stale — re-estimate</Badge>
+            ) : null}
           </div>
         </Card>
 
@@ -781,13 +736,13 @@ export function SettingsStep({
             <span>
               Effective population: <strong className="tabular">{particleSummary.text}</strong>
             </span>
-            {particleSummary.sourceLabel && (
-              <Badge tone={particleSummary.stale ? 'warning' : 'primary'}>
-                {particleSummary.sourceLabel}
-                {particleSummary.stale ? ' · stale' : ''}
+            {particleSummary.sourceLabel && <Badge tone="primary">{particleSummary.sourceLabel}</Badge>}
+            {particleSummary.stale && (
+              <Badge tone="warning" title="A previous estimate is stale; showing current settings instead">
+                Stale estimate
               </Badge>
             )}
-            {!autoParticle && <Badge tone="neutral">Manual</Badge>}
+            {!autoParticle && !particleSummary.sourceLabel && <Badge tone="neutral">Manual</Badge>}
           </div>
           {level !== 'standard' && (
             <div className="advanced-group">
@@ -806,6 +761,7 @@ export function SettingsStep({
             <div className="advanced-group">
               <div className="advanced-group-title">Communication & restarts</div>
               <Toggle
+                id="field-pso-global_update"
                 checked={Boolean(settings.pso?.global_update)}
                 onChange={(checked) => updateSetting('pso.global_update', checked)}
                 label="Periodic all-swarm global update"
@@ -816,6 +772,7 @@ export function SettingsStep({
                 <div className="form-grid two-col">{renderField('pso.global_update_freq')}</div>
               )}
               <Toggle
+                id="field-pso-randomise_worst"
                 checked={Boolean(settings.pso?.randomise_worst)}
                 onChange={(checked) => updateSetting('pso.randomise_worst', checked)}
                 label="Randomise worst particles"
@@ -882,6 +839,7 @@ export function SettingsStep({
           </div>
           <div className="lr-mode-box">
             <Toggle
+              id="field-optimiser-find_lr"
               checked={findLr}
               onChange={(checked) => updateSetting('optimiser.find_lr', checked)}
               label="Find learning rate automatically"
@@ -939,6 +897,7 @@ export function SettingsStep({
           )}
           <div className="profile-options">
             <Toggle
+              id="field-launch-profile"
               checked={draft.launch.profile && draft.program === 'DASH'}
               onChange={(checked) => {
                 if (draft.program !== 'DASH') return;
@@ -957,11 +916,11 @@ export function SettingsStep({
             {draft.program === 'DASH' && draft.launch.profile && (
               <Field
                 label="Profile step size"
-                htmlFor="profile-step"
+                htmlFor="field-launch-step"
                 hint="Stride applied to profile points (≥ 1). Higher values use fewer points and run faster."
               >
                 <NumberInput
-                  id="profile-step"
+                  id="field-launch-step"
                   value={draft.launch.step}
                   min={1}
                   max={20}
@@ -1001,6 +960,7 @@ export function SettingsStep({
           </div>
           <div className="advanced-group">
             <Toggle
+              id="field-calculation-include_PO"
               checked={includePo}
               onChange={(checked) => updateSetting('calculation.include_PO', checked)}
               label="Include preferred orientation correction"
@@ -1041,11 +1001,15 @@ export function SettingsStep({
                   label: `GPU ${item.index}`,
                   sub: `${item.name}${item.total_memory_bytes ? ` · ${formatBytes(item.total_memory_bytes)}` : ''}${item.capability ? ` · ${item.capability}` : ''}`,
                 })),
-              {
-                value: 'multi',
-                label: 'Multiple GPUs',
-                sub: 'Split particles across selected CUDA GPUs',
-              },
+              ...(multiGpuSupported
+                ? [
+                    {
+                      value: 'multi',
+                      label: 'Multiple GPUs',
+                      sub: 'Split particles across selected CUDA GPUs',
+                    },
+                  ]
+                : []),
             ].map((option) => {
               const active = device === option.value;
               return (
@@ -1065,6 +1029,18 @@ export function SettingsStep({
                 </button>
               );
             })}
+            {multiGpuUnavailable && (
+              <div className="device-card is-active is-warning" role="radio" aria-checked="true">
+                <Icon name="alert" size={16} />
+                <span className="device-card-text">
+                  <strong>Multiple GPUs (unavailable)</strong>
+                  <span>
+                    Multiple GPUs requires at least two available CUDA devices on this host. Choose Auto, CPU or an
+                    available GPU.
+                  </span>
+                </span>
+              </div>
+            )}
             {device.startsWith('cuda:') &&
               !(system?.devices ?? []).some((item) => `cuda:${item.index}` === device && item.available) && (
                 <div className="device-card is-active is-warning" role="radio" aria-checked="true">
@@ -1077,7 +1053,7 @@ export function SettingsStep({
               )}
           </div>
 
-          {device === 'multi' && (
+          {device === 'multi' && multiGpuSupported && (
             <div className="multi-gpu-panel">
               <div className="multi-gpu-head">
                 <div>
@@ -1226,6 +1202,12 @@ export function SettingsStep({
                   <Badge tone="primary">Resolved</Badge>
                 </>
               )}
+              {kernelSummary.stale && (
+                <>
+                  {' '}
+                  <Badge tone="warning">Stale estimate</Badge>
+                </>
+              )}
               {level !== 'expert' && (
                 <>
                   {' '}
@@ -1242,6 +1224,7 @@ export function SettingsStep({
           </div>
           {level === 'expert' && (
             <Toggle
+              id="field-launch-memory_opt"
               checked={Boolean(draft.launch.memory_opt)}
               onChange={(checked) =>
                 updateDraft((next) => {
@@ -1307,103 +1290,7 @@ export function SettingsStep({
         </Button>
       </div>
 
-      <Modal
-        open={Boolean(previewPreset)}
-        onClose={() => setPreviewPreset(null)}
-        title={`Apply preset · ${previewPreset?.name ?? ''}`}
-        size="lg"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPreviewPreset(null)}>
-              Cancel
-            </Button>
-            <Button variant="primary" icon="check" onClick={() => previewPreset && applyPreset(previewPreset)}>
-              Apply preset
-            </Button>
-          </>
-        }
-      >
-        {previewPreset && (
-          <div className="stack-md">
-            <p className="muted">{previewPreset.description}</p>
-            {previewPreset.illustrative && (
-              <Banner severity="warning" title="Illustrative preset">
-                These values are short, non-production demonstration values and have not been approved as scientific
-                presets.
-              </Banner>
-            )}
-            {presetWarnings.length > 0 && (
-              <Banner severity="warning" title="Applying this preset will reset current work">
-                <ul className="plain-list">
-                  {presetWarnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </Banner>
-            )}
-            {previewLaunchKeys.length > 0 && (
-              <Banner severity="info" title="Launch options included">
-                <ul className="plain-list">
-                  {previewLaunchKeys.map((key) => (
-                    <li key={key}>
-                      <strong>{LAUNCH_OPTION_LABELS[key] ?? key}</strong>:{' '}
-                      {formatValue((draft.launch as Record<string, any>)[key])} →{' '}
-                      {formatValue((previewPreset.launch as Record<string, any>)[key])}
-                    </li>
-                  ))}
-                </ul>
-              </Banner>
-            )}
-            {presetRows.length === 0 ? (
-              <Banner severity="info" title="Matches library defaults">
-                This preset does not change any settings from Default.json and matches the current draft.
-              </Banner>
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Field</th>
-                      <th>Current</th>
-                      <th>Preset</th>
-                      <th>Default</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {presetRows.map((row) => (
-                      <tr key={row.path} className={row.action === 'reset' ? 'preset-will-reset' : undefined}>
-                        <td>
-                          <strong>{row.label}</strong>
-                          <div className="cell-sub mono">{row.path}</div>
-                        </td>
-                        <td className="mono">{formatValue(row.current)}</td>
-                        <td className="mono">
-                          <strong>{formatValue(row.value)}</strong>
-                        </td>
-                        <td className="mono muted">{formatValue(row.default)}</td>
-                        <td>
-                          {row.action === 'reset' ? (
-                            <Badge tone="warning">Will reset</Badge>
-                          ) : (
-                            <Badge tone="primary">Preset value</Badge>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <p className="field-hint">
-              Applying replaces the draft run settings and applies only launch options that differ from library
-              defaults; your structure name is kept unless the preset sets one. Rows marked “Will reset” differ from
-              the preset but match Default.json, so applying the preset restores their default values. Use Undo in the
-              toast to revert immediately.
-            </p>
-          </div>
-        )}
-      </Modal>
+      <PresetApplyModal preset={previewPreset} onClose={() => setPreviewPreset(null)} />
     </div>
   );
 }

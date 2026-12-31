@@ -4,12 +4,27 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { SavePresetModal } from './SavePresetModal';
 import type { Draft, SettingsSchema } from '../types';
 
-const mocks = vi.hoisted(() => ({
-  api: { createPreset: vi.fn() },
-  state: { value: {} as Record<string, any> },
-}));
+const mocks = vi.hoisted(() => {
+  class MockApiError extends Error {
+    status = 0;
+    issues: any[] = [];
+    extra: Record<string, any> = {};
+    constructor(message: string, status = 0, issues: any[] = [], extra: Record<string, any> = {}) {
+      super(message);
+      this.name = 'ApiError';
+      this.status = status;
+      this.issues = issues;
+      this.extra = extra;
+    }
+  }
+  return {
+    api: { createPreset: vi.fn() },
+    state: { value: {} as Record<string, any> },
+    MockApiError,
+  };
+});
 
-vi.mock('../api', () => ({ api: mocks.api }));
+vi.mock('../api', () => ({ api: mocks.api, ApiError: mocks.MockApiError }));
 
 vi.mock('../state', () => ({ useApp: () => mocks.state.value }));
 
@@ -23,7 +38,12 @@ const schema = {
   field_order: [],
 } as unknown as SettingsSchema;
 
-function makeDraft(options?: { restraints?: any[]; temperature?: number }): Draft {
+function makeDraft(options?: {
+  restraints?: any[];
+  temperature?: number;
+  structureName?: string;
+  launch?: Partial<Draft['launch']>;
+}): Draft {
   return {
     source: 'upload',
     example_id: null,
@@ -33,7 +53,14 @@ function makeDraft(options?: { restraints?: any[]; temperature?: number }): Draf
       optimiser: { restraints: options?.restraints ?? [] },
       structure: { temperature: options?.temperature ?? 0 },
     },
-    launch: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },
+    launch: {
+      structure_name: options?.structureName ?? '',
+      profile: false,
+      step: 1,
+      save_trajectories: false,
+      memory_opt: false,
+      ...options?.launch,
+    },
     h_torsion_choice: null,
     acknowledgements: [],
     preset_id: null,
@@ -137,5 +164,84 @@ describe('SavePresetModal draft-specific data safety', () => {
     render(<SavePresetModal open onClose={() => undefined} />);
     expect(screen.queryByText('This draft contains draft-specific structure data')).toBeNull();
     expect(screen.queryByRole('checkbox', { name: /Include/ })).toBeNull();
+  });
+
+  it('excludes the structure name by default and lets the user opt in', async () => {
+    mocks.state.value = {
+      draft: makeDraft({ structureName: 'Named structure' }),
+      schema,
+      reloadPresets: vi.fn().mockResolvedValue(undefined),
+      updateDraft: vi.fn(),
+      pushToast: vi.fn(),
+    };
+    render(<SavePresetModal open onClose={() => undefined} />);
+    expect(screen.getByText('Launch identity and launch options in this draft')).toBeTruthy();
+    const nameBox = screen.getByRole('checkbox', {
+      name: /Include structure name “Named structure” in the saved preset/,
+    }) as HTMLInputElement;
+    expect(nameBox.checked).toBe(false);
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'No name preset' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    await waitFor(() => expect(mocks.api.createPreset).toHaveBeenCalledTimes(1));
+    expect(mocks.api.createPreset.mock.calls[0][0].launch.structure_name).toBe('');
+
+    mocks.api.createPreset.mockClear();
+    fireEvent.click(nameBox);
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Named preset' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    await waitFor(() => expect(mocks.api.createPreset).toHaveBeenCalledTimes(1));
+    expect(mocks.api.createPreset.mock.calls[0][0].launch.structure_name).toBe('Named structure');
+  });
+
+  it('allows excluding non-default launch options from the saved preset', async () => {
+    mocks.state.value = {
+      draft: makeDraft({ launch: { profile: true, memory_opt: true } }),
+      schema,
+      reloadPresets: vi.fn().mockResolvedValue(undefined),
+      updateDraft: vi.fn(),
+      pushToast: vi.fn(),
+    };
+    render(<SavePresetModal open onClose={() => undefined} />);
+    const profileBox = screen.getByRole('checkbox', {
+      name: /Include Profile χ² optimisation \(on\) in the saved preset/,
+    }) as HTMLInputElement;
+    const warmupBox = screen.getByRole('checkbox', {
+      name: /Include Memory warm-up \(on\) in the saved preset/,
+    }) as HTMLInputElement;
+    expect(profileBox.checked).toBe(true);
+    expect(warmupBox.checked).toBe(true);
+    fireEvent.click(profileBox);
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Launch opt-out' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    await waitFor(() => expect(mocks.api.createPreset).toHaveBeenCalledTimes(1));
+    const launch = mocks.api.createPreset.mock.calls[0][0].launch;
+    expect(launch.profile).toBe(false);
+    expect(launch.memory_opt).toBe(true);
+  });
+
+  it('shows the overwrite toggle only for overwrite errors or confirmation', async () => {
+    mocks.state.value = {
+      draft: makeDraft(),
+      schema,
+      reloadPresets: vi.fn().mockResolvedValue(undefined),
+      updateDraft: vi.fn(),
+      pushToast: vi.fn(),
+    };
+    mocks.api.createPreset.mockRejectedValueOnce(
+      new mocks.MockApiError('A preset with this name already exists.', 409, [], { code: 'overwrite_required' }),
+    );
+    render(<SavePresetModal open onClose={() => undefined} />);
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Existing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    await waitFor(() => expect(screen.getByText('Could not save preset')).toBeTruthy());
+    expect(screen.getByRole('switch', { name: /Overwrite an existing user preset/ })).toBeTruthy();
+
+    cleanup();
+    mocks.api.createPreset.mockRejectedValueOnce(new mocks.MockApiError('Enter a valid preset name.', 422));
+    render(<SavePresetModal open onClose={() => undefined} />);
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Bad' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    await waitFor(() => expect(screen.getByText('Enter a valid preset name.')).toBeTruthy());
+    expect(screen.queryByRole('switch', { name: /Overwrite an existing user preset/ })).toBeNull();
   });
 });

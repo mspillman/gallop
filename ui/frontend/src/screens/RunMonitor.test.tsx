@@ -149,8 +149,12 @@ describe('RunMonitor OOM duplicate with reduced load', () => {
     expect(targetWorkspace).toBe('ws-other');
     expect(expectedVersion).toBe(4);
     expect(submitted.settings.pso.swarm_size).toBe(500);
+    expect(submitted.settings.pso.particle_count_mode).toBe('manual');
+    expect(submitted.settings.pso.auto_max_particles).toBe(500);
+    expect(Number(submitted.settings.pso.auto_memory_fraction)).toBeLessThan(0.8);
     expect(submitted.settings.calculation.reflection_percentage).toBe(50);
     expect(submitted.launch.memory_opt).toBe(true);
+    expect(mocks.state.value.pushToast.mock.calls[0][0]).toContain('switched to Manual');
     expect(mocks.state.value.setWorkspaceId).toHaveBeenCalledWith('ws-other');
     expect(mocks.state.value.applyDraft).not.toHaveBeenCalled();
     await waitFor(() => expect(window.location.pathname).toBe('/setup/settings'));
@@ -288,7 +292,7 @@ describe('RunMonitor tuning phase and provenance', () => {
     const withTuning = {
       ...preparingRun,
       metadata: { tuning: tuningResolution },
-      warnings: tuningResolution.warnings,
+      warnings: [...tuningResolution.warnings, 'Non-tuning runner warning'],
       settings_summary: {
         ...preparingRun.settings_summary,
         swarms: 4,
@@ -330,9 +334,34 @@ describe('RunMonitor tuning phase and provenance', () => {
     expect(screen.getAllByText(/triton_block_s=64/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Probe and run CUDA kernel blocks differ/).length).toBeGreaterThan(0);
     expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
-    expect(screen.getAllByText(/Triton block auto-tuning fell back to tested defaults/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Triton block auto-tuning fell back to tested defaults/)).toHaveLength(1);
+    expect(screen.getAllByText('Non-tuning runner warning')).toHaveLength(1);
+    expect(screen.getByText('Runner warning')).toBeTruthy();
     expect(screen.queryByText(/→/)).toBeNull();
     expect(source).toBeTruthy();
+  });
+
+  it('shows Auto — resolving… before tuning.resolved instead of the configured requested count', async () => {
+    mocks.api.getRun.mockResolvedValue(preparingRun);
+    mocks.api.getLog.mockRejectedValue(new Error('no log'));
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      constructor(_url: string) {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    window.history.replaceState(null, '', '/runs/run-tuning');
+    render(
+      <RouterProvider>
+        <RunMonitorScreen runId="run-tuning" />
+      </RouterProvider>,
+    );
+
+    expect((await screen.findAllByText('Auto — resolving…')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/200 particles \(2 swarms × 100 per swarm\)/)).toBeNull();
+    expect(screen.getByText('Performance tuning')).toBeTruthy();
   });
 
   it('applies a tuning.resolved SSE event immediately without waiting for a snapshot refetch', async () => {

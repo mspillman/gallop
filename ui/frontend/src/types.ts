@@ -368,10 +368,19 @@ export interface TuningEstimateRequest {
   force_refresh: boolean;
 }
 
+export interface TuningProbeBudgets {
+  particle_probe_seconds?: number | null;
+  cuda_kernel_probe_seconds_per_family?: number | null;
+  cuda_kernel_family_probe_seconds?: number | null;
+  cuda_kernel_probe_families?: number | null;
+  [key: string]: unknown;
+}
+
 export interface TuningEstimateResponse {
   resolution: TuningResolution;
   warnings: string[];
   settings_summary: Record<string, any>;
+  probe_budgets?: TuningProbeBudgets | null;
 }
 
 export interface Preset {

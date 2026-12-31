@@ -103,8 +103,9 @@ export function ReviewStep({
   }
   const estimate = selectTuningEstimate(tuningEstimate, workspaceId, draft);
   const estimateResolution = estimate.response?.resolution ?? null;
+  const effectiveResolution = estimate.stale ? null : estimateResolution;
   const particleSummary = effectiveParticleSummary(draft.settings, estimateResolution, { stale: estimate.stale });
-  const kernelSummary = effectiveKernelSummary(draft.settings, estimateResolution);
+  const kernelSummary = effectiveKernelSummary(draft.settings, estimateResolution, { stale: estimate.stale });
   const masterState = tuningMasterState(draft.settings);
   const tuningIssues = issues.filter(isTuningIssue);
   const genericWarnings = warnings.filter((issue) => !isTuningIssue(issue));
@@ -112,17 +113,22 @@ export function ReviewStep({
   const totalIterations =
     Number(planned.total_iterations ?? 0) ||
     Number(draft.settings.run?.n_GALLOP_runs ?? 0) * Number(draft.settings.run?.n_GALLOP_iters ?? 0);
-  const totalLoSeconds = estimateResolution
+  const totalLoSeconds = effectiveResolution
     ? estimatedLocalOptimisationTotalSeconds(
-        estimateResolution.particle.predicted_iteration_seconds,
+        effectiveResolution.particle.predicted_iteration_seconds,
         totalIterations || null,
       )
     : null;
+  const staleLoTime = Boolean(
+    estimate.stale && estimateResolution?.particle.predicted_iteration_seconds != null,
+  );
   const tuningWarnings = Array.from(
-    new Set([
-      ...(estimateResolution?.warnings ?? []),
-      ...(estimate.response?.warnings ?? []),
-    ].filter(Boolean)),
+    new Set(
+      (estimate.stale
+        ? []
+        : [...(estimateResolution?.warnings ?? []), ...(estimate.response?.warnings ?? [])]
+      ).filter(Boolean),
+    ),
   );
   const ackIssues = issues.filter((issue) => issue.requires_ack);
   const blocked = !validation?.ready || blockers.length > 0;
@@ -233,10 +239,10 @@ export function ReviewStep({
           <Badge tone="neutral">
             Particles: {particleSummary.text}
           </Badge>
-          {particleSummary.sourceLabel && (
-            <Badge tone={particleSummary.stale ? 'warning' : 'primary'}>
-              {particleSummary.sourceLabel}
-              {particleSummary.stale ? ' · stale' : ''}
+          {particleSummary.sourceLabel && <Badge tone="primary">{particleSummary.sourceLabel}</Badge>}
+          {particleSummary.stale && (
+            <Badge tone="warning" title="A previous estimate is stale; showing current settings instead">
+              Stale estimate
             </Badge>
           )}
           <Badge tone="neutral">
@@ -249,20 +255,29 @@ export function ReviewStep({
           <Badge tone="neutral">
             CUDA kernel blocks: {kernelSummary.text}
           </Badge>
-          <Badge tone={totalLoSeconds != null ? 'primary' : 'neutral'}>
+          {kernelSummary.stale && <Badge tone="warning">Stale kernel estimate</Badge>}
+          <Badge tone={totalLoSeconds != null ? 'primary' : staleLoTime ? 'warning' : 'neutral'}>
             {totalLoSeconds != null
               ? `Estimated local-optimisation time ≈ ${formatDuration(totalLoSeconds)} (local phase)`
-              : 'No performance estimate yet'}
+              : staleLoTime
+                ? 'Total LO-time estimate is stale — re-estimate'
+                : 'No performance estimate yet'}
           </Badge>
         </div>
-        {estimateResolution && (
+        {effectiveResolution && (
           <p className="field-hint">
-            {formatTuningSeconds(estimateResolution.particle.predicted_iteration_seconds)} estimated local-optimisation
+            {formatTuningSeconds(effectiveResolution.particle.predicted_iteration_seconds)} estimated local-optimisation
             time per iteration (local-optimisation steps × median local step). Total estimate covers the local-optimisation phase
             only and excludes learning-rate search and PSO updates.
           </p>
         )}
-        {autoTuningPending(estimateResolution, draft.settings) && (
+        {estimate.stale && (
+          <p className="field-hint">
+            The previous performance estimate is stale; shared summaries show current settings instead. Open Details to
+            see the stale result with its stale marker, or re-estimate to refresh it.
+          </p>
+        )}
+        {autoTuningPending(effectiveResolution, draft.settings) && (
           <p className="field-hint">
             Automatic particle count and CUDA kernel block sizes resolve during run preparation unless estimated
             above. Open Details to estimate now (cached probes are reused).
@@ -413,12 +428,15 @@ export function ReviewStep({
                 {particleSummary.sourceLabel ? (
                   <>
                     {' '}
-                    <Badge tone={particleSummary.stale ? 'warning' : 'primary'}>
-                      {particleSummary.sourceLabel}
-                      {particleSummary.stale ? ' · stale' : ''}
-                    </Badge>
+                    <Badge tone="primary">{particleSummary.sourceLabel}</Badge>
                   </>
                 ) : null}
+                {particleSummary.stale && (
+                  <>
+                    {' '}
+                    <Badge tone="warning">Stale estimate</Badge>
+                  </>
+                )}
               </dd>
             </div>
             <div>
@@ -576,7 +594,7 @@ export function ReviewStep({
         <TuningEstimatePanel
           className="tuning-drawer-panel"
           title="Performance check"
-          subtitle="Resolves automatic particle count and CUDA kernel block sizes for this structure and device. Does not launch a run, change the draft, or run automatically."
+          subtitle="Resolves automatic particle count and CUDA kernel block sizes for this structure and device. Particle probing is bounded by the configured budget; CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets. Does not launch a run, change the draft, or run automatically."
         />
       </Drawer>
 

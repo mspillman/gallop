@@ -33,31 +33,51 @@ export class ApiError extends Error {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 async function parseError(response: Response): Promise<ApiError> {
-  let payload: any = {};
+  let payload: unknown = {};
   try {
     payload = await response.json();
   } catch {
     payload = {};
   }
+  const record = isRecord(payload) ? payload : {};
+  const detail = record.detail;
+  const detailRecord = isRecord(detail) ? detail : {};
   const message =
-    (typeof payload?.message === 'string' && payload.message) ||
-    (typeof payload?.detail === 'string' && payload.detail) ||
+    (typeof record.message === 'string' && record.message) ||
+    (typeof detail === 'string' && detail) ||
+    (typeof detailRecord.message === 'string' && detailRecord.message) ||
     `${response.status} ${response.statusText}`;
-  const issues: Issue[] = Array.isArray(payload?.issues) ? payload.issues : [];
-  return new ApiError(message, response.status, issues, payload);
+  const issues: Issue[] = Array.isArray(record.issues)
+    ? (record.issues as Issue[])
+    : Array.isArray(detailRecord.issues)
+      ? (detailRecord.issues as Issue[])
+      : [];
+  return new ApiError(message, response.status, issues, record);
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: { signal?: AbortSignal },
+): Promise<T> {
   const init: RequestInit = { method, headers: {} };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
+  if (options?.signal) init.signal = options.signal;
   let response: Response;
   try {
     response = await fetch(path, init);
   } catch (error) {
+    if (isRecord(error) && error.name === 'AbortError') throw error;
+    if (error instanceof Error && error.name === 'AbortError') throw error;
     throw new ApiError(
       'Could not reach the local GALLOP server. Check that it is still running and try again.',
       0,
@@ -96,7 +116,12 @@ export const api = {
     }),
   validate: (workspaceId: string, draft?: Draft) =>
     request<ValidationResult>('POST', `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/validate`, draft ?? null),
-  estimateTuning: (workspaceId: string, draft?: Draft | null, forceRefresh = false) => {
+  estimateTuning: (
+    workspaceId: string,
+    draft?: Draft | null,
+    forceRefresh = false,
+    signal?: AbortSignal,
+  ) => {
     const payload: TuningEstimateRequest = {
       draft: draft ?? null,
       force_refresh: forceRefresh,
@@ -105,6 +130,7 @@ export const api = {
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tuning/estimate`,
       payload,
+      { signal },
     );
   },
   loadExample: (workspaceId: string, exampleId: string) =>

@@ -153,8 +153,10 @@ re-enable all Auto or turn all off. Manual/default overrides always win.
   observed maximum per-step throughput. In Auto mode the manual `n_swarms`
   field is hidden and ignored for candidates, cache keys and selection; Plan,
   the readiness rail and Review display the effective population as
-  `total particles (n swarms × particles per swarm)` (or `Auto — <size> per
-  swarm` before an estimate). On CPU, multi-GPU or unsupported contexts, and on
+  `total particles (n swarms × particles per swarm)` (or `Auto — pending
+  (<size> per swarm)` before an estimate exists or while a stored estimate is
+  stale; the run monitor shows `Auto — resolving…` until a resolution or
+  fallback is recorded). On CPU, multi-GPU or unsupported contexts, and on
   any probe/runtime failure, it falls back to the configured counts with a
   non-blocking warning and fallback provenance. v1 does not add internal
   local-step chunking or multi-GPU tuning.
@@ -169,16 +171,26 @@ re-enable all Auto or turn all off. Manual/default overrides always win.
 The **Performance check** panel resolves the current draft without launching a
 run, changing the draft or running automatically when Review opens. **Estimate**
 reuses cached probe results when available; **Recompute ignoring cache** forces a
-fresh probe (up to the configured probe time budget). Both are disabled while
-blocking validation issues remain. The summary shows effective particles,
-throughput per local step, estimated local-optimisation time per iteration
-(`n_LO_iters × median local step`), total estimated local-optimisation time
-with the local-phase caveat, peak memory, source/cache age, stopping reason,
-sample count/dispersion (MAD/range), probe-versus-run CUDA kernel block match
-warnings, and the measured candidate/family tables behind a disclosure. The
-last estimate stays visible and is marked stale when performance-relevant
-settings change; harmless edits such as structure name, seed or run/iteration
-counts do not invalidate it. Probe results are cached under the workspace
+fresh probe. Particle probing is bounded by the configured
+`pso.auto_probe_seconds` budget (30 s by default); CUDA kernel block tuning may
+additionally probe and cache on first use with separate per-family budgets, so
+the whole estimate is not promised to complete within the particle budget. Only
+one estimate probe runs at a time, an in-flight estimate can be cancelled, and
+both actions are disabled while blocking validation issues remain or while a run
+is active or queued (the server also rejects a racing estimate with a structured
+409). The summary shows effective particles, throughput per local step,
+estimated local-optimisation time per iteration (`n_LO_iters × median local
+step`), total estimated local-optimisation time with the local-phase caveat,
+peak memory, source/cache age, stopping reason, sample count/dispersion
+(MAD/range), probe-versus-run CUDA kernel block match warnings, and the measured
+candidate/family tables behind a disclosure. The last estimate stays visible in
+the Performance check panel and is marked stale when performance-relevant
+settings change; shared effective summaries ignore stale values and show the
+current Manual counts or `Auto — pending`, and stale total LO time is marked
+stale rather than presented as effective. The stored estimate is cleared when
+the draft is reset or replaced by an example/duplicate; harmless edits such as
+structure name, seed or run/iteration counts do not invalidate it. Probe results
+are cached under the workspace
 `tuning_cache/` using content-only structure fingerprints, deterministic
 backend metadata and all backend/CUDA kernel settings, so an estimate is
 reusable by the actual run when settings match and any backend/kernel setting
@@ -194,10 +206,13 @@ occurred.
 
 Presets store full settings documents. Saving a preset while the draft has
 restraints and/or a collection temperature set warns and lets you exclude
-either or both from the saved preset (without changing the draft). Applying a
-preset previews fields the preset sets, fields that will be reset to defaults,
-launch-option changes, and warnings before removing restraints, temperature or
-automatic tuning modes; applying can be undone from the toast.
+either or both from the saved preset (without changing the draft); the structure
+name is excluded unless explicitly opted in and non-default launch options can
+also be excluded when saving. Applying a preset from either Setup or the Presets
+screen previews fields the preset sets, fields that will be reset to defaults,
+launch-option changes, and warnings before removing restraints, collection
+temperature or automatic tuning modes or replacing a structure name; applying
+can be undone from the toast.
 
 ### **Run _GALLOP_ via Python scripts / Jupyter notebooks**
 

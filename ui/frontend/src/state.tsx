@@ -96,8 +96,10 @@ interface AppStateValue {
   tuningEstimate: StoredTuningEstimate | null;
   tuningEstimateLoading: boolean;
   tuningEstimateError: string | null;
+  tuningEstimateErrorStatus: number | null;
   tuningEstimateIssues: Issue[];
   estimateTuning: (forceRefresh?: boolean) => Promise<void>;
+  cancelTuningEstimate: () => void;
 
   activeRun: RunSnapshot | null;
   refreshActiveRun: () => Promise<void>;
@@ -135,6 +137,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [tuningEstimate, setTuningEstimate] = useState<StoredTuningEstimate | null>(null);
   const [tuningEstimateLoading, setTuningEstimateLoading] = useState(false);
   const [tuningEstimateError, setTuningEstimateError] = useState<string | null>(null);
+  const [tuningEstimateErrorStatus, setTuningEstimateErrorStatus] = useState<number | null>(null);
   const [tuningEstimateIssues, setTuningEstimateIssues] = useState<Issue[]>([]);
 
   const draftRef = useRef<Draft | null>(null);
@@ -149,6 +152,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const workspaceLoadSeq = useRef(0);
   const workspaceSwitchSeq = useRef(0);
   const tuningEstimateSeq = useRef(0);
+  const tuningEstimateAbort = useRef<AbortController | null>(null);
+  const tuningEstimateInFlight = useRef(false);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((current) => current.filter((item) => item.id !== id));
@@ -167,6 +172,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const cancelTuningEstimate = useCallback(() => {
+    tuningEstimateSeq.current += 1;
+    if (tuningEstimateAbort.current) {
+      tuningEstimateAbort.current.abort();
+      tuningEstimateAbort.current = null;
+    }
+    tuningEstimateInFlight.current = false;
+    setTuningEstimateLoading(false);
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((current) => {
@@ -259,10 +274,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         validateTimer.current = null;
       }
       invalidateValidation();
-      tuningEstimateSeq.current += 1;
+      cancelTuningEstimate();
       setTuningEstimate(null);
-      setTuningEstimateLoading(false);
       setTuningEstimateError(null);
+      setTuningEstimateErrorStatus(null);
       setTuningEstimateIssues([]);
       setSavingState('idle');
       setSaveError(null);
@@ -284,7 +299,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setSavingState('saved');
       await validateDraft(id, envelope.draft);
     },
-    [invalidateValidation, setDraftBoth, setVersionBoth, validateDraft],
+    [cancelTuningEstimate, invalidateValidation, setDraftBoth, setVersionBoth, validateDraft],
   );
 
   // Bootstrap system/schema/examples/presets/workspaces.
@@ -400,6 +415,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, [setVersionBoth, validateDraft]);
 
+  useEffect(() => {
+    const onPageHide = () => {
+      if (saveTimer.current !== null) {
+        saveTimer.current = null;
+        void flushSave();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [flushSave]);
+
   const scheduleSave = useCallback(() => {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
@@ -428,6 +454,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (draftWorkspaceRef.current !== workspaceIdRef.current) return;
       const next = deepClone(current);
       mutator(next);
+      if (tuningEstimateInFlight.current && tuningDraftKey(current) !== tuningDraftKey(next)) {
+        cancelTuningEstimate();
+      }
       draftRef.current = next;
       setDraft(next);
       invalidateValidation();
@@ -436,7 +465,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const ws = workspaceIdRef.current;
       if (ws) scheduleValidation(ws, next);
     },
-    [invalidateValidation, scheduleSave, scheduleValidation],
+    [cancelTuningEstimate, invalidateValidation, scheduleSave, scheduleValidation],
   );
 
   const applyDraft = useCallback(
@@ -450,6 +479,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         validateTimer.current = null;
       }
       invalidateValidation();
+      cancelTuningEstimate();
+      setTuningEstimate(null);
+      setTuningEstimateError(null);
+      setTuningEstimateErrorStatus(null);
+      setTuningEstimateIssues([]);
       setConflict(null);
       setSaveError(null);
       setSaveIssues([]);
@@ -462,7 +496,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await validateDraft(ws, envelope.draft);
       }
     },
-    [invalidateValidation, setDraftBoth, setVersionBoth, validateDraft],
+    [cancelTuningEstimate, invalidateValidation, setDraftBoth, setVersionBoth, validateDraft],
   );
 
   const loadExample = useCallback(
@@ -571,41 +605,66 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   /**
    * Request a preflight tuning estimate for the current workspace draft.
    *
-   * Responses are ignored when a newer request starts, the workspace changes,
-   * or the draft was edited while the request was in flight. The estimate call
-   * never mutates or saves the draft.
+   * Only one probe request may be in flight at a time. Responses are ignored and
+   * requests are aborted when the workspace changes or the draft is replaced
+   * (`applyDraft`, reset, example load) or edited in a performance-relevant way,
+   * and a structured 409 from the server active-run guard is surfaced cleanly.
+   * The estimate call never mutates or saves the draft.
    */
-  const estimateTuning = useCallback(async (forceRefresh = false): Promise<void> => {
-    const ws = workspaceIdRef.current;
-    const current = draftRef.current;
-    if (!ws || !current) return;
-    const seq = tuningEstimateSeq.current + 1;
-    tuningEstimateSeq.current = seq;
-    const draftKey = tuningDraftKey(current);
-    setTuningEstimateLoading(true);
-    setTuningEstimateError(null);
-    setTuningEstimateIssues([]);
-    try {
-      const response: TuningEstimateResponse = await api.estimateTuning(ws, current, forceRefresh);
-      if (tuningEstimateSeq.current !== seq) return;
-      if (workspaceIdRef.current !== ws) return;
-      const latest = draftRef.current;
-      if (!latest || tuningDraftKey(latest) !== draftKey) return;
-      setTuningEstimate({ workspaceId: ws, draftKey, response });
-    } catch (error) {
-      if (tuningEstimateSeq.current !== seq) return;
-      if (workspaceIdRef.current !== ws) return;
-      if (error instanceof ApiError) {
-        setTuningEstimateError(error.message);
-        setTuningEstimateIssues(error.issues ?? []);
-      } else {
-        setTuningEstimateError(error instanceof Error ? error.message : 'Could not estimate tuning.');
-        setTuningEstimateIssues([]);
+  const estimateTuning = useCallback(
+    async (forceRefresh = false): Promise<void> => {
+      const ws = workspaceIdRef.current;
+      const current = draftRef.current;
+      if (!ws || !current) return;
+      if (tuningEstimateInFlight.current) return;
+      const seq = tuningEstimateSeq.current + 1;
+      tuningEstimateSeq.current = seq;
+      const controller = new AbortController();
+      tuningEstimateAbort.current = controller;
+      tuningEstimateInFlight.current = true;
+      const draftKey = tuningDraftKey(current);
+      setTuningEstimateLoading(true);
+      setTuningEstimateError(null);
+      setTuningEstimateErrorStatus(null);
+      setTuningEstimateIssues([]);
+      try {
+        const response: TuningEstimateResponse = await api.estimateTuning(ws, current, forceRefresh, controller.signal);
+        if (controller.signal.aborted || tuningEstimateSeq.current !== seq) return;
+        if (workspaceIdRef.current !== ws) return;
+        const latest = draftRef.current;
+        if (!latest || tuningDraftKey(latest) !== draftKey) return;
+        setTuningEstimate({ workspaceId: ws, draftKey, response });
+      } catch (error) {
+        if (controller.signal.aborted || tuningEstimateSeq.current !== seq) return;
+        const aborted =
+          (error instanceof Error && error.name === 'AbortError') ||
+          (Boolean(error) && typeof error === 'object' && (error as { name?: string }).name === 'AbortError');
+        if (aborted) return;
+        if (workspaceIdRef.current !== ws) return;
+        if (error instanceof ApiError) {
+          const message =
+            error.status === 409 && (!error.message || /^409\b/.test(error.message))
+              ? 'Performance estimation is unavailable while a run is active or another estimate is already running.'
+              : error.message;
+          setTuningEstimateError(message);
+          setTuningEstimateErrorStatus(error.status);
+          setTuningEstimateIssues(error.issues ?? []);
+          if (error.status === 409) void refreshActiveRun();
+        } else {
+          setTuningEstimateError(error instanceof Error ? error.message : 'Could not estimate tuning.');
+          setTuningEstimateErrorStatus(0);
+          setTuningEstimateIssues([]);
+        }
+      } finally {
+        if (tuningEstimateSeq.current === seq) {
+          tuningEstimateInFlight.current = false;
+          if (tuningEstimateAbort.current === controller) tuningEstimateAbort.current = null;
+          setTuningEstimateLoading(false);
+        }
       }
-    } finally {
-      if (tuningEstimateSeq.current === seq) setTuningEstimateLoading(false);
-    }
-  }, []);
+    },
+    [refreshActiveRun],
+  );
 
   const setWorkspaceId = useCallback(
     (id: string) => {
@@ -616,6 +675,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
       const switchSeq = workspaceSwitchSeq.current + 1;
       workspaceSwitchSeq.current = switchSeq;
+      cancelTuningEstimate();
+      setTuningEstimate(null);
+      setTuningEstimateError(null);
+      setTuningEstimateErrorStatus(null);
+      setTuningEstimateIssues([]);
       void (async () => {
         try {
           await flushSave();
@@ -644,7 +708,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         });
       })();
     },
-    [flushSave, loadWorkspace, pushToast],
+    [cancelTuningEstimate, flushSave, loadWorkspace, pushToast],
   );
 
   const createWorkspace = useCallback(
@@ -698,6 +762,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setConflict(null);
     if (current) {
       invalidateValidation();
+      cancelTuningEstimate();
+      setTuningEstimate(null);
+      setTuningEstimateError(null);
+      setTuningEstimateErrorStatus(null);
+      setTuningEstimateIssues([]);
       draftWorkspaceRef.current = ws;
       setDraftBoth(current.draft);
       setVersionBoth(current.version);
@@ -706,7 +775,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     } else if (ws) {
       void loadWorkspace(ws);
     }
-  }, [conflict, invalidateValidation, loadWorkspace, setDraftBoth, setVersionBoth, validateDraft]);
+  }, [cancelTuningEstimate, conflict, invalidateValidation, loadWorkspace, setDraftBoth, setVersionBoth, validateDraft]);
 
   const resolveConflictKeepLocal = useCallback(async () => {
     setConflict(null);
@@ -769,8 +838,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       tuningEstimate,
       tuningEstimateLoading,
       tuningEstimateError,
+      tuningEstimateErrorStatus,
       tuningEstimateIssues,
       estimateTuning,
+      cancelTuningEstimate,
       activeRun,
       refreshActiveRun,
     }),
@@ -815,8 +886,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       tuningEstimate,
       tuningEstimateLoading,
       tuningEstimateError,
+      tuningEstimateErrorStatus,
       tuningEstimateIssues,
       estimateTuning,
+      cancelTuningEstimate,
       activeRun,
       refreshActiveRun,
     ],

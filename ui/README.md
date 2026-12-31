@@ -122,12 +122,12 @@ focus rings.
 | **Start** | `/` | New run, packaged examples (open in Setup or solve immediately with defaults), system readiness and recent runs. |
 | **Setup — Data** | `/setup/data` | Program cards for DASH, GSAS-II, TOPAS and SHELX; drag-and-drop and labelled keyboard upload controls; role table with hashes/sizes; content-bound GSAS `.gpx` trust acknowledgement; observed-pattern preview (DASH and GSAS-II) and dataset statistics; optional `.dbf` role; no same-name overwrite. |
 | **Setup — Structure & restraints** | `/setup/structure` | Display name, temperature, Remove-H toggle, H-torsion conflict resolution, live cell/space-group and fragment DoF summary, duplicate Z-matrix and structured restraint editor. |
-| **Setup — Search & hardware** | `/setup/settings` | Top toolbar with Setting detail (Standard/Advanced/Expert with hidden-change count) and Preset selector (diff preview shows preset changes, will-reset rows, launch-option diffs and warnings before removing restraints, temperature or tuning modes), cards ordered Plan → Search population → Local optimisation → Reflections & corrections → Hardware → (Expert backend & compilation) → Performance check, Standard-level “Performance tuning: Auto (recommended)” master switch (manual overrides under Advanced/Expert, Custom status for mixed modes), Swarms hidden while Auto particle count is on, schema `option_labels` for friendly enums, CUDA kernel summary on Hardware, profile χ² optimisation (DASH-only) and Performance check panel with Estimate / Recompute ignoring cache, stale-estimate retention, summary line and collapsible measurement details. |
-| **Setup — Review & launch** | `/setup/review` | Blocking issues, per-file GSAS `.gpx` acknowledgement, input hashes, structure snapshot, full-width “How this will run” strip (effective particles/source, device/backend, estimated local-optimisation time, tuning status) with a Details drawer reusing the Performance check panel, effective run plan driven by the shared particle summary, hardware/backend notes, de-duplicated warnings, changed-settings drawer including launch options and hidden-by-detail tags, save preset and launch (automatically queues behind an active run). Estimate never runs automatically on Review. |
-| **Runs** | `/runs`, `/runs/:id` | Active/queue and history tabs, search/filter, compare cart (2–4 runs), cancel/delete confirmations, rerun, duplicate, archive download, live SSE monitor with reconnect and snapshot fallback, tuning/preparing phase status in the active-run pill and monitor, collapsible **Performance tuning** card (summary line by default, auto-expanded on fallback/warnings, suppressed when no tuning work occurred) with effective particles, stop reason, sample dispersion, probe/run CUDA kernel match and cache/fallback context, convergence/event timeline, OOM recovery and logs. |
+| **Setup — Search & hardware** | `/setup/settings` | Top toolbar with Setting detail (Standard/Advanced/Expert with hidden-change count derived only from fields rendered in this step, plus a Structure/restraint change shortcut for cross-step fields such as temperature and restraints) and Preset selector (diff preview shows preset changes, will-reset rows, launch-option diffs and warnings before removing/changing restraints, temperature, structure name or tuning modes), cards ordered Plan → Search population → Local optimisation → Reflections & corrections → Hardware → (Expert backend & compilation) → Performance check, Standard-level “Performance tuning: Auto (recommended)” master switch (manual overrides under Advanced/Expert, Custom status for mixed modes), Swarms hidden while Auto particle count is on, schema `option_labels` for friendly enums, CUDA kernel summary on Hardware, profile χ² optimisation (DASH-only), Multiple GPUs offered only when at least two CUDA devices are available, and Performance check panel with Estimate / Recompute ignoring cache / Cancel, active-run disabling and structured-409 handling, single-flight probes, stale-estimate retention only in the panel with shared summaries ignoring stale resolutions, summary line and collapsible measurement details. |
+| **Setup — Review & launch** | `/setup/review` | Blocking issues, per-file GSAS `.gpx` acknowledgement, input hashes, structure snapshot, full-width “How this will run” strip (effective particles/source, device/backend, estimated local-optimisation time, tuning status) with a Details drawer reusing the Performance check panel, effective run plan driven by the shared particle summary (stale estimates show current settings or `Auto — pending` with stale markers rather than stale values), hardware/backend notes, de-duplicated warnings, changed-settings drawer including launch options and hidden-by-detail tags, save preset and launch (automatically queues behind an active run). Estimate never runs automatically on Review. |
+| **Runs** | `/runs`, `/runs/:id` | Active/queue and history tabs, search/filter, compare cart (2–4 runs), cancel/delete confirmations, rerun, duplicate, archive download, live SSE monitor with reconnect and snapshot fallback, auto particle count shown as `Auto — resolving…` until `tuning.resolved`, tuning/preparing phase status in the active-run pill and monitor, collapsible **Performance tuning** card (summary line by default, auto-expanded on fallback/warnings, suppressed when no tuning work occurred) with effective particles, stop reason, sample dispersion, probe/run CUDA kernel match and cache/fallback context, tuning warnings de-duplicated from generic Runner warnings, convergence/event timeline, OOM recovery (switches to Manual with at most half the previous effective population) and logs. |
 | **Results** | `/results/:id` | Metric tiles; Structure (vendored 3Dmol.js viewer + text fallback), Convergence, Swarms, Profile (DASH profile χ²; static extracted GSAS-II `.gpx` profile), Iterations and Files tabs; provenance drawer with downloads. |
 | **Compare** | `/compare?ids=...` | 2–4 run metrics table, settings diff, convergence overlay, side-by-side structures, compatibility notice and JSON export. |
-| **Presets** | `/presets` | Built-in and user presets with apply, export and delete, plus save-current-draft-as-preset (warns and offers opt-out when restraints and/or collection temperature are set). |
+| **Presets** | `/presets` | Built-in and user presets with export and delete, plus save-current-draft-as-preset (warns and offers opt-out for restraints, collection temperature, structure name and non-default launch options). Applying from this screen uses the same shared diff preview and destructive warnings as Setup before replacing the draft, then opens Setup. |
 | **Help & Docs** | `/help/:topic` | Offline quickstart, data preparation, restraint guide, searchable settings reference, results guide, troubleshooting and diagnostics. |
 
 ## Backend contracts and API
@@ -168,7 +168,10 @@ focus rings.
 - **Tuning preflight and provenance:** `POST /api/v1/workspaces/{id}/tuning/estimate`
   accepts `{draft, force_refresh}` and returns the resolved tuning summary,
   warnings and effective settings summary without launching a run or mutating
-  the draft. Manual overrides always win; particle-count auto-tuning and CUDA
+  the draft. The frontend cancels/single-flights estimate requests across
+  workspace/draft switches and disables probing while an active or queued run
+  exists; the server guard for that race returns a structured 409, which the
+  panel surfaces as a non-destructive warning. Manual overrides always win; particle-count auto-tuning and CUDA
   kernel block auto-tuning are both default and are controlled together by the
   Standard-level Performance tuning master switch (individual overrides under
   Advanced/Expert). Auto particle count
@@ -260,8 +263,12 @@ while idle.
   back to the configured counts with a non-blocking warning and fallback
   provenance. v1 auto population keeps particles per swarm (`swarm_size`)
   fixed and selects the number of swarms (`n_swarms`), and does not implement
-  internal local-step chunking or multi-GPU tuning. CUDA kernel block
-  auto-tuning (the default) falls back to tested defaults on unsupported
-  hardware/backends.
+  internal local-step chunking or multi-GPU tuning. The Multiple GPUs device
+  choice is only shown when at least two available CUDA devices are detected.
+  CUDA kernel block auto-tuning (the default) falls back to tested defaults on
+  unsupported hardware/backends. Particle probing is bounded by the configured
+  `auto_probe_seconds` budget; CUDA kernel block probing uses separate per-family
+  budgets and may run/cache on first use, so the UI does not promise a single
+  combined probe-time bound.
 - Frontend types are hand-maintained against the Pydantic API models rather
   than generated from OpenAPI.

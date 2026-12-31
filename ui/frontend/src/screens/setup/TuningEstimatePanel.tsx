@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { Link } from '../../router';
 import { Badge, Banner, Button, Card, IssueList } from '../../components/ui';
 import type { Issue, TuningMeasurement, TuningResolution } from '../../types';
 import {
@@ -19,12 +20,13 @@ import {
   isAutoParticleMode,
   isSelectedParticleCandidate,
   particleModeLabel,
+  probeBudgetDescription,
   selectTuningEstimate,
   tritonBlockModeLabel,
   tuningSourceLabel,
   tuningSourceTone,
 } from '../../tuning';
-import { classNames, formatCompact, formatDuration } from '../../utils';
+import { classNames, formatCompact, formatDuration, isActiveStatus } from '../../utils';
 
 function selectedMeasurementCandidate(measurement: TuningMeasurement | null): number | null {
   return measurement ? measurement.candidate : null;
@@ -126,13 +128,17 @@ function ParticleCandidateTable({ resolution }: { resolution: TuningResolution }
 export function TuningResolutionDetails({
   resolution,
   warnings: extraWarnings = [],
+  onHelpClick,
 }: {
   resolution: TuningResolution;
   warnings?: string[];
+  onHelpClick?: () => void;
 }) {
   const particle = resolution.particle;
   const triton = resolution.triton;
-  const warnings = Array.from(new Set([...(resolution.warnings ?? []), ...extraWarnings].filter(Boolean)));
+  // Resolution warnings are shown once by the parent panel banner; only explicitly
+  // supplied extra warnings are rendered inside the measurement disclosure.
+  const warnings = Array.from(new Set(extraWarnings.filter(Boolean)));
   const families = Object.entries(triton.families ?? {});
   const selected = particle.selected_measurement;
   const mismatch = formatKernelConfigMismatch(particle);
@@ -321,8 +327,11 @@ export function TuningResolutionDetails({
       )}
 
       <p className="field-hint">
-        See <a href="/help/results">Help: performance tuning</a> for how automatic population sizing and CUDA kernel
-        blocks are measured, cached and when fallbacks apply.
+        See{' '}
+        <Link to="/help/results" onClick={onHelpClick}>
+          Help: performance tuning
+        </Link>{' '}
+        for how automatic population sizing and CUDA kernel blocks are measured, cached and when fallbacks apply.
       </p>
     </div>
   );
@@ -380,6 +389,7 @@ export function TuningPerformanceSummary({
             {totalLoSeconds != null && totalIterations != null
               ? `≈ ${formatDuration(totalLoSeconds)} for ${formatCompact(totalIterations)} iterations`
               : '—'}
+            {stale ? <span className="muted"> · stale estimate</span> : null}
             <span className="muted"> · local-optimisation phase only; excludes LR search and PSO updates</span>
           </dd>
         </div>
@@ -449,8 +459,12 @@ export function TuningEstimatePanel({
     tuningEstimate,
     tuningEstimateLoading,
     tuningEstimateError,
+    tuningEstimateErrorStatus,
     tuningEstimateIssues,
     estimateTuning,
+    cancelTuningEstimate,
+    activeRun,
+    flushSave,
   } = useApp();
   if (!draft) return null;
   const { response, stale } = selectTuningEstimate(tuningEstimate, workspaceId, draft);
@@ -468,18 +482,21 @@ export function TuningEstimatePanel({
   const hasAction = typeof estimateTuning === 'function';
   const totalIterations = Number(settings.run?.n_GALLOP_runs ?? 0) * Number(settings.run?.n_GALLOP_iters ?? 0);
   const nLoIters = Number(settings.optimiser?.n_LO_iters ?? 0) || null;
-  const probeSeconds = Number(settings.pso?.auto_probe_seconds ?? 30);
   const effectiveSubtitle =
     subtitle ??
-    `Resolves automatic particle count and CUDA kernel block sizes for this structure and device. Takes up to ~${
-      Number.isFinite(probeSeconds) ? probeSeconds : 30
-    } s when probing; does not launch a run or change the draft.`;
+    `Resolves automatic particle count and CUDA kernel block sizes for this structure and device. ${probeBudgetDescription(
+      settings,
+      response,
+    )} It does not launch a run or change the draft.`;
   const resolution = response?.resolution ?? null;
   const warnings = Array.from(
     new Set([...(resolution?.warnings ?? []), ...(response?.warnings ?? [])].filter(Boolean)),
   );
   const baselineParticles = effectiveParticleSummary(settings, resolution, { stale });
-  const baselineKernels = effectiveKernelSummary(settings, resolution);
+  const baselineKernels = effectiveKernelSummary(settings, resolution, { stale });
+  const runActive = Boolean(activeRun && isActiveStatus(activeRun.status));
+  const probingDisabled = !validationReady || tuningEstimateLoading || runActive;
+  const conflictError = tuningEstimateErrorStatus === 409;
 
   return (
     <Card
@@ -494,7 +511,7 @@ export function TuningEstimatePanel({
               variant="secondary"
               icon="sparkle"
               loading={tuningEstimateLoading}
-              disabled={!validationReady || tuningEstimateLoading}
+              disabled={probingDisabled}
               onClick={() => void estimateTuning(false)}
             >
               Estimate
@@ -503,11 +520,16 @@ export function TuningEstimatePanel({
               size="sm"
               variant="ghost"
               icon="refresh"
-              disabled={!validationReady || tuningEstimateLoading}
+              disabled={probingDisabled}
               onClick={() => void estimateTuning(true)}
             >
               Recompute ignoring cache
             </Button>
+            {tuningEstimateLoading && typeof cancelTuningEstimate === 'function' && (
+              <Button size="sm" variant="ghost" icon="stop" onClick={() => cancelTuningEstimate()}>
+                Cancel
+              </Button>
+            )}
           </>
         ) : null
       }
@@ -526,8 +548,17 @@ export function TuningEstimatePanel({
       {hasAction && (
         <p className="field-hint">
           Estimate reuses cached probe results when available; Recompute ignoring cache forces a fresh measurement.
+          Only one performance probe runs at a time, and you can cancel an in-flight estimate.
           {!validationReady && ' Resolve blocking issues before estimating performance.'}
+          {runActive && ' Performance probing is disabled while a run is active or queued.'}
         </p>
+      )}
+      {runActive && activeRun && (
+        <Banner severity="warning" title="A run is active or queued">
+          <strong>{activeRun.name}</strong> is {activeRun.status.replace(/_/g, ' ')}. Performance probing is disabled so
+          Estimate does not compete with the active run for GPU or CPU resources; wait for it to finish or cancel it
+          first.
+        </Banner>
       )}
       {!autoRequested && (
         <Banner severity="info" title="Manual tuning requested">
@@ -547,7 +578,10 @@ export function TuningEstimatePanel({
         </p>
       )}
       {tuningEstimateError && (
-        <Banner severity="danger" title="Could not estimate performance">
+        <Banner
+          severity={conflictError ? 'warning' : 'danger'}
+          title={conflictError ? 'Performance check unavailable' : 'Could not estimate performance'}
+        >
           <p>{tuningEstimateError}</p>
           {tuningEstimateIssues.length > 0 && <IssueList issues={tuningEstimateIssues} compact />}
         </Banner>
@@ -582,7 +616,12 @@ export function TuningEstimatePanel({
           />
           <details className="tuning-disclosure">
             <summary>How these numbers were measured</summary>
-            <TuningResolutionDetails resolution={resolution} />
+            <TuningResolutionDetails
+              resolution={resolution}
+              onHelpClick={() => {
+                if (typeof flushSave === 'function') void flushSave();
+              }}
+            />
           </details>
         </>
       ) : (

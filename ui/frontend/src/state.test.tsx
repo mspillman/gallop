@@ -7,6 +7,7 @@ import type {
   DraftEnvelope,
   SettingsSchema,
   SystemInfo,
+  TuningEstimateResponse,
   ValidationResult,
   WorkspaceOverview,
 } from './types';
@@ -31,6 +32,7 @@ const mocks = vi.hoisted(() => {
       loadExample: vi.fn(),
       launchRun: vi.fn(),
       listRuns: vi.fn(),
+      estimateTuning: vi.fn(),
     },
     MockApiError,
   };
@@ -237,6 +239,168 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+const tuningResponse = {
+  resolution: {
+    requested_modes: {
+      particle_count_mode: 'auto_throughput',
+      triton_block_mode: 'auto',
+      intensity_triton_blocks: 'auto',
+    },
+    cache_dir_present: true,
+    cache_dir: '/tmp/ws-1/tuning_cache',
+    tuning_performed: true,
+    particle: {
+      requested_mode: 'auto_throughput',
+      source: 'cache',
+      n_swarms: 4,
+      swarm_size: 100,
+      total_particles: 400,
+      cache_key: 'key',
+      cache_age_seconds: 10,
+      fallback_reason: null,
+      predicted_iteration_seconds: 1,
+      predicted_iteration_scope: 'local_optimisation_phase',
+      predicted_throughput: 400,
+      peak_memory_bytes: 1000,
+      stop_reason: 'completed',
+      probe_elapsed_seconds: 2,
+      probe_triton: null,
+      run_triton: null,
+      triton_config_matches_run: null,
+      selected_measurement: null,
+      measurements: { count: 0, succeeded: 0, failed: 0, candidates: [] },
+    },
+    triton: {
+      requested_modes: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
+      triton_block_s: 64,
+      intensity_blocks: [128, 16, 128, 8],
+      fast_trig: true,
+      families: {},
+    },
+    warnings: [],
+  },
+  warnings: [],
+  settings_summary: {},
+} as unknown as TuningEstimateResponse;
+
+describe('tuning estimate concurrency and cache hygiene', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('single-flights estimate requests and aborts an in-flight probe when the draft is replaced', async () => {
+    const state = await mountWith(defaultDraft());
+    const pending = deferred<TuningEstimateResponse>();
+    let signal: AbortSignal | undefined;
+    mocks.api.estimateTuning.mockImplementation(
+      (_ws: string, _draft: Draft, _force: boolean, requestSignal: AbortSignal) => {
+        signal = requestSignal;
+        return pending.promise;
+      },
+    );
+
+    act(() => {
+      void state.estimateTuning();
+    });
+    await waitFor(() => expect(mocks.api.estimateTuning).toHaveBeenCalledTimes(1));
+    act(() => {
+      void state.estimateTuning();
+    });
+    expect(mocks.api.estimateTuning).toHaveBeenCalledTimes(1);
+    expect(app?.tuningEstimateLoading).toBe(true);
+
+    await act(async () => {
+      await state.applyDraft({ draft: exampleDraft(), version: 4, updated_at: '2026-05-02T00:00:00Z' });
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(app?.tuningEstimateLoading).toBe(false);
+    expect(app?.tuningEstimate).toBeNull();
+  });
+
+  it('clears a stored estimate when an example is loaded or the draft is reset', async () => {
+    const state = await mountWith(defaultDraft());
+    mocks.api.estimateTuning.mockResolvedValue(tuningResponse);
+    await act(async () => {
+      await state.estimateTuning();
+    });
+    await waitFor(() => expect(app?.tuningEstimate).not.toBeNull());
+
+    mocks.api.loadExample.mockResolvedValue({
+      draft: exampleDraft(),
+      version: 2,
+      updated_at: '2026-05-02T00:00:00Z',
+    });
+    await act(async () => {
+      await state.loadExample('famotidine-form-b');
+    });
+    await waitFor(() => expect(app?.draft?.launch.structure_name).toBe('Famotidine form B'));
+    expect(app?.tuningEstimate).toBeNull();
+
+    await act(async () => {
+      await state.estimateTuning();
+    });
+    await waitFor(() => expect(app?.tuningEstimate).not.toBeNull());
+    mocks.api.putDraft.mockResolvedValue({ draft: defaultDraft(), version: 3, updated_at: '2026-05-02T00:00:00Z' });
+    await act(async () => {
+      await state.resetDraft();
+    });
+    await waitFor(() => expect(app?.draft?.files).toEqual([]));
+    expect(app?.tuningEstimate).toBeNull();
+  });
+
+  it('surfaces a structured 409 conflict and aborts in-flight probes on workspace switch', async () => {
+    const state = await mountWith(defaultDraft());
+    const conflict = new mocks.MockApiError('A run is active on this host.') as InstanceType<
+      typeof mocks.MockApiError
+    > & { status: number; issues: any[] };
+    conflict.status = 409;
+    conflict.issues = [
+      { path: 'pso.particle_count_mode', severity: 'warning', code: 'estimate_busy', message: 'Run active.' },
+    ];
+    mocks.api.estimateTuning.mockRejectedValueOnce(conflict);
+    await act(async () => {
+      await state.estimateTuning();
+    });
+    await waitFor(() => expect(app?.tuningEstimateError).toBe('A run is active on this host.'));
+    expect(app?.tuningEstimateErrorStatus).toBe(409);
+    expect(app?.tuningEstimateIssues[0].code).toBe('estimate_busy');
+    expect(app?.tuningEstimateLoading).toBe(false);
+
+    const pending = deferred<TuningEstimateResponse>();
+    let signal: AbortSignal | undefined;
+    mocks.api.estimateTuning.mockImplementation(
+      (_ws: string, _draft: Draft, _force: boolean, requestSignal: AbortSignal) => {
+        signal = requestSignal;
+        return pending.promise;
+      },
+    );
+    act(() => {
+      void state.estimateTuning();
+    });
+    await waitFor(() => expect(signal).toBeTruthy());
+    mocks.api.putDraft.mockResolvedValue({ draft: defaultDraft(), version: 2, updated_at: '2026-05-02T00:00:00Z' });
+    act(() => state.setWorkspaceId('ws-2'));
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+
+  it('flushes pending debounced draft edits on pagehide', async () => {
+    const state = await mountWith(defaultDraft());
+    mocks.api.putDraft.mockResolvedValue({ draft: defaultDraft(), version: 2, updated_at: '2026-05-02T00:00:00Z' });
+    act(() => {
+      state.updateDraft((next) => {
+        next.settings.run.n_GALLOP_runs = 8;
+      });
+    });
+    expect(mocks.api.putDraft).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await waitFor(() => expect(mocks.api.putDraft).toHaveBeenCalledTimes(1));
+    const [, submitted] = mocks.api.putDraft.mock.calls[0];
+    expect((submitted as Draft).settings.run.n_GALLOP_runs).toBe(8);
+  });
+});
 
 describe('workspace and validation guards', () => {
   afterEach(() => {

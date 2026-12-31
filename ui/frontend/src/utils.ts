@@ -187,10 +187,16 @@ export function issueStep(issue: Issue): 'data' | 'structure' | 'settings' | 're
   const path = issue.path || '';
   if (path.startsWith('files') || path === 'program' || issue.file_id) return 'data';
   if (path === 'ack.gsas_pickle') return 'data';
-  if (path.startsWith('structure') || path.startsWith('optimiser.restraints') || path === 'launch.profile') {
+  if (
+    path.startsWith('structure') ||
+    path.startsWith('optimiser.restraints') ||
+    path === 'optimiser.restraint_weight_type' ||
+    path === 'launch.structure_name'
+  ) {
     return 'structure';
   }
-  if (path.startsWith('launch.') || path === 'review') return 'review';
+  if (path.startsWith('launch.')) return 'settings';
+  if (path === 'review') return 'review';
   return 'settings';
 }
 
@@ -198,7 +204,7 @@ export const FIELD_SECTION_STEP: Record<string, 'data' | 'structure' | 'settings
   run: 'settings',
   structure: 'structure',
   calculation: 'settings',
-  optimiser: 'structure',
+  optimiser: 'settings',
   pso: 'settings',
   backend: 'settings',
 };
@@ -207,11 +213,12 @@ export function issueStepForField(issue: Issue): 'data' | 'structure' | 'setting
   const path = issue.path || '';
   if (path === 'ack.gsas_pickle' || path.startsWith('files')) return 'data';
   const first = path.split('.')[0];
-  if (path.startsWith('optimiser.restraints')) return 'structure';
-  if (path.startsWith('optimiser.')) return 'settings';
-  if (path === 'launch.profile' || path === 'launch.save_trajectories' || path === 'launch.memory_opt') {
-    return 'review';
+  if (path.startsWith('optimiser.restraints') || path === 'optimiser.restraint_weight_type') {
+    return 'structure';
   }
+  if (path.startsWith('optimiser.')) return 'settings';
+  if (path === 'launch.structure_name') return 'structure';
+  if (path.startsWith('launch.')) return 'settings';
   if (path === 'program') return 'data';
   if (first === 'structure') return 'structure';
   if (path === 'settings') return 'settings';
@@ -474,9 +481,48 @@ export function mergeLaunchOptions<T extends LaunchOptions>(
   return next as T;
 }
 
-export function applyOutOfMemoryReductions(draft: Draft): void {
+/**
+ * Apply conservative memory-load reductions to a duplicated draft after an OOM.
+ *
+ * Switches particle count to Manual so Auto cannot re-select an equal or larger
+ * population, caps the new population at half of the previous effective count
+ * (falling back to the configured counts when no effective snapshot is given),
+ * halves and caps reflections at 50%, lowers the Auto caps for any later opt-in
+ * and enables the memory-friendly warm-up. If the previous effective
+ * population is supplied (from the run's resolved tuning), it wins over the
+ * draft's requested fallback counts.
+ */
+export function applyOutOfMemoryReductions(
+  draft: Draft,
+  effective?: { nSwarms?: number | null; swarmSize?: number | null },
+): void {
   const pso = (draft.settings.pso ??= {});
-  pso.swarm_size = Math.max(1, Math.floor(Number(pso.swarm_size ?? 1) / 2));
+  const configuredSwarms = Math.max(1, Math.floor(Number(pso.n_swarms ?? 1)));
+  const configuredSwarmSize = Math.max(1, Math.floor(Number(pso.swarm_size ?? 1)));
+  const effectiveSwarms = Number(effective?.nSwarms);
+  const effectiveSwarmSize = Number(effective?.swarmSize);
+  const baseSwarms = Number.isFinite(effectiveSwarms) && effectiveSwarms > 0 ? Math.floor(effectiveSwarms) : configuredSwarms;
+  const baseSwarmSize =
+    Number.isFinite(effectiveSwarmSize) && effectiveSwarmSize > 0 ? Math.floor(effectiveSwarmSize) : configuredSwarmSize;
+  const baseTotal = baseSwarms * baseSwarmSize;
+  let nextSwarms = baseSwarms;
+  let nextSwarmSize = baseSwarmSize;
+  if (baseSwarms >= 2) {
+    nextSwarms = Math.max(1, Math.floor(baseSwarms / 2));
+  } else {
+    nextSwarmSize = Math.max(1, Math.floor(baseSwarmSize / 2));
+  }
+  const nextTotal = nextSwarms * nextSwarmSize;
+  const halvedTarget = Math.max(1, Math.floor(baseTotal / 2));
+  pso.particle_count_mode = 'manual';
+  pso.n_swarms = nextSwarms;
+  pso.swarm_size = nextSwarmSize;
+  const existingCap = Number(pso.auto_max_particles ?? 0);
+  const cappedHalf = Number.isFinite(existingCap) && existingCap > 0 ? Math.min(Math.floor(existingCap), halvedTarget) : halvedTarget;
+  pso.auto_max_particles = Math.max(1, Math.min(cappedHalf, nextTotal));
+  const currentFraction = Number(pso.auto_memory_fraction ?? 0.8);
+  const loweredFraction = Math.max(0.1, (Number.isFinite(currentFraction) && currentFraction > 0 ? currentFraction : 0.8) * 0.75);
+  pso.auto_memory_fraction = Number(loweredFraction.toFixed(2));
   const calculation = (draft.settings.calculation ??= {});
   const currentReflections = Number(calculation.reflection_percentage ?? 100);
   calculation.reflection_percentage = Number(Math.max(1, Math.min(currentReflections * 0.5, 50)).toFixed(2));

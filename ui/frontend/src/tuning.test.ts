@@ -17,6 +17,7 @@ import {
   formatThroughput,
   isCurrentTuningEstimate,
   parseTuningResolution,
+  probeBudgetDescription,
   readSnapshotTuning,
   selectTuningEstimate,
   snapshotTuningPerformed,
@@ -211,13 +212,29 @@ describe('tuning formatting helpers', () => {
     expect(pending.auto).toBe(true);
     expect(pending.resolved).toBe(false);
     expect(pending.totalParticles).toBeNull();
-    expect(pending.text).toBe('Auto — 1,000 per swarm');
+    expect(pending.text).toBe('Auto — pending (1,000 per swarm)');
 
-    const resolved = effectiveParticleSummary(autoSettings, resolution, { stale: true });
+    const resolved = effectiveParticleSummary(autoSettings, resolution);
     expect(resolved.resolved).toBe(true);
-    expect(resolved.stale).toBe(true);
+    expect(resolved.stale).toBe(false);
     expect(resolved.text).toBe('200 particles (4 swarms × 50 per swarm)');
     expect(resolved.sourceLabel).toBe('Cache');
+
+    const staleAuto = effectiveParticleSummary(autoSettings, resolution, { stale: true });
+    expect(staleAuto.resolved).toBe(false);
+    expect(staleAuto.stale).toBe(true);
+    expect(staleAuto.totalParticles).toBeNull();
+    expect(staleAuto.text).toBe('Auto — pending (1,000 per swarm)');
+
+    const staleManualSettings = makeDraft((d) => {
+      d.settings.pso.n_swarms = 3;
+      d.settings.pso.swarm_size = 100;
+      d.settings.pso.particle_count_mode = 'manual';
+    }).settings;
+    const staleManual = effectiveParticleSummary(staleManualSettings, resolution, { stale: true });
+    expect(staleManual.resolved).toBe(false);
+    expect(staleManual.stale).toBe(true);
+    expect(staleManual.text).toBe('300 particles (3 swarms × 100 per swarm)');
   });
 
   it('builds shared effective CUDA kernel summaries and master switch states', () => {
@@ -226,8 +243,15 @@ describe('tuning formatting helpers', () => {
     expect(effectiveKernelSummary(autoSettings, null).text).toBe(
       'Auto (measured for this structure and device) · intensity blocks Auto (measured)',
     );
-    expect(effectiveKernelSummary(autoSettings, resolution).text).toBe(
-      'sample block 64 · intensity blocks 128, 16, 128, 8',
+    const resolvedKernel = effectiveKernelSummary(autoSettings, resolution);
+    expect(resolvedKernel.text).toBe('sample block 64 · intensity blocks 128, 16, 128, 8');
+    expect(resolvedKernel.resolved).toBe(true);
+    expect(resolvedKernel.stale).toBe(false);
+    const staleKernel = effectiveKernelSummary(autoSettings, resolution, { stale: true });
+    expect(staleKernel.resolved).toBe(false);
+    expect(staleKernel.stale).toBe(true);
+    expect(staleKernel.text).toBe(
+      'Auto (measured for this structure and device) · intensity blocks Auto (measured)',
     );
     const off = makeDraft((d) => {
       for (const change of tuningMasterUpdates(false)) {
@@ -480,5 +504,40 @@ describe('estimate staleness and parsing', () => {
     expect(effectiveParticleSummaryFromSnapshot(manualSnapshot, null).text).toBe(
       '50 particles (1 swarm × 50 per swarm)',
     );
+
+    const preResolutionAuto = {
+      ...snapshot,
+      metadata: {},
+      settings_summary: {
+        particle_count_mode: 'auto_throughput',
+        triton_block_mode: 'auto',
+        intensity_triton_blocks: 'auto',
+        swarms: 10,
+        swarm_size: 1000,
+        total_particles: 10000,
+      },
+    } as RunSnapshot;
+    expect(effectiveParticleSummaryFromSnapshot(preResolutionAuto, null)).toMatchObject({
+      auto: true,
+      resolved: false,
+      totalParticles: null,
+      text: 'Auto — resolving…',
+    });
+  });
+
+  it('describes particle and CUDA kernel probe budgets separately without promising one total', () => {
+    const settings = makeDraft().settings;
+    const text = probeBudgetDescription(settings, null);
+    expect(text).toContain('auto_probe_seconds');
+    expect(text).toContain('30s');
+    expect(text).toContain('CUDA kernel block tuning');
+    expect(text).not.toMatch(/takes up to/i);
+    const withBudgets = probeBudgetDescription(settings, {
+      resolution,
+      warnings: [],
+      settings_summary: {},
+      probe_budgets: { cuda_kernel_probe_seconds_per_family: 120 },
+    });
+    expect(withBudgets).toContain('2m 00s');
   });
 });

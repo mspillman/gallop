@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { RouterProvider } from '../../router';
 import { ReviewStep } from './ReviewStep';
 import { tuningDraftKey, tuningPerformanceKey } from '../../tuning';
 import type {
@@ -206,18 +207,20 @@ function stateWith(overrides: Record<string, any> = {}) {
   };
 }
 
-function renderReview(stateOverrides: Record<string, any> = {}) {
+function renderReview(stateOverrides: Record<string, any> = {}, onEdit: (step: string) => void = () => undefined) {
   mocks.state.value = stateWith(stateOverrides);
   render(
-    <ReviewStep
-      onEdit={() => undefined}
-      onBack={() => undefined}
-      onLaunch={() => undefined}
-      onSavePreset={() => undefined}
-      launching={false}
-      launchError={null}
-      launchIssues={[]}
-    />,
+    <RouterProvider>
+      <ReviewStep
+        onEdit={onEdit}
+        onBack={() => undefined}
+        onLaunch={() => undefined}
+        onSavePreset={() => undefined}
+        launching={false}
+        launchError={null}
+        launchIssues={[]}
+      />
+    </RouterProvider>,
   );
 }
 
@@ -241,15 +244,17 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
       }),
     });
     render(
-      <ReviewStep
-        onEdit={() => undefined}
-        onBack={() => undefined}
-        onLaunch={onLaunch}
-        onSavePreset={() => undefined}
-        launching={false}
-        launchError={null}
-        launchIssues={[]}
-      />,
+      <RouterProvider>
+        <ReviewStep
+          onEdit={() => undefined}
+          onBack={() => undefined}
+          onLaunch={onLaunch}
+          onSavePreset={() => undefined}
+          launching={false}
+          launchError={null}
+          launchIssues={[]}
+        />
+      </RouterProvider>,
     );
 
     expect(await screen.findByText(/queues this run behind the active run/)).toBeTruthy();
@@ -271,7 +276,7 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     expect(await screen.findByText('How this will run')).toBeTruthy();
     expect(screen.queryByText('Tuning & auto-resolution')).toBeNull();
     expect(screen.queryByText('Throughput & Triton estimate')).toBeNull();
-    expect(screen.getAllByText('Auto — 100 per swarm').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Auto — pending (100 per swarm)').length).toBeGreaterThan(0);
     expect(screen.getByText(/Performance tuning: Auto/)).toBeTruthy();
     expect(screen.getByText('No performance estimate yet')).toBeTruthy();
     expect(screen.getByText(/Automatic particle count and CUDA kernel block sizes resolve during run preparation/)).toBeTruthy();
@@ -309,7 +314,7 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     expect(mocks.state.value.estimateTuning).not.toHaveBeenCalled();
   });
 
-  it('marks a stale estimate as stale but keeps its resolved values visible', async () => {
+  it('marks a stale estimate as stale and does not present stale resolution values as effective', async () => {
     const auto = autoDraft();
     const response: TuningEstimateResponse = { resolution, warnings: [], settings_summary: {} };
     const modified: Draft = {
@@ -321,8 +326,12 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
       workspaceId: 'ws-1',
       tuningEstimate: { workspaceId: 'ws-1', draftKey: tuningPerformanceKey(auto), response },
     });
-    expect(await screen.findByText('400 particles (4 swarms × 100 per swarm)')).toBeTruthy();
-    expect(screen.getAllByText(/stale/).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/previous performance estimate is stale/)).toBeTruthy();
+    expect(screen.queryByText(/400 particles \(4 swarms × 100 per swarm\)/)).toBeNull();
+    expect(screen.getAllByText('Auto — pending (200 per swarm)').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Stale estimate').length).toBeGreaterThan(0);
+    expect(screen.getByText('Stale kernel estimate')).toBeTruthy();
+    expect(screen.getByText(/Total LO-time estimate is stale/)).toBeTruthy();
   });
 
   it('de-duplicates tuning warnings from the generic warnings card', async () => {
@@ -353,6 +362,33 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     expect(within(warningsCard).queryByText(tuningMessage)).toBeNull();
     expect(within(warningsCard).getByText('All-swarm global update will never trigger.')).toBeTruthy();
     expect(within(warningsCard).getByText(/Performance-tuning notes are shown once/)).toBeTruthy();
+  });
+
+  it('routes launch-option and restraint-weight issues to the step that renders the control', async () => {
+    const onEdit = vi.fn();
+    const navigationValidation: ValidationResult = {
+      ...validation,
+      ready: false,
+      issues: [
+        {
+          path: 'launch.memory_opt',
+          severity: 'warning',
+          code: 'memory_warmup_note',
+          message: 'Memory warm-up note.',
+        },
+        {
+          path: 'optimiser.restraint_weight_type',
+          severity: 'error',
+          code: 'invalid_restraint_weight',
+          message: 'Invalid restraint weight type.',
+        },
+      ],
+    };
+    renderReview({ validation: navigationValidation }, onEdit);
+    fireEvent.click(await screen.findByText('Invalid restraint weight type.'));
+    expect(onEdit).toHaveBeenLastCalledWith('structure');
+    fireEvent.click(screen.getByText('Memory warm-up note.'));
+    expect(onEdit).toHaveBeenLastCalledWith('settings');
   });
 
   it('includes launch options and hidden-by-detail tags in the changed settings drawer', async () => {

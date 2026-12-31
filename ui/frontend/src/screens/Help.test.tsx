@@ -144,7 +144,10 @@ describe('Help documentation invariants', () => {
 
     cleanup();
     await renderHelp('/help/troubleshooting');
-    expect(screen.getByText(/particles halved, the reflection percentage halved and capped at 50%/)).toBeTruthy();
+    expect(
+      screen.getByText(/particle count switched to Manual at half or less of the previous effective population/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Auto cannot re-select the same or a larger count/)).toBeTruthy();
     expect(screen.getByText(/writes a final log and manifest/)).toBeTruthy();
     expect(screen.getByText(/workspaces\/<workspace-id>\//)).toBeTruthy();
   });
@@ -172,8 +175,14 @@ describe('Help documentation invariants', () => {
     expect(screen.getAllByText(/single CUDA device/).length).toBeGreaterThan(0);
     expect(screen.getByText(/particles evaluated per/)).toBeTruthy();
     expect(screen.getAllByText(/Recompute ignoring cache/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/CUDA kernel block tuning may additionally probe and cache on first use/)).toBeTruthy();
+    expect(screen.queryByText(/probe time budget, 30 s by default/)).toBeNull();
+    expect(screen.getByText(/only one estimate probe runs at a time/i)).toBeTruthy();
+    expect(screen.getByText(/while a run is active or queued/)).toBeTruthy();
+    expect(screen.getAllByText(/Auto — pending/).length).toBeGreaterThan(0);
     expect(screen.getByText('Presets and draft-specific data')).toBeTruthy();
     expect(screen.getByText(/exclude either or/)).toBeTruthy();
+    expect(screen.getByText(/Structure name is excluded by/)).toBeTruthy();
     expect(screen.getByText(/will be reset/)).toBeTruthy();
 
     cleanup();

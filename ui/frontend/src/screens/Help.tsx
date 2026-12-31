@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useApp } from '../state';
 import { useRoute } from '../router';
 import { Badge, Button, Card, CopyButton, EmptyState, Field, SelectInput, TextInput } from '../components/ui';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
 import { enumOptionLabel, formatBytes, formatValue } from '../utils';
 
 type HelpTopic =
@@ -14,7 +14,7 @@ type HelpTopic =
   | 'troubleshooting'
   | 'diagnostics';
 
-const TOPICS: { id: HelpTopic; label: string; icon: any }[] = [
+const TOPICS: { id: HelpTopic; label: string; icon: IconName }[] = [
   { id: 'quickstart', label: 'Quickstart', icon: 'play' },
   { id: 'data', label: 'Data preparation', icon: 'database' },
   { id: 'restraints', label: 'Z-matrices & restraints', icon: 'sliders' },
@@ -319,9 +319,11 @@ function SettingsReference() {
       >
         <p className="field-hint">
           {count} field{count === 1 ? '' : 's'} shown across {filtered.length} section{filtered.length === 1 ? '' : 's'}.
-          All <code>RunSettings</code> fields reported by the server schema are listed here and exposed in Setup
-          (Search &amp; hardware) at their Standard/Advanced/Expert disclosure level. The <code>array</code> learning-rate schedule is internal to
-          the learning-rate finder and is not offered for persisted run settings; use <code>1cycle</code>,{' '}
+          All <code>RunSettings</code> fields reported by the server schema are listed here. Their controls live across
+          Setup: structure temperature, hydrogen handling and restraints in Structure &amp; restraints, and the
+          remaining search, hardware and local-optimiser fields in Search &amp; hardware at their
+          Standard/Advanced/Expert disclosure level. The <code>array</code> learning-rate schedule is internal to the
+          learning-rate finder and is not offered for persisted run settings; use <code>1cycle</code>,{' '}
           <code>sqrt</code> or <code>constant</code>.
         </p>
       </Card>
@@ -427,7 +429,9 @@ function ResultsHelp() {
             (<code>swarm_size</code>). In Auto mode the manual Swarms field is hidden and ignored: Auto keeps particles
             per swarm fixed and chooses the number of whole swarms. Plan, the readiness rail and Review show the
             effective resolved population (e.g. “12,000 particles (12 swarms × 1,000 per swarm)”) — never a
-            requested-versus-selected arrow — and show “Auto — 1,000 per swarm” before an estimate exists.
+            requested-versus-selected arrow — and show “Auto — pending (1,000 per swarm)” before an estimate exists or
+            when the stored estimate is stale. The Run monitor shows “Auto — resolving…” until a resolution or
+            fallback has been recorded.
           </li>
           <li>
             <strong>Auto particle count</strong> measures throughput per local-optimiser step (particles evaluated per
@@ -441,7 +445,8 @@ function ResultsHelp() {
             <strong>Device limits and fallback</strong> — automatic particle count tuning requires a single CUDA device.
             On CPU or multi-GPU runs validation emits a non-blocking warning and preparation falls back to the
             configured counts with fallback provenance; it does not fail the run. Choose a single CUDA device or turn
-            Performance tuning off when you want to select counts yourself.
+            Performance tuning off when you want to select counts yourself. The Multiple GPUs device choice is only
+            offered when at least two CUDA devices are available on the host.
           </li>
           <li>
             <strong>CUDA kernel blocks</strong> — Auto measures block sizes for the fused geometry, restraint and
@@ -454,19 +459,26 @@ function ResultsHelp() {
             <strong>Performance check (Estimate and Recompute)</strong> — the Performance check panel resolves the
             current draft without launching a run, mutating the draft or running automatically when Review opens.
             <em>Estimate</em> reuses cached probe results when available; <em>Recompute ignoring cache</em> forces a
-            fresh measurement (up to the configured probe time budget, 30 s by default). Both are disabled while
-            blocking validation issues remain. The summary shows effective particles, throughput per local step,
+            fresh measurement. Particle probing is bounded by <code>pso.auto_probe_seconds</code> (30 s by default);
+            CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets,
+            so the whole estimate is not promised to finish within the particle budget. Only one estimate probe runs at
+            a time and an in-flight estimate can be cancelled. Both actions are disabled while blocking validation
+            issues remain or while a run is active or queued (the server also returns a structured 409 if a run becomes
+            active before the request starts). The summary shows effective particles, throughput per local step,
             estimated local-optimisation time per iteration, total estimated local-optimisation time (with the
             local-phase caveat), peak memory, source/cache age, stopping reason, sample count/dispersion (MAD/range) and
             probe-versus-run CUDA kernel block match warnings; candidate/family tables, probe configuration and
             per-family details are behind “How these numbers were measured”.
           </li>
           <li>
-            <strong>Stale estimates</strong> — the last estimate stays visible and is marked stale when
-            performance-relevant settings change (device, particle mode/counts, reflections/profile, loss/local
-            optimiser settings, restraints, backend/CUDA kernel settings and structure inputs). Harmless edits such as
-            structure name, seed or run/iteration counts do not invalidate the estimate; use Estimate to refresh from
-            cache or Recompute ignoring cache for a fresh probe.
+            <strong>Stale estimates</strong> — the last estimate stays visible in the Performance check panel marked
+            stale when performance-relevant settings change (device, particle mode/counts, reflections/profile,
+            loss/local-optimiser settings, restraints, backend/CUDA kernel settings and structure inputs). Shared
+            effective summaries (Plan, Search population, Readiness and Review) ignore stale resolutions and show the
+            current Manual counts or “Auto — pending” instead, and stale total local-optimisation time is marked stale
+            rather than presented as effective. The stored estimate is cleared when the draft is reset or replaced by
+            an example/duplicate. Harmless edits such as structure name, seed or run/iteration counts do not invalidate
+            the estimate; use Estimate to refresh from cache or Recompute ignoring cache for a fresh probe.
           </li>
           <li>
             <strong>Cache and provenance</strong> — probe results persist under the workspace{' '}
@@ -488,11 +500,12 @@ function ResultsHelp() {
         <p>
           Presets store a full settings document plus launch options. When you save a preset while the draft has
           restraints and/or a data-collection temperature set, the save dialog warns you and lets you exclude either or
-          both from the saved preset; the current draft is never changed by that choice. Applying a preset always opens a
-          diff preview: fields the preset sets, fields that will be reset because the current draft differs from the
-          preset while the preset matches <code>Default.json</code>, launch-option changes, and warnings when restraints,
-          collection temperature or automatic performance tuning modes would be removed. Applying can be undone from the
-          toast.
+          both from the saved preset; the current draft is never changed by that choice. Structure name is excluded by
+          default unless you opt in, and non-default launch options can also be excluded when saving. Applying a preset
+          from Setup or the Presets screen always opens a diff preview: fields the preset sets, fields that will be
+          reset because the current draft differs from the preset while the preset matches <code>Default.json</code>,
+          launch-option changes, and warnings when restraints, collection temperature, a structure-name replacement or
+          automatic performance tuning modes would be removed or changed. Applying can be undone from the toast.
         </p>
       </Card>
       <Card title="UI limits">
@@ -515,7 +528,9 @@ function TroubleshootingHelp() {
           When CUDA or host memory runs out, the worker exits cleanly, the run becomes <strong>Failed</strong> with an
           OOM panel, and completed iterations/artifacts are preserved. Concrete actions are listed in the panel, and the{' '}
           <em>Duplicate with reduced load</em> action creates a new draft (in the run's workspace, even when you are
-          viewing another workspace) with particles halved, the reflection percentage halved and capped at 50%, and
+          viewing another workspace) with particle count switched to Manual at half or less of the previous effective
+          population (using resolved values when available, so Auto cannot re-select the same or a larger count), the
+          reflection percentage halved and capped at 50%, Auto particle/memory caps lowered for any later opt-in, and
           memory warm-up enabled. Memory warm-up is an Expert setting under Search &amp; hardware › Hardware and
           is also flagged on that card; the duplicate is never auto-launched.
         </p>
