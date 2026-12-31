@@ -235,6 +235,10 @@ jobs:
       - name: Build frontend assets
         working-directory: ui/frontend
         run: npm run build
+      - name: Verify committed static bundle is current
+        run: |
+          git diff --exit-code -- src/gallop/ui/static
+          test -z "$(git ls-files --others --exclude-standard -- src/gallop/ui/static)"
 
   ui-smoke:
     runs-on: ubuntu-latest
@@ -245,6 +249,8 @@ jobs:
         with:
           enable-cache: true
       - name: Install CPU and UI dependencies
-        run: uv sync --frozen --extra ui
+        run: uv sync --frozen
+      - name: Verify base install includes UI dependencies
+        run: uv run --frozen python -c "import fastapi, uvicorn, multipart"
       - name: Live browser UI smoke test
         run: uv run --frozen python tests/tools/ui_smoke.py

@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             base,
             "POST",
             "/api/v1/workspaces/default/runs",
-            {"queue": False, "draft": saved["draft"]},
+            {"draft": saved["draft"]},
         )
         assert status == 201, launch
         run_id = launch["run_id"]

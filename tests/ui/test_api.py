@@ -30,7 +30,9 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
     system = client.get("/api/v1/system")
     assert system.status_code == 200
     data = system.json()
-    assert data["app"]["version"]
+    assert data["app"]["version"] == gallop.__version__
+    assert data["app"]["gallop_version"] == gallop.__version__
+    assert "ui_version" not in data["app"]
     assert data["runtime"]["torch"]
     assert isinstance(data["devices"], list)
     assert "default_backend" in data
@@ -62,18 +64,29 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
     }
     from gallop.config import RunSettings
 
-    hidden_legacy_fields = {
-        "optimiser.torsion_shadowing",
-        "optimiser.shadow_iters",
-        "optimiser.Z_prime",
-    }
     expected_leaves: set[str] = set()
     for section_name, field in RunSettings.model_fields.items():
         section_type = field.annotation
         for key in section_type.model_fields:
             expected_leaves.add(f"{section_name}.{key}")
-    expected_leaves -= hidden_legacy_fields
     assert paths == expected_leaves, f"schema metadata drift: {expected_leaves ^ paths}"
+    all_fields = {
+        field["path"]: field
+        for section in schema["sections"]
+        for field in section["fields"]
+    }
+    for path in (
+        "optimiser.torsion_shadowing",
+        "optimiser.shadow_iters",
+        "optimiser.Z_prime",
+    ):
+        assert all_fields[path]["level"] == "expert"
+        assert all_fields[path]["label"] and all_fields[path]["description"]
+    assert all_fields["optimiser.learning_rate_schedule"]["options"] == [
+        "1cycle",
+        "sqrt",
+        "constant",
+    ]
     for section in schema["sections"]:
         for field in section["fields"]:
             assert field["label"] and field["description"]
@@ -190,7 +203,7 @@ def test_empty_draft_blockers_and_invalid_settings(client: TestClient) -> None:
     )
     launch = client.post(
         "/api/v1/workspaces/default/runs",
-        json={"queue": False, "draft": invalid},
+        json={"draft": invalid},
     )
     assert launch.status_code == 422
     assert launch.json()["issues"]
@@ -285,9 +298,41 @@ def test_uploads_presets_documents_import_and_safety(
         "/api/v1/workspaces/default/validate", json=gsas_draft
     ).json()
     assert validation["ready"] is False
+    ack_issues = [
+        issue
+        for issue in validation["issues"]
+        if issue["code"] == "gsas_pickle" and issue["requires_ack"]
+    ]
+    assert ack_issues
+    expected_token = f"gsas_pickle:{gpx_ref['sha256']}"
+    assert ack_issues[0]["ack_token"] == expected_token
+    assert ack_issues[0]["file_id"] == gpx_ref["file_id"]
+
+    # A bare legacy acknowledgement token is not content-bound and is rejected.
+    bare_draft = copy.deepcopy(gsas_draft)
+    bare_draft["acknowledgements"] = ["gsas_pickle"]
+    bare_validation = client.post(
+        "/api/v1/workspaces/default/validate", json=bare_draft
+    ).json()
+    assert bare_validation["ready"] is False
     assert any(
         issue["code"] == "gsas_pickle" and issue["requires_ack"]
-        for issue in validation["issues"]
+        for issue in bare_validation["issues"]
+    )
+
+    # The content-bound token satisfies the trust gate for the same gpx file.
+    bound_draft = copy.deepcopy(gsas_draft)
+    bound_draft["acknowledgements"] = [expected_token]
+    bound_validation = client.post(
+        "/api/v1/workspaces/default/validate", json=bound_draft
+    ).json()
+    assert not any(
+        issue["code"] == "gsas_pickle" and issue["requires_ack"]
+        for issue in bound_validation["issues"]
+    )
+    assert any(
+        issue["code"] == "gsas_pickle_acknowledged"
+        for issue in bound_validation["issues"]
     )
 
     # Presets: built-ins exist, user create, overwrite guard, delete, read-only guard.
@@ -396,9 +441,7 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(
     assert validation["ready"] is True, validation["issues"]
     assert validation["planned"]["total_particles"] == 50
 
-    launch = client.post(
-        "/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft}
-    )
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
     assert launch.status_code == 201, launch.text
     run_id = launch.json()["run_id"]
 
@@ -556,7 +599,7 @@ def test_real_tiny_run_artifacts_compare_duplicate_delete_and_events(
     )
 
     # Compare with a rerun from the same snapshot (same inputs => compatible).
-    rerun = client.post(f"/api/v1/runs/{run_id}/rerun", json={"queue": False})
+    rerun = client.post(f"/api/v1/runs/{run_id}/rerun", json={})
     assert rerun.status_code == 201, rerun.text
     run2_id = rerun.json()["run_id"]
     snapshot2 = poll_run(client, run2_id, timeout=60)
@@ -600,10 +643,10 @@ def test_queue_cancel_and_queued_delete_guard(client: TestClient) -> None:
     )
     assert saved.status_code == 200, saved.text
 
-    first = client.post("/api/v1/workspaces/default/runs", json={"queue": False})
+    first = client.post("/api/v1/workspaces/default/runs", json={})
     assert first.status_code == 201, first.text
     first_id = first.json()["run_id"]
-    second = client.post("/api/v1/workspaces/default/runs", json={"queue": True})
+    second = client.post("/api/v1/workspaces/default/runs", json={})
     assert second.status_code == 201, second.text
     second_id = second.json()["run_id"]
     assert second.json()["queued"] is True
@@ -654,9 +697,7 @@ def test_learning_rate_phase_is_running_and_bounded(client: TestClient) -> None:
         }
     )
     draft["settings"]["pso"].update({"n_swarms": 1, "swarm_size": 40})
-    launch = client.post(
-        "/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft}
-    )
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
     assert launch.status_code == 201, launch.text
     run_id = launch.json()["run_id"]
     snapshot = poll_run(client, run_id, timeout=90)
@@ -697,9 +738,7 @@ def test_local_progress_live_sse_and_snapshot_updates(client: TestClient) -> Non
         {"n_LO_iters": 30, "n_cooldown": 10, "learning_rate_schedule": "constant"}
     )
     draft["settings"]["pso"].update({"n_swarms": 1, "swarm_size": 120})
-    launch = client.post(
-        "/api/v1/workspaces/default/runs", json={"queue": False, "draft": draft}
-    )
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
     assert launch.status_code == 201, launch.text
     run_id = launch.json()["run_id"]
     response = client.get(f"/api/v1/runs/{run_id}/events", params={"after": 0})

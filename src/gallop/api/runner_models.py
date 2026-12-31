@@ -32,8 +32,8 @@ class Reporter(Protocol):
     """Progress and warning callbacks for Runner.
 
     Reporters may additionally implement the optional
-    ``local_progress(iteration, total_iterations, min_chisqd)`` and
-    ``learning_rate(result: LearningRateSweep)`` hooks; Runner calls those
+    ``phase(name)``, ``local_progress(iteration, total_iterations, min_chisqd)``
+    and ``learning_rate(result: LearningRateSweep)`` hooks; Runner calls those
     hooks only when they exist on the supplied reporter object.
     """
 
@@ -54,6 +54,10 @@ class NullReporter:
     def warn(self, message: str) -> None:
         """Log a warning message."""
         logger.warning("%s", message)
+
+    def phase(self, name: str) -> None:
+        """Ignore a Runner phase transition."""
+        del name
 
     def local_progress(
         self, iteration: int, total_iterations: int, min_chisqd: float

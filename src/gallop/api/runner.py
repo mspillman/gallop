@@ -107,6 +107,35 @@ class Runner:
             structure.add_restraint(dict(restraint))
         return structure
 
+    def warm_memory(self) -> None:
+        """Run one gradient-free particle evaluation to warm allocator and kernel caches."""
+        from gallop.core import chisqd as chisqd_core
+        from gallop.core import chisqd_inputs
+
+        swarm = Swarm(
+            crystal=self.structure,
+            settings=self.settings,
+            n_particles=1,
+            n_swarms=1,
+        )
+        external, internal = swarm.get_initial_positions()
+        ext = np.asarray(external)
+        intl = np.asarray(internal)
+        inputs = chisqd_inputs.build_chisqd_inputs(
+            self.structure,
+            external=ext,
+            internal=intl,
+            n_samples=int(ext.shape[0]),
+            device=self.device,
+            dtype=torch.float32,
+            n_reflections=int(self.n_reflections),
+            verbose=False,
+            include_dw_factors=bool(self.settings.include_dw_factors),
+            requires_grad=False,
+        )
+        values = chisqd_core.get_chisqd(inputs)
+        del inputs, values
+
     def _resolve_device(self) -> torch.device:
         """Resolve the configured run device into a concrete torch device.
 
@@ -283,6 +312,12 @@ class Runner:
         if callable(hook):
             hook(search)
 
+    def _report_phase(self, phase: str) -> None:
+        """Forward a phase transition when the reporter provides the optional hook."""
+        hook = getattr(self.reporter, "phase", None)
+        if callable(hook):
+            hook(phase)
+
     def _report_local_progress(
         self, iteration: int, total_iterations: int, min_chisqd: float
     ) -> None:
@@ -352,11 +387,11 @@ class Runner:
         self.results = []
         self.swarm = self._make_swarm()
         external, internal = self._initial_positions()
-        self.learning_rate = (
-            self._find_learning_rate(external, internal)
-            if self.settings.find_lr
-            else self.settings.lr
-        )
+        if self.settings.find_lr:
+            self._report_phase("learning_rate")
+            self.learning_rate = self._find_learning_rate(external, internal)
+        else:
+            self.learning_rate = self.settings.lr
         if self.use_multi_gpu:
             self.multi_gpu_backend = MultiGpuBackend(
                 devices=tuple(
@@ -375,6 +410,7 @@ class Runner:
             )
         else:
             self.multi_gpu_backend = None
+        self._report_phase("running")
         last_result: RunResult | None = None
         total_runs = int(self.settings.n_GALLOP_runs)
         total_iterations = int(self.settings.n_GALLOP_iters)

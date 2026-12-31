@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from gallop.config import RunSettings
 
@@ -41,6 +41,7 @@ class Issue(ApiModel):
     requires_ack: bool = False
     file_id: str | None = None
     restraint_index: int | None = None
+    ack_token: str | None = None
 
 
 class FileRef(ApiModel):
@@ -221,6 +222,7 @@ class BackendPreview(ApiModel):
     compile_available: bool = False
     notes: list[str] = Field(default_factory=list)
     error: str | None = None
+    error_kind: Literal["device", "backend"] | None = None
 
 
 class ValidationResult(ApiModel):
@@ -269,6 +271,17 @@ class WorkspaceCreate(ApiModel):
     """Create-workspace payload."""
 
     name: str = Field(min_length=1, max_length=64)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Any) -> Any:
+        """Strip surrounding whitespace and reject blank workspace names."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("Workspace name must not be blank")
+            return stripped
+        return value
 
 
 class Preset(ApiModel):
@@ -337,9 +350,8 @@ class SettingsImportResult(ApiModel):
 
 
 class RunLaunchRequest(ApiModel):
-    """Launch or queue the workspace draft."""
+    """Launch the workspace draft; a run queues automatically when one is active."""
 
-    queue: bool = False
     draft: Draft | None = None
 
 
@@ -478,15 +490,13 @@ class RunListResponse(ApiModel):
 
 
 class RerunRequest(ApiModel):
-    """Rerun-from-snapshot payload."""
-
-    queue: bool = False
+    """Rerun-from-snapshot payload (empty; runs queue automatically when active)."""
 
 
 class CompareRequest(ApiModel):
-    """Compare two or more runs side by side."""
+    """Compare two to four runs side by side."""
 
-    run_ids: list[str] = Field(min_length=2)
+    run_ids: list[str] = Field(min_length=2, max_length=4)
 
 
 class CompareResponse(ApiModel):
@@ -497,12 +507,3 @@ class CompareResponse(ApiModel):
     settings_diff: list[dict[str, Any]] = Field(default_factory=list)
     compatible_inputs: bool = True
     notice: str | None = None
-
-
-class EventMessage(ApiModel):
-    """One persisted run event for SSE replay and snapshots."""
-
-    id: int
-    type: str
-    data: dict[str, Any] = Field(default_factory=dict)
-    timestamp: str

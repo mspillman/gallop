@@ -3,7 +3,8 @@
 The canonical defaults are loaded from the packaged ``Default.json`` document
 rather than duplicated here. Field labels, help text, units and disclosure
 levels are curated metadata over the typed ``RunSettings`` model; tests enforce
-that every settings field is covered.
+that every settings field is covered, including the expert-level torsion
+shadowing fields.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +185,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "optimiser.learning_rate_schedule": {
         "label": "LR schedule",
-        "description": "Learning-rate schedule applied across local-optimisation steps.",
+        "description": "Learning-rate schedule applied across local-optimisation steps. The per-trial array schedule is reserved for the internal learning-rate search and cannot be persisted here.",
         "level": "advanced",
         "kind": "enum",
         "options": ["1cycle", "sqrt", "constant"],
@@ -215,6 +217,28 @@ FIELD_META: dict[str, dict[str, Any]] = {
         "description": "Typed distance, angle and torsion restraints applied when the structure is built.",
         "level": "standard",
         "kind": "restraints",
+    },
+    "optimiser.torsion_shadowing": {
+        "label": "Torsion shadowing",
+        "description": "Initialise Z'>1 structures with a shared block of torsion angles so symmetry-independent copies refine under the same torsion model; after shadow_iters the torsions are perturbed and the full torsion set is freed.",
+        "level": "expert",
+        "kind": "bool",
+    },
+    "optimiser.Z_prime": {
+        "label": "Z' (torsion shadowing)",
+        "description": "Number of symmetry-independent formula units used by torsion shadowing. The number of internal torsion angles per particle must be divisible by Z'.",
+        "level": "expert",
+        "kind": "int",
+        "min": 1,
+        "step": 1,
+    },
+    "optimiser.shadow_iters": {
+        "label": "Torsion shadowing iterations",
+        "description": "Number of outer iterations during which torsion shadowing stays active before the shadowed torsions are perturbed and released.",
+        "level": "expert",
+        "kind": "int",
+        "min": 0,
+        "step": 1,
     },
     "pso.n_swarms": {
         "label": "Swarms",
@@ -460,12 +484,19 @@ def packaged_default_path() -> Path:
     return Path(gallop.__file__).resolve().parent / "user_settings" / "Default.json"
 
 
-def load_defaults() -> tuple[RunSettings, LaunchOptions]:
-    """Load canonical defaults from the packaged Default.json document."""
+@lru_cache(maxsize=1)
+def _load_defaults_cached() -> tuple[RunSettings, LaunchOptions]:
+    """Read and validate the packaged defaults once per process."""
     raw = json.loads(packaged_default_path().read_text(encoding="utf-8"))
     settings = RunSettings.model_validate(copy.deepcopy(raw["run_settings"]))
     launch = LaunchOptions.model_validate(raw.get("launch_options", {}))
     return settings, launch
+
+
+def load_defaults() -> tuple[RunSettings, LaunchOptions]:
+    """Return detached copies of the cached canonical defaults."""
+    settings, launch = _load_defaults_cached()
+    return settings.model_copy(deep=True), launch.model_copy(deep=True)
 
 
 def default_settings_dict() -> dict[str, Any]:

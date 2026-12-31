@@ -119,7 +119,12 @@ def _markers_for(
         if isinstance(pso, dict)
         else _get_value(pso, "global_update_freq", 0)
     )
-    if global_update and global_update_freq > 0 and number % global_update_freq == 0:
+    if (
+        global_update
+        and global_update_freq > 0
+        and iteration_zero_based != 0
+        and number % global_update_freq == 0
+    ):
         kinds.append("global_update")
         labels.append(f"Global update after iteration {number}")
     randomise_worst = bool(
@@ -132,16 +137,19 @@ def _markers_for(
         if isinstance(pso, dict)
         else _get_value(pso, "randomise_freq", 0)
     )
-    if randomise_worst and randomise_freq > 0 and number % randomise_freq == 0:
-        percentage = (
-            pso_dict.get("randomise_percentage", 0)
-            if isinstance(pso, dict)
-            else _get_value(pso, "randomise_percentage", 0)
-        )
+    percentage = float(
+        pso_dict.get("randomise_percentage", 0)
+        if isinstance(pso, dict)
+        else _get_value(pso, "randomise_percentage", 0)
+    )
+    if (
+        randomise_worst
+        and randomise_freq > 0
+        and percentage > 0.0
+        and number % randomise_freq == 0
+    ):
         kinds.append("randomise_worst")
-        labels.append(
-            f"Randomise worst {float(percentage):g}% after iteration {number}"
-        )
+        labels.append(f"Randomise worst {percentage:g}% after iteration {number}")
     return {
         "kinds": kinds,
         "labels": labels,
@@ -470,45 +478,6 @@ def _write_profile_series(
     return filename
 
 
-def _warm_memory(runner: Runner, emitter: _Emitter) -> None:
-    """Run the legacy one-particle gradient-free memory warm-up evaluation."""
-    import torch
-
-    from gallop.core import chisqd as chisqd_core
-    from gallop.core import chisqd_inputs
-    from gallop.optim.swarm import Swarm
-
-    settings = runner.settings
-    swarm = Swarm(
-        crystal=runner.structure,
-        settings=settings,
-        n_particles=1,
-        n_swarms=1,
-    )
-    external, internal = swarm.get_initial_positions()
-    ext = np.asarray(external)
-    intl = np.asarray(internal)
-    emitter.log(
-        "info",
-        "Running memory-friendly warm-up evaluation (one gradient-free particle).",
-    )
-    inputs = chisqd_inputs.build_chisqd_inputs(
-        runner.structure,
-        external=ext,
-        internal=intl,
-        n_samples=int(ext.shape[0]),
-        device=runner.device,
-        dtype=torch.float32,
-        n_reflections=int(runner.n_reflections),
-        verbose=False,
-        include_dw_factors=bool(settings.include_dw_factors),
-        requires_grad=False,
-    )
-    values = chisqd_core.get_chisqd(inputs)
-    del inputs, values
-    emitter.log("info", "Memory warm-up evaluation completed.")
-
-
 def _write_gpx_profile_series(
     run_dir: Path, series_dir: Path, program: str
 ) -> str | None:
@@ -521,18 +490,6 @@ def _write_gpx_profile_series(
 def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> None:
     """Execute one run in a spawned worker process and emit terminal events."""
     emitter = _Emitter(event_queue, cancel_event)
-    run_dir = Path(payload["run_dir"])
-    work_dir = Path(payload["work_dir"])
-    outputs_dir = Path(payload["outputs_dir"])
-    cifs_dir = outputs_dir / "cifs"
-    series_dir = outputs_dir / "series"
-    series_dir.mkdir(parents=True, exist_ok=True)
-    slug = str(payload["slug"])
-    program = str(payload.get("program", "DASH"))
-    gpx_profile_file = _write_gpx_profile_series(run_dir, series_dir, program)
-    launch = payload.get("launch", {})
-    settings_payload = payload["request"]["settings"]
-    pso_payload = settings_payload.get("pso", {})
     phase = "preparing"
     start_time = time.monotonic()
     runner: Runner | None = None
@@ -547,13 +504,24 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
     cif_artifacts: list[dict[str, Any]] = []
     current_markers: dict[str, dict[str, Any]] = {}
     global_index = 0
-    total_runs = int(settings_payload.get("run", {}).get("n_GALLOP_runs", 1))
-    total_iterations = int(settings_payload.get("run", {}).get("n_GALLOP_iters", 1))
+    total_runs = 1
+    total_iterations = 1
     pawley: float | None = None
     phase_logged = {"value": ""}
     last_progress = {"run_index": 0}
     iteration_starts: dict[tuple[int, int], float] = {}
     last_local_emit = -LOCAL_PROGRESS_MIN_INTERVAL_SECONDS
+    run_dir = Path(str(payload.get("run_dir") or "."))
+    work_dir = Path(str(payload.get("work_dir") or "."))
+    outputs_dir = Path(str(payload.get("outputs_dir") or "."))
+    cifs_dir = outputs_dir / "cifs"
+    series_dir = outputs_dir / "series"
+    slug = str(payload.get("slug") or "run")
+    program = str(payload.get("program", "DASH"))
+    gpx_profile_file: str | None = None
+    launch: dict[str, Any] = {}
+    settings_payload: dict[str, Any] = {}
+    pso_payload: dict[str, Any] = {}
 
     def set_phase(next_phase: str) -> None:
         """Update the current phase and emit an event when it changes."""
@@ -570,6 +538,15 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
         def warn(self, message: str) -> None:
             """Forward a non-fatal Runner warning."""
             emitter.warn(message)
+
+        def phase(self, name: str) -> None:
+            """Mirror a Runner-reported phase transition."""
+            set_phase(name)
+            if name == "learning_rate":
+                emitter.log(
+                    "info",
+                    "Learning-rate search started (selected rate is recorded on completion).",
+                )
 
         def local_progress(
             self, iteration: int, total_iterations: int, min_chisqd: float
@@ -773,6 +750,26 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             global_index += 1
 
     try:
+        run_dir = Path(payload["run_dir"])
+        work_dir = Path(payload["work_dir"])
+        outputs_dir = Path(payload["outputs_dir"])
+        cifs_dir = outputs_dir / "cifs"
+        series_dir = outputs_dir / "series"
+        series_dir.mkdir(parents=True, exist_ok=True)
+        slug = str(payload["slug"])
+        program = str(payload.get("program", "DASH"))
+        raw_request = payload["request"]
+        if not isinstance(raw_request, dict):
+            raise ValueError("Worker payload request must be an object")
+        raw_settings = raw_request.get("settings")
+        if not isinstance(raw_settings, dict):
+            raise ValueError("Worker payload is missing request settings")
+        settings_payload = raw_settings
+        pso_payload = settings_payload.get("pso", {})
+        launch = payload.get("launch", {})
+        total_runs = int(settings_payload.get("run", {}).get("n_GALLOP_runs", 1))
+        total_iterations = int(settings_payload.get("run", {}).get("n_GALLOP_iters", 1))
+        gpx_profile_file = _write_gpx_profile_series(run_dir, series_dir, program)
         if cancel_event.is_set():
             raise RunCancelled("Cancelled before preparation")
         work_dir.mkdir(parents=True, exist_ok=True)
@@ -791,7 +788,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             "info",
             f"Preparing structure {payload.get('display_name', slug)} ({program}).",
         )
-        request = RunRequest.model_validate(payload["request"])
+        request = RunRequest.model_validate(raw_request)
         runner = Runner(request, reporter=Reporter())
         emitter.emit(
             "run.metadata",
@@ -806,22 +803,19 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             f"Resolved backend {runner.metadata.get('resolved_backend')} on {runner.metadata.get('device')} (seed {runner.metadata.get('seed')}, {runner.n_reflections} reflections).",
         )
         if launch.get("memory_opt"):
+            emitter.log(
+                "info",
+                "Running memory-friendly warm-up evaluation (one gradient-free particle).",
+            )
             try:
-                _warm_memory(runner, emitter)
+                runner.warm_memory()
+                emitter.log("info", "Memory warm-up evaluation completed.")
             except Exception as exc:
                 emitter.warn(
                     f"Memory warm-up evaluation failed: {exc}; continuing with the run."
                 )
         if cancel_event.is_set():
             raise RunCancelled("Cancelled before optimisation")
-        if runner.settings.find_lr:
-            set_phase("learning_rate")
-            emitter.log(
-                "info",
-                "Learning-rate search started (selected rate is recorded on completion).",
-            )
-        else:
-            set_phase("running")
         result = runner.run()
         set_phase("finalising")
         elapsed_total = time.monotonic() - start_time

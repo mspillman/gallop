@@ -12,15 +12,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import logging
 import threading
 import time
 import webbrowser
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -31,7 +33,9 @@ from fastapi.responses import (
     PlainTextResponse,
     StreamingResponse,
 )
+from starlette.responses import Response
 
+from . import UI_VERSION
 from .capabilities import gather_resource_stats, gather_system
 from .models import (
     CompareRequest,
@@ -61,6 +65,7 @@ from .settings_schema import settings_schema
 from .validation import validate_draft
 from .workspace import (
     DEFAULT_WORKSPACE_ID,
+    MAX_UPLOAD_BYTES,
     PROGRAM_EXTENSIONS,
     ConflictError,
     NotFoundError,
@@ -74,9 +79,78 @@ from .workspace import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "0.1.0"
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _STATIC_DIR = _PACKAGE_DIR / "static"
+_MULTIPART_OVERHEAD_ALLOWANCE = 64 * 1024
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _host_from_header(value: str) -> str | None:
+    """Return a lower-case host name from a Host/Origin value, or None if malformed."""
+    text = value.strip()
+    if not text:
+        return None
+    authority = text if text.startswith("//") else f"//{text}"
+    try:
+        parsed = urlsplit(authority)
+        hostname = parsed.hostname
+    except ValueError:
+        return None
+    if not hostname:
+        return None
+    return hostname.lower()
+
+
+def _allowed_host_checker(configured_host: str) -> Callable[[str | None], bool]:
+    """Build a predicate accepting loopback names, the configured host and bind-all IPs."""
+    allowed = set(_LOOPBACK_HOSTS)
+    normalised = configured_host.strip().strip("[]").lower()
+    wildcard = normalised in {"", "0.0.0.0", "::"}
+    if normalised and not wildcard:
+        allowed.add(normalised)
+
+    def is_allowed(hostname: str | None) -> bool:
+        """Return whether a request host name is allowed by the bind policy."""
+        if hostname is None:
+            return False
+        if hostname in allowed:
+            return True
+        if wildcard:
+            try:
+                ipaddress.ip_address(hostname)
+            except ValueError:
+                return False
+            return True
+        return False
+
+    return is_allowed
+
+
+def format_server_url(host: str, port: int) -> str:
+    """Format the browser-facing URL, bracketing IPv6 literals and mapping bind-all hosts."""
+    if host in {"127.0.0.1", "0.0.0.0", "::", "localhost"}:
+        url_host = "localhost"
+    elif ":" in host and not host.startswith("["):
+        url_host = f"[{host}]"
+    else:
+        url_host = host
+    return f"http://{url_host}:{port}/"
+
+
+def _origin_host(origin: str) -> str | None:
+    """Return the host name from an HTTP Origin header, rejecting opaque origins."""
+    text = origin.strip()
+    if not text or text.lower() == "null":
+        return None
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return None
+    return parsed.hostname.lower()
+
+
+def _is_loopback_host(host: str) -> bool:
+    """Return whether a bind host is one of the local loopback names."""
+    return host.strip().strip("[]").lower() in _LOOPBACK_HOSTS
 
 
 class ApiError(Exception):
@@ -123,7 +197,7 @@ def create_app(
 
     app = FastAPI(
         title="GALLOP UI API",
-        version=APP_VERSION,
+        version=UI_VERSION,
         description="Typed local API around gallop.api.Runner for the browser UI.",
         docs_url="/api/docs",
         redoc_url=None,
@@ -134,6 +208,62 @@ def create_app(
     app.state.manager = manager
     app.state.host = host
     app.state.port = port
+    allowed_host = _allowed_host_checker(host)
+
+    @app.middleware("http")
+    async def _request_guard(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """Validate Host/Origin, bound upload Content-Length and add nosniff."""
+        host = _host_from_header(request.headers.get("host", ""))
+        rejection: JSONResponse | None = None
+        if not allowed_host(host):
+            rejection = JSONResponse(
+                status_code=403,
+                content={
+                    "message": "Request Host is not allowed for this server.",
+                    "issues": [],
+                },
+            )
+        elif request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+            origin = request.headers.get("origin")
+            if origin is not None and not allowed_host(_origin_host(origin)):
+                rejection = JSONResponse(
+                    status_code=403,
+                    content={
+                        "message": "Cross-origin state-changing requests are not allowed.",
+                        "issues": [],
+                    },
+                )
+            elif (
+                request.method.upper() == "POST"
+                and request.url.path.startswith("/api/v1/workspaces/")
+                and request.url.path.endswith("/files")
+            ):
+                raw_length = request.headers.get("content-length")
+                if raw_length is not None:
+                    try:
+                        declared = int(raw_length)
+                    except ValueError:
+                        declared = -1
+                    if declared > MAX_UPLOAD_BYTES + _MULTIPART_OVERHEAD_ALLOWANCE:
+                        limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+                        rejection = JSONResponse(
+                            status_code=413,
+                            content={
+                                "message": (
+                                    "Upload request is larger than the "
+                                    f"{limit_mb} MB per-file upload limit."
+                                ),
+                                "issues": [],
+                            },
+                        )
+        if rejection is not None:
+            rejection.headers["X-Content-Type-Options"] = "nosniff"
+            return rejection
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        return response
 
     @app.exception_handler(ApiError)
     async def _api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
@@ -264,8 +394,8 @@ def create_app(
     # ------------------------------------------------------------------
     @app.get("/api/v1/health")
     def health() -> dict[str, Any]:
-        """Simple liveness endpoint."""
-        return {"status": "ok", "version": APP_VERSION}
+        """Liveness endpoint reporting the API version."""
+        return {"status": "ok", "version": UI_VERSION}
 
     @app.get("/api/v1/system")
     def system() -> dict[str, Any]:
@@ -287,7 +417,7 @@ def create_app(
     def meta_settings() -> dict[str, Any]:
         """Return schema-derived settings metadata and canonical defaults."""
         schema = settings_schema()
-        schema["app"] = {"name": "GALLOP UI", "version": APP_VERSION}
+        schema["app"] = {"name": "GALLOP UI", "version": UI_VERSION}
         return schema
 
     @app.get("/api/v1/examples")
@@ -452,8 +582,22 @@ def create_app(
                     )
                 ],
             )
-        data = await file.read()
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
         await file.close()
+        if len(data) > MAX_UPLOAD_BYTES:
+            limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+            raise ApiError(
+                413,
+                f"Upload is larger than the {limit_mb} MB per-file upload limit.",
+                issues=[
+                    Issue(
+                        path="files",
+                        severity="error",
+                        code="payload_too_large",
+                        message=f"Upload is larger than the {limit_mb} MB per-file upload limit.",
+                    )
+                ],
+            )
         role_value = role if role else None
         try:
             record = store.add_file(
@@ -556,9 +700,7 @@ def create_app(
                 "Draft has blocking issues. Resolve them before launching.",
                 issues=plan.validation.issues,
             )
-        return manager.create_run(
-            workspace_id, draft, plan, queue_preference=payload.queue
-        )
+        return manager.create_run(workspace_id, draft, plan)
 
     # ------------------------------------------------------------------
     # Runs, SSE and artifacts
@@ -666,7 +808,7 @@ def create_app(
         """Start a new run using the exact stored snapshot."""
         store.find_run_dir(run_id)
         try:
-            return manager.rerun_from_snapshot(run_id, queue_preference=payload.queue)
+            return manager.rerun_from_snapshot(run_id)
         except ValueError as exc:
             raise ApiError(422, str(exc)) from exc
 
@@ -726,7 +868,7 @@ def create_app(
 
     @app.get("/api/v1/runs/{run_id}/series/profile")
     def profile_series(run_id: str, index: int = Query(ge=0)) -> dict[str, Any]:
-        """Return observed/calculated profile and residual data for DASH runs."""
+        """Return observed/calculated profile and residual data for DASH or GSAS-II runs."""
         store.find_run_dir(run_id)
         return manager.read_series(run_id, "profile", index)
 
@@ -774,7 +916,7 @@ def create_app(
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str) -> Any:
         """Serve static assets or fall back to the SPA index for client routes."""
-        if full_path.startswith("api/"):
+        if full_path == "api" or full_path.startswith("api/"):
             raise ApiError(404, "Not found")
         candidate = (frontend_dist / full_path).resolve()
         if (
@@ -823,9 +965,8 @@ def main(argv: list[str] | None = None) -> None:
         port=args.port,
     )
     resolved_root = app.state.store.root
-    url_host = "localhost" if args.host in {"127.0.0.1", "0.0.0.0", "::"} else args.host
-    url = f"http://{url_host}:{args.port}/"
-    loopback = args.host in {"127.0.0.1", "localhost", "::1"}
+    url = format_server_url(args.host, args.port)
+    loopback = _is_loopback_host(args.host)
     if not loopback:
         logger.warning(
             "Binding to non-loopback host %s. The UI has no authentication token; "

@@ -31,6 +31,7 @@ from gallop.core.backends import (
     resolve_intensity_backend,
 )
 
+from . import UI_VERSION
 from .models import BackendPreview, Issue, ResourceStats
 from .settings_schema import default_settings_dict
 
@@ -158,6 +159,7 @@ def preview_backend(
             compile_available=compile_available,
             notes=notes,
             error=device_error,
+            error_kind="device",
         )
     assert device_str is not None
     if not device_str.startswith("cuda"):
@@ -188,6 +190,7 @@ def preview_backend(
             compile_available=compile_available,
             notes=notes,
             error=str(exc),
+            error_kind="backend",
         )
     try:
         intensity_backend = resolve_intensity_backend(
@@ -209,6 +212,7 @@ def preview_backend(
             compile_available=compile_available,
             notes=notes,
             error=str(exc),
+            error_kind="backend",
         )
     if geometry_backend is intensity_backend:
         resolved = geometry_backend.value
@@ -246,16 +250,28 @@ def backend_issues(preview: BackendPreview) -> list[Issue]:
     """Turn a failed backend preview into a blocking field-addressed issue."""
     if preview.error is None:
         return []
-    message = preview.error
-    if not message.startswith("GPU ") and "at least two" not in message:
-        message = f"Requested backend is unavailable on this host: {message}. Choose Auto or a supported backend."
+    kind = preview.error_kind
+    if kind is None:
+        kind = "backend" if "backend" in preview.error.lower() else "device"
+    if kind == "device":
+        return [
+            Issue(
+                path="run.device",
+                severity="error",
+                code="device_unavailable",
+                message=preview.error,
+                action="Use Auto",
+            )
+        ]
+    message = (
+        "Requested backend is unavailable on this host: "
+        f"{preview.error}. Choose Auto or a supported backend."
+    )
     return [
         Issue(
-            path="backend.backend" if "backend" in message.lower() else "run.device",
+            path="backend.backend",
             severity="error",
-            code="backend_unavailable"
-            if "backend" in message.lower()
-            else "device_unavailable",
+            code="backend_unavailable",
             message=message,
             action="Use Auto",
         )
@@ -406,8 +422,8 @@ def gather_system(
     return {
         "app": {
             "name": "GALLOP UI",
-            "version": gallop.__version__,
-            "ui_version": "0.1.0",
+            "version": UI_VERSION,
+            "gallop_version": gallop.__version__,
         },
         "runtime": {
             "python": sys.version.split()[0],

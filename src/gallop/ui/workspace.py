@@ -14,6 +14,7 @@ import os
 import platform
 import re
 import shutil
+import threading
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -158,6 +159,38 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _unique_temp_path(path: Path) -> Path:
+    """Return a collision-resistant temporary sibling path for atomic writes."""
+    return path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write text atomically using a unique temporary file next to the target."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _unique_temp_path(path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _process_environment() -> dict[str, str]:
+    """Return the process environment values used by workspace-root resolution."""
+    values: dict[str, str] = {}
+    workspace_root = os.getenv("GALLOP_UI_WORKSPACE_ROOT")
+    if workspace_root is not None:
+        values[ENV_WORKSPACE_ROOT] = workspace_root
+    user_profile = os.getenv("USERPROFILE")
+    if user_profile is not None:
+        values["USERPROFILE"] = user_profile
+    xdg_documents = os.getenv("XDG_DOCUMENTS_DIR")
+    if xdg_documents is not None:
+        values["XDG_DOCUMENTS_DIR"] = xdg_documents
+    return values
+
+
 def _platform_default_workspace_root(
     environment: Mapping[str, str],
     *,
@@ -192,7 +225,7 @@ def default_workspace_root(
     system: str | None = None,
 ) -> Path:
     """Resolve the workspace root: explicit flag > env var > platform default."""
-    environment = os.environ if env is None else env
+    environment = _process_environment() if env is None else env
     if explicit is not None and str(explicit).strip():
         return Path(explicit).expanduser()
     configured = environment.get(ENV_WORKSPACE_ROOT)
@@ -305,8 +338,9 @@ class WorkspaceStore:
         *,
         legacy_notices: list[dict[str, Any]] | None = None,
     ) -> None:
-        """Prepare the root directories and ensure the default workspace exists."""
+        """Prepare the root directories, sweep stale scratch dirs and ensure the default workspace."""
         self.root = Path(root).expanduser().resolve()
+        self._lock = threading.RLock()
         self.workspaces_root = self.root / "workspaces"
         self.library_root = self.root / "library"
         self.settings_root = self.library_root / "settings"
@@ -317,6 +351,7 @@ class WorkspaceStore:
             self.settings_root,
         ):
             directory.mkdir(parents=True, exist_ok=True)
+        self._sweep_validation_scratch()
         if not (self.workspaces_root / DEFAULT_WORKSPACE_ID / "meta.json").is_file():
             self._create_workspace_record(
                 "default", "Default workspace", is_default=True
@@ -328,6 +363,19 @@ class WorkspaceStore:
         )
         for notice in self.legacy_notices:
             logger.warning("Legacy workspace data notice: %s", notice.get("message"))
+
+    def _sweep_validation_scratch(self) -> None:
+        """Remove validation scratch directories left by an interrupted process."""
+        for entry in sorted(self.root.iterdir()):
+            if not entry.name.startswith(".validate-"):
+                continue
+            try:
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    entry.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove stale validation scratch %s", entry)
 
     # ------------------------------------------------------------------
     # Path safety helpers
@@ -365,10 +413,17 @@ class WorkspaceStore:
     def find_run_dir(self, run_id: str) -> tuple[str, Path]:
         """Locate a run directory across workspaces and return (workspace_id, path)."""
         self.validate_run_id(run_id)
-        for meta in self.list_workspaces():
-            candidate = self.workspaces_root / meta.id / "runs" / run_id
-            if (candidate / "snapshot.json").is_file():
-                return meta.id, candidate.resolve()
+        if self.workspaces_root.is_dir():
+            for workspace_dir in sorted(self.workspaces_root.iterdir()):
+                if not workspace_dir.is_dir():
+                    continue
+                if not (workspace_dir / "meta.json").is_file():
+                    continue
+                candidate = workspace_dir / "runs" / run_id
+                if (candidate / "snapshot.json").is_file():
+                    resolved = candidate.resolve()
+                    if resolved.is_relative_to(self.workspaces_root):
+                        return workspace_dir.name, resolved
         raise NotFoundError(f"Unknown run {run_id!r}")
 
     # ------------------------------------------------------------------
@@ -462,22 +517,29 @@ class WorkspaceStore:
 
     def create_workspace(self, name: str) -> WorkspaceOverview:
         """Create a new workspace with a sanitised unique identifier."""
-        base_id = slugify(name, fallback="workspace")
-        if base_id == DEFAULT_WORKSPACE_ID or not _WORKSPACE_ID_RE.fullmatch(base_id):
-            base_id = "workspace"
-        candidate = base_id[:56]
-        suffix = 2
-        while (self.workspaces_root / candidate).exists():
-            candidate = f"{base_id[:50]}-{suffix}"
-            suffix += 1
-        return self._create_workspace_record(candidate, name.strip())
+        stripped = name.strip()
+        if not stripped:
+            raise StoreError("Workspace name must not be blank")
+        with self._lock:
+            base_id = slugify(stripped, fallback="workspace")
+            if base_id == DEFAULT_WORKSPACE_ID or not _WORKSPACE_ID_RE.fullmatch(
+                base_id
+            ):
+                base_id = "workspace"
+            candidate = base_id[:56]
+            suffix = 2
+            while (self.workspaces_root / candidate).exists():
+                candidate = f"{base_id[:50]}-{suffix}"
+                suffix += 1
+            return self._create_workspace_record(candidate, stripped)
 
     def delete_workspace(self, workspace_id: str) -> None:
         """Delete a non-default workspace and its runs after explicit confirmation."""
         if workspace_id == DEFAULT_WORKSPACE_ID:
             raise ConflictError("The default workspace cannot be deleted")
-        directory = self._workspace_dir(workspace_id)
-        shutil.rmtree(directory)
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            shutil.rmtree(directory)
 
     # ------------------------------------------------------------------
     # Uploads
@@ -504,9 +566,7 @@ class WorkspaceStore:
     ) -> None:
         """Atomically write a workspace upload index."""
         index_path = self._uploads_dir(workspace_dir) / "index.json"
-        tmp = index_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, index_path)
+        _atomic_write_text(index_path, json.dumps(records, indent=2) + "\n")
 
     def add_file(
         self,
@@ -531,56 +591,59 @@ class WorkspaceStore:
         ]
         workspace_dir = self._workspace_dir(workspace_id)
         uploads_dir = self._uploads_dir(workspace_dir)
-        records = self._read_uploads_index(workspace_dir)
-        if file_id in records:
-            existing = FileRef.model_validate(records[file_id])
-            existing_stored = f"{file_id}__{existing.original_name}"
-            if (uploads_dir / existing_stored).is_file():
-                return existing
-        stored_name = f"{file_id}__{safe_name}"
-        target = self._safe_child(uploads_dir, stored_name)
-        target.write_bytes(data)
-        record = FileRef(
-            file_id=file_id,
-            original_name=safe_name,
-            role=role,
-            size=len(data),
-            sha256=digest,
-            kind=kind,
-            source="example" if source == "example" else "upload",
-        )
-        records[file_id] = record.model_dump(mode="json")
-        self._write_uploads_index(workspace_dir, records)
-        return record
+        with self._lock:
+            records = self._read_uploads_index(workspace_dir)
+            if file_id in records:
+                existing = FileRef.model_validate(records[file_id])
+                existing_stored = f"{file_id}__{existing.original_name}"
+                if (uploads_dir / existing_stored).is_file():
+                    return existing
+            stored_name = f"{file_id}__{safe_name}"
+            target = self._safe_child(uploads_dir, stored_name)
+            target.write_bytes(data)
+            record = FileRef(
+                file_id=file_id,
+                original_name=safe_name,
+                role=role,
+                size=len(data),
+                sha256=digest,
+                kind=kind,
+                source="example" if source == "example" else "upload",
+            )
+            records[file_id] = record.model_dump(mode="json")
+            self._write_uploads_index(workspace_dir, records)
+            return record
 
     def update_file_content(
         self, workspace_id: str, file_id: str, data: bytes
     ) -> FileRef:
         """Replace an uploaded file's bytes in place while keeping its file id/name."""
-        record = self.get_file_record(workspace_id, file_id)
-        path = self.file_path(workspace_id, file_id)
-        path.write_bytes(data)
-        updated = record.model_copy(
-            update={
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-        )
-        workspace_dir = self._workspace_dir(workspace_id)
-        records = self._read_uploads_index(workspace_dir)
-        records[file_id] = updated.model_dump(mode="json")
-        self._write_uploads_index(workspace_dir, records)
-        return updated
+        with self._lock:
+            record = self.get_file_record(workspace_id, file_id)
+            path = self.file_path(workspace_id, file_id)
+            path.write_bytes(data)
+            updated = record.model_copy(
+                update={
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
+            workspace_dir = self._workspace_dir(workspace_id)
+            records = self._read_uploads_index(workspace_dir)
+            records[file_id] = updated.model_dump(mode="json")
+            self._write_uploads_index(workspace_dir, records)
+            return updated
 
     def get_file_record(self, workspace_id: str, file_id: str) -> FileRef:
         """Return the stored file record for an uploaded file."""
         if not _FILE_ID_RE.fullmatch(file_id):
             raise NotFoundError(f"Unknown file {file_id!r}")
-        workspace_dir = self._workspace_dir(workspace_id)
-        records = self._read_uploads_index(workspace_dir)
-        if file_id not in records:
-            raise NotFoundError(f"Unknown file {file_id!r}")
-        return FileRef.model_validate(records[file_id])
+        with self._lock:
+            workspace_dir = self._workspace_dir(workspace_id)
+            records = self._read_uploads_index(workspace_dir)
+            if file_id not in records:
+                raise NotFoundError(f"Unknown file {file_id!r}")
+            return FileRef.model_validate(records[file_id])
 
     def file_path(self, workspace_id: str, file_id: str) -> Path:
         """Return the resolved path of a stored upload, verifying containment."""
@@ -594,101 +657,113 @@ class WorkspaceStore:
 
     def delete_file(self, workspace_id: str, file_id: str) -> DraftEnvelope:
         """Delete an upload and remove references from the current draft."""
-        workspace_dir = self._workspace_dir(workspace_id)
-        records = self._read_uploads_index(workspace_dir)
-        if file_id not in records:
-            raise NotFoundError(f"Unknown file {file_id!r}")
-        path = self.file_path(workspace_id, file_id)
-        path.unlink(missing_ok=True)
-        records.pop(file_id, None)
-        self._write_uploads_index(workspace_dir, records)
-        envelope = self.read_draft(workspace_id)
-        if any(ref.file_id == file_id for ref in envelope.draft.files):
-            draft = envelope.draft.model_copy(deep=True)
-            draft.files = [ref for ref in draft.files if ref.file_id != file_id]
-            envelope = self.write_draft(workspace_id, draft)
-        return envelope
+        with self._lock:
+            workspace_dir = self._workspace_dir(workspace_id)
+            records = self._read_uploads_index(workspace_dir)
+            if file_id not in records:
+                raise NotFoundError(f"Unknown file {file_id!r}")
+            path = self.file_path(workspace_id, file_id)
+            path.unlink(missing_ok=True)
+            records.pop(file_id, None)
+            self._write_uploads_index(workspace_dir, records)
+            envelope = self.read_draft(workspace_id)
+            if any(ref.file_id == file_id for ref in envelope.draft.files):
+                draft = envelope.draft.model_copy(deep=True)
+                draft.files = [ref for ref in draft.files if ref.file_id != file_id]
+                envelope = self.write_draft(workspace_id, draft)
+            return envelope
 
     def duplicate_zmatrix(self, workspace_id: str, file_id: str) -> DraftEnvelope:
         """Duplicate a Z-matrix with unique _1/_2 atom labels and update the draft."""
-        envelope = self.read_draft(workspace_id)
-        draft = envelope.draft.model_copy(deep=True)
-        source_ref = next(
-            (
-                ref
-                for ref in draft.files
-                if ref.file_id == file_id and ref.role == "zmatrix"
-            ),
-            None,
-        )
-        if source_ref is None:
-            raise NotFoundError(f"Unknown Z-matrix file {file_id!r}")
-        source_path = self.file_path(workspace_id, file_id)
-        source_text = source_path.read_text(encoding="utf-8")
-        try:
-            source_data = read_dash_zmatrix(str(source_path))
-        except Exception as exc:
-            raise ValueError(
-                f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}"
-            ) from exc
-        source_labels = list(dict.fromkeys(source_data.atom_names))
-        other_labels: set[str] = set()
-        for ref in draft.files:
-            if ref.role != "zmatrix" or ref.file_id == file_id:
-                continue
+        with self._lock:
+            envelope = self.read_draft(workspace_id)
+            draft = envelope.draft.model_copy(deep=True)
+            source_ref = next(
+                (
+                    ref
+                    for ref in draft.files
+                    if ref.file_id == file_id and ref.role == "zmatrix"
+                ),
+                None,
+            )
+            if source_ref is None:
+                raise NotFoundError(f"Unknown Z-matrix file {file_id!r}")
+            source_path = self.file_path(workspace_id, file_id)
+            source_text = source_path.read_text(encoding="utf-8")
             try:
-                other_labels.update(
-                    read_dash_zmatrix(
-                        str(self.file_path(workspace_id, ref.file_id))
-                    ).atom_names
-                )
-            except Exception:
-                continue
-        suffix_one, suffix_two = 1, 2
-        while True:
-            original_map = {label: f"{label}_{suffix_one}" for label in source_labels}
-            duplicate_map = {label: f"{label}_{suffix_two}" for label in source_labels}
-            proposed = set(original_map.values()) | set(duplicate_map.values())
-            if not (proposed & other_labels):
-                break
-            suffix_one += 2
-            suffix_two += 2
-
-        renamed_original = rewrite_dash_zmatrix_atom_labels(source_text, original_map)
-        renamed_duplicate = rewrite_dash_zmatrix_atom_labels(source_text, duplicate_map)
-        updated_source = self.update_file_content(
-            workspace_id, file_id, renamed_original.encode("utf-8")
-        )
-        source_stem = Path(source_ref.original_name).stem
-        existing_names = {ref.original_name.lower() for ref in draft.files}
-        suffix = suffix_two
-        candidate = f"{source_stem}_{suffix}.zmatrix"
-        while candidate.lower() in existing_names:
-            suffix += 1
-            candidate = f"{source_stem}_{suffix}.zmatrix"
-        duplicate_ref = self.add_file(
-            workspace_id,
-            candidate,
-            renamed_duplicate.encode("utf-8"),
-            draft.program,
-            role_hint="zmatrix",
-        )
-        new_files: list[FileRef] = []
-        for ref in draft.files:
-            new_files.append(updated_source if ref.file_id == file_id else ref)
-        new_files.append(duplicate_ref)
-        draft.files = new_files
-
-        restraints = draft.settings.get("optimiser", {}).get("restraints")
-        if isinstance(restraints, list):
-            for restraint in restraints:
-                if not isinstance(restraint, dict):
+                source_data = read_dash_zmatrix(str(source_path))
+            except Exception as exc:
+                raise ValueError(
+                    f"Could not read `{source_ref.original_name}` as a DASH Z-matrix: {exc}"
+                ) from exc
+            source_labels = list(dict.fromkeys(source_data.atom_names))
+            other_labels: set[str] = set()
+            for ref in draft.files:
+                if ref.role != "zmatrix" or ref.file_id == file_id:
                     continue
-                for key in ("atom1", "atom2", "atom3", "atom4"):
-                    value = restraint.get(key)
-                    if isinstance(value, str) and value in original_map:
-                        restraint[key] = original_map[value]
-        return self.write_draft(workspace_id, draft, expected_version=envelope.version)
+                try:
+                    other_labels.update(
+                        read_dash_zmatrix(
+                            str(self.file_path(workspace_id, ref.file_id))
+                        ).atom_names
+                    )
+                except Exception:
+                    continue
+            suffix_one, suffix_two = 1, 2
+            while True:
+                original_map = {
+                    label: f"{label}_{suffix_one}" for label in source_labels
+                }
+                duplicate_map = {
+                    label: f"{label}_{suffix_two}" for label in source_labels
+                }
+                proposed = set(original_map.values()) | set(duplicate_map.values())
+                if not (proposed & other_labels):
+                    break
+                suffix_one += 2
+                suffix_two += 2
+
+            renamed_original = rewrite_dash_zmatrix_atom_labels(
+                source_text, original_map
+            )
+            renamed_duplicate = rewrite_dash_zmatrix_atom_labels(
+                source_text, duplicate_map
+            )
+            updated_source = self.update_file_content(
+                workspace_id, file_id, renamed_original.encode("utf-8")
+            )
+            source_stem = Path(source_ref.original_name).stem
+            existing_names = {ref.original_name.lower() for ref in draft.files}
+            suffix = suffix_two
+            candidate = f"{source_stem}_{suffix}.zmatrix"
+            while candidate.lower() in existing_names:
+                suffix += 1
+                candidate = f"{source_stem}_{suffix}.zmatrix"
+            duplicate_ref = self.add_file(
+                workspace_id,
+                candidate,
+                renamed_duplicate.encode("utf-8"),
+                draft.program,
+                role_hint="zmatrix",
+            )
+            new_files: list[FileRef] = []
+            for ref in draft.files:
+                new_files.append(updated_source if ref.file_id == file_id else ref)
+            new_files.append(duplicate_ref)
+            draft.files = new_files
+
+            restraints = draft.settings.get("optimiser", {}).get("restraints")
+            if isinstance(restraints, list):
+                for restraint in restraints:
+                    if not isinstance(restraint, dict):
+                        continue
+                    for key in ("atom1", "atom2", "atom3", "atom4"):
+                        value = restraint.get(key)
+                        if isinstance(value, str) and value in original_map:
+                            restraint[key] = original_map[value]
+            return self.write_draft(
+                workspace_id, draft, expected_version=envelope.version
+            )
 
     # ------------------------------------------------------------------
     # Drafts
@@ -713,14 +788,15 @@ class WorkspaceStore:
             return None
 
     def read_draft(self, workspace_id: str) -> DraftEnvelope:
-        """Return the persisted draft, creating a default one when absent."""
+        """Return the persisted draft or an unpersisted default envelope when absent."""
         workspace_dir = self._workspace_dir(workspace_id)
-        envelope = self._read_draft_if_exists(workspace_dir)
+        with self._lock:
+            envelope = self._read_draft_if_exists(workspace_dir)
         if envelope is not None:
             return envelope
         _settings, launch = load_defaults()
         draft = Draft(settings=default_settings_dict(), launch=launch)
-        return self._write_draft_envelope(workspace_dir, draft, version=1)
+        return DraftEnvelope(draft=draft, version=1, updated_at="")
 
     def _write_draft_envelope(
         self, workspace_dir: Path, draft: Draft, *, version: int
@@ -729,9 +805,7 @@ class WorkspaceStore:
         validated = Draft.model_validate(draft.model_dump(mode="json"))
         envelope = DraftEnvelope(draft=validated, version=version, updated_at=utc_now())
         path = self._draft_path(workspace_dir)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(envelope.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        _atomic_write_text(path, envelope.model_dump_json(indent=2) + "\n")
         return envelope
 
     def write_draft(
@@ -743,14 +817,15 @@ class WorkspaceStore:
     ) -> DraftEnvelope:
         """Persist a draft with optional optimistic-concurrency version check."""
         workspace_dir = self._workspace_dir(workspace_id)
-        current = self.read_draft(workspace_id)
-        if expected_version is not None and expected_version != current.version:
-            raise ConflictError(
-                "This draft changed in another tab or request.", current=current
+        with self._lock:
+            current = self.read_draft(workspace_id)
+            if expected_version is not None and expected_version != current.version:
+                raise ConflictError(
+                    "This draft changed in another tab or request.", current=current
+                )
+            return self._write_draft_envelope(
+                workspace_dir, draft, version=current.version + 1
             )
-        return self._write_draft_envelope(
-            workspace_dir, draft, version=current.version + 1
-        )
 
     def set_draft_from_example(
         self, workspace_id: str, example_id: str
@@ -808,10 +883,11 @@ class WorkspaceStore:
             launch=launch,
         )
         workspace_dir = self._workspace_dir(workspace_id)
-        current = self.read_draft(workspace_id)
-        return self._write_draft_envelope(
-            workspace_dir, draft, version=current.version + 1
-        )
+        with self._lock:
+            current = self.read_draft(workspace_id)
+            return self._write_draft_envelope(
+                workspace_dir, draft, version=current.version + 1
+            )
 
     # ------------------------------------------------------------------
     # Examples
@@ -908,9 +984,7 @@ class WorkspaceStore:
     def _write_user_presets(self, presets: list[dict[str, Any]]) -> None:
         """Atomically write the user preset library document."""
         path = self._user_presets_path()
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(presets, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        _atomic_write_text(path, json.dumps(presets, indent=2) + "\n")
 
     def list_presets(self) -> list[Preset]:
         """Return built-in presets followed by saved user presets."""
@@ -935,6 +1009,11 @@ class WorkspaceStore:
         name = payload.name.strip()
         if not name:
             raise StoreError("Preset name must not be blank")
+        with self._lock:
+            return self._create_preset_locked(payload, name)
+
+    def _create_preset_locked(self, payload: PresetCreate, name: str) -> Preset:
+        """Create or overwrite a user preset while holding the store lock."""
         existing = self._read_user_presets()
         match = next(
             (
@@ -966,11 +1045,12 @@ class WorkspaceStore:
         """Delete a user preset; built-in presets are read-only."""
         if preset_id in {preset.id for preset in builtin_presets()}:
             raise ConflictError("Built-in presets are read-only")
-        existing = self._read_user_presets()
-        remaining = [item for item in existing if item.get("id") != preset_id]
-        if len(remaining) == len(existing):
-            raise NotFoundError(f"Unknown user preset {preset_id!r}")
-        self._write_user_presets(remaining)
+        with self._lock:
+            existing = self._read_user_presets()
+            remaining = [item for item in existing if item.get("id") != preset_id]
+            if len(remaining) == len(existing):
+                raise NotFoundError(f"Unknown user preset {preset_id!r}")
+            self._write_user_presets(remaining)
 
     # ------------------------------------------------------------------
     # Settings documents
@@ -1065,7 +1145,7 @@ class WorkspaceStore:
             "launch_options": saved.launch.model_dump(mode="json"),
         }
         target = self._safe_child(self.settings_root, f"{document_id}.json")
-        target.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(target, json.dumps(document, indent=2) + "\n")
         return saved
 
     def delete_settings_document(self, document_id: str) -> None:

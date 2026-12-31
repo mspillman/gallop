@@ -224,6 +224,19 @@ class LocalOptimiserSettings(_TypedSection):
                     return member
         return value
 
+    @field_validator("learning_rate_schedule")
+    @classmethod
+    def _reject_internal_array_schedule(
+        cls, value: LearningRateSchedule
+    ) -> LearningRateSchedule:
+        """Reject the internal-only per-trial array schedule in persisted settings."""
+        if value is LearningRateSchedule.ARRAY:
+            raise ValueError(
+                "learning_rate_schedule 'array' is reserved for the internal "
+                "learning-rate sweep; choose '1cycle', 'sqrt' or 'constant'"
+            )
+        return value
+
 
 class ParticleSwarmSettings(_TypedSection):
     """Particle-swarm size, communication, inertia and representation options."""

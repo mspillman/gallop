@@ -9,7 +9,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE_ROOTS = (ROOT / "src" / "gallop", ROOT / "tests")
 
-ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {}
+_DYNAMIC_ENVIRONMENT_ACCESS = "<dynamic>"
+
+ALLOWED_ENVIRONMENT_ACCESS: dict[str, set[str]] = {
+    # Workspace-root resolution reads these documented platform/override names.
+    "src/gallop/ui/workspace.py": {
+        "GALLOP_UI_WORKSPACE_ROOT",
+        "USERPROFILE",
+        "XDG_DOCUMENTS_DIR",
+    },
+    # Diagnostics only enumerates GALLOP_* overrides for display; it never
+    # configures application behaviour from them.
+    "src/gallop/ui/capabilities.py": {_DYNAMIC_ENVIRONMENT_ACCESS},
+}
 
 
 def _python_files() -> list[Path]:
@@ -122,7 +134,6 @@ def test_triton_jit_functions_use_triton_scope_annotations() -> None:
 
 
 _ENVIRON_METHODS = {"get", "pop", "setdefault"}
-_DYNAMIC_ENVIRONMENT_ACCESS = "<dynamic>"
 
 
 def _imported_environment_aliases(
@@ -183,6 +194,7 @@ def _environment_accesses_in_source(source: str) -> set[str]:
     tree = ast.parse(source)
     os_modules, environ_aliases, getenv_aliases = _imported_environment_aliases(tree)
     names: set[str] = set()
+    consumed_environ_nodes: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
@@ -195,6 +207,7 @@ def _environment_accesses_in_source(source: str) -> set[str]:
                     environ_aliases=environ_aliases,
                 )
             ):
+                consumed_environ_nodes.add(id(func.value))
                 names.add(_call_environment_name(node))
             elif (
                 isinstance(func, ast.Attribute)
@@ -207,12 +220,27 @@ def _environment_accesses_in_source(source: str) -> set[str]:
         elif isinstance(node, ast.Subscript) and _is_environ_node(
             node.value, os_modules=os_modules, environ_aliases=environ_aliases
         ):
+            consumed_environ_nodes.add(id(node.value))
             if isinstance(node.slice, ast.Constant) and isinstance(
                 node.slice.value, str
             ):
                 names.add(node.slice.value)
             else:
                 names.add(_DYNAMIC_ENVIRONMENT_ACCESS)
+    # Any remaining bare os.environ/environ reference (for example passed as a
+    # mapping or enumerated) is dynamic environment access and must be allowed
+    # explicitly for that module.
+    for node in ast.walk(tree):
+        if id(node) in consumed_environ_nodes:
+            continue
+        if isinstance(node, ast.Attribute) and _is_environ_node(
+            node, os_modules=os_modules, environ_aliases=environ_aliases
+        ):
+            names.add(_DYNAMIC_ENVIRONMENT_ACCESS)
+        elif isinstance(node, ast.Name) and _is_environ_node(
+            node, os_modules=os_modules, environ_aliases=environ_aliases
+        ):
+            names.add(_DYNAMIC_ENVIRONMENT_ACCESS)
     return names
 
 
@@ -236,13 +264,16 @@ def test_environment_access_detection_covers_import_aliases() -> None:
         ('environ["IOTA"]\n', {"IOTA"}),
         ('getenv("KAPPA")\n', {"KAPPA"}),
         ("from os import environ\n", set()),
+        ("import os\nos.environ.items()\n", {"<dynamic>"}),
+        ("import os\nmapping = os.environ\n", {"<dynamic>"}),
+        ("from os import environ\nenviron.copy()\n", {"<dynamic>"}),
     ]
     for source, expected in cases:
         assert _environment_accesses_in_source(source) == expected
 
 
 def test_environment_access_is_absent_from_package_modules() -> None:
-    """Configuration reads environment variables only through pydantic-settings."""
+    """Environment reads are either pydantic-settings or explicitly allowlisted UI reads."""
     problems: list[str] = []
     for path in sorted((ROOT / "src" / "gallop").rglob("*.py")):
         if "__pycache__" in path.parts:

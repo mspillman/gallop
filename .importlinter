@@ -113,3 +113,24 @@ forbidden_modules =
     gallop.report
 ignore_imports =
     gallop.core.crystal -> gallop.io.registry
+
+[importlinter:contract:ui-compute-boundary]
+name = UI modules do not import optimiser internals, numerical core or Triton
+type = forbidden
+# Direct edges only: parse-only structure preview may use Crystal/Fragment and
+# the capability preview may ask the backend selector/intensity predicates.
+# Allowed remaining UI edges are gallop.api, gallop.config, gallop.io and the
+# parse-only gallop.core.crystal/fragments modules. The exceptions below are
+# documented and deliberate.
+allow_indirect_imports = True
+source_modules =
+    gallop.ui
+forbidden_modules =
+    gallop.optim
+    gallop.core
+    triton
+ignored_imports =
+    gallop.ui.validation -> gallop.core.crystal
+    gallop.ui.validation -> gallop.core.fragments
+    gallop.ui.capabilities -> gallop.core.backends
+    gallop.ui.capabilities -> gallop.core.intensities

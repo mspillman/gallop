@@ -9,7 +9,10 @@ selection; it owns lifecycle, provenance, cancellation and download endpoints.
 from __future__ import annotations
 
 import copy
+import csv
+import io
 import json
+import logging
 import multiprocessing as mp
 import os
 import queue as queue_module
@@ -48,7 +51,9 @@ from .models import (
 )
 from .settings_schema import settings_diff
 from .validation import ResolvedFile, RunPlan
-from .workspace import WorkspaceStore, utc_now
+from .workspace import ConflictError, WorkspaceStore, utc_now
+
+logger = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 TERMINAL_EVENT_TYPES = {
@@ -68,13 +73,17 @@ def _new_run_id(slug: str) -> str:
 
 
 def _write_json_atomic(path: Path, payload: Any) -> None:
-    """Write JSON atomically inside the run directory."""
+    """Write JSON atomically inside the run directory using a unique temp file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-    )
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(
+            json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -120,6 +129,89 @@ def filter_cif_hydrogens(cif_text: str) -> str:
         columns = [[row[column] for row in kept] for column in range(width)]
         loop.set_all_values(columns)
     return document.as_string()
+
+
+def _convergence_csv_text(series: list[dict[str, Any]]) -> str:
+    """Render the convergence series as quoted CSV, preserving zero values."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "index",
+            "run",
+            "iteration",
+            "best_chisqd",
+            "mean_chisqd",
+            "best_chisqd_with_h",
+            "profile_chisqd",
+            "profile_ratio",
+            "elapsed_seconds",
+            "iteration_seconds",
+            "best_so_far",
+            "markers",
+        ]
+    )
+
+    def cell(value: Any) -> str:
+        """Render a CSV cell, preserving 0.0 and mapping only None to empty."""
+        return "" if value is None else str(value)
+
+    for item in series:
+        writer.writerow(
+            [
+                cell(item.get("index")),
+                cell(item.get("run_index")),
+                cell(item.get("iteration")),
+                cell(item.get("best_chisqd")),
+                cell(item.get("mean_chisqd")),
+                cell(item.get("best_chisqd_with_h")),
+                cell(item.get("profile_chisqd")),
+                cell(item.get("profile_ratio")),
+                cell(item.get("elapsed_seconds")),
+                cell(item.get("iteration_seconds")),
+                cell(item.get("best_so_far")),
+                "|".join(str(marker) for marker in item.get("markers") or []),
+            ]
+        )
+    return buffer.getvalue()
+
+
+def _corrupt_snapshot_model(
+    run_id: str,
+    workspace_id: str,
+    raw: dict[str, Any] | None,
+    reason: str,
+) -> RunSnapshot:
+    """Build an interrupted placeholder so corrupt snapshots do not fail listings."""
+    data = raw if isinstance(raw, dict) else {}
+    now = utc_now()
+    created_at = str(data.get("created_at") or now)
+    return RunSnapshot(
+        id=run_id,
+        workspace_id=workspace_id,
+        name=str(data.get("name") or run_id),
+        slug=str(data.get("slug") or "corrupt-snapshot"),
+        status="interrupted",
+        phase="interrupted",
+        created_at=created_at,
+        finished_at=now,
+        error=RunError(
+            code="corrupt_snapshot",
+            message=(
+                "The stored run snapshot could not be read; it may be truncated, "
+                "partially written or edited."
+            ),
+            phase="unknown",
+            recovery=[
+                "Delete the run, or restore its inputs and launch a new run.",
+                "Inspect the server log for the snapshot parse error.",
+            ],
+            raw=reason[:2000],
+        ),
+        warnings=[
+            "Run snapshot was corrupt on disk; displaying an interrupted placeholder."
+        ],
+    )
 
 
 @dataclass
@@ -220,6 +312,25 @@ class RunManager:
                     "data": {"error": error, "message": error["message"]},
                     "timestamp": now,
                 }
+                existing.append(event)
+                record = RunRecord(
+                    run_dir=run_dir,
+                    workspace_id=workspace.id,
+                    run_id=run_dir.name,
+                    snapshot=snapshot,
+                    events=existing,
+                )
+                working = copy.deepcopy(snapshot)
+                try:
+                    self._finalise_record(record, working, existing)
+                    snapshot["artifacts"] = working.get("artifacts", [])
+                except Exception:
+                    logger.exception(
+                        "Could not finalise interrupted run %s", run_dir.name
+                    )
+                    snapshot.setdefault("warnings", []).append(
+                        "Finalisation of the interrupted run encountered an error; some artifacts may be missing."
+                    )
                 _write_json_atomic(snapshot_path, snapshot)
                 with events_path.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(event) + "\n")
@@ -261,10 +372,18 @@ class RunManager:
             if record is not None:
                 return RunSnapshot.model_validate(self._snapshot_copy(record))
         workspace_id, run_dir = self.store.find_run_dir(run_id)
-        raw = _read_json(run_dir / "snapshot.json")
+        snapshot_path = run_dir / "snapshot.json"
+        raw = _read_json(snapshot_path)
         if raw is None:
-            raise FileNotFoundError(f"Run {run_id!r} snapshot is unreadable")
-        return RunSnapshot.model_validate(raw)
+            logger.warning("Run %s snapshot is unreadable or invalid JSON", run_id)
+            return _corrupt_snapshot_model(
+                run_id, workspace_id, None, "snapshot.json is not valid JSON"
+            )
+        try:
+            return RunSnapshot.model_validate(raw)
+        except ValueError as exc:
+            logger.warning("Run %s snapshot failed validation: %s", run_id, exc)
+            return _corrupt_snapshot_model(run_id, workspace_id, raw, str(exc))
 
     def list_runs(
         self,
@@ -290,11 +409,39 @@ class RunManager:
                     record = self._records.get(run_id)
                     if record is not None:
                         raw: dict[str, Any] | None = self._snapshot_copy(record)
+                        snapshot = RunSnapshot.model_validate(raw)
                     else:
-                        raw = _read_json(run_dir / "snapshot.json")
-                    if raw is None:
-                        continue
-                    snapshots.append(RunSnapshot.model_validate(raw))
+                        snapshot_path = run_dir / "snapshot.json"
+                        raw = _read_json(snapshot_path)
+                        if raw is None:
+                            if not snapshot_path.is_file():
+                                continue
+                            logger.warning(
+                                "Skipping corrupt run snapshot %s: invalid JSON",
+                                run_id,
+                            )
+                            snapshots.append(
+                                _corrupt_snapshot_model(
+                                    run_id,
+                                    workspace.id,
+                                    None,
+                                    "snapshot.json is not valid JSON",
+                                )
+                            )
+                            continue
+                        try:
+                            snapshot = RunSnapshot.model_validate(raw)
+                        except ValueError as exc:
+                            logger.warning(
+                                "Run %s snapshot failed validation: %s", run_id, exc
+                            )
+                            snapshots.append(
+                                _corrupt_snapshot_model(
+                                    run_id, workspace.id, raw, str(exc)
+                                )
+                            )
+                            continue
+                    snapshots.append(snapshot)
         if status:
             wanted = {part.strip() for part in status.split(",") if part.strip()}
             filtered: list[RunSnapshot] = []
@@ -402,11 +549,8 @@ class RunManager:
         workspace_id: str,
         draft: Draft,
         plan: RunPlan,
-        *,
-        queue_preference: bool = False,
     ) -> RunLaunchResponse:
         """Snapshot inputs/settings into a new run folder and start or queue it."""
-        del queue_preference
         run_id = _new_run_id(plan.slug)
         run_dir = self.store.run_dir(workspace_id, run_id)
         while run_dir.exists():
@@ -664,7 +808,36 @@ class RunManager:
             record = self._records.get(next_id)
             if record is None or record.terminal_received:
                 continue
-            self._start_run_locked(record)
+            try:
+                self._start_run_locked(record)
+            except Exception as exc:
+                logger.exception("Could not start queued run %s", next_id)
+                if self.active_run_id == next_id:
+                    self.active_run_id = None
+                try:
+                    self._force_terminal_locked(
+                        record,
+                        "run.failed",
+                        {
+                            "error": {
+                                "code": "supervisor_failed",
+                                "message": "The supervisor could not start this queued run.",
+                                "phase": "preparing",
+                                "recovery": [
+                                    "Open the server log for details.",
+                                    "Duplicate the run to try again.",
+                                ],
+                                "raw": f"{type(exc).__name__}: {exc}",
+                            }
+                        },
+                        utc_now(),
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not record start failure for run %s", next_id
+                    )
+                self._records.pop(next_id, None)
+                continue
             for index, queued_id in enumerate(self._queue):
                 queued = self._records.get(queued_id)
                 if queued is None:
@@ -681,9 +854,13 @@ class RunManager:
     def _apply_event_locked(
         self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
     ) -> dict[str, Any]:
-        """Apply one event to the snapshot, finalise on terminal events, and persist."""
+        """Apply one event to the snapshot, finalising off-lock on terminal events."""
         if event_type == "local.progress":
             return self._apply_local_progress_locked(record, data, timestamp)
+        if event_type in TERMINAL_EVENT_TYPES:
+            return self._apply_terminal_event_locked(
+                record, event_type, data, timestamp
+            )
         event_id = record.next_event_id
         record.next_event_id += 1
         event = {
@@ -692,22 +869,150 @@ class RunManager:
             "data": data,
             "timestamp": timestamp,
         }
-        if event_type in TERMINAL_EVENT_TYPES:
-            self._apply_terminal(record, event_type, data, timestamp)
-            record.snapshot["events_revision"] = event_id
-            record.terminal_received = True
-            self._finalise_record(record)
-            record.events.append(event)
-            self._append_event_file(record.run_dir, event)
-            self._persist_snapshot(record)
-            self._condition.notify_all()
-            return event
         self._apply_nonterminal(record, event_type, data, timestamp)
         record.snapshot["events_revision"] = event_id
         record.events.append(event)
         self._append_event_file(record.run_dir, event)
         if event_type != "log":
             self._persist_snapshot(record)
+        self._condition.notify_all()
+        return event
+
+    def _apply_terminal_event_locked(
+        self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
+    ) -> dict[str, Any]:
+        """Apply and finalise a terminal event synchronously (used outside the worker monitor)."""
+        event_id = record.next_event_id
+        record.next_event_id += 1
+        event = {
+            "id": event_id,
+            "type": event_type,
+            "data": data,
+            "timestamp": timestamp,
+        }
+        self._apply_terminal(record, event_type, data, timestamp)
+        record.snapshot["events_revision"] = event_id
+        record.terminal_received = True
+        record.events.append(event)
+        working = copy.deepcopy(record.snapshot)
+        try:
+            self._finalise_record(record, working, list(record.events))
+            record.snapshot["artifacts"] = working.get("artifacts", [])
+        except Exception:
+            logger.exception("Finalisation failed for run %s", record.run_id)
+            record.snapshot.setdefault("warnings", []).append(
+                "Finalisation encountered an error; some artifacts may be missing."
+            )
+            record.snapshot.setdefault("provenance", {})["warnings"] = (
+                record.snapshot.get("warnings", [])
+            )
+        self._append_event_file(record.run_dir, event)
+        self._persist_snapshot(record)
+        self._condition.notify_all()
+        return event
+
+    def _complete_terminal(
+        self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
+    ) -> dict[str, Any]:
+        """Finalise a terminal event outside the hot lock, then commit it atomically."""
+        with self._lock:
+            if self._shutting_down:
+                return {}
+            working = copy.deepcopy(record.snapshot)
+            events = [dict(item) for item in record.events]
+        self._apply_terminal(record, event_type, data, timestamp, snapshot=working)
+        original_artifacts = copy.deepcopy(working.get("artifacts", []))
+        try:
+            self._finalise_record(record, working, events)
+        except Exception:
+            logger.exception("Finalisation failed for run %s", record.run_id)
+            working["artifacts"] = original_artifacts
+            working.setdefault("warnings", []).append(
+                "Finalisation encountered an error; some artifacts may be missing."
+            )
+            working.setdefault("provenance", {})["warnings"] = working.get(
+                "warnings", []
+            )
+        with self._lock:
+            if self._shutting_down:
+                return {}
+            event_id = record.next_event_id
+            record.next_event_id += 1
+            event = {
+                "id": event_id,
+                "type": event_type,
+                "data": data,
+                "timestamp": timestamp,
+            }
+            self._apply_terminal(record, event_type, data, timestamp)
+            record.snapshot["artifacts"] = working.get(
+                "artifacts", record.snapshot.get("artifacts", [])
+            )
+            record.snapshot["warnings"] = working.get(
+                "warnings", record.snapshot.get("warnings", [])
+            )
+            record.snapshot.setdefault("provenance", {})["warnings"] = (
+                record.snapshot.get("warnings", [])
+            )
+            record.snapshot["events_revision"] = event_id
+            record.events.append(event)
+            record.terminal_received = True
+            self._append_event_file(record.run_dir, event)
+            self._persist_snapshot(record)
+            self._condition.notify_all()
+            return event
+
+    def _complete_terminal_guarded(
+        self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
+    ) -> dict[str, Any]:
+        """Commit a terminal event, falling back to a minimal locked terminal state."""
+        try:
+            return self._complete_terminal(record, event_type, data, timestamp)
+        except Exception:
+            logger.exception("Terminal handling failed for run %s", record.run_id)
+            with self._lock:
+                if record.terminal_received:
+                    return {}
+                return self._force_terminal_locked(record, event_type, data, timestamp)
+
+    def _force_terminal_locked(
+        self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
+    ) -> dict[str, Any]:
+        """Write a minimal terminal state when normal finalisation cannot complete."""
+        try:
+            self._apply_terminal(record, event_type, data, timestamp)
+        except Exception:
+            logger.exception(
+                "Could not apply terminal payload for run %s", record.run_id
+            )
+            record.snapshot["status"] = "failed"
+            record.snapshot["phase"] = "failed"
+            record.snapshot["finished_at"] = timestamp
+            record.snapshot["error"] = {
+                "code": "supervisor_failed",
+                "message": "The supervisor failed while recording the run outcome.",
+                "phase": "running",
+                "recovery": ["Open the run log and server log for details."],
+                "raw": str(data)[:2000],
+            }
+        event_id = record.next_event_id
+        record.next_event_id += 1
+        event = {
+            "id": event_id,
+            "type": event_type,
+            "data": data,
+            "timestamp": timestamp,
+        }
+        record.snapshot["events_revision"] = event_id
+        record.terminal_received = True
+        record.events.append(event)
+        try:
+            self._append_event_file(record.run_dir, event)
+            self._persist_snapshot(record)
+        except Exception:
+            logger.exception(
+                "Could not persist forced terminal state for %s", record.run_id
+            )
         self._condition.notify_all()
         return event
 
@@ -941,18 +1246,24 @@ class RunManager:
             return
 
     def _apply_terminal(
-        self, record: RunRecord, event_type: str, data: dict[str, Any], timestamp: str
+        self,
+        record: RunRecord,
+        event_type: str,
+        data: dict[str, Any],
+        timestamp: str,
+        *,
+        snapshot: dict[str, Any] | None = None,
     ) -> None:
         """Apply a terminal run event and freeze the snapshot outcome."""
-        snapshot = record.snapshot
-        snapshot["finished_at"] = timestamp
-        snapshot["queue_position"] = None
-        snapshot.setdefault("provenance", {})["finished_at"] = timestamp
+        target = record.snapshot if snapshot is None else snapshot
+        target["finished_at"] = timestamp
+        target["queue_position"] = None
+        target.setdefault("provenance", {})["finished_at"] = timestamp
         if event_type == "run.completed":
             summary = data.get("summary") or {}
-            snapshot["status"] = "completed"
-            snapshot["phase"] = "completed"
-            snapshot["error"] = None
+            target["status"] = "completed"
+            target["phase"] = "completed"
+            target["error"] = None
             for key in (
                 "best_chisqd",
                 "best_chisqd_with_h",
@@ -963,22 +1274,22 @@ class RunManager:
                 "elapsed_seconds",
             ):
                 if summary.get(key) is not None:
-                    snapshot[key] = summary[key]
-            snapshot["progress_fraction"] = 1.0
-            snapshot["eta_seconds"] = None
+                    target[key] = summary[key]
+            target["progress_fraction"] = 1.0
+            target["eta_seconds"] = None
             metadata = data.get("metadata") or {}
             if metadata:
-                snapshot["metadata"] = {**(snapshot.get("metadata") or {}), **metadata}
-                snapshot["provenance"]["metadata"] = snapshot["metadata"]
-                snapshot["resolved_backend"] = metadata.get(
+                target["metadata"] = {**(target.get("metadata") or {}), **metadata}
+                target["provenance"]["metadata"] = target["metadata"]
+                target["resolved_backend"] = metadata.get(
                     "resolved_backend"
-                ) or snapshot.get("resolved_backend")
-                snapshot["device"] = metadata.get("device") or snapshot.get("device")
-                snapshot["seed"] = metadata.get("seed", snapshot.get("seed"))
+                ) or target.get("resolved_backend")
+                target["device"] = metadata.get("device") or target.get("device")
+                target["seed"] = metadata.get("seed", target.get("seed"))
             for message in data.get("warnings") or []:
-                if message not in snapshot.setdefault("warnings", []):
-                    snapshot["warnings"].append(message)
-            snapshot["provenance"]["warnings"] = snapshot.get("warnings", [])
+                if message not in target.setdefault("warnings", []):
+                    target["warnings"].append(message)
+            target["provenance"]["warnings"] = target.get("warnings", [])
             return
         if event_type == "run.failed":
             error_payload = data.get("error") or {}
@@ -992,41 +1303,41 @@ class RunManager:
                     recovery=["Open the run log for raw details."],
                     raw=str(error_payload)[:2000],
                 )
-            snapshot["status"] = "failed"
-            snapshot["phase"] = "failed"
-            snapshot["error"] = error.model_dump(mode="json")
+            target["status"] = "failed"
+            target["phase"] = "failed"
+            target["error"] = error.model_dump(mode="json")
             if data.get("best_chisqd") is not None:
-                snapshot["best_chisqd"] = data["best_chisqd"]
+                target["best_chisqd"] = data["best_chisqd"]
             if data.get("metadata"):
-                snapshot["metadata"] = {
-                    **(snapshot.get("metadata") or {}),
+                target["metadata"] = {
+                    **(target.get("metadata") or {}),
                     **data["metadata"],
                 }
-                snapshot["provenance"]["metadata"] = snapshot["metadata"]
+                target["provenance"]["metadata"] = target["metadata"]
             for message in data.get("warnings") or []:
-                if message not in snapshot.setdefault("warnings", []):
-                    snapshot["warnings"].append(message)
-            snapshot["provenance"]["warnings"] = snapshot.get("warnings", [])
-            snapshot["eta_seconds"] = None
+                if message not in target.setdefault("warnings", []):
+                    target["warnings"].append(message)
+            target["provenance"]["warnings"] = target.get("warnings", [])
+            target["eta_seconds"] = None
             return
         if event_type == "run.cancelled":
-            snapshot["status"] = "cancelled"
-            snapshot["phase"] = "cancelled"
-            snapshot["error"] = None
+            target["status"] = "cancelled"
+            target["phase"] = "cancelled"
+            target["error"] = None
             if data.get("best_chisqd") is not None:
-                snapshot["best_chisqd"] = data["best_chisqd"]
+                target["best_chisqd"] = data["best_chisqd"]
             message = str(data.get("message", "Run cancelled."))
             warning = f"Run cancelled after {int(data.get('completed_iterations', record.completed_steps))} completed iteration(s). {message}"
-            if warning not in snapshot.setdefault("warnings", []):
-                snapshot["warnings"].append(warning)
-            snapshot["provenance"]["warnings"] = snapshot.get("warnings", [])
-            snapshot["eta_seconds"] = None
+            if warning not in target.setdefault("warnings", []):
+                target["warnings"].append(warning)
+            target["provenance"]["warnings"] = target.get("warnings", [])
+            target["eta_seconds"] = None
             return
         if event_type == "run.interrupted":
             error_payload = data.get("error") or {}
-            snapshot["status"] = "interrupted"
-            snapshot["phase"] = "interrupted"
-            snapshot["error"] = (
+            target["status"] = "interrupted"
+            target["phase"] = "interrupted"
+            target["error"] = (
                 RunError.model_validate(error_payload).model_dump(mode="json")
                 if error_payload
                 else {
@@ -1037,7 +1348,7 @@ class RunManager:
                     "raw": None,
                 }
             )
-            snapshot["eta_seconds"] = None
+            target["eta_seconds"] = None
 
     # ------------------------------------------------------------------
     # Monitor thread and finalisation
@@ -1046,6 +1357,7 @@ class RunManager:
         """Drain worker events, enforce cancel grace and release the active slot."""
         process = record.process
         event_queue = record.event_queue
+        terminal_processed = False
         try:
             while True:
                 event = None
@@ -1053,104 +1365,167 @@ class RunManager:
                     event = event_queue.get(timeout=0.1)
                 except queue_module.Empty:
                     event = None
-                if event is not None:
-                    event_type = str(event.get("type", "log"))
-                    data = event.get("data") or {}
-                    timestamp = str(event.get("timestamp") or utc_now())
-                    with self._lock:
-                        if self._shutting_down:
-                            return
-                        self._apply_event_locked(record, event_type, data, timestamp)
-                    continue
-                if not process.is_alive():
-                    # Give the queue feeder a short window to flush final events.
+                if event is None:
+                    if not process.is_alive():
+                        # Give the queue feeder a short window to flush final events.
+                        try:
+                            event = event_queue.get(timeout=0.2)
+                        except queue_module.Empty:
+                            break
+                    elif (
+                        record.cancel_requested
+                        and not record.terminated
+                        and record.cancel_requested_at is not None
+                        and (time.time() - record.cancel_requested_at)
+                        > CANCEL_GRACE_SECONDS
+                    ):
+                        record.terminated = True
+                        try:
+                            process.terminate()
+                        except Exception:
+                            pass
+                        continue
+                    else:
+                        continue
+                event_type = str(event.get("type", "log"))
+                data = event.get("data") or {}
+                timestamp = str(event.get("timestamp") or utc_now())
+                if event_type in TERMINAL_EVENT_TYPES:
+                    self._complete_terminal_guarded(record, event_type, data, timestamp)
+                    terminal_processed = True
+                    break
+                with self._lock:
+                    if self._shutting_down:
+                        return
                     try:
-                        event = event_queue.get(timeout=0.2)
-                    except queue_module.Empty:
-                        break
-                    event_type = str(event.get("type", "log"))
-                    data = event.get("data") or {}
-                    timestamp = str(event.get("timestamp") or utc_now())
-                    with self._lock:
-                        if self._shutting_down:
-                            return
                         self._apply_event_locked(record, event_type, data, timestamp)
-                    continue
-                if (
-                    record.cancel_requested
-                    and not record.terminated
-                    and record.cancel_requested_at is not None
-                    and (time.time() - record.cancel_requested_at)
-                    > CANCEL_GRACE_SECONDS
-                ):
-                    record.terminated = True
-                    try:
-                        process.terminate()
                     except Exception:
-                        pass
+                        logger.exception(
+                            "Could not apply %s event for run %s",
+                            event_type,
+                            record.run_id,
+                        )
             process.join(timeout=2.0)
             if process.is_alive():
                 process.terminate()
                 process.join(timeout=1.0)
-            with self._lock:
-                if self._shutting_down:
-                    return
-                if not record.terminal_received:
-                    if record.cancel_requested:
-                        self._apply_event_locked(
+            if not terminal_processed:
+                with self._lock:
+                    if self._shutting_down:
+                        return
+                    already_terminal = record.terminal_received
+                    cancel_requested = record.cancel_requested
+                    exitcode = process.exitcode
+                    completed_steps = record.completed_steps
+                    best_chisqd = record.snapshot.get("best_chisqd")
+                    warnings = list(record.snapshot.get("warnings", []))
+                    phase = record.snapshot.get("phase") or "running"
+                if not already_terminal:
+                    if cancel_requested:
+                        self._complete_terminal_guarded(
                             record,
                             "run.cancelled",
                             {
                                 "message": "Cancelled after the grace period; completed iterations are preserved.",
-                                "completed_iterations": record.completed_steps,
-                                "best_chisqd": record.snapshot.get("best_chisqd"),
-                                "warnings": record.snapshot.get("warnings", []),
+                                "completed_iterations": completed_steps,
+                                "best_chisqd": best_chisqd,
+                                "warnings": warnings,
                             },
                             utc_now(),
                         )
                     else:
-                        exitcode = process.exitcode
-                        self._apply_event_locked(
+                        self._complete_terminal_guarded(
                             record,
                             "run.failed",
                             {
                                 "error": {
                                     "code": "worker_crashed",
                                     "message": "The compute worker exited before reporting completion.",
-                                    "phase": record.snapshot.get("phase") or "running",
+                                    "phase": phase,
                                     "recovery": [
                                         "Open the run log for details and raw output.",
                                         "Duplicate the run to try again.",
                                     ],
                                     "raw": f"Worker exited with code {exitcode}",
                                 },
-                                "completed_iterations": record.completed_steps,
-                                "best_chisqd": record.snapshot.get("best_chisqd"),
-                                "warnings": record.snapshot.get("warnings", []),
+                                "completed_iterations": completed_steps,
+                                "best_chisqd": best_chisqd,
+                                "warnings": warnings,
                             },
                             utc_now(),
                         )
+        except Exception as exc:
+            logger.exception("Monitor failed for run %s", record.run_id)
+            try:
+                with self._lock:
+                    already_terminal = record.terminal_received or self._shutting_down
+                    completed_steps = record.completed_steps
+                    best_chisqd = record.snapshot.get("best_chisqd")
+                    warnings = list(record.snapshot.get("warnings", []))
+                if not already_terminal:
+                    self._complete_terminal_guarded(
+                        record,
+                        "run.failed",
+                        {
+                            "error": {
+                                "code": "supervisor_failed",
+                                "message": "The run supervisor failed before recording a terminal outcome.",
+                                "phase": "running",
+                                "recovery": [
+                                    "Open the run log and server log for details.",
+                                    "Duplicate the run to try again.",
+                                ],
+                                "raw": f"{type(exc).__name__}: {exc}",
+                            },
+                            "completed_iterations": completed_steps,
+                            "best_chisqd": best_chisqd,
+                            "warnings": warnings,
+                        },
+                        utc_now(),
+                    )
+            except Exception:
+                logger.exception("Could not record failure for run %s", record.run_id)
+        finally:
+            try:
+                process.join(timeout=0.5)
+            except Exception:
+                pass
+            with self._lock:
                 if self.active_run_id == record.run_id:
                     self.active_run_id = None
-                self._records.pop(record.run_id, None)
+                if self._records.get(record.run_id) is record:
+                    self._records.pop(record.run_id, None)
                 self._condition.notify_all()
-                self._start_next_locked()
-        finally:
+                if not self._shutting_down:
+                    try:
+                        self._start_next_locked()
+                    except Exception:
+                        logger.exception("Could not start next queued run")
             try:
                 event_queue.close()
             except Exception:
                 pass
 
-    def _finalise_record(self, record: RunRecord) -> None:
+    def _finalise_record(
+        self,
+        record: RunRecord,
+        snapshot: dict[str, Any] | None = None,
+        events: list[dict[str, Any]] | None = None,
+    ) -> None:
         """Write log, best CIF, manifest, convergence CSV and archive for a run."""
-        snapshot = record.snapshot
+        if snapshot is None:
+            snapshot = copy.deepcopy(record.snapshot)
+        if events is None:
+            events = list(record.events)
         run_dir = record.run_dir
         outputs_dir = run_dir / "outputs"
+        (outputs_dir / "cifs").mkdir(parents=True, exist_ok=True)
+        (outputs_dir / "series").mkdir(parents=True, exist_ok=True)
         slug = str(snapshot.get("slug") or "structure")
         status = str(snapshot.get("status") or "completed")
 
         log_lines: list[str] = []
-        for event in record.events:
+        for event in events:
             if event.get("type") == "log":
                 data = event.get("data") or {}
                 log_lines.append(
@@ -1210,33 +1585,11 @@ class RunManager:
                 ).model_dump(mode="json")
             )
         # Convergence CSV for export and table fallback.
-        csv_lines = [
-            "index,run,iteration,best_chisqd,mean_chisqd,best_chisqd_with_h,profile_chisqd,profile_ratio,elapsed_seconds,iteration_seconds,best_so_far,markers"
-        ]
-        for item in snapshot.get("series", []):
-            iteration_seconds_value = item.get("iteration_seconds")
-            csv_lines.append(
-                ",".join(
-                    [
-                        str(item.get("index")),
-                        str(item.get("run_index")),
-                        str(item.get("iteration")),
-                        str(item.get("best_chisqd")),
-                        str(item.get("mean_chisqd")),
-                        str(item.get("best_chisqd_with_h") or ""),
-                        str(item.get("profile_chisqd") or ""),
-                        str(item.get("profile_ratio") or ""),
-                        str(item.get("elapsed_seconds")),
-                        ""
-                        if iteration_seconds_value is None
-                        else str(iteration_seconds_value),
-                        str(item.get("best_so_far") or ""),
-                        "|".join(item.get("markers") or []),
-                    ]
-                )
-            )
         convergence_csv = outputs_dir / "series" / "convergence.csv"
-        convergence_csv.write_text("\n".join(csv_lines) + "\n", encoding="utf-8")
+        convergence_csv.write_text(
+            _convergence_csv_text(list(snapshot.get("series", []))),
+            encoding="utf-8",
+        )
         artifacts.append(
             ArtifactDescriptor(
                 key="convergence_csv",
@@ -1417,7 +1770,7 @@ class RunManager:
         snapshot = RunSnapshot.model_validate(raw)
         if snapshot.status in TERMINAL_STATUSES:
             return snapshot
-        raise RuntimeError("Run is not active in this server process")
+        raise ConflictError("Run is not active in this server process")
 
     def shutdown(self) -> None:
         """Stop active workers cleanly when the server is shutting down."""
@@ -1514,9 +1867,7 @@ class RunManager:
         envelope = self.store.write_draft(workspace_id, draft)
         return workspace_id, envelope
 
-    def rerun_from_snapshot(
-        self, run_id: str, queue_preference: bool = False
-    ) -> RunLaunchResponse:
+    def rerun_from_snapshot(self, run_id: str) -> RunLaunchResponse:
         """Start a new run using the exact stored request, settings and inputs."""
         workspace_id, old_run_dir = self.store.find_run_dir(run_id)
         snapshot = get_snapshot_from_disk(old_run_dir)
@@ -1596,9 +1947,7 @@ class RunManager:
             acknowledgements=list(launch_data.get("acknowledgements") or []),
             h_torsion_choice=launch_data.get("h_torsion_choice"),
         )
-        return self.create_run(
-            workspace_id, draft, plan, queue_preference=queue_preference
-        )
+        return self.create_run(workspace_id, draft, plan)
 
     # ------------------------------------------------------------------
     # Artifacts, series, structure, comparison

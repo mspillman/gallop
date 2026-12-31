@@ -31,5 +31,5 @@ def workspace_root(tmp_path: Path) -> Path:
 def client(workspace_root: Path) -> Iterator[TestClient]:
     """FastAPI TestClient bound to an isolated workspace root."""
     app = server.create_app(workspace_root=workspace_root)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as test_client:
         yield test_client

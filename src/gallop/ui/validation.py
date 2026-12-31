@@ -200,7 +200,10 @@ def _staged_resolved(
             target = base / target_name
             if target.exists():
                 target = base / f"{index}__{target_name}"
-            shutil.copyfile(item.path, target)
+            try:
+                os.link(item.path, target)
+            except OSError:
+                shutil.copyfile(item.path, target)
             staged[item.ref.file_id] = ResolvedFile(
                 ref=item.ref, path=target, role=item.role
             )
@@ -256,7 +259,11 @@ def _aggregate_checks(
                 path="launch.profile",
                 severity="warning",
                 code="profile_unavailable",
-                message="Profile χ² and profile plots are available for DASH data only. Profile optimisation will be disabled for this run.",
+                message=(
+                    "Profile χ² optimisation and the profile χ² ratio are available for DASH data only. "
+                    "Profile optimisation will be disabled for this run; GSAS-II runs can still display "
+                    "the static observed/calculated profile extracted from the .gpx input."
+                ),
             )
         )
     total_particles = int(settings.pso.n_swarms) * int(settings.pso.swarm_size)
@@ -927,25 +934,37 @@ def validate_draft(store: WorkspaceStore, workspace_id: str, draft: Draft) -> Ru
             )
         )
 
-    gsas_acknowledged = "gsas_pickle" in draft.acknowledgements
+    acknowledgements = set(draft.acknowledgements)
+    unacknowledged_gsas = [
+        item
+        for item in gsas_files
+        if f"gsas_pickle:{item.ref.sha256}" not in acknowledgements
+    ]
     trust_blocked = False
     if gsas_files:
-        if not gsas_acknowledged:
+        if unacknowledged_gsas:
             trust_blocked = True
-            issues.append(
-                Issue(
-                    path="ack.gsas_pickle",
-                    severity="warning",
-                    code="gsas_pickle",
-                    message=(
-                        "GSAS-II `.gpx` files are Python pickle streams: opening one can execute arbitrary code. "
-                        "Only use files from a trusted source."
-                    ),
-                    action="Acknowledge the trust notice to continue, or switch to DASH, TOPAS or SHELX.",
-                    requires_ack=True,
-                    file_id=gsas_files[0].ref.file_id,
+            for item in unacknowledged_gsas:
+                token = f"gsas_pickle:{item.ref.sha256}"
+                issues.append(
+                    Issue(
+                        path="ack.gsas_pickle",
+                        severity="warning",
+                        code="gsas_pickle",
+                        message=(
+                            "GSAS-II `.gpx` files are Python pickle streams: opening one can execute arbitrary code. "
+                            "Only use files from a trusted source. The acknowledgement is bound to this file's "
+                            f"content hash (`{token}`), so replacing the file requires a new acknowledgement."
+                        ),
+                        action=(
+                            f"Acknowledge the trust notice for `{item.ref.original_name}` "
+                            "to continue, or switch to DASH, TOPAS or SHELX."
+                        ),
+                        requires_ack=True,
+                        file_id=item.ref.file_id,
+                        ack_token=token,
+                    )
                 )
-            )
         else:
             issues.append(
                 Issue(
