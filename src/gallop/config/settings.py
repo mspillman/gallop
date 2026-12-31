@@ -271,6 +271,35 @@ class ParticleSwarmSettings(_TypedSection):
             "components use twice this fraction."
         ),
     )
+    particle_count_mode: Literal["manual", "auto_throughput"] = Field(
+        default="manual",
+        description=(
+            "Particle-count selection mode: manual keeps the configured swarm "
+            "size, while auto_throughput measures throughput to choose a count."
+        ),
+    )
+    auto_max_particles: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Maximum total particles allowed during automatic throughput "
+            "selection; 0 means no limit."
+        ),
+    )
+    auto_memory_fraction: float = Field(
+        default=0.8,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Fraction of available device memory that automatic throughput "
+            "selection may use, in (0, 1]."
+        ),
+    )
+    auto_probe_seconds: float = Field(
+        default=30.0,
+        gt=0.0,
+        description="Time budget in seconds for an automatic throughput probe.",
+    )
 
     @field_validator("inertia_bounds")
     @classmethod
@@ -291,6 +320,20 @@ class BackendSettings(_TypedSection):
     geometry_backend: Backend | None = None
     intensities_backend: Backend | None = None
     triton_block_s: int = Field(default=128, gt=0)
+    triton_block_mode: Literal["manual", "auto"] = Field(
+        default="manual",
+        description=(
+            "Block-size selection for fused geometry, restraint and Z-matrix "
+            "Triton kernels: manual uses triton_block_s, auto selects a block size."
+        ),
+    )
+    intensity_triton_blocks: Literal["default", "auto"] = Field(
+        default="default",
+        description=(
+            "Block-size selection for intensity Triton kernels: default uses the "
+            "tested constants, auto selects block sizes."
+        ),
+    )
     allow_compile: bool = True
     compile_mode: Literal["default", "reduce-overhead"] = "default"
 

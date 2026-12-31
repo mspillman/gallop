@@ -63,13 +63,19 @@
             "pso_haar_init": true,
             "pso_asu": true,
             "pso_perm": false,
-            "pso_clamp_frac": 0.1
+            "pso_clamp_frac": 0.1,
+            "particle_count_mode": "manual",
+            "auto_max_particles": 0,
+            "auto_memory_fraction": 0.8,
+            "auto_probe_seconds": 30.0
         },
         "backend": {
             "backend": "auto",
             "geometry_backend": null,
             "intensities_backend": null,
             "triton_block_s": 128,
+            "triton_block_mode": "manual",
+            "intensity_triton_blocks": "default",
             "allow_compile": true,
             "compile_mode": "default"
         }

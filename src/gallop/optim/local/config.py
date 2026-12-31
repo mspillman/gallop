@@ -91,6 +91,8 @@ class BackendPolicy:
     allow_compile: bool
     compile_mode: str
     triton_block_s: int
+    triton_block_mode: str
+    intensity_triton_blocks: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +305,8 @@ def resolve_config(
         allow_compile=settings.allow_compile,
         compile_mode=settings.compile_mode,
         triton_block_s=settings.triton_block_s,
+        triton_block_mode=settings.triton_block_mode,
+        intensity_triton_blocks=settings.intensity_triton_blocks,
     )
     return MinimiseConfig(
         optimiser=optimiser,

@@ -64,6 +64,8 @@ class Settings:
     geometry_backend: Backend | None = None
     intensities_backend: Backend | None = None
     triton_block_s: int = 128
+    triton_block_mode: str = "manual"
+    intensity_triton_blocks: str = "default"
     allow_compile: bool = True
     compile_mode: str = "default"
     pso_representation: str = "angles"
@@ -72,4 +74,8 @@ class Settings:
     pso_asu: bool = True
     pso_perm: bool = False
     pso_clamp_frac: float = 0.10
+    particle_count_mode: str = "manual"
+    auto_max_particles: int = 0
+    auto_memory_fraction: float = 0.8
+    auto_probe_seconds: float = 30.0
     restraints: tuple[dict[str, Any], ...] = ()

@@ -78,12 +78,18 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
             "pso_asu": False,
             "pso_perm": True,
             "pso_clamp_frac": 0.25,
+            "particle_count_mode": "auto_throughput",
+            "auto_max_particles": 40000,
+            "auto_memory_fraction": 0.7,
+            "auto_probe_seconds": 12.5,
         },
         backend={
             "backend": Backend.REFERENCE,
             "geometry_backend": "reference",
             "intensities_backend": "reference",
             "triton_block_s": 64,
+            "triton_block_mode": "auto",
+            "intensity_triton_blocks": "auto",
             "allow_compile": False,
             "compile_mode": "reduce-overhead",
         },
@@ -104,6 +110,114 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
     assert restored.optimiser.optim.value == "DiffGrad"
     assert restored.optimiser.restraints[0].type == "distance"
     assert restored.backend.backend is Backend.REFERENCE
+    assert restored.pso.particle_count_mode == "auto_throughput"
+    assert restored.pso.auto_max_particles == 40000
+    assert restored.pso.auto_memory_fraction == pytest.approx(0.7)
+    assert restored.pso.auto_probe_seconds == pytest.approx(12.5)
+    assert restored.backend.triton_block_mode == "auto"
+    assert restored.backend.intensity_triton_blocks == "auto"
+
+
+def test_tuning_settings_defaults_preserve_manual_behaviour() -> None:
+    """Tuning settings default to manual, fixed particle-count and block-size behaviour."""
+    settings = RunSettings()
+    assert settings.pso.particle_count_mode == "manual"
+    assert settings.pso.auto_max_particles == 0
+    assert settings.pso.auto_memory_fraction == pytest.approx(0.8)
+    assert settings.pso.auto_probe_seconds == pytest.approx(30.0)
+    assert settings.backend.triton_block_s == 128
+    assert settings.backend.triton_block_mode == "manual"
+    assert settings.backend.intensity_triton_blocks == "default"
+
+
+def test_tuning_settings_env_variables_bind_into_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Flat GALLOP_* environment names bind the tuning fields into pso and backend."""
+    monkeypatch.setenv("GALLOP_PARTICLE_COUNT_MODE", "auto_throughput")
+    monkeypatch.setenv("GALLOP_AUTO_MAX_PARTICLES", "20000")
+    monkeypatch.setenv("GALLOP_AUTO_MEMORY_FRACTION", "0.65")
+    monkeypatch.setenv("GALLOP_AUTO_PROBE_SECONDS", "12.5")
+    monkeypatch.setenv("GALLOP_TRITON_BLOCK_MODE", "auto")
+    monkeypatch.setenv("GALLOP_INTENSITY_TRITON_BLOCKS", "auto")
+    settings = RunSettings()
+    assert settings.pso.particle_count_mode == "auto_throughput"
+    assert settings.pso.auto_max_particles == 20000
+    assert settings.pso.auto_memory_fraction == pytest.approx(0.65)
+    assert settings.pso.auto_probe_seconds == pytest.approx(12.5)
+    assert settings.backend.triton_block_mode == "auto"
+    assert settings.backend.intensity_triton_blocks == "auto"
+
+
+def test_tuning_settings_parse_from_grouped_json_file(tmp_path: Path) -> None:
+    """Grouped JSON files parse tuning fields into the pso and backend sections."""
+    path = tmp_path / "tuning.json"
+    path.write_text(
+        json.dumps(
+            {
+                "pso": {
+                    "particle_count_mode": "auto_throughput",
+                    "auto_max_particles": 5000,
+                    "auto_memory_fraction": 0.5,
+                    "auto_probe_seconds": 5.0,
+                },
+                "backend": {
+                    "triton_block_mode": "auto",
+                    "intensity_triton_blocks": "auto",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = RunSettings.from_json_file(path)
+    assert settings.pso.particle_count_mode == "auto_throughput"
+    assert settings.pso.auto_max_particles == 5000
+    assert settings.pso.auto_memory_fraction == pytest.approx(0.5)
+    assert settings.pso.auto_probe_seconds == pytest.approx(5.0)
+    assert settings.backend.triton_block_mode == "auto"
+    assert settings.backend.intensity_triton_blocks == "auto"
+
+
+def test_tuning_settings_accept_boundary_values() -> None:
+    """Tuning fields accept their inclusive and positive boundary values."""
+    settings = RunSettings(
+        pso={
+            "auto_max_particles": 0,
+            "auto_memory_fraction": 1.0,
+            "auto_probe_seconds": 0.1,
+        },
+        backend={"triton_block_mode": "auto", "intensity_triton_blocks": "auto"},
+    )
+    assert settings.pso.auto_max_particles == 0
+    assert settings.pso.auto_memory_fraction == pytest.approx(1.0)
+    assert settings.pso.auto_probe_seconds == pytest.approx(0.1)
+    assert settings.backend.triton_block_mode == "auto"
+    assert settings.backend.intensity_triton_blocks == "auto"
+
+
+@pytest.mark.parametrize(
+    ("section", "payload"),
+    [
+        ("pso", {"particle_count_mode": "auto"}),
+        ("pso", {"particle_count_mode": "manual_throughput"}),
+        ("pso", {"auto_max_particles": -1}),
+        ("pso", {"auto_memory_fraction": 0.0}),
+        ("pso", {"auto_memory_fraction": -0.1}),
+        ("pso", {"auto_memory_fraction": 1.01}),
+        ("pso", {"auto_probe_seconds": 0.0}),
+        ("pso", {"auto_probe_seconds": -5.0}),
+        ("backend", {"triton_block_mode": "default"}),
+        ("backend", {"triton_block_mode": "auto_tuned"}),
+        ("backend", {"intensity_triton_blocks": "manual"}),
+        ("backend", {"intensity_triton_blocks": "auto_triton"}),
+    ],
+)
+def test_tuning_settings_reject_invalid_modes_and_limits(
+    section: str, payload: dict[str, object]
+) -> None:
+    """Invalid tuning modes, negative limits and out-of-range fractions fail validation."""
+    with pytest.raises(ValidationError):
+        RunSettings(**{section: payload})
 
 
 def test_run_settings_rejects_nested_unknown_and_invalid_values(

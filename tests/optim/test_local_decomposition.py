@@ -202,6 +202,8 @@ def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> 
         allow_compile=False,
         compile_mode="reduce-overhead",
         triton_block_s=32,
+        triton_block_mode="auto",
+        intensity_triton_blocks="auto",
     )
     config = local_config.resolve_config(
         _crystal_without_restraints(),
@@ -223,6 +225,8 @@ def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> 
     assert config.backend.allow_compile is False
     assert config.backend.compile_mode == "reduce-overhead"
     assert config.backend.triton_block_s == 32
+    assert config.backend.triton_block_mode == "auto"
+    assert config.backend.intensity_triton_blocks == "auto"
     assert config.model.device == torch.device("cpu")
     assert config.model.dtype is torch.float64
     assert config.model.mapping is True
