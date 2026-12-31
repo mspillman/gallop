@@ -391,6 +391,25 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     expect(onEdit).toHaveBeenLastCalledWith('settings');
   });
 
+  it('shows DW annealing sigma values and additive boost equivalents in the effective run plan', async () => {
+    const dwDraft: Draft = {
+      ...draft,
+      settings: {
+        ...baseSettings,
+        calculation: {
+          reflection_percentage: 100,
+          include_dw_factors: true,
+          dw_annealing_enabled: true,
+          dw_annealing_schedule: 'cosine',
+          dw_annealing_start_sigma: 0.5,
+          dw_annealing_end_sigma: 0.25,
+        },
+      },
+    };
+    renderReview({ draft: dwDraft });
+    expect(await screen.findByText(/cosine σ 0\.50 Å ≈ 19\.7 Å² → 0\.25 Å ≈ 4\.9 Å²/)).toBeTruthy();
+  });
+
   it('includes launch options and hidden-by-detail tags in the changed settings drawer', async () => {
     const changedDraft: Draft = {
       ...draft,

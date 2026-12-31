@@ -37,6 +37,7 @@ import {
   formatBytes,
   formatCompact,
   formatDuration,
+  formatDwSigmaBoost,
   getPath,
   readStoredDetailLevel,
   setPath,
@@ -469,6 +470,9 @@ export function SettingsStep({
   const schedule = settings.optimiser?.learning_rate_schedule ?? '1cycle';
   const inertiaType = settings.pso?.inertia_type ?? 'ranked';
   const includePo = Boolean(settings.calculation?.include_PO);
+  const dwAnnealingEnabled = Boolean(settings.calculation?.dw_annealing_enabled);
+  const dwStartSigma = Number(settings.calculation?.dw_annealing_start_sigma ?? 0.5);
+  const dwEndSigma = Number(settings.calculation?.dw_annealing_end_sigma ?? 0);
   const device = settings.run?.device ?? 'auto';
   const availableDevices = (system?.devices ?? []).filter(
     (deviceInfo) => deviceInfo.available && deviceInfo.index != null,
@@ -962,6 +966,26 @@ export function SettingsStep({
             })}
             {renderField('calculation.percentage_cutoff')}
             {renderField('calculation.include_dw_factors')}
+          </div>
+          <div className="advanced-group">
+            {renderField('calculation.dw_annealing_enabled')}
+            {dwAnnealingEnabled && (
+              <div className="advanced-group dw-annealing-details">
+                <div className="form-grid three-col">
+                  {renderField('calculation.dw_annealing_schedule')}
+                  {renderField('calculation.dw_annealing_start_sigma', {
+                    hint: `${formatDwSigmaBoost(dwStartSigma)} additive boost equivalent. ${fieldMap.get('calculation.dw_annealing_start_sigma')?.description ?? ''}`,
+                  })}
+                  {renderField('calculation.dw_annealing_end_sigma', {
+                    hint: `${formatDwSigmaBoost(dwEndSigma)} additive boost equivalent. ${fieldMap.get('calculation.dw_annealing_end_sigma')?.description ?? ''}`,
+                  })}
+                </div>
+                <p className="field-hint">
+                  The scheduled positional-error contribution drives local optimisation. The χ² handed to the swarm is
+                  re-evaluated with the final DW factors (end σ, default 0) so all swarm updates share one baseline.
+                </p>
+              </div>
+            )}
           </div>
           <div className="advanced-group">
             <Toggle

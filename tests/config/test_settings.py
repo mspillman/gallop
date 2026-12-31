@@ -57,8 +57,8 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
             "reflection_percentage": 80.0,
             "dw_annealing_enabled": True,
             "dw_annealing_schedule": "cosine",
-            "dw_annealing_start_boost": 25.0,
-            "dw_annealing_end_boost": 2.5,
+            "dw_annealing_start_sigma": 0.6,
+            "dw_annealing_end_sigma": 0.25,
         },
         optimiser={
             "optim": "diffgrad",
@@ -116,8 +116,8 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
     assert restored.calculation.PO_axis == (1, 2, 3)
     assert restored.calculation.dw_annealing_enabled is True
     assert restored.calculation.dw_annealing_schedule == "cosine"
-    assert restored.calculation.dw_annealing_start_boost == pytest.approx(25.0)
-    assert restored.calculation.dw_annealing_end_boost == pytest.approx(2.5)
+    assert restored.calculation.dw_annealing_start_sigma == pytest.approx(0.6)
+    assert restored.calculation.dw_annealing_end_sigma == pytest.approx(0.25)
     assert restored.optimiser.optim.value == "DiffGrad"
     assert restored.optimiser.restraints[0].type == "distance"
     assert restored.backend.backend is Backend.REFERENCE
@@ -252,54 +252,54 @@ def test_dw_annealing_settings_defaults_validation_and_env(
     settings = RunSettings()
     assert settings.calculation.dw_annealing_enabled is False
     assert settings.calculation.dw_annealing_schedule == "linear"
-    assert settings.calculation.dw_annealing_start_boost == pytest.approx(20.0)
-    assert settings.calculation.dw_annealing_end_boost == pytest.approx(0.0)
+    assert settings.calculation.dw_annealing_start_sigma == pytest.approx(0.5)
+    assert settings.calculation.dw_annealing_end_sigma == pytest.approx(0.0)
     enabled = RunSettings(
         calculation={
             "dw_annealing_enabled": True,
             "dw_annealing_schedule": "cosine",
-            "dw_annealing_start_boost": 40.0,
-            "dw_annealing_end_boost": 5.0,
+            "dw_annealing_start_sigma": 0.7,
+            "dw_annealing_end_sigma": 0.25,
         }
     )
     assert enabled.calculation.dw_annealing_schedule == "cosine"
-    assert enabled.calculation.dw_annealing_start_boost == pytest.approx(40.0)
-    assert enabled.calculation.dw_annealing_end_boost == pytest.approx(5.0)
+    assert enabled.calculation.dw_annealing_start_sigma == pytest.approx(0.7)
+    assert enabled.calculation.dw_annealing_end_sigma == pytest.approx(0.25)
     monkeypatch.setenv("GALLOP_DW_ANNEALING_ENABLED", "true")
     monkeypatch.setenv("GALLOP_DW_ANNEALING_SCHEDULE", "cosine")
-    monkeypatch.setenv("GALLOP_DW_ANNEALING_START_BOOST", "15.5")
-    monkeypatch.setenv("GALLOP_DW_ANNEALING_END_BOOST", "1.5")
+    monkeypatch.setenv("GALLOP_DW_ANNEALING_START_SIGMA", "0.45")
+    monkeypatch.setenv("GALLOP_DW_ANNEALING_END_SIGMA", "0.15")
     from_env = RunSettings()
     assert from_env.calculation.dw_annealing_enabled is True
     assert from_env.calculation.dw_annealing_schedule == "cosine"
-    assert from_env.calculation.dw_annealing_start_boost == pytest.approx(15.5)
-    assert from_env.calculation.dw_annealing_end_boost == pytest.approx(1.5)
+    assert from_env.calculation.dw_annealing_start_sigma == pytest.approx(0.45)
+    assert from_env.calculation.dw_annealing_end_sigma == pytest.approx(0.15)
     for name in (
         "GALLOP_DW_ANNEALING_ENABLED",
         "GALLOP_DW_ANNEALING_SCHEDULE",
-        "GALLOP_DW_ANNEALING_START_BOOST",
-        "GALLOP_DW_ANNEALING_END_BOOST",
+        "GALLOP_DW_ANNEALING_START_SIGMA",
+        "GALLOP_DW_ANNEALING_END_SIGMA",
     ):
         monkeypatch.delenv(name)
-    with pytest.raises(ValidationError, match="end_boost"):
+    with pytest.raises(ValidationError, match="end_sigma"):
         RunSettings(
             calculation={
-                "dw_annealing_start_boost": 5.0,
-                "dw_annealing_end_boost": 10.0,
+                "dw_annealing_start_sigma": 0.2,
+                "dw_annealing_end_sigma": 0.5,
             }
         )
     with pytest.raises(ValidationError):
         RunSettings(calculation={"dw_annealing_schedule": "exponential"})
     with pytest.raises(ValidationError):
-        RunSettings(calculation={"dw_annealing_start_boost": -1.0})
+        RunSettings(calculation={"dw_annealing_start_sigma": -0.1})
     with pytest.raises(ValidationError):
-        RunSettings(calculation={"dw_annealing_end_boost": -1.0})
+        RunSettings(calculation={"dw_annealing_end_sigma": -0.1})
     with pytest.raises(ValidationError):
-        RunSettings(calculation={"dw_annealing_start_boost": 501.0})
+        RunSettings(calculation={"dw_annealing_start_sigma": 2.6})
     with pytest.raises(ValidationError):
-        RunSettings(calculation={"dw_annealing_start_boost": float("inf")})
+        RunSettings(calculation={"dw_annealing_start_sigma": float("inf")})
     with pytest.raises(ValidationError):
-        RunSettings(calculation={"dw_annealing_start_boost": float("nan")})
+        RunSettings(calculation={"dw_annealing_start_sigma": float("nan")})
 
 
 def test_run_settings_rejects_nested_unknown_and_invalid_values(

@@ -20,6 +20,7 @@ from gallop.core.device import resolve_device
 from gallop.optim.dw_annealing import (
     DW_ANNEALING_MAX_BOOST,
     DW_ANNEALING_SCHEDULES,
+    dw_boost_from_sigma,
 )
 from gallop.optim.schedules import (
     DEFAULT_ONE_CYCLE_BOUNDS,
@@ -245,13 +246,17 @@ def resolve_config(
     if overrides.dw_annealing_boost is not None:
         dw_annealing_boost = float(overrides.dw_annealing_boost)
     elif settings.dw_annealing_enabled:
-        dw_annealing_boost = float(settings.dw_annealing_start_boost)
+        dw_annealing_boost = dw_boost_from_sigma(
+            float(settings.dw_annealing_start_sigma)
+        )
     else:
         dw_annealing_boost = 0.0
     if overrides.dw_annealing_final_boost is not None:
         dw_annealing_final_boost = float(overrides.dw_annealing_final_boost)
     elif settings.dw_annealing_enabled:
-        dw_annealing_final_boost = float(settings.dw_annealing_end_boost)
+        dw_annealing_final_boost = dw_boost_from_sigma(
+            float(settings.dw_annealing_end_sigma)
+        )
     else:
         dw_annealing_final_boost = 0.0
     if not include_dw_factors:

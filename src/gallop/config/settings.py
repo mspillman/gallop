@@ -27,7 +27,7 @@ from pydantic_settings import (
 
 from gallop.config.restraints import Restraint
 from gallop.core.backends.selector import Backend
-from gallop.optim.dw_annealing import DW_ANNEALING_MAX_BOOST
+from gallop.optim.dw_annealing import DW_ANNEALING_MAX_SIGMA as DW_ANNEALING_MAX_SIGMA
 from gallop.optim.schedules import validate_one_cycle_window
 
 ENV_PREFIX = "GALLOP_"
@@ -179,23 +179,32 @@ class CalculationSettings(_TypedSection):
     include_dw_factors: bool = True
     dw_annealing_enabled: bool = Field(
         default=False,
-        description="Apply a fixed global additive Debye-Waller boost that anneals over outer GALLOP iterations.",
+        description=(
+            "Apply a fixed global Gaussian positional-error schedule that anneals "
+            "the Debye-Waller contribution over outer GALLOP iterations."
+        ),
     )
     dw_annealing_schedule: Literal["linear", "cosine"] = Field(
         default="linear",
-        description="Annealing curve used for the global additive DW boost.",
+        description="Annealing curve used for the global Gaussian positional error.",
     )
-    dw_annealing_start_boost: float = Field(
-        default=20.0,
+    dw_annealing_start_sigma: float = Field(
+        default=0.5,
         ge=0.0,
-        le=DW_ANNEALING_MAX_BOOST,
-        description="Additive global DW boost at outer iteration zero, in Å².",
+        le=DW_ANNEALING_MAX_SIGMA,
+        description=(
+            "Per-axis Gaussian RMS positional error σ at outer iteration zero, "
+            "in Å; equivalent additive DW boost is 8π²σ² Å²."
+        ),
     )
-    dw_annealing_end_boost: float = Field(
+    dw_annealing_end_sigma: float = Field(
         default=0.0,
         ge=0.0,
-        le=DW_ANNEALING_MAX_BOOST,
-        description="Additive global DW boost at the final outer iteration, in Å².",
+        le=DW_ANNEALING_MAX_SIGMA,
+        description=(
+            "Per-axis Gaussian RMS positional error σ at the final outer "
+            "iteration, in Å; equivalent additive DW boost is 8π²σ² Å²."
+        ),
     )
     percentage_cutoff: float = Field(default=20.0, ge=0.0, le=100.0)
 
@@ -207,14 +216,14 @@ class CalculationSettings(_TypedSection):
 
     @model_validator(mode="after")
     def _validate_dw_annealing(self) -> CalculationSettings:
-        """Validate finite additive DW boost bounds and their annealing order."""
-        for name in ("dw_annealing_start_boost", "dw_annealing_end_boost"):
+        """Validate finite Gaussian sigma bounds and their annealing order."""
+        for name in ("dw_annealing_start_sigma", "dw_annealing_end_sigma"):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value < 0.0:
                 raise ValueError(f"{name} must be finite and non-negative")
-        if self.dw_annealing_end_boost > self.dw_annealing_start_boost:
+        if self.dw_annealing_end_sigma > self.dw_annealing_start_sigma:
             raise ValueError(
-                "dw_annealing_end_boost must not exceed dw_annealing_start_boost"
+                "dw_annealing_end_sigma must not exceed dw_annealing_start_sigma"
             )
         return self
 

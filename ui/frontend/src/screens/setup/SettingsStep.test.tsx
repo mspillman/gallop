@@ -74,6 +74,30 @@ const schema = {
       fields: [field('structure.temperature', 'Data collection temperature', 'advanced', 'float')],
     },
     {
+      id: 'calculation',
+      title: 'Calculation & data',
+      description: '',
+      fields: [
+        field('calculation.dw_annealing_enabled', 'Enable global DW annealing', 'standard', 'bool'),
+        field('calculation.dw_annealing_schedule', 'DW annealing schedule', 'standard', 'enum', {
+          options: ['linear', 'cosine'],
+          option_labels: { linear: 'Linear', cosine: 'Cosine' },
+        }),
+        field('calculation.dw_annealing_start_sigma', 'DW annealing start positional error σ', 'standard', 'float', {
+          unit: 'Å',
+          min: 0,
+          max: 2.5163,
+          step: 0.01,
+        }),
+        field('calculation.dw_annealing_end_sigma', 'DW annealing end positional error σ', 'standard', 'float', {
+          unit: 'Å',
+          min: 0,
+          max: 2.5163,
+          step: 0.01,
+        }),
+      ],
+    },
+    {
       id: 'pso',
       title: 'Particle swarm',
       description: '',
@@ -139,6 +163,12 @@ const schema = {
   defaults: {
     run: { n_GALLOP_runs: 5, n_GALLOP_iters: 100, seed: -1, device: 'auto', particle_division: null },
     structure: { temperature: 0 },
+    calculation: {
+      dw_annealing_enabled: false,
+      dw_annealing_schedule: 'linear',
+      dw_annealing_start_sigma: 0.5,
+      dw_annealing_end_sigma: 0,
+    },
     pso: {
       n_swarms: 10,
       swarm_size: 1000,
@@ -175,6 +205,10 @@ const schema = {
     'run.device',
     'run.particle_division',
     'structure.temperature',
+    'calculation.dw_annealing_enabled',
+    'calculation.dw_annealing_schedule',
+    'calculation.dw_annealing_start_sigma',
+    'calculation.dw_annealing_end_sigma',
     'pso.n_swarms',
     'pso.swarm_size',
     'pso.particle_count_mode',
@@ -206,6 +240,12 @@ const quickPreset: Preset = {
   settings: {
     run: { n_GALLOP_runs: 1, n_GALLOP_iters: 100, seed: -1, device: 'auto', particle_division: null },
     structure: { temperature: 0 },
+    calculation: {
+      dw_annealing_enabled: false,
+      dw_annealing_schedule: 'linear',
+      dw_annealing_start_sigma: 0.5,
+      dw_annealing_end_sigma: 0,
+    },
     pso: {
       n_swarms: 10,
       swarm_size: 1000,
@@ -249,6 +289,12 @@ function makeDraft(overrides?: (draft: Draft) => void): Draft {
     settings: {
       run: { n_GALLOP_runs: 5, n_GALLOP_iters: 100, seed: -1, device: 'auto', particle_division: null },
       structure: { temperature: 0 },
+      calculation: {
+        dw_annealing_enabled: false,
+        dw_annealing_schedule: 'linear',
+        dw_annealing_start_sigma: 0.5,
+        dw_annealing_end_sigma: 0,
+      },
       pso: {
         n_swarms: 3,
         swarm_size: 100,
@@ -800,6 +846,28 @@ describe('SettingsStep', () => {
     expect(within(hardwareCard).getByText(/Auto \(measured for this structure and device\)/)).toBeTruthy();
     expect(within(hardwareCard).getByText('Stale estimate')).toBeTruthy();
     expect(within(hardwareCard).queryByText(/sample block 64/)).toBeNull();
+  });
+
+  it('enables and edits global Debye-Waller annealing in Reflections & corrections', async () => {
+    await renderSettingsStep();
+    const card = screen.getByRole('heading', { name: 'Reflections & corrections' }).closest('section') as HTMLElement;
+    expect(within(card).queryByLabelText('DW annealing schedule')).toBeNull();
+    fireEvent.click(within(card).getByRole('switch', { name: /Enable global DW annealing/ }));
+    await waitFor(() => expect(app?.draft?.settings.calculation.dw_annealing_enabled).toBe(true));
+    const schedule = (await within(card).findByLabelText('DW annealing schedule')) as HTMLSelectElement;
+    expect(Array.from(schedule.options).map((option) => option.textContent)).toEqual(['Linear', 'Cosine']);
+    fireEvent.change(schedule, { target: { value: 'cosine' } });
+    expect(within(card).getByText(/0.50 Å ≈ 19.7 Å²/)).toBeTruthy();
+    fireEvent.change(within(card).getByLabelText(/^DW annealing start positional error σ/), { target: { value: '1' } });
+    fireEvent.change(within(card).getByLabelText(/^DW annealing end positional error σ/), { target: { value: '0.25' } });
+    await waitFor(() => {
+      expect(app?.draft?.settings.calculation.dw_annealing_schedule).toBe('cosine');
+      expect(app?.draft?.settings.calculation.dw_annealing_start_sigma).toBe(1);
+      expect(app?.draft?.settings.calculation.dw_annealing_end_sigma).toBe(0.25);
+    });
+    expect(within(card).getByText(/1.00 Å ≈ 79.0 Å²/)).toBeTruthy();
+    expect(within(card).getByText(/0.25 Å ≈ 4.9 Å²/)).toBeTruthy();
+    expect(within(card).getByText(/final DW factors \(end σ, default 0\)/)).toBeTruthy();
   });
 
   it('warns when a preset replaces equal-count restraints with different definitions', async () => {

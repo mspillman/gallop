@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import gallop
-from gallop.config import RunSettings
+from gallop.config import DW_ANNEALING_MAX_SIGMA, RunSettings
 
 from .models import LaunchOptions, Preset, PresetCreate
 
@@ -132,37 +132,37 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "calculation.dw_annealing_enabled": {
         "label": "Enable global DW annealing",
-        "description": "Apply a fixed global additive Debye-Waller boost across outer GALLOP iterations. Experimental; off by default.",
-        "level": "expert",
+        "description": "Apply a fixed global Gaussian positional-error schedule across outer GALLOP iterations. Experimental; off by default.",
+        "level": "standard",
         "kind": "bool",
     },
     "calculation.dw_annealing_schedule": {
         "label": "DW annealing schedule",
-        "description": "Shape of the additive global Debye-Waller boost decay over outer GALLOP iterations.",
-        "level": "expert",
+        "description": "Shape of the global Gaussian positional-error decay over outer GALLOP iterations.",
+        "level": "standard",
         "kind": "enum",
         "options": ["linear", "cosine"],
         "option_labels": {"linear": "Linear", "cosine": "Cosine"},
     },
-    "calculation.dw_annealing_start_boost": {
-        "label": "DW annealing start boost",
-        "description": "Initial global additive Debye-Waller boost at outer iteration zero, in Å²; 0 disables the contribution.",
-        "level": "expert",
+    "calculation.dw_annealing_start_sigma": {
+        "label": "DW annealing start positional error σ",
+        "description": "Initial per-axis Gaussian RMS positional error σ at outer iteration zero, in Å; 0 disables the contribution. Equivalent additive boost B = 8π²σ² (0.50 Å ≈ 19.7 Å²).",
+        "level": "standard",
         "kind": "float",
-        "unit": "Å²",
+        "unit": "Å",
         "min": 0,
-        "max": 500,
-        "step": 1,
+        "max": DW_ANNEALING_MAX_SIGMA,
+        "step": 0.01,
     },
-    "calculation.dw_annealing_end_boost": {
-        "label": "DW annealing end boost",
-        "description": "Final global additive Debye-Waller boost at the last outer iteration, in Å²; must not exceed the start boost.",
-        "level": "expert",
+    "calculation.dw_annealing_end_sigma": {
+        "label": "DW annealing end positional error σ",
+        "description": "Final per-axis Gaussian RMS positional error σ at the last outer iteration, in Å; must not exceed the start σ. Equivalent additive boost B = 8π²σ².",
+        "level": "standard",
         "kind": "float",
-        "unit": "Å²",
+        "unit": "Å",
         "min": 0,
-        "max": 500,
-        "step": 1,
+        "max": DW_ANNEALING_MAX_SIGMA,
+        "step": 0.01,
     },
     "calculation.percentage_cutoff": {
         "label": "Correlation cutoff",

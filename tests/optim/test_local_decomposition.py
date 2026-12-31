@@ -17,6 +17,7 @@ from gallop.core.backends import selector as backend_selector
 from gallop.core.backends import state as backend_state
 from gallop.core.backends.state import BackendDomain
 from gallop.optim import local
+from gallop.optim.dw_annealing import dw_boost_from_sigma
 from gallop.optim.local import config as local_config
 from gallop.optim.local import loop as local_loop
 from gallop.optim.local import postprocess as local_postprocess
@@ -801,13 +802,17 @@ def test_resolve_config_dw_annealing_boost_precedence_and_noop() -> None:
     enabled_settings = Settings(
         backend="reference",
         dw_annealing_enabled=True,
-        dw_annealing_start_boost=25.0,
-        dw_annealing_end_boost=5.0,
+        dw_annealing_start_sigma=0.6,
+        dw_annealing_end_sigma=0.25,
         dw_annealing_schedule="cosine",
     )
     configured = _base_config(settings=enabled_settings)
-    assert configured.model.dw_annealing_boost == pytest.approx(25.0)
-    assert configured.model.dw_annealing_final_boost == pytest.approx(5.0)
+    assert configured.model.dw_annealing_boost == pytest.approx(
+        dw_boost_from_sigma(0.6)
+    )
+    assert configured.model.dw_annealing_final_boost == pytest.approx(
+        dw_boost_from_sigma(0.25)
+    )
     no_dw = _base_config(
         settings=enabled_settings,
         include_dw_factors=False,
@@ -835,4 +840,12 @@ def test_resolve_config_dw_annealing_boost_precedence_and_noop() -> None:
     with pytest.raises(ValueError, match="dw_annealing_schedule"):
         _base_config(
             settings=Settings(backend="reference", dw_annealing_schedule="bogus")
+        )
+    with pytest.raises(ValueError, match="sigma"):
+        _base_config(
+            settings=Settings(
+                backend="reference",
+                dw_annealing_enabled=True,
+                dw_annealing_start_sigma=-0.1,
+            )
         )

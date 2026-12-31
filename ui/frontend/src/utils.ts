@@ -109,6 +109,21 @@ export function formatCompact(value: number | null | undefined): string {
   return String(Number(value.toFixed(4)));
 }
 
+export const DW_SIGMA_TO_BOOST_FACTOR = 8 * Math.PI ** 2;
+
+/** Convert a per-axis Gaussian positional error in Å to an additive DW boost in Å². */
+export function dwBoostFromSigma(sigma: number | null | undefined): number {
+  const value = Number(sigma ?? 0);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return DW_SIGMA_TO_BOOST_FACTOR * value * value;
+}
+
+/** Format a Gaussian positional error and its additive DW-boost equivalent. */
+export function formatDwSigmaBoost(sigma: number | null | undefined): string {
+  const value = Number.isFinite(Number(sigma)) ? Number(sigma) : 0;
+  return `${value.toFixed(2)} Å ≈ ${dwBoostFromSigma(value).toFixed(1)} Å²`;
+}
+
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null) return '—';
   if (bytes < 1024) return `${bytes} B`;

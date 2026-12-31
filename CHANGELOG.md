@@ -67,23 +67,27 @@ adapters are removed rather than aliased. See the migration table in
 
 ### Added
 
-- **Debye-Waller factor annealing (Phase 1, experimental, off by default):**
+- **Debye-Waller factor annealing (experimental, off by default):**
   added `calculation.dw_annealing_enabled`, `dw_annealing_schedule`
-  (`"linear"` or `"cosine"`), `dw_annealing_start_boost` (default `20.0` Å²)
-  and `dw_annealing_end_boost` (default `0.0` Å²), mirrored in frozen
-  `Settings`, `Default.json` and expert UI schema metadata. When enabled, a
-  fixed global additive boost `ΔB(t)` is applied once per outer GALLOP
-  iteration per independent run by multiplying the existing scattering prefix
+  (`"linear"` or `"cosine"`), `dw_annealing_start_sigma` (default `0.5` Å,
+  ≈ `19.7` Å² additive boost) and `dw_annealing_end_sigma` (default `0.0` Å),
+  mirrored in frozen `Settings`, `Default.json`, standard UI controls and schema
+  metadata. The user-facing schedule is parameterised by per-axis Gaussian RMS
+  positional error σ via `B = 8π²σ²`; the linear/cosine schedule is applied in
+  σ space and converted per outer iteration to an additive boost `ΔB(t)` that is
+  applied once per independent run by multiplying the existing scattering prefix
   by `exp(-ΔB(t) s²)`; input DW factors stay unchanged and the unboosted prefix
   cache is reused across iterations. The scheduled boost drives only the local
   optimisation objective; the returned per-particle χ² FOM, best H-inclusive
   χ² and profile references are evaluated with the final DW factors
-  (`dw_annealing_end_boost`, zero by default) before hand-off to the swarm, so
+  (`dw_annealing_end_sigma`, zero by default) before hand-off to the swarm, so
   swarm updates compare every particle on a common baseline. Both objective and
   final FOM boosts propagate through the local minimiser, learning-rate search
   and multi-GPU worker configuration, annealing is a no-op when
   `include_dw_factors=False`, and per-iteration result/run metadata and logs
-  record `dw_annealing` provenance (including `boost` and `final_boost`) plus
+  record `dw_annealing` provenance (including `sigma`, `boost`, `final_sigma`
+  and `final_boost`) plus scalar
+  `dw_annealing_sigma`/`dw_annealing_final_sigma` and
   `dw_annealing_boost`/`dw_annealing_final_boost`. Disabled/default runs are
   numerically unchanged; learned DW parameters, hydrogen/non-hydrogen split
   schedules, per-atom DW and within-local-optimiser-step annealing remain

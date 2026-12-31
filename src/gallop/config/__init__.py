@@ -8,6 +8,7 @@ from gallop.config.restraints import (
     TorsionRestraint,
 )
 from gallop.config.settings import (
+    DW_ANNEALING_MAX_SIGMA,
     BackendSettings,
     CalculationSettings,
     InertiaType,
@@ -27,6 +28,7 @@ __all__ = [
     "AngleRestraint",
     "BackendSettings",
     "CalculationSettings",
+    "DW_ANNEALING_MAX_SIGMA",
     "DistanceRestraint",
     "InertiaType",
     "LearningRateSchedule",

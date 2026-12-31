@@ -43,8 +43,8 @@ class Settings:
     include_dw_factors: bool = True
     dw_annealing_enabled: bool = False
     dw_annealing_schedule: str = "linear"
-    dw_annealing_start_boost: float = 20.0
-    dw_annealing_end_boost: float = 0.0
+    dw_annealing_start_sigma: float = 0.5
+    dw_annealing_end_sigma: float = 0.0
     percentage_cutoff: float = 20.0
     torsion_shadowing: bool = False
     Z_prime: int = 1

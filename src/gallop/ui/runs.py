@@ -52,7 +52,12 @@ from .models import (
 from .settings_schema import settings_diff
 from .tuning import apply_tuning_to_settings_summary, build_settings_summary
 from .validation import ResolvedFile, RunPlan
-from .workspace import ConflictError, WorkspaceStore, utc_now
+from .workspace import (
+    ConflictError,
+    WorkspaceStore,
+    migrate_legacy_dw_settings,
+    utc_now,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1879,6 +1884,7 @@ class RunManager:
         settings_dump = _read_json(run_dir / "settings.json") or request.get("settings")
         if not isinstance(settings_dump, dict):
             raise ValueError("Run snapshot has no settings document")
+        migrate_legacy_dw_settings(settings_dump)
         settings = RunSettings.model_validate(settings_dump)
         provenance = snapshot.get("provenance") or {}
         launch_data = provenance.get("launch") or {}
@@ -1924,6 +1930,7 @@ class RunManager:
         )
         if not isinstance(settings_dump, dict):
             raise ValueError("Run snapshot has no settings document")
+        migrate_legacy_dw_settings(settings_dump)
         settings = RunSettings.model_validate(settings_dump)
         provenance = snapshot.get("provenance") or {}
         launch_data = provenance.get("launch") or {}

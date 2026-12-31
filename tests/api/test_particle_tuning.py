@@ -1595,8 +1595,8 @@ def test_cache_key_payload_contains_documented_components(
         _auto_settings(
             dw_annealing_enabled=True,
             dw_annealing_schedule="cosine",
-            dw_annealing_start_boost=12.0,
-            dw_annealing_end_boost=1.0,
+            dw_annealing_start_sigma=0.5,
+            dw_annealing_end_sigma=0.1,
         ),
         device=torch.device("cuda:0"),
         dtype=torch.float32,

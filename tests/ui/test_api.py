@@ -103,7 +103,8 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
     }
     assert "CUDA kernel" in all_fields["backend.triton_block_mode"]["description"]
     assert "CUDA kernel" in all_fields["backend.intensity_triton_blocks"]["label"]
-    assert all_fields["calculation.dw_annealing_enabled"]["level"] == "expert"
+    assert all_fields["calculation.dw_annealing_enabled"]["level"] == "standard"
+    assert all_fields["calculation.dw_annealing_schedule"]["level"] == "standard"
     assert all_fields["calculation.dw_annealing_schedule"]["options"] == [
         "linear",
         "cosine",
@@ -112,7 +113,11 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
         "linear": "Linear",
         "cosine": "Cosine",
     }
-    assert all_fields["calculation.dw_annealing_start_boost"]["kind"] == "float"
+    assert all_fields["calculation.dw_annealing_start_sigma"]["kind"] == "float"
+    assert all_fields["calculation.dw_annealing_start_sigma"]["unit"] == "Å"
+    assert all_fields["calculation.dw_annealing_end_sigma"]["unit"] == "Å"
+    assert all_fields["calculation.dw_annealing_start_sigma"]["level"] == "standard"
+    assert "8π²σ²" in all_fields["calculation.dw_annealing_start_sigma"]["description"]
     for path in (
         "optimiser.optim",
         "optimiser.learning_rate_schedule",
@@ -142,8 +147,8 @@ def test_system_metadata_defaults_and_examples(client: TestClient) -> None:
     assert schema["defaults"]["backend"]["intensity_triton_blocks"] == "auto"
     assert schema["defaults"]["calculation"]["dw_annealing_enabled"] is False
     assert schema["defaults"]["calculation"]["dw_annealing_schedule"] == "linear"
-    assert schema["defaults"]["calculation"]["dw_annealing_start_boost"] == 20.0
-    assert schema["defaults"]["calculation"]["dw_annealing_end_boost"] == 0.0
+    assert schema["defaults"]["calculation"]["dw_annealing_start_sigma"] == 0.5
+    assert schema["defaults"]["calculation"]["dw_annealing_end_sigma"] == 0.0
 
     examples = client.get("/api/v1/examples").json()["examples"]
     names = {item["id"]: item for item in examples}

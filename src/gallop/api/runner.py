@@ -42,9 +42,10 @@ from gallop.core.device import resolve_device
 from gallop.io.zmatrix import add_zmatrix, read_fragment
 from gallop.optim import local as local_optimiser
 from gallop.optim.dw_annealing import (
-    dw_annealing_boost as compute_dw_annealing_boost,
+    dw_annealing_progress,
+    dw_annealing_sigma,
+    dw_boost_from_sigma,
 )
-from gallop.optim.dw_annealing import dw_annealing_progress
 from gallop.optim.local.entrypoints import (
     DEFAULT_LR_SEARCH_MAX,
     DEFAULT_LR_SEARCH_MIN_LOG10,
@@ -339,30 +340,42 @@ class Runner:
         """Return per-iteration global DW annealing provenance and effective boost."""
         enabled = bool(settings.dw_annealing_enabled)
         active = bool(enabled and settings.include_dw_factors)
+        start_sigma = float(settings.dw_annealing_start_sigma)
+        end_sigma = float(settings.dw_annealing_end_sigma)
+        start_boost = dw_boost_from_sigma(start_sigma)
+        end_boost = dw_boost_from_sigma(end_sigma)
         progress = 0.0
+        sigma = 0.0
         boost = 0.0
+        final_sigma = 0.0
         final_boost = 0.0
         if active:
             progress = dw_annealing_progress(iteration, total_iterations)
-            boost = compute_dw_annealing_boost(
-                start_boost=float(settings.dw_annealing_start_boost),
-                end_boost=float(settings.dw_annealing_end_boost),
+            sigma = dw_annealing_sigma(
+                start_sigma=start_sigma,
+                end_sigma=end_sigma,
                 schedule=str(settings.dw_annealing_schedule),
                 iteration=iteration,
                 n_iterations=total_iterations,
             )
-            final_boost = float(settings.dw_annealing_end_boost)
+            boost = dw_boost_from_sigma(sigma)
+            final_sigma = end_sigma
+            final_boost = end_boost
         state: dict[str, Any] = {
             "enabled": enabled,
             "active": active,
             "schedule": str(settings.dw_annealing_schedule),
-            "start_boost": float(settings.dw_annealing_start_boost),
-            "end_boost": float(settings.dw_annealing_end_boost),
+            "start_sigma": start_sigma,
+            "end_sigma": end_sigma,
+            "start_boost": start_boost,
+            "end_boost": end_boost,
             "run_index": int(run_index),
             "iteration": int(iteration),
             "n_iterations": int(total_iterations),
             "progress": float(progress),
+            "sigma": float(sigma),
             "boost": float(boost),
+            "final_sigma": float(final_sigma),
             "final_boost": float(final_boost),
         }
         if enabled and not settings.include_dw_factors:
@@ -575,11 +588,13 @@ class Runner:
                         )
                         if dw_state["active"]:
                             logger.info(
-                                "Run %d iteration %d/%d: global DW annealing objective boost %.6g Å², final FOM boost %.6g Å² (%s schedule)",
+                                "Run %d iteration %d/%d: global DW annealing sigma %.6g Å, objective boost %.6g Å², final sigma %.6g Å, final FOM boost %.6g Å² (%s schedule)",
                                 run_index + 1,
                                 iteration + 1,
                                 total_iterations,
+                                float(dw_state["sigma"]),
                                 float(dw_state["boost"]),
+                                float(dw_state["final_sigma"]),
                                 float(dw_state["final_boost"]),
                                 dw_state["schedule"],
                             )
@@ -603,7 +618,11 @@ class Runner:
                                 self.reporter.warn(f"Optimisation failed: {exc}")
                             raise
                         result.metadata["dw_annealing"] = dw_state
+                        result.metadata["dw_annealing_sigma"] = float(dw_state["sigma"])
                         result.metadata["dw_annealing_boost"] = float(dw_state["boost"])
+                        result.metadata["dw_annealing_final_sigma"] = float(
+                            dw_state["final_sigma"]
+                        )
                         result.metadata["dw_annealing_final_boost"] = float(
                             dw_state["final_boost"]
                         )

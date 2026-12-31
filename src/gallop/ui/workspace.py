@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -68,6 +69,38 @@ logger = logging.getLogger(__name__)
 _WORKSPACE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 _FILE_ID_RE = re.compile(r"^[a-f0-9]{12}$")
+
+
+def migrate_legacy_dw_settings(settings: Any) -> None:
+    """Convert persisted additive DW boost settings to positional-error sigmas.
+
+    Early experimental drafts and run snapshots stored additive Debye-Waller
+    boosts in Å². The active settings schema uses per-axis Gaussian positional
+    errors in Å; this in-memory conversion preserves existing drafts and
+    rerun/duplicate snapshots so they remain usable without re-entering values.
+    """
+    if not isinstance(settings, dict):
+        return
+    calculation = settings.get("calculation")
+    if not isinstance(calculation, dict):
+        return
+    factor = 8.0 * math.pi**2
+    for old_key, new_key in (
+        ("dw_annealing_start_boost", "dw_annealing_start_sigma"),
+        ("dw_annealing_end_boost", "dw_annealing_end_sigma"),
+    ):
+        if old_key not in calculation:
+            continue
+        old_value = calculation.pop(old_key)
+        if new_key in calculation:
+            continue
+        try:
+            boost = float(old_value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(boost) and boost >= 0.0:
+            calculation[new_key] = math.sqrt(boost / factor)
+
 
 PROGRAM_EXTENSIONS: dict[Program, dict[str, tuple[FileRole, str]]] = {
     "DASH": {
@@ -1011,8 +1044,11 @@ class WorkspaceStore:
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
+            raw_draft = raw["draft"]
+            if isinstance(raw_draft, dict):
+                migrate_legacy_dw_settings(raw_draft.get("settings"))
             return DraftEnvelope(
-                draft=Draft.model_validate(raw["draft"]),
+                draft=Draft.model_validate(raw_draft),
                 version=int(raw.get("version", 1)),
                 updated_at=str(raw.get("updated_at", "")),
             )

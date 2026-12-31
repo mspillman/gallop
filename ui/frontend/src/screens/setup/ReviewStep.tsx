@@ -24,6 +24,7 @@ import {
   formatBytes,
   formatCompact,
   formatDuration,
+  formatDwSigmaBoost,
   formatNumber,
   formatValue,
   getPath,
@@ -450,7 +451,10 @@ export function ReviewStep({
                 {planned.reflections_selected ?? '—'} / {planned.reflections_available ?? '—'} ·{' '}
                 {planned.reflection_percentage ?? draft.settings.calculation?.reflection_percentage ?? '—'}% reflections ·
                 correlation cutoff {draft.settings.calculation?.percentage_cutoff ?? '—'} · DW{' '}
-                {draft.settings.calculation?.include_dw_factors ? 'included' : 'excluded'}
+                {draft.settings.calculation?.include_dw_factors ? 'included' : 'excluded'} · DW annealing{' '}
+                {draft.settings.calculation?.dw_annealing_enabled
+                  ? `${draft.settings.calculation?.dw_annealing_schedule ?? 'linear'} σ ${formatDwSigmaBoost(draft.settings.calculation?.dw_annealing_start_sigma ?? 0.5)} → ${formatDwSigmaBoost(draft.settings.calculation?.dw_annealing_end_sigma ?? 0)}`
+                  : 'off'}
               </dd>
             </div>
           </dl>

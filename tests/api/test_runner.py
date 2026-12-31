@@ -28,6 +28,7 @@ from gallop.core.backends import (
     active_run_cache,
 )
 from gallop.core.backends import state as backend_state
+from gallop.optim.dw_annealing import dw_boost_from_sigma
 from gallop.optim.settings import Settings
 
 
@@ -143,6 +144,10 @@ def test_runner_executes_loop_reports_updates_and_records_metadata(
     assert result.metadata["dw_annealing"]["active"] is False
     assert result.metadata["dw_annealing"]["boost"] == pytest.approx(0.0)
     assert result.metadata["dw_annealing"]["final_boost"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing"]["sigma"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing"]["final_sigma"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing_sigma"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing_final_sigma"] == pytest.approx(0.0)
     assert result.metadata["dw_annealing_boost"] == pytest.approx(0.0)
     assert result.metadata["dw_annealing_final_boost"] == pytest.approx(0.0)
     assert len(reporter.updates) == 2
@@ -342,8 +347,8 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
         },
         calculation={
             "dw_annealing_enabled": True,
-            "dw_annealing_start_boost": 12.0,
-            "dw_annealing_end_boost": 2.0,
+            "dw_annealing_start_sigma": 0.5,
+            "dw_annealing_end_sigma": 0.2,
         },
         pso={"swarm_size": 4, "n_swarms": 1},
     )
@@ -370,8 +375,10 @@ def test_runner_dispatches_multigpu_when_particle_division_is_available(
     assert captured["closed"] is True
     assert captured["joined"] is True
     assert captured["pool"] is not None
-    assert captured["dw_annealing_boost"] == pytest.approx(12.0)
-    assert captured["dw_annealing_final_boost"] == pytest.approx(2.0)
+    assert captured["dw_annealing_boost"] == pytest.approx(dw_boost_from_sigma(0.5))
+    assert captured["dw_annealing_final_boost"] == pytest.approx(
+        dw_boost_from_sigma(0.2)
+    )
     backend = captured["backend"]
     assert backend is runner.multi_gpu_backend
     assert backend.devices == ((0, 50.0), (1, 50.0))
@@ -1439,10 +1446,10 @@ def test_runner_reflects_multigpu_worker_fallback_metadata(
     assert runner.metadata["geometry_backend"] == "reference"
 
 
-def test_runner_dw_annealing_schedule_resets_per_run_and_lr_uses_start_boost(
+def test_runner_dw_annealing_schedule_resets_per_run_and_lr_uses_start_sigma(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DW annealing boosts follow each independent run's outer iterations and LR uses start boost."""
+    """DW annealing sigmas follow each independent run's outer iterations and LR uses start sigma."""
     _FakeSwarm.instances.clear()
     captured_minimise: list[float] = []
     captured_final: list[float] = []
@@ -1483,8 +1490,8 @@ def test_runner_dw_annealing_schedule_resets_per_run_and_lr_uses_start_boost(
         calculation={
             "dw_annealing_enabled": True,
             "dw_annealing_schedule": "cosine",
-            "dw_annealing_start_boost": 30.0,
-            "dw_annealing_end_boost": 0.0,
+            "dw_annealing_start_sigma": 0.5,
+            "dw_annealing_end_sigma": 0.0,
         },
         optimiser={
             "find_lr": True,
@@ -1510,30 +1517,57 @@ def test_runner_dw_annealing_schedule_resets_per_run_and_lr_uses_start_boost(
         )
     )
     runner.run()
-    assert captured_find_lr["dw_annealing_boost"] == pytest.approx(30.0)
+    assert captured_find_lr["dw_annealing_boost"] == pytest.approx(
+        dw_boost_from_sigma(0.5)
+    )
     assert "dw_annealing_final_boost" not in captured_find_lr
-    assert captured_minimise == pytest.approx([30.0, 15.0, 0.0, 30.0, 15.0, 0.0])
+    assert captured_minimise == pytest.approx(
+        [
+            dw_boost_from_sigma(0.5),
+            dw_boost_from_sigma(0.25),
+            0.0,
+            dw_boost_from_sigma(0.5),
+            dw_boost_from_sigma(0.25),
+            0.0,
+        ]
+    )
     assert captured_final == pytest.approx([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    first_run_sigmas = [
+        result.metadata["dw_annealing"]["sigma"] for result in runner.results[0]
+    ]
+    assert first_run_sigmas == pytest.approx([0.5, 0.25, 0.0])
     first_run_boosts = [
         result.metadata["dw_annealing"]["boost"] for result in runner.results[0]
     ]
-    assert first_run_boosts == pytest.approx([30.0, 15.0, 0.0])
+    assert first_run_boosts == pytest.approx(
+        [dw_boost_from_sigma(0.5), dw_boost_from_sigma(0.25), 0.0]
+    )
     for run_index, run_results in enumerate(runner.results):
         for iteration, result in enumerate(run_results):
             state = result.metadata["dw_annealing"]
             assert state["enabled"] is True
             assert state["active"] is True
             assert state["schedule"] == "cosine"
+            assert state["start_sigma"] == pytest.approx(0.5)
+            assert state["end_sigma"] == pytest.approx(0.0)
+            assert state["final_sigma"] == pytest.approx(0.0)
             assert state["final_boost"] == pytest.approx(0.0)
             assert state["run_index"] == run_index
             assert state["iteration"] == iteration
             assert state["n_iterations"] == 3
+            assert result.metadata["dw_annealing_sigma"] == pytest.approx(
+                state["sigma"]
+            )
+            assert result.metadata["dw_annealing_final_sigma"] == pytest.approx(
+                state["final_sigma"]
+            )
             assert result.metadata["dw_annealing_boost"] == pytest.approx(
                 state["boost"]
             )
             assert result.metadata["dw_annealing_final_boost"] == pytest.approx(
                 state["final_boost"]
             )
+    assert runner.metadata["dw_annealing"]["sigma"] == pytest.approx(0.0)
     assert runner.metadata["dw_annealing"]["boost"] == pytest.approx(0.0)
     assert runner.metadata["dw_annealing"]["iteration"] == 2
 
@@ -1569,8 +1603,8 @@ def test_runner_dw_annealing_is_noop_without_dw_factors(
         calculation={
             "include_dw_factors": False,
             "dw_annealing_enabled": True,
-            "dw_annealing_start_boost": 30.0,
-            "dw_annealing_end_boost": 0.0,
+            "dw_annealing_start_sigma": 0.5,
+            "dw_annealing_end_sigma": 0.0,
         },
         pso={
             "swarm_size": 4,
@@ -1594,9 +1628,13 @@ def test_runner_dw_annealing_is_noop_without_dw_factors(
     state = result.metadata["dw_annealing"]
     assert state["enabled"] is True
     assert state["active"] is False
+    assert state["sigma"] == pytest.approx(0.0)
     assert state["boost"] == pytest.approx(0.0)
+    assert state["final_sigma"] == pytest.approx(0.0)
     assert state["final_boost"] == pytest.approx(0.0)
     assert state["inactive_reason"] == "include_dw_factors_disabled"
+    assert result.metadata["dw_annealing_sigma"] == pytest.approx(0.0)
     assert result.metadata["dw_annealing_boost"] == pytest.approx(0.0)
+    assert result.metadata["dw_annealing_final_sigma"] == pytest.approx(0.0)
     assert result.metadata["dw_annealing_final_boost"] == pytest.approx(0.0)
     assert "no-op" in caplog.text

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 import torch
 
+from gallop.optim.dw_annealing import dw_boost_from_sigma
 from gallop.optim.local.config import (
     MinimiseOverrides,
     resolve_config,
@@ -121,7 +122,7 @@ def find_learning_rate(
     if dw_annealing_boost is not None:
         objective_boost = float(dw_annealing_boost)
     elif settings.dw_annealing_enabled and settings.include_dw_factors:
-        objective_boost = float(settings.dw_annealing_start_boost)
+        objective_boost = dw_boost_from_sigma(float(settings.dw_annealing_start_sigma))
     else:
         objective_boost = 0.0
     trial_values = np.logspace(min_lr, max_lr, n_trials)
