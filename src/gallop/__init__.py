@@ -22,6 +22,7 @@ __all__ = [
     "io",
     "optim",
     "report",
+    "tuning",
 ]
 
 
