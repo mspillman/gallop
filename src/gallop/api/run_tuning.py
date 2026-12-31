@@ -1,0 +1,825 @@
+"""Run-preparation tuning resolution for particle counts and Triton block sizes.
+
+Automatic particle-count and Triton block-size modes are resolved once during
+run preparation, using the prepared structure, resolved device and the actual
+first-iteration tensors and restraints. Manual and default modes perform no
+probe or cache work and leave execution settings unchanged. The public
+:class:`RunTuningResolution` records typed tuning results plus a strict-JSON
+summary suitable for run metadata, manifests and UI preflight snapshots.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import random
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import torch
+
+from gallop.api.metadata import resolved_backend_metadata
+from gallop.api.particle_tuning import (
+    tune_particle_count,
+    validate_particle_tuning_context,
+)
+from gallop.api.runner_models import Reporter
+from gallop.core.backends import (
+    Backend,
+    parse_backend,
+    run_cache_scope,
+    triton_available,
+)
+from gallop.core.backends import state as backend_state
+from gallop.core.backends.triton_tuning import (
+    DEFAULT_SAMPLE_BLOCK_S,
+    GEOMETRY_FAMILY,
+    INTENSITY_BLOCK_SIZE_NAMES,
+    RESTRAINTS_FAMILY,
+    SAMPLE_BLOCK_FAMILY,
+    TritonBlockSelection,
+    intensity_family_name,
+    resolve_triton_blocks,
+)
+from gallop.core.crystal import Crystal
+from gallop.core.device import resolve_device
+from gallop.optim.local.config import MinimiseOverrides, resolve_config
+from gallop.optim.local.preparation import iteration_geometry_inputs, prepare_run
+from gallop.optim.settings import Settings
+from gallop.optim.swarm import Swarm
+from gallop.tuning import (
+    CandidateMeasurement,
+    ParticleTuningResult,
+    TritonBlockTuningResult,
+    TuningProvenance,
+    TuningSource,
+)
+
+if TYPE_CHECKING:
+    from gallop.config.request import RunRequest
+
+logger = logging.getLogger(__name__)
+
+_DOCUMENTED_INTENSITY_BLOCKS: tuple[int, int, int, int] = (128, 16, 128, 8)
+
+
+@dataclass(frozen=True, slots=True)
+class RunTuningResolution:
+    """Resolved particle and Triton tuning values with provenance for one run.
+
+    Attributes:
+        particle_mode: Requested particle-count mode.
+        triton_block_mode: Requested sample-block mode.
+        intensity_triton_blocks: Requested intensity-block mode.
+        requested_particles: Configured total particle count.
+        requested_swarm_size: Configured particles per swarm.
+        n_swarms: Fixed PSO swarm count.
+        resolved_particles: Effective total particle count for execution.
+        resolved_swarm_size: Effective particles per swarm for execution.
+        particle_source: How the effective particle count was resolved.
+        particle_result: Typed particle tuning result, including measurements.
+        triton_selection: Concrete Triton block selection and per-family results.
+        tuning_performed: Whether any automatic mode required resolution work.
+        use_resolved_intensity_options: Whether resolved intensity options must
+            be forwarded explicitly to minimisation and dispatch.
+        cache_dir: Caller-supplied tuning cache directory, when present.
+        warnings: Concise fallback warnings emitted during resolution.
+    """
+
+    particle_mode: str
+    triton_block_mode: str
+    intensity_triton_blocks: str
+    requested_particles: int
+    requested_swarm_size: int
+    n_swarms: int
+    resolved_particles: int
+    resolved_swarm_size: int
+    particle_source: TuningSource
+    particle_result: ParticleTuningResult
+    triton_selection: TritonBlockSelection
+    tuning_performed: bool
+    use_resolved_intensity_options: bool
+    cache_dir: Path | str | None = None
+    warnings: tuple[str, ...] = ()
+
+    def apply_to_settings(self, settings: Settings) -> Settings:
+        """Return execution settings with resolved concrete values applied.
+
+        Particle population updates are applied only when a probe or cache
+        supplied the selection; fallbacks retain the configured population.
+        Resolved sample blocks are applied only in automatic sample-block mode,
+        and manual/default modes return the original settings object unchanged.
+        """
+        apply_particle = self.particle_source in (
+            TuningSource.PROBE,
+            TuningSource.CACHE,
+        )
+        apply_sample_block = self.triton_block_mode == "auto"
+        resolved_block = self.triton_selection.triton_block_s
+        if apply_particle and apply_sample_block:
+            return replace(
+                settings,
+                swarm_size=self.resolved_swarm_size,
+                triton_block_s=resolved_block,
+            )
+        if apply_particle:
+            return replace(settings, swarm_size=self.resolved_swarm_size)
+        if apply_sample_block:
+            return replace(settings, triton_block_s=resolved_block)
+        return settings
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a compact strict-JSON tuning summary for metadata and snapshots."""
+        particle = self.particle_result
+        selection = self.triton_selection
+        particle_summary: dict[str, Any] = {
+            "requested_mode": self.particle_mode,
+            "requested_particles": self.requested_particles,
+            "requested_swarm_size": self.requested_swarm_size,
+            "n_swarms": self.n_swarms,
+            "selected_particles": self.resolved_particles,
+            "selected_swarm_size": self.resolved_swarm_size,
+            "source": particle.provenance.source.value,
+            "cache_key": particle.provenance.cache_key,
+            "cache_age_seconds": _finite_or_none(particle.provenance.cache_age_seconds),
+            "fallback_reason": particle.provenance.fallback_reason,
+            "predicted_iteration_seconds": _finite_or_none(
+                particle.predicted_iteration_seconds
+            ),
+            "predicted_throughput": _finite_or_none(particle.predicted_throughput),
+            "peak_memory_bytes": particle.peak_memory_bytes,
+            "selected_measurement": _measurement_to_dict(particle.selected_measurement),
+            "measurements": _measurements_summary(particle.measurements),
+        }
+        family_summaries = {
+            family: _triton_result_to_dict(result)
+            for family, result in selection.results.items()
+        }
+        triton_summary: dict[str, Any] = {
+            "requested_modes": {
+                "triton_block_mode": self.triton_block_mode,
+                "intensity_triton_blocks": self.intensity_triton_blocks,
+            },
+            "triton_block_s": selection.triton_block_s,
+            "intensity_blocks": list(selection.intensity_blocks),
+            "fast_trig": selection.fast_trig,
+            "families": family_summaries,
+        }
+        return {
+            "requested_modes": {
+                "particle_count_mode": self.particle_mode,
+                "triton_block_mode": self.triton_block_mode,
+                "intensity_triton_blocks": self.intensity_triton_blocks,
+            },
+            "cache_dir_present": self.cache_dir is not None,
+            "cache_dir": None if self.cache_dir is None else str(self.cache_dir),
+            "tuning_performed": self.tuning_performed,
+            "particle": particle_summary,
+            "triton": triton_summary,
+            "warnings": list(self.warnings),
+        }
+
+
+def resolve_run_tuning(
+    structure: Crystal,
+    settings: Settings,
+    *,
+    device: torch.device | str | None = None,
+    use_multi_gpu: bool = False,
+    n_reflections: int | None = None,
+    profile: bool = False,
+    step: int = 1,
+    dtype: torch.dtype = torch.float32,
+    learning_rate: float | None = None,
+    mdb_file: str | None = None,
+    cache_dir: Path | str | None = None,
+    force_refresh: bool = False,
+    reporter: Reporter | None = None,
+) -> RunTuningResolution:
+    """Resolve automatic particle and Triton tuning once for a prepared run.
+
+    Manual particle and manual/default Triton modes perform no probe, tuner or
+    cache work. Automatic particle tuning validates a single CUDA context and
+    applies the selected population before Triton inputs are prepared.
+    Automatic Triton tuning resolves block sizes from the actual first-iteration
+    tensors; multi-GPU, CPU, reference and non-Triton runs return tested defaults
+    with fallback provenance without probing.
+
+    Args:
+        structure: Prepared GALLOP structure with data, Z-matrices and
+            restraints already attached.
+        settings: Frozen runtime settings with the requested tuning modes.
+        device: Optional resolved execution device override.
+        use_multi_gpu: Whether execution splits particles across CUDA devices.
+        n_reflections: Reflection subset size used by the run.
+        profile: Whether profile chi-squared is enabled.
+        step: Profile sampling step.
+        dtype: Floating-point dtype for the run.
+        learning_rate: Optional learning rate; defaults to ``settings.lr``.
+        mdb_file: Optional DASH Mogul distribution-bias file for initial
+            position sampling.
+        cache_dir: Optional caller-supplied tuning cache directory.
+        force_refresh: Ignore cached tuning entries and recompute.
+        reporter: Optional reporter receiving phase and warning callbacks.
+
+    Returns:
+        :class:`RunTuningResolution` with concrete values, typed tuning results
+        and a strict-JSON metadata summary.
+    """
+    resolved_device = _resolve_tuning_device(settings, device)
+    particle_mode = str(settings.particle_count_mode)
+    triton_mode = str(settings.triton_block_mode)
+    intensity_mode = str(settings.intensity_triton_blocks)
+    particle_auto = particle_mode == "auto_throughput"
+    triton_auto = triton_mode == "auto" or intensity_mode == "auto"
+    tuning_performed = particle_auto or triton_auto
+    n_swarms = int(settings.n_swarms)
+    requested_swarm_size = int(settings.swarm_size)
+    requested_particles = n_swarms * requested_swarm_size
+    warnings: list[str] = []
+    tune_device: torch.device | None = None
+    if particle_auto:
+        tune_device = validate_particle_tuning_context(settings, resolved_device)
+    if tuning_performed:
+        _report_phase(reporter, "tuning")
+
+    if particle_auto:
+        assert tune_device is not None
+        with _preserve_rng_state():
+            particle_result = tune_particle_count(
+                structure,
+                settings,
+                cache_dir=cache_dir,
+                requested_particles=requested_particles,
+                device=tune_device,
+                dtype=dtype,
+                n_reflections=n_reflections,
+                profile=profile,
+                step=step,
+                learning_rate=learning_rate,
+                force_refresh=force_refresh,
+            )
+        if particle_result.provenance.source is TuningSource.FALLBACK:
+            reason = (
+                particle_result.provenance.fallback_reason
+                or "particle throughput probe unavailable"
+            )
+            message = (
+                "Particle-count auto-tuning fell back to the configured population "
+                f"({n_swarms} x {requested_swarm_size}): {reason}"
+            )
+            warnings.append(message)
+            _warn(reporter, message)
+            resolved_particles = requested_particles
+            resolved_swarm_size = requested_swarm_size
+        else:
+            resolved_particles = int(particle_result.selected_particles)
+            selected_swarm_size = particle_result.selected_swarm_size
+            resolved_swarm_size = (
+                int(selected_swarm_size)
+                if selected_swarm_size is not None
+                else resolved_particles // n_swarms
+            )
+        particle_source = particle_result.provenance.source
+    else:
+        resolved_particles = requested_particles
+        resolved_swarm_size = requested_swarm_size
+        particle_source = TuningSource.MANUAL
+        particle_result = ParticleTuningResult(
+            selected_particles=requested_particles,
+            provenance=TuningProvenance(
+                source=TuningSource.MANUAL,
+                requested_mode=particle_mode,
+            ),
+            n_swarms=n_swarms,
+            selected_swarm_size=requested_swarm_size,
+        )
+
+    if particle_source in (TuningSource.PROBE, TuningSource.CACHE):
+        execution_settings = replace(settings, swarm_size=resolved_swarm_size)
+    else:
+        execution_settings = settings
+
+    fast_trig_default, default_blocks = _default_intensity_settings()
+    if triton_auto:
+        geometry_backend, intensity_backend = _resolved_backend_names(
+            structure, execution_settings, resolved_device
+        )
+        unavailable_reason = _triton_probe_unavailable_reason(
+            settings=execution_settings,
+            device=resolved_device,
+            use_multi_gpu=use_multi_gpu,
+            geometry_backend=geometry_backend,
+            intensity_backend=intensity_backend,
+            has_restraints=_has_restraints(structure, execution_settings),
+        )
+        if unavailable_reason is None:
+            try:
+                with _preserve_rng_state():
+                    with run_cache_scope():
+                        selection = _resolve_triton_selection_for_run(
+                            structure,
+                            execution_settings,
+                            device=resolved_device,
+                            n_reflections=n_reflections,
+                            profile=profile,
+                            step=step,
+                            dtype=dtype,
+                            learning_rate=learning_rate,
+                            mdb_file=mdb_file,
+                            fast_trig=fast_trig_default,
+                            cache_dir=cache_dir,
+                            force_refresh=force_refresh,
+                        )
+            except Exception as exc:
+                reason = (
+                    f"Triton block auto-tuning failed "
+                    f"({type(exc).__name__}: {exc}); using tested defaults"
+                )
+                selection = _synthetic_triton_selection(
+                    execution_settings,
+                    fast_trig=fast_trig_default,
+                    default_blocks=default_blocks,
+                    fallback_reason=reason,
+                )
+        else:
+            selection = _synthetic_triton_selection(
+                execution_settings,
+                fast_trig=fast_trig_default,
+                default_blocks=default_blocks,
+                fallback_reason=unavailable_reason,
+            )
+        for message in _triton_fallback_messages(selection):
+            warnings.append(message)
+            _warn(reporter, message)
+    else:
+        selection = _synthetic_triton_selection(
+            execution_settings,
+            fast_trig=fast_trig_default,
+            default_blocks=default_blocks,
+            fallback_reason=None,
+        )
+
+    return RunTuningResolution(
+        particle_mode=particle_mode,
+        triton_block_mode=triton_mode,
+        intensity_triton_blocks=intensity_mode,
+        requested_particles=requested_particles,
+        requested_swarm_size=requested_swarm_size,
+        n_swarms=n_swarms,
+        resolved_particles=resolved_particles,
+        resolved_swarm_size=resolved_swarm_size,
+        particle_source=particle_source,
+        particle_result=particle_result,
+        triton_selection=selection,
+        tuning_performed=tuning_performed,
+        use_resolved_intensity_options=intensity_mode == "auto",
+        cache_dir=cache_dir,
+        warnings=tuple(warnings),
+    )
+
+
+def prepare_tuning_for_request(
+    request: RunRequest,
+    *,
+    tuning_cache_dir: Path | str | None = None,
+    force_refresh: bool = False,
+    reporter: Reporter | None = None,
+) -> RunTuningResolution:
+    """Prepare tuning from a validated run request without running optimisation.
+
+    This helper builds the same structure, resolved device and settings that
+    Runner uses and resolves the tuning modes once. UI preflight validation can
+    call it directly to obtain concrete values and JSON provenance before
+    creating a run snapshot.
+
+    Args:
+        request: Validated programmatic run request.
+        tuning_cache_dir: Optional caller-supplied tuning cache directory.
+        force_refresh: Ignore cached tuning entries and recompute.
+        reporter: Optional reporter receiving phase and warning callbacks.
+
+    Returns:
+        :class:`RunTuningResolution` for the requested run context.
+    """
+    from gallop.api.runner import Runner
+
+    runner = Runner(
+        request,
+        reporter=reporter,
+        tuning_cache_dir=tuning_cache_dir,
+    )
+    return runner.prepare_tuning(force_refresh=force_refresh)
+
+
+def _resolve_tuning_device(
+    settings: Settings, device: torch.device | str | None
+) -> torch.device:
+    """Resolve an explicit device override or the configured run device."""
+    if device is not None:
+        return resolve_device(device)
+    if settings.device == "multi":
+        if (
+            settings.particle_division
+            and torch.cuda.is_available()
+            and torch.cuda.device_count() > 0
+        ):
+            return resolve_device(f"cuda:{int(settings.particle_division[0][0])}")
+        return resolve_device("cpu")
+    return resolve_device(settings.device)
+
+
+def _has_restraints(structure: Crystal, settings: Settings) -> bool:
+    """Return whether settings or the structure declare any restraints."""
+    return bool(
+        settings.restraints
+        or structure.distance_restraints
+        or structure.angle_restraints
+        or structure.torsion_restraints
+    )
+
+
+def _resolved_backend_names(
+    structure: Crystal,
+    settings: Settings,
+    device: torch.device,
+) -> tuple[str, str]:
+    """Resolve geometry and intensity backend tier names for the run context."""
+    metadata = resolved_backend_metadata(
+        settings,
+        is_cuda=device.type == "cuda",
+        triton_available=triton_available(),
+        has_restraints=_has_restraints(structure, settings),
+        strict=False,
+    )
+    return str(metadata["geometry_backend"]), str(metadata["intensities_backend"])
+
+
+def _triton_probe_unavailable_reason(
+    *,
+    settings: Settings,
+    device: torch.device,
+    use_multi_gpu: bool,
+    geometry_backend: str,
+    intensity_backend: str,
+    has_restraints: bool,
+) -> str | None:
+    """Return why automatic Triton probing must fall back, or None to probe."""
+    if use_multi_gpu or settings.device == "multi":
+        return (
+            "automatic Triton block tuning is not supported for multi-GPU runs; "
+            "using tested defaults"
+        )
+    if device.type != "cuda":
+        return (
+            "automatic Triton block tuning requires a CUDA device "
+            f"(resolved {device}); using tested defaults"
+        )
+    if not triton_available():
+        return (
+            "automatic Triton block tuning requires the Triton package; "
+            "using tested defaults"
+        )
+    if (
+        geometry_backend == Backend.FUSED.value
+        or intensity_backend == Backend.FUSED.value
+    ):
+        return None
+    if has_restraints:
+        restraint_request = parse_backend(settings.backend)
+        if restraint_request is Backend.FUSED or restraint_request is None:
+            return None
+    return "the fused Triton backend is not active for this run; using tested defaults"
+
+
+def _default_intensity_settings() -> tuple[bool, tuple[int, int, int, int]]:
+    """Return the process-default intensity trig mode and validated block tuple."""
+    try:
+        module = backend_state.load_backend_module("intensities_triton")
+        options = module.resolve_intensity_kernel_options()
+        blocks = tuple(int(value) for value in options.blocks)
+        if len(blocks) == 4:
+            return bool(options.fast_trig), (blocks[0], blocks[1], blocks[2], blocks[3])
+    except Exception:
+        logger.debug(
+            "using documented intensity block defaults because the fused "
+            "intensity module could not be queried",
+            exc_info=True,
+        )
+    return True, _DOCUMENTED_INTENSITY_BLOCKS
+
+
+def _synthetic_triton_selection(
+    settings: Settings,
+    *,
+    fast_trig: bool,
+    default_blocks: tuple[int, int, int, int],
+    fallback_reason: str | None,
+) -> TritonBlockSelection:
+    """Build a manual, default or fallback selection without probing or caching."""
+    sample_auto = settings.triton_block_mode == "auto"
+    intensity_auto = settings.intensity_triton_blocks == "auto"
+    sample_block = (
+        DEFAULT_SAMPLE_BLOCK_S if sample_auto else int(settings.triton_block_s)
+    )
+    default_sample = {"triton_block_s": DEFAULT_SAMPLE_BLOCK_S}
+    manual_sample = {"triton_block_s": int(settings.triton_block_s)}
+    if sample_auto:
+        sample_reason = (
+            fallback_reason
+            or "automatic Triton block tuning unavailable; using tested defaults"
+        )
+        sample_result = TritonBlockTuningResult(
+            block_sizes=default_sample,
+            provenance=TuningProvenance(
+                source=TuningSource.FALLBACK,
+                fallback_reason=sample_reason,
+                requested_mode="auto",
+            ),
+            kernel=SAMPLE_BLOCK_FAMILY,
+        )
+    else:
+        sample_reason = None
+        sample_result = TritonBlockTuningResult(
+            block_sizes=manual_sample,
+            provenance=TuningProvenance(
+                source=TuningSource.MANUAL,
+                requested_mode="manual",
+            ),
+            kernel=SAMPLE_BLOCK_FAMILY,
+        )
+    results: dict[str, TritonBlockTuningResult] = {SAMPLE_BLOCK_FAMILY: sample_result}
+    if sample_auto:
+        for family in (GEOMETRY_FAMILY, RESTRAINTS_FAMILY):
+            results[family] = TritonBlockTuningResult(
+                block_sizes=dict(default_sample),
+                provenance=TuningProvenance(
+                    source=TuningSource.FALLBACK,
+                    fallback_reason=sample_reason,
+                    requested_mode="auto",
+                ),
+                kernel=family,
+            )
+    intensity_family = intensity_family_name(fast_trig)
+    intensity_blocks = dict(
+        zip(INTENSITY_BLOCK_SIZE_NAMES, default_blocks, strict=True)
+    )
+    if intensity_auto:
+        intensity_reason = (
+            fallback_reason
+            or "automatic Triton block tuning unavailable; using tested defaults"
+        )
+        intensity_result = TritonBlockTuningResult(
+            block_sizes=intensity_blocks,
+            provenance=TuningProvenance(
+                source=TuningSource.FALLBACK,
+                fallback_reason=intensity_reason,
+                requested_mode="auto",
+            ),
+            kernel=intensity_family,
+        )
+    else:
+        intensity_result = TritonBlockTuningResult(
+            block_sizes=intensity_blocks,
+            provenance=TuningProvenance(
+                source=TuningSource.DEFAULT,
+                requested_mode="default",
+            ),
+            kernel=intensity_family,
+        )
+    results[intensity_family] = intensity_result
+    return TritonBlockSelection(
+        triton_block_s=sample_block,
+        intensity_blocks=default_blocks,
+        fast_trig=fast_trig,
+        triton_block_mode=str(settings.triton_block_mode),
+        intensity_triton_blocks=str(settings.intensity_triton_blocks),
+        results=results,
+        sample_block_result=sample_result,
+        intensity_result=intensity_result,
+    )
+
+
+def _resolve_triton_selection_for_run(
+    structure: Crystal,
+    settings: Settings,
+    *,
+    device: torch.device,
+    n_reflections: int | None,
+    profile: bool,
+    step: int,
+    dtype: torch.dtype,
+    learning_rate: float | None,
+    mdb_file: str | None,
+    fast_trig: bool,
+    cache_dir: Path | str | None,
+    force_refresh: bool,
+) -> TritonBlockSelection:
+    """Resolve Triton blocks using first-iteration inputs for the run population."""
+    overrides = MinimiseOverrides(
+        n_iterations=int(settings.n_LO_iters),
+        n_cooldown=int(settings.n_cooldown),
+        device=device,
+        dtype=dtype,
+        n_reflections=n_reflections,
+        learning_rate_schedule=settings.learning_rate_schedule,
+        b_bounds_1_cycle=None,
+        check_min=1,
+        optimizer=settings.optim,
+        verbose=False,
+        print_every=10,
+        learning_rate=learning_rate,
+        betas=None,
+        eps=1e-8,
+        loss=settings.loss,
+        start_time=None,
+        run=0,
+        torsion_shadowing=settings.torsion_shadowing,
+        Z_prime=settings.Z_prime,
+        mapping=False,
+        save_trajectories=False,
+        save_grad=False,
+        save_loss=False,
+        include_dw_factors=settings.include_dw_factors,
+        chisqd_solved=None,
+        use_progress_bar=False,
+        save_cif=False,
+        progress_callback=None,
+        use_restraints=None,
+        restraint_weight_type=settings.restraint_weight_type,
+        include_PO=settings.include_PO,
+        po_axis=settings.PO_axis,
+        notebook=False,
+        profile=profile,
+        step=step,
+    )
+    config = resolve_config(structure, settings, overrides)
+    swarm = Swarm(crystal=structure, settings=settings)
+    external, internal = swarm.get_initial_positions(mdb=mdb_file)
+    external_array = np.asarray(external)
+    internal_array = np.asarray(internal)
+    prepared = prepare_run(
+        structure,
+        config,
+        external=external_array,
+        internal=internal_array,
+        n_samples=int(external_array.shape[0]),
+    )
+    geometry_inputs = iteration_geometry_inputs(
+        prepared.tensors,
+        prepared.torsion_permutations,
+        config.model.Z_prime,
+    )
+    selection = resolve_triton_blocks(
+        geometry_inputs.tensors,
+        restraint_inputs=prepared.restraint_inputs,
+        asymmetric_frac_coords=None,
+        triton_block_s=int(settings.triton_block_s),
+        triton_block_mode=str(settings.triton_block_mode),
+        intensity_triton_blocks=str(settings.intensity_triton_blocks),
+        fast_trig=fast_trig,
+        atom_major=prepared.prefer_atom_major,
+        cache_dir=cache_dir,
+        force_refresh=force_refresh,
+    )
+    return selection
+
+
+def _triton_fallback_messages(selection: TritonBlockSelection) -> tuple[str, ...]:
+    """Return one concise warning for Triton fallback results, if any."""
+    reasons: list[str] = []
+    for result in selection.results.values():
+        if result.provenance.source is not TuningSource.FALLBACK:
+            continue
+        reason = (
+            result.provenance.fallback_reason
+            or "automatic Triton block tuning unavailable"
+        )
+        if reason not in reasons:
+            reasons.append(reason)
+    if not reasons:
+        return ()
+    return (
+        "Triton block auto-tuning fell back to tested defaults: " + "; ".join(reasons),
+    )
+
+
+def _report_phase(reporter: Reporter | None, phase: str) -> None:
+    """Forward a tuning phase transition when the reporter provides the hook."""
+    if reporter is None:
+        return
+    hook = getattr(reporter, "phase", None)
+    if callable(hook):
+        hook(phase)
+
+
+def _warn(reporter: Reporter | None, message: str) -> None:
+    """Send a non-fatal warning to the reporter or fall back to logging."""
+    if reporter is None:
+        logger.warning("%s", message)
+        return
+    reporter.warn(message)
+
+
+@contextmanager
+def _preserve_rng_state() -> Iterator[None]:
+    """Preserve Python, NumPy and PyTorch random state across tuning preparation."""
+    python_state = random.getstate()
+    numpy_state = np.random.get_state()
+    torch_state = torch.get_rng_state()
+    cuda_states = None
+    if torch.cuda.is_available():
+        try:
+            cuda_states = torch.cuda.get_rng_state_all()
+        except Exception:
+            cuda_states = None
+    try:
+        yield
+    finally:
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
+        torch.set_rng_state(torch_state)
+        if cuda_states is not None:
+            try:
+                torch.cuda.set_rng_state_all(cuda_states)
+            except Exception:
+                pass
+
+
+def _finite_or_none(value: float | None) -> float | None:
+    """Return a finite float or None so summaries never contain NaN or infinity."""
+    if value is None:
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _measurement_to_dict(
+    measurement: CandidateMeasurement | None,
+) -> dict[str, Any] | None:
+    """Return a strict-JSON summary for one candidate measurement."""
+    if measurement is None:
+        return None
+    return {
+        "candidate": int(measurement.candidate),
+        "throughput": _finite_or_none(measurement.throughput),
+        "step_time_seconds": _finite_or_none(measurement.step_time_seconds),
+        "predicted_iteration_seconds": _finite_or_none(
+            measurement.predicted_iteration_seconds
+        ),
+        "peak_memory_bytes": measurement.peak_memory_bytes,
+        "succeeded": bool(measurement.succeeded),
+        "failure_reason": measurement.failure_reason,
+    }
+
+
+def _measurements_summary(
+    measurements: tuple[CandidateMeasurement, ...],
+) -> dict[str, Any]:
+    """Return compact counts and candidate details for a measurement sequence."""
+    succeeded = sum(1 for item in measurements if item.succeeded)
+    return {
+        "count": len(measurements),
+        "succeeded": succeeded,
+        "failed": len(measurements) - succeeded,
+        "candidates": [_measurement_to_dict(item) for item in measurements],
+    }
+
+
+def _triton_result_to_dict(result: TritonBlockTuningResult) -> dict[str, Any]:
+    """Return a strict-JSON provenance summary for one Triton kernel family."""
+    selected_step = (
+        None
+        if result.selected_measurement is None
+        else result.selected_measurement.step_time_seconds
+    )
+    return {
+        "kernel": result.kernel,
+        "block_sizes": {
+            str(name): int(value) for name, value in result.block_sizes.items()
+        },
+        "source": result.provenance.source.value,
+        "requested_mode": result.provenance.requested_mode,
+        "cache_key": result.provenance.cache_key,
+        "cache_age_seconds": _finite_or_none(result.provenance.cache_age_seconds),
+        "fallback_reason": result.provenance.fallback_reason,
+        "selected_candidate": result.selected_candidate,
+        "selected_step_seconds": _finite_or_none(selected_step),
+        "predicted_step_seconds": _finite_or_none(result.predicted_step_seconds),
+        "predicted_iteration_seconds": _finite_or_none(
+            result.predicted_iteration_seconds
+        ),
+        "predicted_throughput": _finite_or_none(result.predicted_throughput),
+        "measurements": _measurements_summary(result.measurements),
+    }
+
+
+__all__ = [
+    "RunTuningResolution",
+    "prepare_tuning_for_request",
+    "resolve_run_tuning",
+]

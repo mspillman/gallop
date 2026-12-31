@@ -4,7 +4,7 @@ Calculates PXRD intensities given fractional atomic coordinates.
 
 import logging
 import math
-from typing import cast
+from typing import Any, cast
 
 import torch
 from torch import Tensor
@@ -174,6 +174,8 @@ def calculate_intensities(
     backend: str | None = None,
     allow_compile: bool = True,
     compile_mode: str = "default",
+    intensity_block_sizes: tuple[int, int, int, int] | None = None,
+    intensity_fast_trig: bool | None = None,
 ) -> Tensor:
     """Calculate PXRD intensities for a typed input container and coordinates.
 
@@ -201,6 +203,10 @@ def calculate_intensities(
             ``tests/baselines/compile_vs_reference.json`` for the timings.
         allow_compile: Whether the compile tier may be used.
         compile_mode: ``torch.compile`` mode for the compile tier.
+        intensity_block_sizes: Optional resolved four-block tuple for the fused
+            Triton intensity kernels. ``None`` keeps process defaults.
+        intensity_fast_trig: Optional resolved fast-trig mode for the fused
+            Triton intensity kernels. ``None`` keeps process defaults.
 
     Returns:
         Tensor of calculated intensities with shape
@@ -251,19 +257,44 @@ def calculate_intensities(
     # avoid materialising the (n_samples, n_refl, n_atoms) tensor at all, which
     # is what limits the compiled backward in particular.
     if want_triton:
+
+        def execute_fused_intensities(module: Any) -> Tensor:
+            """Execute the fused intensity wrapper with optional resolved kernel options."""
+            if intensity_block_sizes is None and intensity_fast_trig is None:
+                return cast(
+                    Tensor,
+                    module.calculate_intensities(
+                        asymmetric_frac_coords,
+                        hkl,
+                        intensity_calc_prefix_fs,
+                        affine_matrices,
+                        centrosymmetric,
+                        coords_sample_major=coords_sample_major,
+                    ),
+                )
+            kernel_options = module.resolve_intensity_kernel_options(
+                fast_trig=intensity_fast_trig,
+                blocks=intensity_block_sizes,
+            )
+            return cast(
+                Tensor,
+                module.calculate_intensities(
+                    asymmetric_frac_coords,
+                    hkl,
+                    intensity_calc_prefix_fs,
+                    affine_matrices,
+                    centrosymmetric,
+                    coords_sample_major=coords_sample_major,
+                    kernel_options=kernel_options,
+                ),
+            )
+
         executed, fused_out = backend_state.execute_fused_tier(
             BackendDomain.INTENSITIES,
             explicit_fused=requested_backend is backends.Backend.FUSED,
             unavailable_label="fused intensity backend",
             load=lambda: backend_state.load_backend_module("intensities_triton"),
-            execute=lambda module: module.calculate_intensities(
-                asymmetric_frac_coords,
-                hkl,
-                intensity_calc_prefix_fs,
-                affine_matrices,
-                centrosymmetric,
-                coords_sample_major=coords_sample_major,
-            ),
+            execute=execute_fused_intensities,
             logger=logger,
             import_failure_log=(
                 "fused intensity kernels unavailable (%s); using the next tier"

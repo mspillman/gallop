@@ -93,6 +93,8 @@ class BackendPolicy:
     triton_block_s: int
     triton_block_mode: str
     intensity_triton_blocks: str
+    intensity_block_sizes: tuple[int, int, int, int] | None = None
+    intensity_fast_trig: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +146,8 @@ class MinimiseOverrides:
     notebook: bool
     profile: bool
     step: int
+    intensity_block_sizes: tuple[int, int, int, int] | None = None
+    intensity_fast_trig: bool | None = None
 
 
 def _resolve_device(
@@ -307,6 +311,8 @@ def resolve_config(
         triton_block_s=settings.triton_block_s,
         triton_block_mode=settings.triton_block_mode,
         intensity_triton_blocks=settings.intensity_triton_blocks,
+        intensity_block_sizes=overrides.intensity_block_sizes,
+        intensity_fast_trig=overrides.intensity_fast_trig,
     )
     return MinimiseConfig(
         optimiser=optimiser,

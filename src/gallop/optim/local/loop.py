@@ -77,6 +77,8 @@ def intensity_stage(
         backend=config.backend.intensity_backend,
         allow_compile=config.backend.allow_compile,
         compile_mode=config.backend.compile_mode,
+        intensity_block_sizes=config.backend.intensity_block_sizes,
+        intensity_fast_trig=config.backend.intensity_fast_trig,
     )
 
 

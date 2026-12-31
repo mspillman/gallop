@@ -108,6 +108,8 @@ def _base_overrides(**overrides: Any) -> MinimiseOverrides:
         "notebook": False,
         "profile": False,
         "step": 1,
+        "intensity_block_sizes": None,
+        "intensity_fast_trig": None,
     }
     params.update(overrides)
     return MinimiseOverrides(**params)
@@ -217,6 +219,8 @@ def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> 
             verbose=True,
             print_every=5,
             save_cif=True,
+            intensity_block_sizes=(32, 8, 64, 4),
+            intensity_fast_trig=False,
         ),
     )
     assert config.backend.geometry_backend == "fused"
@@ -227,6 +231,8 @@ def test_resolve_config_sections_capture_backend_device_and_mapping_policy() -> 
     assert config.backend.triton_block_s == 32
     assert config.backend.triton_block_mode == "auto"
     assert config.backend.intensity_triton_blocks == "auto"
+    assert config.backend.intensity_block_sizes == (32, 8, 64, 4)
+    assert config.backend.intensity_fast_trig is False
     assert config.model.device == torch.device("cpu")
     assert config.model.dtype is torch.float64
     assert config.model.mapping is True
@@ -544,6 +550,50 @@ def test_asymmetric_and_intensities_passes_explicit_layout_without_retry(
     assert intensity_calls[0]["coords_sample_major"] is False
     assert coords.shape == (2, 1, 3)
     assert calculated.shape == (2, 3)
+
+
+def test_intensity_stage_forwards_resolved_kernel_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolved intensity blocks and fast-trig reach the core intensity dispatcher."""
+    calls: list[dict[str, Any]] = []
+
+    def fake_intensities(
+        inputs: object, asymmetric_frac_coords: torch.Tensor, **kwargs: Any
+    ) -> torch.Tensor:
+        """Record resolved intensity arguments and return fixed intensities."""
+        del inputs, asymmetric_frac_coords
+        calls.append(kwargs)
+        return torch.ones((2, 3))
+
+    monkeypatch.setattr(
+        local_loop.intensities, "calculate_intensities", fake_intensities
+    )
+    config = _base_config(
+        intensity_block_sizes=(32, 8, 64, 4),
+        intensity_fast_trig=False,
+    )
+    result = local_loop.intensity_stage(_inputs(), torch.zeros((2, 1, 3)), config)
+    assert result.shape == (2, 3)
+    assert calls[0]["intensity_block_sizes"] == (32, 8, 64, 4)
+    assert calls[0]["intensity_fast_trig"] is False
+
+    default_calls: list[dict[str, Any]] = []
+
+    def record_default_intensities(
+        inputs: object, asymmetric_frac_coords: torch.Tensor, **kwargs: Any
+    ) -> torch.Tensor:
+        """Record default intensity arguments and return fixed intensities."""
+        del inputs, asymmetric_frac_coords
+        default_calls.append(kwargs)
+        return torch.ones((2, 3))
+
+    monkeypatch.setattr(
+        local_loop.intensities, "calculate_intensities", record_default_intensities
+    )
+    local_loop.intensity_stage(_inputs(), torch.zeros((2, 1, 3)), _base_config())
+    assert default_calls[0]["intensity_block_sizes"] is None
+    assert default_calls[0]["intensity_fast_trig"] is None
 
 
 def test_intensities_to_chisqd_uses_intensity_or_profile_formula() -> None:

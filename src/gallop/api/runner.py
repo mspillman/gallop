@@ -21,6 +21,10 @@ from gallop.api.metadata import (
 )
 from gallop.api.multigpu import MultiGpuBackend
 from gallop.api.results import RunResult, run_settings_to_settings
+from gallop.api.run_tuning import (
+    RunTuningResolution,
+    resolve_run_tuning,
+)
 from gallop.api.runner_devices import cuda_arch, triton_version
 from gallop.api.runner_models import LearningRateSweep as LearningRateSweep
 from gallop.api.runner_models import NullReporter as NullReporter
@@ -58,11 +62,15 @@ class Runner:
         self,
         request: RunRequest,
         reporter: Reporter | None = None,
+        tuning_cache_dir: Path | str | None = None,
     ) -> None:
         """Validate the request, construct the structure and resolve run settings."""
         self.request = request
         self.reporter: Reporter = reporter if reporter is not None else NullReporter()
         self.settings: Settings = run_settings_to_settings(request.settings)
+        self._base_settings: Settings = self.settings
+        self.tuning_cache_dir: Path | str | None = tuning_cache_dir
+        self.tuning_resolution: RunTuningResolution | None = None
         self.structure: Crystal = self._build_structure()
         self.swarm: Swarm | None = None
         self.device: torch.device = self._resolve_device()
@@ -135,6 +143,55 @@ class Runner:
         )
         values = chisqd_core.get_chisqd(inputs)
         del inputs, values
+
+    def prepare_tuning(self, force_refresh: bool = False) -> RunTuningResolution:
+        """Resolve automatic tuning once and return the concrete run resolution.
+
+        The method is idempotent: repeated calls return the cached resolution
+        unless ``force_refresh`` requests a fresh probe. Manual and default
+        modes perform no probe or cache work and leave settings unchanged.
+
+        Args:
+            force_refresh: Ignore cached tuning results and recompute.
+
+        Returns:
+            Typed :class:`RunTuningResolution` with concrete values and JSON
+            provenance recorded in ``metadata['tuning']``.
+        """
+        if self.tuning_resolution is not None and not force_refresh:
+            return self.tuning_resolution
+        if self.tuning_resolution is None:
+            self._base_settings = self.settings
+        resolution = resolve_run_tuning(
+            self.structure,
+            self._base_settings,
+            device=self.device,
+            use_multi_gpu=self.use_multi_gpu,
+            n_reflections=self.n_reflections,
+            profile=self.request.profile,
+            step=self.request.step,
+            dtype=torch.float32,
+            learning_rate=self._base_settings.lr,
+            mdb_file=self.request.mdb_file,
+            cache_dir=self.tuning_cache_dir,
+            force_refresh=force_refresh,
+            reporter=self.reporter,
+        )
+        self.tuning_resolution = resolution
+        self.settings = resolution.apply_to_settings(self._base_settings)
+        self.metadata["tuning"] = resolution.to_dict()
+        return resolution
+
+    def _intensity_override_kwargs(self) -> dict[str, Any]:
+        """Return resolved intensity kernel kwargs for calls that support them."""
+        resolution = self.tuning_resolution
+        if resolution is None or not resolution.use_resolved_intensity_options:
+            return {}
+        selection = resolution.triton_selection
+        return {
+            "intensity_block_sizes": selection.intensity_blocks,
+            "intensity_fast_trig": selection.fast_trig,
+        }
 
     def _resolve_device(self) -> torch.device:
         """Resolve the configured run device into a concrete torch device.
@@ -293,6 +350,7 @@ class Runner:
                 use_progress_bar=False,
                 verbose=False,
                 progress_callback=self._report_local_progress,
+                **self._intensity_override_kwargs(),
             )
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -378,10 +436,12 @@ class Runner:
             use_progress_bar=self.request.use_progress_bar,
             verbose=self.request.verbose,
             progress_callback=self._report_local_progress,
+            **self._intensity_override_kwargs(),
         )
 
     def run(self) -> RunResult:
         """Execute all configured GALLOP runs and iterations and return the last result."""
+        self.prepare_tuning()
         if self.settings.seed != -1:
             seed_everything(self.settings.seed, change_backend=False)
         self.results = []

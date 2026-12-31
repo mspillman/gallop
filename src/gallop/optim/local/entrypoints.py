@@ -69,6 +69,8 @@ def find_learning_rate(
     use_progress_bar: bool = True,
     verbose: bool = False,
     progress_callback: Callable[[int, int, float], None] | None = None,
+    intensity_block_sizes: tuple[int, int, int, int] | None = None,
+    intensity_fast_trig: bool | None = None,
 ) -> LearningRateSweep:
     """Sweep a log-spaced range of learning rates and return the best trial.
 
@@ -98,6 +100,10 @@ def find_learning_rate(
         use_progress_bar: Show the trial progress bar.
         verbose: Enable verbose local-minimiser logging.
         progress_callback: Optional per-iteration callback for UI progress.
+        intensity_block_sizes: Optional resolved intensity Triton block tuple
+            forwarded to each trial minimisation.
+        intensity_fast_trig: Optional resolved fast-trig flag forwarded to each
+            trial minimisation.
 
     Returns:
         Named record with trial rates, losses, multiplication factor and
@@ -129,6 +135,8 @@ def find_learning_rate(
         dtype=dtype,
         profile=profile,
         step=step,
+        intensity_block_sizes=intensity_block_sizes,
+        intensity_fast_trig=intensity_fast_trig,
     )
     losses = result.losses
     if losses is None:
@@ -206,6 +214,8 @@ def minimise(
     profile: bool = False,
     step: int = 1,
     settings: Settings | None = None,
+    intensity_block_sizes: tuple[int, int, int, int] | None = None,
+    intensity_fast_trig: bool | None = None,
 ) -> RunResult:
     """
     Main minimiser function used by GALLOP. Take a set of input external and
@@ -364,6 +374,11 @@ def minimise(
         settings (Settings, optional): Frozen runtime settings supplying
             defaults for all settings-backed options. Defaults to
             ``Settings()``.
+        intensity_block_sizes (tuple[int, int, int, int], optional): Resolved
+            intensity Triton block tuple forwarded to the fused intensity
+            dispatcher. ``None`` keeps process defaults.
+        intensity_fast_trig (bool, optional): Resolved fast-trig selector for
+            the fused intensity dispatcher. ``None`` keeps process defaults.
 
     Returns:
         RunResult containing the optimised external and internal degrees of
@@ -406,6 +421,8 @@ def minimise(
         notebook=notebook,
         profile=profile,
         step=step,
+        intensity_block_sizes=intensity_block_sizes,
+        intensity_fast_trig=intensity_fast_trig,
     )
     run_settings = settings if settings is not None else Settings()
     config = resolve_config(crystal, run_settings, overrides)
