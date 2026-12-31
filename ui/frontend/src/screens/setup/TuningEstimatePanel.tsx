@@ -3,6 +3,8 @@ import { Badge, Banner, Button, Card, IssueList } from '../../components/ui';
 import type { Issue, TuningMeasurement, TuningResolution } from '../../types';
 import {
   formatCacheAge,
+  formatParticlePopulation,
+  formatParticleResolution,
   formatPeakMemory,
   formatThroughput,
   formatTuningSeconds,
@@ -20,9 +22,9 @@ import { classNames, formatCompact } from '../../utils';
 
 const LIMITATION_NOTES = [
   'Automatic particle-count tuning requires a single CUDA device; CPU and multi-GPU runs are blocked by validation and must use Manual mode.',
-  'Auto population keeps n_swarms fixed and derives swarm_size; it does not change internal step chunking and does not tune multi-GPU splits.',
-  'Triton block auto-tuning measures fused CUDA kernels. On CPU, reference backends or unsupported hardware it falls back to tested defaults with a warning.',
-  'Manual particle and Triton values always win: manual mode performs no probe and applies no override.',
+  'Auto population keeps particles per swarm (swarm_size) fixed and selects the number of swarms (n_swarms) in whole-swarm multiples; it does not change internal step chunking and does not tune multi-GPU splits.',
+  'Triton block auto-tuning is the default and measures fused CUDA kernels. On CPU, reference backends or unsupported hardware it falls back to tested defaults with a warning.',
+  'Manual particle and Triton values always win: manual modes perform no probe and apply no override.',
 ];
 
 function selectedMeasurementCandidate(measurement: TuningMeasurement | null): number | null {
@@ -140,24 +142,39 @@ export function TuningResolutionDetails({
         </div>
         {!isAutoParticleMode(particle.requested_mode) && (
           <Banner severity="info" title="Manual particle count">
-            No population override occurs in manual mode: {formatCompact(particle.requested_particles)} particles (
-            {particle.requested_swarm_size} per swarm × {particle.n_swarms} swarms) are used.
+            No population override occurs in manual mode:{' '}
+            {formatParticlePopulation(
+              particle.requested_particles,
+              particle.requested_swarm_size,
+              particle.requested_n_swarms,
+            )}{' '}
+            are used.
           </Banner>
         )}
         <dl className="review-dl tuning-dl">
           <div>
             <dt>Requested</dt>
             <dd className="mono">
-              {formatCompact(particle.requested_particles)} total · {particle.requested_swarm_size} per swarm ×{' '}
-              {particle.n_swarms} swarms
+              {formatParticlePopulation(
+                particle.requested_particles,
+                particle.requested_swarm_size,
+                particle.requested_n_swarms,
+              )}
             </dd>
           </div>
           <div>
             <dt>Selected</dt>
             <dd className="mono">
-              {formatCompact(particle.selected_particles)} total · {particle.selected_swarm_size} per swarm ×{' '}
-              {particle.n_swarms} swarms
+              {formatParticlePopulation(
+                particle.selected_particles,
+                particle.selected_swarm_size,
+                particle.selected_n_swarms,
+              )}
             </dd>
+          </div>
+          <div>
+            <dt>Resolution</dt>
+            <dd className="mono">{formatParticleResolution(particle)}</dd>
           </div>
           <div>
             <dt>Source</dt>
@@ -307,8 +324,8 @@ export function TuningEstimatePanel({
   const response = current ? tuningEstimate.response : null;
   const settings = draft.settings ?? {};
   const particleMode = settings.pso?.particle_count_mode ?? 'manual';
-  const tritonBlockMode = settings.backend?.triton_block_mode ?? 'manual';
-  const intensityMode = settings.backend?.intensity_triton_blocks ?? 'default';
+  const tritonBlockMode = settings.backend?.triton_block_mode ?? 'auto';
+  const intensityMode = settings.backend?.intensity_triton_blocks ?? 'auto';
   const autoRequested = isAutoParticleMode(particleMode) || isAutoTritonRequested(tritonBlockMode, intensityMode);
   const tuningIssues: Issue[] = (validation?.issues ?? []).filter((issue) =>
     ['particle_tuning_unsupported', 'triton_auto_fallback'].includes(issue.code),

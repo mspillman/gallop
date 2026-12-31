@@ -190,11 +190,12 @@ describe('ReviewStep acknowledgements and queue notice', () => {
         tuning_performed: true,
         particle: {
           requested_mode: 'auto_throughput',
-          requested_particles: 200,
+          requested_n_swarms: 2,
           requested_swarm_size: 100,
-          n_swarms: 2,
+          requested_particles: 200,
+          selected_n_swarms: 4,
+          selected_swarm_size: 100,
           selected_particles: 400,
-          selected_swarm_size: 200,
           source: 'cache',
           cache_key: 'learned-key',
           cache_age_seconds: 60,
@@ -251,7 +252,7 @@ describe('ReviewStep acknowledgements and queue notice', () => {
       />,
     );
 
-    expect(await screen.findByText(/400 total · 200 per swarm/)).toBeTruthy();
+    expect(await screen.findByText('400 total · 100 per swarm × 4 swarms')).toBeTruthy();
     expect(screen.getAllByText('Cache').length).toBeGreaterThan(0);
     expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
     expect(screen.getByText(/Manual particle and Triton values always win/)).toBeTruthy();

@@ -242,7 +242,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "pso.n_swarms": {
         "label": "Swarms",
-        "description": "Number of independent particle sub-swarms.",
+        "description": "Number of independent particle sub-swarms. Automatic particle-count mode treats this as the requested starting count and selects the resolved number of swarms while keeping particles per swarm fixed.",
         "level": "standard",
         "kind": "int",
         "min": 1,
@@ -250,7 +250,7 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "pso.swarm_size": {
         "label": "Particles per swarm",
-        "description": "Particles in each sub-swarm. Total particles = swarms × particles per swarm.",
+        "description": "Particles in each sub-swarm. Total particles = swarms × particles per swarm. Automatic particle-count mode keeps this value fixed and chooses the number of swarms in whole-swarm multiples.",
         "level": "standard",
         "kind": "int",
         "min": 1,
@@ -387,14 +387,14 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "pso.particle_count_mode": {
         "label": "Particle count mode",
-        "description": "How the particle count is chosen: Manual uses the configured swarm size; Auto measures throughput for this structure and device and selects a count. Manual is the default.",
+        "description": "How the particle population is chosen: Manual uses the configured swarms and particles per swarm; Auto measures throughput for this structure and device, keeps particles per swarm fixed and selects the number of swarms. Manual is the default.",
         "level": "advanced",
         "kind": "enum",
         "options": ["manual", "auto_throughput"],
     },
     "pso.auto_max_particles": {
         "label": "Maximum particles for auto mode",
-        "description": "Upper bound on total particles when the particle count mode is automatic. Use 0 for no limit.",
+        "description": "Upper bound on total particles when the particle count mode is automatic; automatic selection is floored to a whole multiple of the fixed particles per swarm. Use 0 for no limit.",
         "level": "advanced",
         "kind": "int",
         "min": 0,
@@ -449,14 +449,14 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "backend.triton_block_mode": {
         "label": "Triton block size mode",
-        "description": "How the sample block size for fused geometry, restraint and Z-matrix Triton kernels is set: Manual uses the configured Triton block size; Auto selects a block size for this structure and device. Manual is the default.",
+        "description": "How the sample block size for fused geometry, restraint and Z-matrix Triton kernels is set: Auto selects a block size for this structure and device and is the default; Manual uses the configured Triton block size.",
         "level": "expert",
         "kind": "enum",
         "options": ["manual", "auto"],
     },
     "backend.intensity_triton_blocks": {
         "label": "Intensity Triton block sizes",
-        "description": "How tile block sizes for intensity Triton kernels are set: Default uses the tested constants; Auto selects block sizes for this structure and device.",
+        "description": "How tile block sizes for intensity Triton kernels are set: Auto selects block sizes for this structure and device and is the default; Default uses the tested constants.",
         "level": "expert",
         "kind": "enum",
         "options": ["default", "auto"],

@@ -75,12 +75,11 @@ class RunTuningResolution:
         particle_mode: Requested particle-count mode.
         triton_block_mode: Requested sample-block mode.
         intensity_triton_blocks: Requested intensity-block mode.
-        requested_particles: Configured total particle count.
-        requested_swarm_size: Configured particles per swarm.
-        n_swarms: Fixed PSO swarm count.
-        resolved_particles: Effective total particle count for execution.
-        resolved_swarm_size: Effective particles per swarm for execution.
-        particle_source: How the effective particle count was resolved.
+        requested_n_swarms: Configured number of PSO swarms before tuning.
+        requested_swarm_size: Configured fixed particles per swarm.
+        resolved_n_swarms: Effective number of PSO swarms for execution.
+        resolved_swarm_size: Effective fixed particles per swarm for execution.
+        particle_source: How the effective particle population was resolved.
         particle_result: Typed particle tuning result, including measurements.
         triton_selection: Concrete Triton block selection and per-family results.
         tuning_performed: Whether any automatic mode required resolution work.
@@ -93,10 +92,9 @@ class RunTuningResolution:
     particle_mode: str
     triton_block_mode: str
     intensity_triton_blocks: str
-    requested_particles: int
+    requested_n_swarms: int
     requested_swarm_size: int
-    n_swarms: int
-    resolved_particles: int
+    resolved_n_swarms: int
     resolved_swarm_size: int
     particle_source: TuningSource
     particle_result: ParticleTuningResult
@@ -106,13 +104,25 @@ class RunTuningResolution:
     cache_dir: Path | str | None = None
     warnings: tuple[str, ...] = ()
 
+    @property
+    def requested_particles(self) -> int:
+        """Return the configured total particle count before tuning."""
+        return self.requested_n_swarms * self.requested_swarm_size
+
+    @property
+    def resolved_particles(self) -> int:
+        """Return the effective total particle count for execution."""
+        return self.resolved_n_swarms * self.resolved_swarm_size
+
     def apply_to_settings(self, settings: Settings) -> Settings:
         """Return execution settings with resolved concrete values applied.
 
         Particle population updates are applied only when a probe or cache
         supplied the selection; fallbacks retain the configured population.
-        Resolved sample blocks are applied only in automatic sample-block mode,
-        and manual/default modes return the original settings object unchanged.
+        Automatic population resolution selects ``n_swarms`` while keeping
+        ``swarm_size`` fixed. Resolved sample blocks are applied only in
+        automatic sample-block mode, and manual/default modes return the
+        original settings object unchanged.
         """
         apply_particle = self.particle_source in (
             TuningSource.PROBE,
@@ -123,11 +133,16 @@ class RunTuningResolution:
         if apply_particle and apply_sample_block:
             return replace(
                 settings,
+                n_swarms=self.resolved_n_swarms,
                 swarm_size=self.resolved_swarm_size,
                 triton_block_s=resolved_block,
             )
         if apply_particle:
-            return replace(settings, swarm_size=self.resolved_swarm_size)
+            return replace(
+                settings,
+                n_swarms=self.resolved_n_swarms,
+                swarm_size=self.resolved_swarm_size,
+            )
         if apply_sample_block:
             return replace(settings, triton_block_s=resolved_block)
         return settings
@@ -138,11 +153,12 @@ class RunTuningResolution:
         selection = self.triton_selection
         particle_summary: dict[str, Any] = {
             "requested_mode": self.particle_mode,
-            "requested_particles": self.requested_particles,
+            "requested_n_swarms": self.requested_n_swarms,
             "requested_swarm_size": self.requested_swarm_size,
-            "n_swarms": self.n_swarms,
-            "selected_particles": self.resolved_particles,
+            "requested_particles": self.requested_particles,
+            "selected_n_swarms": self.resolved_n_swarms,
             "selected_swarm_size": self.resolved_swarm_size,
+            "selected_particles": self.resolved_particles,
             "source": particle.provenance.source.value,
             "cache_key": particle.provenance.cache_key,
             "cache_age_seconds": _finite_or_none(particle.provenance.cache_age_seconds),
@@ -237,9 +253,9 @@ def resolve_run_tuning(
     particle_auto = particle_mode == "auto_throughput"
     triton_auto = triton_mode == "auto" or intensity_mode == "auto"
     tuning_performed = particle_auto or triton_auto
-    n_swarms = int(settings.n_swarms)
+    requested_n_swarms = int(settings.n_swarms)
     requested_swarm_size = int(settings.swarm_size)
-    requested_particles = n_swarms * requested_swarm_size
+    requested_particles = requested_n_swarms * requested_swarm_size
     warnings: list[str] = []
     tune_device: torch.device | None = None
     if particle_auto:
@@ -254,7 +270,7 @@ def resolve_run_tuning(
                 structure,
                 settings,
                 cache_dir=cache_dir,
-                requested_particles=requested_particles,
+                requested_n_swarms=requested_n_swarms,
                 device=tune_device,
                 dtype=dtype,
                 n_reflections=n_reflections,
@@ -270,23 +286,21 @@ def resolve_run_tuning(
             )
             message = (
                 "Particle-count auto-tuning fell back to the configured population "
-                f"({n_swarms} x {requested_swarm_size}): {reason}"
+                f"({requested_n_swarms} swarms x {requested_swarm_size} particles per swarm): "
+                f"{reason}"
             )
             warnings.append(message)
             _warn(reporter, message)
-            resolved_particles = requested_particles
+            resolved_n_swarms = requested_n_swarms
             resolved_swarm_size = requested_swarm_size
         else:
-            resolved_particles = int(particle_result.selected_particles)
-            selected_swarm_size = particle_result.selected_swarm_size
-            resolved_swarm_size = (
-                int(selected_swarm_size)
-                if selected_swarm_size is not None
-                else resolved_particles // n_swarms
+            resolved_n_swarms, resolved_swarm_size = _resolved_swarm_population(
+                particle_result,
+                fallback_swarm_size=requested_swarm_size,
             )
         particle_source = particle_result.provenance.source
     else:
-        resolved_particles = requested_particles
+        resolved_n_swarms = requested_n_swarms
         resolved_swarm_size = requested_swarm_size
         particle_source = TuningSource.MANUAL
         particle_result = ParticleTuningResult(
@@ -295,12 +309,16 @@ def resolve_run_tuning(
                 source=TuningSource.MANUAL,
                 requested_mode=particle_mode,
             ),
-            n_swarms=n_swarms,
+            n_swarms=requested_n_swarms,
             selected_swarm_size=requested_swarm_size,
         )
 
     if particle_source in (TuningSource.PROBE, TuningSource.CACHE):
-        execution_settings = replace(settings, swarm_size=resolved_swarm_size)
+        execution_settings = replace(
+            settings,
+            n_swarms=resolved_n_swarms,
+            swarm_size=resolved_swarm_size,
+        )
     else:
         execution_settings = settings
 
@@ -368,10 +386,9 @@ def resolve_run_tuning(
         particle_mode=particle_mode,
         triton_block_mode=triton_mode,
         intensity_triton_blocks=intensity_mode,
-        requested_particles=requested_particles,
+        requested_n_swarms=requested_n_swarms,
         requested_swarm_size=requested_swarm_size,
-        n_swarms=n_swarms,
-        resolved_particles=resolved_particles,
+        resolved_n_swarms=resolved_n_swarms,
         resolved_swarm_size=resolved_swarm_size,
         particle_source=particle_source,
         particle_result=particle_result,
@@ -414,6 +431,34 @@ def prepare_tuning_for_request(
         tuning_cache_dir=tuning_cache_dir,
     )
     return runner.prepare_tuning(force_refresh=force_refresh)
+
+
+def _resolved_swarm_population(
+    particle_result: ParticleTuningResult,
+    *,
+    fallback_swarm_size: int,
+) -> tuple[int, int]:
+    """Return consistent resolved (n_swarms, fixed swarm_size) from a tuning result."""
+    selected_particles = int(particle_result.selected_particles)
+    selected_swarm_size = particle_result.selected_swarm_size
+    swarm_size = (
+        fallback_swarm_size if selected_swarm_size is None else int(selected_swarm_size)
+    )
+    if swarm_size <= 0 or selected_particles % swarm_size != 0:
+        raise ValueError(
+            "particle tuning result selected_particles must be a positive multiple "
+            "of swarm_size"
+        )
+    derived_swarms = selected_particles // swarm_size
+    if (
+        particle_result.n_swarms is not None
+        and int(particle_result.n_swarms) != derived_swarms
+    ):
+        raise ValueError(
+            "particle tuning result n_swarms is inconsistent with selected_particles "
+            "and selected_swarm_size"
+        )
+    return derived_swarms, swarm_size
 
 
 def _resolve_tuning_device(

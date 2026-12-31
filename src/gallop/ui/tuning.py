@@ -31,13 +31,20 @@ def build_settings_summary(
     """Build the snapshot settings summary from requested or resolved settings."""
     n_swarms = int(settings.pso.n_swarms)
     swarm_size = int(settings.pso.swarm_size)
+    total_particles = n_swarms * swarm_size
     return {
         "n_GALLOP_runs": int(settings.run.n_GALLOP_runs),
         "n_GALLOP_iters": int(settings.run.n_GALLOP_iters),
         "n_LO_iters": int(settings.optimiser.n_LO_iters),
         "swarms": n_swarms,
         "swarm_size": swarm_size,
-        "total_particles": n_swarms * swarm_size,
+        "total_particles": total_particles,
+        "requested_swarms": n_swarms,
+        "resolved_swarms": n_swarms,
+        "requested_swarm_size": swarm_size,
+        "requested_total_particles": total_particles,
+        "resolved_swarm_size": swarm_size,
+        "resolved_total_particles": total_particles,
         "optimiser": settings.optimiser.optim.value,
         "find_lr": bool(settings.optimiser.find_lr),
         "lr": float(settings.optimiser.lr),
@@ -62,9 +69,11 @@ def apply_tuning_to_settings_summary(
 ) -> None:
     """Apply resolved tuning values to a settings summary, preserving requested modes.
 
-    Top-level ``swarm_size``/``total_particles``/``triton_block_s`` become the
-    effective resolved values, while ``requested_*`` keys and requested mode
-    strings remain explicit provenance for snapshots and Review screens.
+    Top-level ``swarms``/``swarm_size``/``total_particles``/``triton_block_s``
+    become the effective resolved values, while ``requested_*`` keys and
+    requested mode strings remain explicit provenance for snapshots and Review
+    screens. Automatic particle resolution selects ``n_swarms`` while keeping
+    ``swarm_size`` fixed.
     """
     if not isinstance(tuning, Mapping):
         return
@@ -81,16 +90,23 @@ def apply_tuning_to_settings_summary(
             if isinstance(value, str):
                 summary[key] = value
     if isinstance(particle, Mapping):
+        requested_swarms = particle.get("requested_n_swarms")
+        selected_swarms = particle.get("selected_n_swarms")
         requested_swarm = particle.get("requested_swarm_size")
         requested_particles = particle.get("requested_particles")
         selected_swarm = particle.get("selected_swarm_size")
         selected_particles = particle.get("selected_particles")
+        if isinstance(requested_swarms, int) and not isinstance(requested_swarms, bool):
+            summary["requested_swarms"] = requested_swarms
         if isinstance(requested_swarm, int) and not isinstance(requested_swarm, bool):
             summary["requested_swarm_size"] = requested_swarm
         if isinstance(requested_particles, int) and not isinstance(
             requested_particles, bool
         ):
             summary["requested_total_particles"] = requested_particles
+        if isinstance(selected_swarms, int) and not isinstance(selected_swarms, bool):
+            summary["swarms"] = selected_swarms
+            summary["resolved_swarms"] = selected_swarms
         if isinstance(selected_swarm, int) and not isinstance(selected_swarm, bool):
             summary["swarm_size"] = selected_swarm
             summary["resolved_swarm_size"] = selected_swarm

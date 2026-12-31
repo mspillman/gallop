@@ -64,8 +64,8 @@ class Settings:
     geometry_backend: Backend | None = None
     intensities_backend: Backend | None = None
     triton_block_s: int = 128
-    triton_block_mode: str = "manual"
-    intensity_triton_blocks: str = "default"
+    triton_block_mode: str = "auto"
+    intensity_triton_blocks: str = "auto"
     allow_compile: bool = True
     compile_mode: str = "default"
     pso_representation: str = "angles"

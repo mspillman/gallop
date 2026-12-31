@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -124,32 +125,97 @@ def test_validate_context_rejects_cpu_and_multi_gpu() -> None:
 
 
 def test_generate_candidates_log_spaced_and_bounded() -> None:
-    """Generated candidates are sorted, unique, bounded and include requested counts."""
-    candidates = generate_particle_candidates(10000, 10, max_particles=32000)
-    assert candidates == (1000, 2000, 4000, 8000, 10000, 16000, 32000)
-    assert generate_particle_candidates(10000, 10, max_candidates=4) == (
+    """Generated candidates are swarm multiples, bounded and include nearby counts."""
+    candidates = generate_particle_candidates(10, 1000, max_particles=32000)
+    assert candidates == (1000, 2000, 4000, 5000, 8000, 10000, 16000, 20000, 32000)
+    assert all(candidate % 1000 == 0 for candidate in candidates)
+    assert 20000 in generate_particle_candidates(10, 1000)
+    assert generate_particle_candidates(10, 1000, max_candidates=4) == (
         1000,
         2000,
         4000,
+        5000,
         8000,
         10000,
+        20000,
+        40000,
     )
-    assert generate_particle_candidates(100, 10, max_particles=5) == ()
-    non_multiple = generate_particle_candidates(1234, 10, max_particles=2000)
-    assert non_multiple == (1000, 1230, 1234, 2000)
-    assert all(candidate >= 10 and candidate <= 2000 for candidate in non_multiple)
+    assert generate_particle_candidates(10, 1000, max_particles=500) == ()
+    small_swarms = generate_particle_candidates(10, 100, max_particles=2000)
+    assert small_swarms == (500, 1000, 2000)
+    assert all(candidate % 100 == 0 for candidate in small_swarms)
 
 
 def test_generate_candidates_rejects_invalid_bounds() -> None:
     """Invalid requested, swarm, cap or candidate-limit values raise ValueError."""
     with pytest.raises(ValueError):
-        generate_particle_candidates(0, 10)
+        generate_particle_candidates(0, 1000)
     with pytest.raises(ValueError):
-        generate_particle_candidates(1000, 0)
+        generate_particle_candidates(10, 0)
     with pytest.raises(ValueError):
-        generate_particle_candidates(1000, 10, max_particles=0)
+        generate_particle_candidates(10, 1000, max_particles=0)
     with pytest.raises(ValueError):
-        generate_particle_candidates(1000, 10, max_candidates=0)
+        generate_particle_candidates(10, 1000, max_candidates=0)
+
+
+def test_probe_rejects_explicit_candidates_not_multiple_of_swarm_size(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit candidate totals must be positive whole multiples of swarm_size."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    with pytest.raises(ValueError, match="multiples of swarm_size"):
+        probe_particle_throughput(
+            structure,
+            _auto_settings(swarm_size=1000),
+            candidates=(1500, 2000),
+        )
+
+
+def test_pso_overhead_uses_candidate_derived_swarm_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PSO overhead probing derives the candidate's swarm count from fixed swarm_size."""
+    captured: list[tuple[int, int]] = []
+
+    class _FakeSwarm:
+        def __init__(
+            self,
+            *,
+            crystal: Any,
+            n_particles: int,
+            n_swarms: int,
+            settings: Any,
+        ) -> None:
+            """Record the constructed candidate population and derived swarms."""
+            del crystal, settings
+            captured.append((n_particles, n_swarms))
+
+        def update_position(self, **kwargs: Any) -> None:
+            """Accept one synthetic PSO update call."""
+            del kwargs
+
+    monkeypatch.setattr(tuning_module, "Swarm", _FakeSwarm)
+    structure = SimpleNamespace(
+        total_external_degrees_of_freedom=2,
+        total_internal_degrees_of_freedom=2,
+    )
+    settings = _auto_settings(n_swarms=10, swarm_size=100)
+    external = np.zeros((400, 2), dtype=np.float32)
+    internal = np.zeros((400, 2), dtype=np.float32)
+    overhead = tuning_module._measure_pso_overhead_seconds(
+        structure,
+        settings,
+        400,
+        external,
+        internal,
+        swarm_size=100,
+        deadline=None,
+        timed_steps=1,
+    )
+    assert overhead is not None
+    assert overhead >= 0.0
+    assert captured == [(400, 4)]
 
 
 def test_probe_candidates_stops_on_plateau_and_tracks_best_pso() -> None:
@@ -335,22 +401,23 @@ def test_tune_selects_plateau_and_populates_result(
     _fake_cuda_context(monkeypatch)
     measurements = (
         _measurement(
-            1000, 2500.0, predicted_iteration_seconds=0.9, peak_memory_bytes=100
+            10000, 2500.0, predicted_iteration_seconds=0.9, peak_memory_bytes=100
         ),
         _measurement(
-            2000, 3000.0, predicted_iteration_seconds=0.7, peak_memory_bytes=200
+            20000, 3100.0, predicted_iteration_seconds=0.5, peak_memory_bytes=200
         ),
         _measurement(
-            4000, 3100.0, predicted_iteration_seconds=0.5, peak_memory_bytes=400
+            40000, 3150.0, predicted_iteration_seconds=0.4, peak_memory_bytes=400
         ),
         _measurement(
-            8000, 3200.0, predicted_iteration_seconds=0.4, peak_memory_bytes=800
+            80000, 3200.0, predicted_iteration_seconds=0.3, peak_memory_bytes=800
         ),
     )
     probe_result = ParticleProbeResult(
         measurements=measurements,
-        requested_particles=1000,
-        n_swarms=10,
+        requested_particles=10000,
+        requested_n_swarms=10,
+        swarm_size=1000,
         n_local_iterations=8,
         device="cuda:0",
         gpu_name="Fake Test GPU",
@@ -358,7 +425,7 @@ def test_tune_selects_plateau_and_populates_result(
         elapsed_seconds=0.2,
         memory_budget_bytes=1_000_000,
         pso_overhead_seconds=0.01,
-        candidate_particles=(1000, 2000, 4000, 8000),
+        candidate_particles=(10000, 20000, 40000, 80000),
     )
     observed: dict[str, Any] = {}
 
@@ -374,32 +441,33 @@ def test_tune_selects_plateau_and_populates_result(
     monkeypatch.setattr(tuning_module, "probe_particle_throughput", fake_probe)
     result = tune_particle_count(
         structure,
-        _auto_settings(),
+        _auto_settings(swarm_size=1000),
         cache_dir=tmp_path,
         n_reflections=16,
         profile=False,
     )
-    assert result.selected_particles == 4000
-    assert result.selected_swarm_size == 400
-    assert result.selected_measurement == measurements[2]
+    assert result.selected_particles == 20000
+    assert result.selected_swarm_size == 1000
+    assert result.n_swarms == 20
+    assert result.selected_measurement == measurements[1]
     assert result.measurements == measurements
     assert result.predicted_iteration_seconds == pytest.approx(0.5)
-    assert result.predicted_throughput == pytest.approx(4000.0 / 0.5)
-    assert result.peak_memory_bytes == 400
-    assert result.n_swarms == 10
+    assert result.predicted_throughput == pytest.approx(20000.0 / 0.5)
+    assert result.peak_memory_bytes == 200
     assert result.provenance.source is TuningSource.PROBE
     assert result.provenance.cache_key is not None
     assert len(result.provenance.cache_key) == 64
     assert result.provenance.requested_mode == "auto_throughput"
     assert observed["structure"] is structure
     assert observed["kwargs"]["n_reflections"] == 16
+    assert observed["kwargs"]["requested_n_swarms"] == 10
     assert list(tmp_path.glob("*.json"))
 
 
-def test_tune_rounds_selected_candidate_to_nearest_swarm_multiple(
+def test_tune_rounds_selected_candidate_to_nearest_swarm_size_multiple(
     data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Selected totals round to positive multiples of fixed n_swarms and respect max bound."""
+    """Selected totals round to multiples of fixed swarm_size and respect max bound."""
     structure = _famotidine(data_dir)
     _fake_cuda_context(monkeypatch)
     measurement = _measurement(
@@ -411,7 +479,8 @@ def test_tune_rounds_selected_candidate_to_nearest_swarm_multiple(
     probe_result = ParticleProbeResult(
         measurements=(measurement,),
         requested_particles=4000,
-        n_swarms=10,
+        requested_n_swarms=10,
+        swarm_size=400,
         n_local_iterations=8,
         device="cuda:0",
         gpu_name="Fake Test GPU",
@@ -431,6 +500,7 @@ def test_tune_rounds_selected_candidate_to_nearest_swarm_multiple(
     )
     assert result.selected_particles == 4000
     assert result.selected_swarm_size == 400
+    assert result.n_swarms == 10
     assert result.selected_measurement is measurement
 
     bounded_result = tune_particle_count(
@@ -440,6 +510,34 @@ def test_tune_rounds_selected_candidate_to_nearest_swarm_multiple(
     )
     assert bounded_result.selected_particles == 4000
     assert bounded_result.selected_swarm_size == 400
+    assert bounded_result.n_swarms == 10
+
+    oversized = _measurement(5200, 6000.0, predicted_iteration_seconds=0.75)
+    oversized_probe = ParticleProbeResult(
+        measurements=(oversized,),
+        requested_particles=4000,
+        requested_n_swarms=10,
+        swarm_size=400,
+        n_local_iterations=8,
+        device="cuda:0",
+        gpu_name="Fake Test GPU",
+        stop_reason=ProbeStopReason.COMPLETED,
+        elapsed_seconds=0.1,
+        candidate_particles=(5200,),
+    )
+    monkeypatch.setattr(
+        tuning_module,
+        "probe_particle_throughput",
+        lambda *args, **kwargs: oversized_probe,
+    )
+    clamped_result = tune_particle_count(
+        structure,
+        _auto_settings(swarm_size=400, auto_max_particles=4100),
+        cache_dir=None,
+    )
+    assert clamped_result.selected_particles == 4000
+    assert clamped_result.selected_swarm_size == 400
+    assert clamped_result.n_swarms == 10
 
 
 def test_tune_manual_mode_returns_manual_without_cuda_or_cache(
@@ -482,7 +580,8 @@ def test_tune_falls_back_cleanly_when_no_candidate_is_usable(
     probe_result = ParticleProbeResult(
         measurements=failed_measurements,
         requested_particles=1000,
-        n_swarms=10,
+        requested_n_swarms=10,
+        swarm_size=100,
         n_local_iterations=8,
         device="cuda:0",
         gpu_name="Fake Test GPU",
@@ -513,7 +612,8 @@ def test_tune_falls_back_cleanly_when_no_candidate_is_usable(
     empty_probe = ParticleProbeResult(
         measurements=(),
         requested_particles=1000,
-        n_swarms=10,
+        requested_n_swarms=10,
+        swarm_size=100,
         n_local_iterations=8,
         device="cuda:0",
         gpu_name="Fake Test GPU",
@@ -559,7 +659,8 @@ def test_tune_cache_hit_force_refresh_and_invalidation(
         return ParticleProbeResult(
             measurements=(measurement,),
             requested_particles=1000,
-            n_swarms=10,
+            requested_n_swarms=10,
+            swarm_size=100,
             n_local_iterations=8,
             device="cuda:0",
             gpu_name="Fake Test GPU",
@@ -641,7 +742,8 @@ def test_tune_treats_corrupt_cache_entries_as_misses(
         return ParticleProbeResult(
             measurements=(measurement,),
             requested_particles=1000,
-            n_swarms=10,
+            requested_n_swarms=10,
+            swarm_size=100,
             n_local_iterations=8,
             device="cuda:0",
             gpu_name="Fake Test GPU",
@@ -664,7 +766,8 @@ def test_tune_treats_corrupt_cache_entries_as_misses(
     cache.write(
         key,
         {
-            "layer": "particle_count",
+            "layer": "particle_count_swarms",
+            "payload_version": 2,
             "measurements": "not-a-list",
         },
     )
@@ -688,14 +791,15 @@ def test_cache_key_payload_contains_documented_components(
         profile=False,
         step=1,
         learning_rate=None,
-        requested_particles=1000,
+        requested_n_swarms=10,
         probe_seconds=30.0,
         warmup_steps=1,
         timed_steps=2,
         plateau_gain_threshold=0.03,
         candidates=None,
     )
-    assert payload["layer"] == "particle_count"
+    assert payload["layer"] == "particle_count_swarms"
+    assert payload["payload_version"] == 2
     assert payload["schema_version"] == 1
     assert payload["gallop_version"]
     assert payload["gpu"]["name"] == "Fake Test GPU"
@@ -707,7 +811,28 @@ def test_cache_key_payload_contains_documented_components(
     assert len(payload["structure_fingerprint"]) == 64
     assert len(payload["settings_fingerprint"]) == 64
     assert payload["requested_particles"] == 1000
-    assert payload["n_swarms"] == 10
+    assert payload["requested_n_swarms"] == 10
+    assert payload["swarm_size"] == 100
+    other_requested = _build_cache_key_payload(
+        structure,
+        _auto_settings(),
+        device=torch.device("cuda:0"),
+        dtype=torch.float32,
+        n_reflections=16,
+        profile=False,
+        step=1,
+        learning_rate=None,
+        requested_n_swarms=20,
+        probe_seconds=30.0,
+        warmup_steps=1,
+        timed_steps=2,
+        plateau_gain_threshold=0.03,
+        candidates=None,
+    )
+    assert other_requested["requested_n_swarms"] == 20
+    assert other_requested["settings_fingerprint"] != payload["settings_fingerprint"]
+    assert payload["layer"] == other_requested["layer"]
+    assert other_requested != payload
 
 
 def test_measure_real_candidate_runs_real_cpu_step_path(data_dir: Path) -> None:
@@ -866,8 +991,8 @@ def test_probe_particle_throughput_cuda_smoke(data_dir: Path, tmp_path: Path) ->
         timed_steps=2,
     )
     assert result.provenance.source is TuningSource.PROBE
-    assert result.selected_particles % settings.n_swarms == 0
-    assert result.selected_swarm_size == result.selected_particles // settings.n_swarms
+    assert result.selected_swarm_size == settings.swarm_size
+    assert result.n_swarms == result.selected_particles // settings.swarm_size
     successful = [item for item in result.measurements if item.succeeded]
     assert successful
     assert any(

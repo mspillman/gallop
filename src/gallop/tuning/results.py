@@ -169,10 +169,11 @@ class ParticleTuningResult:
             count, if modelled.
         peak_memory_bytes: Estimated or measured peak memory for the selected
             count, if known.
-        n_swarms: Fixed number of PSO swarms used for population resolution,
-            if known.
-        selected_swarm_size: Resolved particles per swarm when tuning the PSO
-            population.
+        n_swarms: Resolved number of PSO swarms for the selected population.
+            Automatic population tuning keeps ``selected_swarm_size`` fixed and
+            chooses this swarm count.
+        selected_swarm_size: Fixed particles per swarm for the selected
+            population; ``selected_particles == n_swarms * selected_swarm_size``.
     """
 
     selected_particles: int

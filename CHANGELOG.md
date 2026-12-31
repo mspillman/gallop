@@ -52,22 +52,41 @@ adapters are removed rather than aliased. See the migration table in
 - **Particle-count throughput auto-tuning:** opt-in `pso.particle_count_mode
   = "auto_throughput"` probes the real local-optimisation path for a
   single CUDA device, selects the smallest candidate within the throughput
-  plateau, rounds to a multiple of the fixed `n_swarms`, and records
-  cache/fallback provenance. It includes memory/time/OOM handling,
-  `auto_max_particles`, `auto_memory_fraction`, `auto_probe_seconds`,
-  workspace tuning cache, and a standalone `tests/tools/throughput_probe.py`.
-- **Triton kernel block auto-tuning:** opt-in `backend.triton_block_mode =
-  "auto"` and `backend.intensity_triton_blocks = "auto"` tune fused
-  geometry/restraint/ZM and intensity block sizes (fast- and accurate-trig
-  paths), with a persistent hardware/runtime/shape-keyed cache, tested-default
-  fallback, and `tests/tools/triton_block_bench.py`. Resolved intensity blocks
-  flow through the local loop into the fused intensity dispatcher while manual
-  and default modes remain unchanged.
+  plateau, keeps particles per swarm (`swarm_size`) fixed, selects the number
+  of swarms (`n_swarms`) in whole-swarm multiples, and records cache/fallback
+  provenance. It includes memory/time/OOM handling, `auto_max_particles`,
+  `auto_memory_fraction`, `auto_probe_seconds`, workspace tuning cache, and a
+  standalone `tests/tools/throughput_probe.py`.
+- **Triton kernel block auto-tuning:** `backend.triton_block_mode = "auto"`
+  and `backend.intensity_triton_blocks = "auto"` are now the defaults and tune
+  fused geometry/restraint/ZM and intensity block sizes (fast- and
+  accurate-trig paths), with a persistent hardware/runtime/shape-keyed cache,
+  tested-default fallback, and `tests/tools/triton_block_bench.py`. Resolved
+  intensity blocks flow through the local loop into the fused intensity
+  dispatcher; manual sample blocks and tested-default intensity blocks remain
+  selectable.
 - **Browser UI tuning workflow:** Setup gains an Estimate throughput / Recompute
   panel showing candidate measurements, recommendations and provenance; Review
   and launch show auto-tuning status; Run Monitor and manifests/snapshots record
   the tuning phase, resolved values, cache/fallback provenance and warnings
   through the typed `/tuning/estimate` endpoint and `tuning.resolved` SSE event.
+
+### Changed
+
+- **Triton auto defaults:** `backend.triton_block_mode` and
+  `backend.intensity_triton_blocks` now default to `"auto"` in `RunSettings`,
+  the frozen runtime `Settings`, `Default.json` and UI metadata. Manual/default
+  overrides remain selectable and unchanged; CPU, reference, no-Triton and
+  multi-GPU runs resolve auto modes to tested defaults with fallback
+  provenance and warnings.
+- **Particle auto semantics:** automatic particle population tuning now keeps
+  particles per swarm (`swarm_size`) fixed and selects the resolved number of
+  swarms (`n_swarms`) in whole-swarm multiples, instead of keeping `n_swarms`
+  fixed and changing `swarm_size`. Tuning results, run-preflight provenance,
+  caches, UI summaries and the browser monitor now report requested versus
+  selected swarm counts, fixed per-swarm size and total particles. The particle
+  tuning cache layer/payload version changed, so old semantically different
+  entries are not reused.
 
 ### Fixed
 

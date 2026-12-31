@@ -1,30 +1,35 @@
 # Throughput and Triton Auto-Tuning Plan
 
-**Status:** implemented and verified (v1 opt-in release).
+**Status:** implemented and verified (Triton auto defaults; particle auto opt-in).
 **Related work:** `plans/TODO.md`, `plans/local_optimiser_benchmark_plan.md`,
 `plans/HANDOVER.md`.
 
 ### Implementation summary
 
-- **Particle auto population:** `pso.particle_count_mode="auto_throughput"`
+- **Particle auto population:** opt-in `pso.particle_count_mode="auto_throughput"`
   (`auto_max_particles`, `auto_memory_fraction`, `auto_probe_seconds`) uses the
   real local step path on a single CUDA device, selects the smallest candidate
-  within the throughput plateau, keeps `n_swarms` fixed, derives `swarm_size`,
-  persists cache/provenance, and falls back to configured particles on probe
-  failure. Internal particle chunking, time-budget selection and multi-GPU
-  tuning remain out of scope for v1.
+  within the throughput plateau, keeps particles per swarm (`swarm_size`) fixed
+  and selects the number of swarms (`n_swarms`) in whole-swarm multiples
+  (`selected_particles = n_swarms × swarm_size`), persists cache/provenance, and
+  falls back to the configured population on probe failure. Internal particle
+  chunking, time-budget selection and multi-GPU tuning remain out of scope for
+  v1. Manual mode remains the default and applies no population override.
 - **Triton block tuning:** `backend.triton_block_mode="auto"` and
-  `backend.intensity_triton_blocks="auto"` tune geometry/restraint/ZM sample
-  blocks and fast/accurate intensity block tuples with a persistent
-  hardware/runtime/shape-keyed cache and tested-default fallback. Manual block
-  values and defaults remain unchanged; `torch.compile(mode="max-autotune")`
-  remains a separate future spike (Inductor kernels, not hand-written Triton).
+  `backend.intensity_triton_blocks="auto"` are the defaults and tune
+  geometry/restraint/ZM sample blocks and fast/accurate intensity block tuples
+  with a persistent hardware/runtime/shape-keyed cache and tested-default
+  fallback. Manual sample blocks (`triton_block_mode="manual"`) and tested
+  default intensity blocks (`intensity_triton_blocks="default"`) remain
+  selectable; on CPU, reference or unsupported backends auto falls back to
+  tested defaults with warnings. `torch.compile(mode="max-autotune")` remains a
+  separate future spike (Inductor kernels, not hand-written Triton).
 - **Runtime/UI integration:** `gallop.tuning` provides shared records, plateau
   selection, fingerprinting and atomic cache; `gallop.api.particle_tuning` and
   `gallop.core.backends.triton_tuning` provide probing/tuning;
   `gallop.api.run_tuning` resolves both in `Runner`/preflight; the browser UI
-  exposes Estimate/Recompute, tuning phase/provenance and resolved summaries in
-  snapshots and manifests.
+  exposes Estimate/Recompute, tuning phase/provenance and resolved requested
+  versus selected swarm counts/totals in snapshots and manifests.
 - **Tools/tests:** `tests/tools/throughput_probe.py`,
   `tests/tools/triton_block_bench.py`, CPU/GPU-focused tests, and CI/audit gates
   cover manual/default equivalence, fallbacks, cache invalidation, JSON
@@ -116,8 +121,8 @@ The calibration must therefore use the actual validated structure and settings:
 
 3. **Probe a small adaptive candidate set.**
    - Start with log-spaced candidates such as `1k, 2k, 4k, 8k, 16k, 32k, ...`
-     up to the memory/user cap, including the currently configured count and
-     nearby multiples of `n_swarms`.
+     up to the memory/user cap, including the currently configured population
+     and nearby whole multiples of the fixed `swarm_size`.
    - For each candidate: warm up, time several local-optimiser steps with
      explicit device synchronisation, take medians, and record peak memory.
    - Measure PSO update/host overhead separately so the prediction can model a
@@ -139,9 +144,9 @@ The calibration must therefore use the actual validated structure and settings:
    - For a **batch-size** result larger than the configured population, keep
      the requested PSO population and use internal chunking only after verifying
      mathematical equivalence for the active loss/restraint configuration.
-   - For an **auto-population** result, derive `swarm_size` as a multiple of
-     `n_swarms` (keeping `n_swarms` fixed unless explicitly designed otherwise)
-     and report the concrete resolved count.
+   - For an **auto-population** result, keep `swarm_size` fixed, select the
+     number of swarms `n_swarms` (as whole-swarm multiples of the fixed
+     per-swarm size) and report the concrete resolved swarm count and total.
    - Freeze the resolved count and probe metadata in the run snapshot; tuning
      time must be a visible preparation phase, not counted as optimisation
      time.
@@ -328,5 +333,6 @@ kernels.
 - After both are characterised independently, evaluate joint tuning only if
   measurements show a material interaction worth the extra probe cost.
 - Neither should be included in timed optimisation iterations or silently
-  alter scientific settings; auto modes remain opt-in until quality and
-  performance evidence justify a default change.
+  alter scientific settings. Triton block auto modes now default to Auto with
+  tested-default fallback on unsupported hardware; particle auto population
+  remains opt-in and manual remains the default population mode.

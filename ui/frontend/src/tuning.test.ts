@@ -23,11 +23,12 @@ const resolution: TuningResolution = {
   tuning_performed: true,
   particle: {
     requested_mode: 'auto_throughput',
-    requested_particles: 50,
+    requested_n_swarms: 1,
     requested_swarm_size: 50,
-    n_swarms: 1,
+    requested_particles: 50,
+    selected_n_swarms: 4,
+    selected_swarm_size: 50,
     selected_particles: 200,
-    selected_swarm_size: 200,
     source: 'cache',
     cache_key: 'abc123',
     cache_age_seconds: 120,
@@ -65,9 +66,32 @@ const resolution: TuningResolution = {
 };
 
 describe('tuning helpers', () => {
-  it('formats requested versus selected particle resolution', () => {
-    expect(formatParticleResolution(50, 200, 50, 200)).toBe('50 requested → 200 selected (50 → 200 per swarm)');
-    expect(formatParticleResolution(200, 200, 200, 200)).toBe('200 particles (200 per swarm)');
+  it('formats requested versus selected particle resolution with fixed per-swarm size', () => {
+    expect(formatParticleResolution(resolution.particle)).toBe(
+      '50 total · 50 per swarm × 1 swarm → 200 total · 50 per swarm × 4 swarms',
+    );
+    expect(
+      formatParticleResolution({
+        requested_n_swarms: 10,
+        requested_swarm_size: 1000,
+        requested_particles: 10000,
+        selected_n_swarms: 20,
+        selected_swarm_size: 1000,
+        selected_particles: 20000,
+      }),
+    ).toBe(
+      '10,000 total · 1,000 per swarm × 10 swarms → 20,000 total · 1,000 per swarm × 20 swarms',
+    );
+    expect(
+      formatParticleResolution({
+        requested_n_swarms: 4,
+        requested_swarm_size: 50,
+        requested_particles: 200,
+        selected_n_swarms: 4,
+        selected_swarm_size: 50,
+        selected_particles: 200,
+      }),
+    ).toBe('200 total · 50 per swarm × 4 swarms');
   });
 
   it('matches stored estimates to workspace and draft keys', () => {
@@ -80,10 +104,14 @@ describe('tuning helpers', () => {
 
   it('applies resolved values to the settings summary and detects fallbacks', () => {
     const summary = applyTuningToSettingsSummary(
-      { triton_block_s: 128, total_particles: 50, swarm_size: 50 },
+      { triton_block_s: 128, swarms: 1, total_particles: 50, swarm_size: 50 },
       resolution,
     );
-    expect(summary.swarm_size).toBe(200);
+    expect(summary.swarms).toBe(4);
+    expect(summary.resolved_swarms).toBe(4);
+    expect(summary.requested_swarms).toBe(1);
+    expect(summary.swarm_size).toBe(50);
+    expect(summary.resolved_swarm_size).toBe(50);
     expect(summary.total_particles).toBe(200);
     expect(summary.requested_total_particles).toBe(50);
     expect(summary.particle_source).toBe('cache');

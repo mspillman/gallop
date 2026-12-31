@@ -64,8 +64,18 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="comma-separated explicit total particle counts; omit to generate a log-spaced set",
     )
-    parser.add_argument("--n-swarms", type=int, default=10)
-    parser.add_argument("--swarm-size", type=int, default=1000)
+    parser.add_argument(
+        "--n-swarms",
+        type=int,
+        default=10,
+        help="requested number of PSO swarms; auto selects the resolved swarm count",
+    )
+    parser.add_argument(
+        "--swarm-size",
+        type=int,
+        default=1000,
+        help="fixed particles per swarm kept constant during auto selection",
+    )
     parser.add_argument(
         "--max-particles",
         type=int,
@@ -211,7 +221,7 @@ def _result_summary(
             "allow_compile": args.allow_compile,
             "compile_mode": args.compile_mode,
             "loss": args.loss,
-            "n_swarms": args.n_swarms,
+            "requested_n_swarms": args.n_swarms,
             "swarm_size": args.swarm_size,
             "requested_particles": args.n_swarms * args.swarm_size,
             "max_particles": args.max_particles,
@@ -225,8 +235,9 @@ def _result_summary(
             "plateau_gain": args.plateau_gain,
             "explicit_candidates": None if candidates is None else list(candidates),
         },
-        "selected_particles": result.selected_particles,
+        "selected_n_swarms": result.n_swarms,
         "selected_swarm_size": result.selected_swarm_size,
+        "selected_particles": result.selected_particles,
         "predicted_iteration_seconds": result.predicted_iteration_seconds,
         "predicted_throughput_particles_per_s": (
             None
@@ -271,6 +282,7 @@ def _format_table(summary: dict[str, Any]) -> str:
         ),
         (
             f"selected_particles={summary['selected_particles']} "
+            f"selected_n_swarms={summary['selected_n_swarms']} "
             f"selected_swarm_size={summary['selected_swarm_size']} "
             f"predicted_iteration_s={_format_optional(summary['predicted_iteration_seconds'], '.6f')} "
             f"source={summary['provenance']['source']}"
@@ -303,6 +315,16 @@ def main() -> None:
         candidates = _parse_candidates(args.candidates)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+    if args.swarm_size <= 0:
+        raise SystemExit("--swarm-size must be a positive integer")
+    if args.n_swarms <= 0:
+        raise SystemExit("--n-swarms must be a positive integer")
+    if candidates is not None and any(
+        candidate % args.swarm_size != 0 for candidate in candidates
+    ):
+        raise SystemExit(
+            "--candidates values must be positive multiples of --swarm-size"
+        )
     if (
         candidates is not None
         and args.max_particles > 0
@@ -320,7 +342,7 @@ def main() -> None:
             settings,
             cache_dir=args.cache_dir,
             candidates=candidates,
-            requested_particles=args.n_swarms * args.swarm_size,
+            requested_n_swarms=args.n_swarms,
             device=args.device,
             n_reflections=args.n_reflections,
             profile=args.profile,

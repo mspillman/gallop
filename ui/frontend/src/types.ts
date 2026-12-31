@@ -294,11 +294,12 @@ export interface TuningMeasurementsSummary {
 
 export interface TuningParticleSummary {
   requested_mode: string;
-  requested_particles: number;
+  requested_n_swarms: number;
   requested_swarm_size: number;
-  n_swarms: number;
-  selected_particles: number;
+  requested_particles: number;
+  selected_n_swarms: number;
   selected_swarm_size: number;
+  selected_particles: number;
   source: TuningSource;
   cache_key: string | null;
   cache_age_seconds: number | null;

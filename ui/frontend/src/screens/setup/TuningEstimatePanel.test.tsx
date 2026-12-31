@@ -124,11 +124,12 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
       tuning_performed: true,
       particle: {
         requested_mode: 'auto_throughput',
-        requested_particles: 200,
-        requested_swarm_size: 100,
-        n_swarms: 2,
-        selected_particles: 1000,
-        selected_swarm_size: 500,
+        requested_n_swarms: 10,
+        requested_swarm_size: 1000,
+        requested_particles: 10000,
+        selected_n_swarms: 20,
+        selected_swarm_size: 1000,
+        selected_particles: 20000,
         source: 'cache',
         cache_key: 'cache-key-abcdef-123456',
         cache_age_seconds: 90,
@@ -137,7 +138,7 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
         predicted_throughput: 800,
         peak_memory_bytes: 4_000_000,
         selected_measurement: {
-          candidate: 1000,
+          candidate: 20000,
           throughput: 800,
           step_time_seconds: 0.2,
           predicted_iteration_seconds: 1.25,
@@ -151,7 +152,7 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
           failed: 1,
           candidates: [
             {
-              candidate: 500,
+              candidate: 10000,
               throughput: 500,
               step_time_seconds: 0.5,
               predicted_iteration_seconds: 2.5,
@@ -160,7 +161,7 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
               failure_reason: null,
             },
             {
-              candidate: 1000,
+              candidate: 20000,
               throughput: 800,
               step_time_seconds: 0.2,
               predicted_iteration_seconds: 1.25,
@@ -169,7 +170,7 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
               failure_reason: null,
             },
             {
-              candidate: 2000,
+              candidate: 40000,
               throughput: 0,
               step_time_seconds: null,
               predicted_iteration_seconds: null,
@@ -264,8 +265,9 @@ describe('TuningEstimatePanel', () => {
     manualResponse.resolution.requested_modes.particle_count_mode = 'manual';
     manualResponse.resolution.particle.requested_mode = 'manual';
     manualResponse.resolution.particle.source = 'manual';
-    manualResponse.resolution.particle.selected_particles = 200;
-    manualResponse.resolution.particle.selected_swarm_size = 100;
+    manualResponse.resolution.particle.selected_n_swarms = 10;
+    manualResponse.resolution.particle.selected_swarm_size = 1000;
+    manualResponse.resolution.particle.selected_particles = 10000;
     manualResponse.resolution.particle.measurements = { count: 0, succeeded: 0, failed: 0, candidates: [] };
 
     fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
@@ -287,11 +289,16 @@ describe('TuningEstimatePanel', () => {
     mocks.api.estimateTuning.mockResolvedValue(response);
 
     fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findByText(/1,000 total · 500 per swarm/)).toBeTruthy();
-    expect(screen.getByText(/200 total · 100 per swarm/)).toBeTruthy();
+    expect(await screen.findByText('10,000 total · 1,000 per swarm × 10 swarms')).toBeTruthy();
+    expect(screen.getByText('20,000 total · 1,000 per swarm × 20 swarms')).toBeTruthy();
+    expect(
+      screen.getByText(
+        '10,000 total · 1,000 per swarm × 10 swarms → 20,000 total · 1,000 per swarm × 20 swarms',
+      ),
+    ).toBeTruthy();
     const selectedRow = document.querySelector('tr[data-selected="true"]');
     expect(selectedRow?.textContent).toContain('Selected');
-    expect(selectedRow?.textContent).toContain('1,000');
+    expect(selectedRow?.textContent).toContain('20,000');
     expect(screen.getByText(/Out of memory/)).toBeTruthy();
     expect(screen.getByText(/Triton block auto-tuning fell back to tested defaults/)).toBeTruthy();
     expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
@@ -302,17 +309,18 @@ describe('TuningEstimatePanel', () => {
     await mountPanel(autoDraft);
     const first = makeResponse();
     const second = makeResponse();
-    second.resolution.particle.selected_particles = 500;
-    second.resolution.particle.selected_swarm_size = 250;
+    second.resolution.particle.selected_n_swarms = 30;
+    second.resolution.particle.selected_swarm_size = 1000;
+    second.resolution.particle.selected_particles = 30000;
     second.resolution.particle.source = 'probe';
     second.resolution.particle.cache_key = null;
     mocks.api.estimateTuning.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
 
     fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findByText(/1,000 total · 500 per swarm/)).toBeTruthy();
+    expect(await screen.findAllByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Recompute' }));
     await waitFor(() => expect(mocks.api.estimateTuning).toHaveBeenLastCalledWith('ws-1', autoDraft, true));
-    expect(await screen.findByText(/500 total · 250 per swarm/)).toBeTruthy();
+    expect(await screen.findAllByText(/30,000 total · 1,000 per swarm × 30 swarms/)).toBeTruthy();
     expect(screen.getAllByText('Fresh probe').length).toBeGreaterThan(0);
   });
 
@@ -348,16 +356,16 @@ describe('TuningEstimatePanel', () => {
     pending.resolve(makeResponse());
     await waitFor(() => expect(app?.draft?.settings.pso.swarm_size).toBe(300));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText(/1,000 total · 500 per swarm/)).toBeNull();
+    expect(screen.queryByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeNull();
     expect(screen.getByText(/No estimate has been computed for the current draft/)).toBeTruthy();
 
     mocks.api.estimateTuning.mockResolvedValueOnce(makeResponse());
     fireEvent.click(screen.getByRole('button', { name: /Estimate throughput/ }));
-    expect(await screen.findByText(/1,000 total · 500 per swarm/)).toBeTruthy();
+    expect(await screen.findAllByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeTruthy();
     app?.updateDraft((next) => {
       next.settings.pso.swarm_size = 400;
     });
     expect(await screen.findByText('Estimate is from an earlier draft')).toBeTruthy();
-    expect(screen.queryByText(/1,000 total · 500 per swarm/)).toBeNull();
+    expect(screen.queryByText(/20,000 total · 1,000 per swarm × 20 swarms/)).toBeNull();
   });
 });

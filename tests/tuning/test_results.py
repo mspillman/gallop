@@ -84,22 +84,23 @@ def test_tuning_provenance_tracks_source_cache_and_fallback() -> None:
 
 
 def test_particle_tuning_result_validates_swarm_population_consistency() -> None:
-    """Particle results enforce positive counts and fixed-swarm multiples."""
-    measurement = CandidateMeasurement(candidate=2000, throughput=3000.0)
+    """Particle results enforce positive counts and fixed-swarm-size consistency."""
+    measurement = CandidateMeasurement(candidate=20000, throughput=3000.0)
     provenance = TuningProvenance(source=TuningSource.PROBE)
     result = ParticleTuningResult(
-        selected_particles=2000,
+        selected_particles=20000,
         provenance=provenance,
         selected_measurement=measurement,
         measurements=(measurement,),
         predicted_iteration_seconds=0.5,
         predicted_throughput=4000.0,
         peak_memory_bytes=100_000_000,
-        n_swarms=10,
-        selected_swarm_size=200,
+        n_swarms=20,
+        selected_swarm_size=1000,
     )
-    assert result.selected_particles == 2000
-    assert result.selected_swarm_size == 200
+    assert result.selected_particles == 20000
+    assert result.selected_swarm_size == 1000
+    assert result.n_swarms == 20
     with pytest.raises(ValueError, match="multiple of n_swarms"):
         ParticleTuningResult(
             selected_particles=2005,

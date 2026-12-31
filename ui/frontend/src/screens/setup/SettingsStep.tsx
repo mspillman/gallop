@@ -346,8 +346,8 @@ export function SettingsStep({
   const backendPreview = preview;
   const totalParticles = Number(settings.pso?.n_swarms ?? 0) * Number(settings.pso?.swarm_size ?? 0);
   const particleMode = settings.pso?.particle_count_mode ?? 'manual';
-  const tritonBlockMode = settings.backend?.triton_block_mode ?? 'manual';
-  const intensityBlocksMode = settings.backend?.intensity_triton_blocks ?? 'default';
+  const tritonBlockMode = settings.backend?.triton_block_mode ?? 'auto';
+  const intensityBlocksMode = settings.backend?.intensity_triton_blocks ?? 'auto';
   const totalIterations = Number(settings.run?.n_GALLOP_runs ?? 0) * Number(settings.run?.n_GALLOP_iters ?? 0);
   const memoryOptChanged = !valuesEqual(
     Boolean(draft.launch.memory_opt),
@@ -963,8 +963,8 @@ export function SettingsStep({
             <span>
               Particle count selection: <strong>{particleModeLabel(particleMode)}</strong>.{' '}
               {isAutoParticleMode(particleMode)
-                ? 'Auto mode measures throughput for this structure and single CUDA device during estimation or run preparation, keeps n_swarms fixed and derives swarm_size; it does not add internal chunking or tune multi-GPU splits. CPU/multi-GPU runs are blocked and must use Manual.'
-                : 'Manual mode uses the configured swarm size and applies no population override.'}
+                ? 'Auto mode measures throughput for this structure and single CUDA device during estimation or run preparation, keeps particles per swarm (swarm_size) fixed and selects the number of swarms (n_swarms); it does not add internal chunking or tune multi-GPU splits. CPU/multi-GPU runs are blocked and must use Manual.'
+                : 'Manual mode uses the configured swarms and particles per swarm and applies no population override.'}
             </span>
           </div>
           {level !== 'standard' && (

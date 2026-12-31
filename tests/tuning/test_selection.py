@@ -8,8 +8,9 @@ import pytest
 
 from gallop.tuning import (
     CandidateMeasurement,
+    derive_swarm_count,
     predict_iteration_seconds,
-    round_particles_to_swarm_multiple,
+    round_particles_to_swarm_size_multiple,
     select_plateau_candidate,
 )
 
@@ -104,53 +105,64 @@ def test_plateau_rejects_invalid_tolerance(tolerance: float) -> None:
 
 
 @pytest.mark.parametrize(
-    ("requested", "n_swarms", "rounding", "expected"),
+    ("requested", "swarm_size", "rounding", "expected"),
     [
-        (1000, 10, "nearest", 1000),
-        (1234, 10, "nearest", 1230),
-        (1235, 10, "nearest", 1240),
-        (1, 10, "nearest", 10),
-        (5, 10, "nearest", 10),
-        (1239, 10, "down", 1230),
-        (1, 10, "down", 10),
-        (1230, 10, "down", 1230),
-        (1231, 10, "up", 1240),
-        (1230, 10, "up", 1230),
-        (1, 10, "up", 10),
-        (15, 10, "up", 20),
+        (10234, 1000, "nearest", 10000),
+        (10500, 1000, "nearest", 11000),
+        (1, 1000, "nearest", 1000),
+        (1499, 1000, "nearest", 1000),
+        (11234, 1000, "down", 11000),
+        (1, 1000, "down", 1000),
+        (11000, 1000, "down", 11000),
+        (11001, 1000, "up", 12000),
+        (11000, 1000, "up", 11000),
+        (1, 1000, "up", 1000),
+        (19999, 1000, "up", 20000),
     ],
 )
-def test_round_particles_to_swarm_multiple(
-    requested: int, n_swarms: int, rounding: str, expected: int
+def test_round_particles_to_swarm_size_multiple(
+    requested: int, swarm_size: int, rounding: str, expected: int
 ) -> None:
-    """Rounding keeps n_swarms fixed and resolves a positive multiple of it."""
-    resolved = round_particles_to_swarm_multiple(
+    """Rounding keeps particles per swarm fixed and resolves a whole-swarm total."""
+    resolved = round_particles_to_swarm_size_multiple(
         requested,
-        n_swarms,
+        swarm_size,
         rounding=cast(Literal["nearest", "down", "up"], rounding),
     )
     assert resolved == expected
-    assert resolved % n_swarms == 0
-    assert resolved >= n_swarms
+    assert resolved % swarm_size == 0
+    assert resolved >= swarm_size
+    assert derive_swarm_count(resolved, swarm_size) == expected // swarm_size
 
 
 @pytest.mark.parametrize(
-    ("requested", "n_swarms"),
-    [(0, 10), (-5, 10), (1000, 0), (1000, -2)],
+    ("requested", "swarm_size"),
+    [(0, 1000), (-5, 1000), (1000, 0), (1000, -2)],
 )
 def test_round_particles_rejects_non_positive_counts(
-    requested: int, n_swarms: int
+    requested: int, swarm_size: int
 ) -> None:
-    """Requested particle counts and swarm counts must both be positive."""
+    """Requested particle counts and fixed swarm sizes must both be positive."""
     with pytest.raises(ValueError):
-        round_particles_to_swarm_multiple(requested, n_swarms)
+        round_particles_to_swarm_size_multiple(requested, swarm_size)
 
 
 def test_round_particles_rejects_unknown_rounding_mode() -> None:
     """An unsupported rounding mode raises ValueError."""
     invalid = cast(Literal["nearest", "down", "up"], "floor")
     with pytest.raises(ValueError, match="rounding"):
-        round_particles_to_swarm_multiple(1000, 10, rounding=invalid)
+        round_particles_to_swarm_size_multiple(1000, 1000, rounding=invalid)
+
+
+def test_derive_swarm_count_rejects_non_multiples() -> None:
+    """Swarm derivation validates positive counts and exact swarm multiples."""
+    assert derive_swarm_count(20000, 1000) == 20
+    with pytest.raises(ValueError, match="multiple of swarm_size"):
+        derive_swarm_count(20500, 1000)
+    with pytest.raises(ValueError):
+        derive_swarm_count(0, 1000)
+    with pytest.raises(ValueError):
+        derive_swarm_count(2000, 0)
 
 
 def test_predict_iteration_seconds_composes_step_and_overhead_terms() -> None:

@@ -21,8 +21,9 @@ from gallop.tuning.results import (
 )
 from gallop.tuning.selection import (
     DEFAULT_PLATEAU_TOLERANCE,
+    derive_swarm_count,
     predict_iteration_seconds,
-    round_particles_to_swarm_multiple,
+    round_particles_to_swarm_size_multiple,
     select_plateau_candidate,
 )
 
@@ -38,8 +39,9 @@ __all__ = [
     "TuningSource",
     "cache_key_for",
     "canonical_json",
+    "derive_swarm_count",
     "payload_fingerprint",
     "predict_iteration_seconds",
-    "round_particles_to_swarm_multiple",
+    "round_particles_to_swarm_size_multiple",
     "select_plateau_candidate",
 ]

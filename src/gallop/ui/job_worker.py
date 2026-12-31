@@ -837,20 +837,16 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 "info",
                 "Tuning resolved: "
                 f"{resolution.resolved_particles} particles "
-                f"(source {resolution.particle_source.value}); "
+                f"({resolution.resolved_n_swarms} swarms x "
+                f"{resolution.resolved_swarm_size} per swarm; "
+                f"requested {resolution.requested_n_swarms} swarms x "
+                f"{resolution.requested_swarm_size} per swarm; "
+                f"source {resolution.particle_source.value}); "
                 f"triton block {resolution.triton_selection.triton_block_s}, "
                 f"intensity blocks {list(resolution.triton_selection.intensity_blocks)}.",
             )
-            resolved_swarm = _get_value(
-                runner.settings, "swarm_size", pso_payload.get("swarm_size")
-            )
-            resolved_swarms = _get_value(
-                runner.settings, "n_swarms", pso_payload.get("n_swarms")
-            )
-            if isinstance(resolved_swarm, int):
-                pso_payload["swarm_size"] = resolved_swarm
-            if isinstance(resolved_swarms, int):
-                pso_payload["n_swarms"] = resolved_swarms
+            pso_payload["swarm_size"] = int(resolution.resolved_swarm_size)
+            pso_payload["n_swarms"] = int(resolution.resolved_n_swarms)
         if phase == "tuning":
             set_phase("preparing")
         emitter.emit(

@@ -74,8 +74,8 @@
             "geometry_backend": null,
             "intensities_backend": null,
             "triton_block_s": 128,
-            "triton_block_mode": "manual",
-            "intensity_triton_blocks": "default",
+            "triton_block_mode": "auto",
+            "intensity_triton_blocks": "auto",
             "allow_compile": true,
             "compile_mode": "default"
         }

@@ -122,6 +122,8 @@ def test_example_validation_builds_structure_preview(client: TestClient) -> None
     draft = envelope["draft"]
     assert draft["program"] == "DASH"
     assert draft["source"] == "example"
+    assert draft["settings"]["backend"]["triton_block_mode"] == "auto"
+    assert draft["settings"]["backend"]["intensity_triton_blocks"] == "auto"
     assert {file["role"] for file in draft["files"]} == {
         "primary",
         "supporting",
@@ -132,7 +134,12 @@ def test_example_validation_builds_structure_preview(client: TestClient) -> None
     assert response.status_code == 200
     result = response.json()
     assert result["ready"] is True, result["issues"]
-    assert result["issues"] == []
+    assert all(issue["severity"] != "error" for issue in result["issues"])
+    assert all(
+        issue["code"] == "triton_auto_fallback"
+        for issue in result["issues"]
+        if issue["severity"] == "warning"
+    )
     structure = result["structure"]
     assert structure["space_group_symbol"] == "P 1 21/c 1"
     assert structure["space_group_number"] == 14

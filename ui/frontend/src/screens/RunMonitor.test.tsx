@@ -169,11 +169,12 @@ const tuningResolution: TuningResolution = {
   tuning_performed: true,
   particle: {
     requested_mode: 'auto_throughput',
-    requested_particles: 200,
+    requested_n_swarms: 2,
     requested_swarm_size: 100,
-    n_swarms: 2,
-    selected_particles: 800,
-    selected_swarm_size: 400,
+    requested_particles: 200,
+    selected_n_swarms: 4,
+    selected_swarm_size: 100,
+    selected_particles: 400,
     source: 'cache',
     cache_key: 'cachekey0000000000000000000',
     cache_age_seconds: 120,
@@ -275,8 +276,10 @@ describe('RunMonitor tuning phase and provenance', () => {
       warnings: tuningResolution.warnings,
       settings_summary: {
         ...preparingRun.settings_summary,
-        total_particles: 800,
-        resolved_total_particles: 800,
+        swarms: 4,
+        resolved_swarms: 4,
+        total_particles: 400,
+        resolved_total_particles: 400,
         resolved_triton_block_s: 64,
         triton_block_s: 64,
         particle_source: 'cache',
@@ -305,7 +308,7 @@ describe('RunMonitor tuning phase and provenance', () => {
     expect(await screen.findByText('Tuning — measuring particle count and Triton blocks')).toBeTruthy();
     expect(screen.getByText(/Resolving automatic particle count and Triton block sizes/)).toBeTruthy();
     expect(screen.getByText('Tuning provenance')).toBeTruthy();
-    expect(screen.getByText(/800 resolved · 400 per swarm × 2 swarms/)).toBeTruthy();
+    expect(screen.getByText(/200 total · 100 per swarm × 2 swarms → 400 total · 100 per swarm × 4 swarms/)).toBeTruthy();
     expect(screen.getByText(/triton_block_s=64/)).toBeTruthy();
     expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
     expect(screen.getAllByText(/Triton block auto-tuning fell back to tested defaults/).length).toBeGreaterThan(0);
@@ -344,7 +347,7 @@ describe('RunMonitor tuning phase and provenance', () => {
     });
 
     expect(await screen.findByText('Tuning provenance')).toBeTruthy();
-    expect(await screen.findByText(/800 resolved · 400 per swarm/)).toBeTruthy();
+    expect(await screen.findByText(/200 total · 100 per swarm × 2 swarms → 400 total · 100 per swarm × 4 swarms/)).toBeTruthy();
     expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
     expect(screen.queryByText(/Automatic tuning is resolving/)).toBeNull();
   });

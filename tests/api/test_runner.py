@@ -50,7 +50,12 @@ def _settings(**overrides: Any) -> RunSettings:
         },
         "calculation": {"reflection_percentage": 100.0},
         "pso": {"n_swarms": 1, "swarm_size": 300},
-        "backend": {"backend": "reference", "allow_compile": False},
+        "backend": {
+            "backend": "reference",
+            "allow_compile": False,
+            "triton_block_mode": "manual",
+            "intensity_triton_blocks": "default",
+        },
     }
     for section, values in overrides.items():
         base[section] = {**base[section], **values}

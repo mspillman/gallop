@@ -118,16 +118,21 @@ def test_run_settings_grouped_json_round_trip_identity() -> None:
     assert restored.backend.intensity_triton_blocks == "auto"
 
 
-def test_tuning_settings_defaults_preserve_manual_behaviour() -> None:
-    """Tuning settings default to manual, fixed particle-count and block-size behaviour."""
+def test_tuning_settings_defaults_use_triton_auto_and_manual_particles() -> None:
+    """Triton block modes default to Auto while particle count defaults to manual."""
     settings = RunSettings()
     assert settings.pso.particle_count_mode == "manual"
     assert settings.pso.auto_max_particles == 0
     assert settings.pso.auto_memory_fraction == pytest.approx(0.8)
     assert settings.pso.auto_probe_seconds == pytest.approx(30.0)
     assert settings.backend.triton_block_s == 128
-    assert settings.backend.triton_block_mode == "manual"
-    assert settings.backend.intensity_triton_blocks == "default"
+    assert settings.backend.triton_block_mode == "auto"
+    assert settings.backend.intensity_triton_blocks == "auto"
+    manual = RunSettings(
+        backend={"triton_block_mode": "manual", "intensity_triton_blocks": "default"}
+    )
+    assert manual.backend.triton_block_mode == "manual"
+    assert manual.backend.intensity_triton_blocks == "default"
 
 
 def test_tuning_settings_env_variables_bind_into_sections(

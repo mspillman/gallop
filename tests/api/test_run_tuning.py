@@ -57,7 +57,12 @@ def _settings(**overrides: Any) -> RunSettings:
         },
         "calculation": {"reflection_percentage": 100.0},
         "pso": {"n_swarms": 1, "swarm_size": 4},
-        "backend": {"backend": "reference", "allow_compile": False},
+        "backend": {
+            "backend": "reference",
+            "allow_compile": False,
+            "triton_block_mode": "manual",
+            "intensity_triton_blocks": "default",
+        },
     }
     for section, values in overrides.items():
         base[section] = {**base[section], **values}
@@ -322,6 +327,7 @@ def test_manual_modes_skip_tuners_and_preserve_settings(
     assert resolution.tuning_performed is False
     assert resolution.particle_source is TuningSource.MANUAL
     assert resolution.resolved_particles == 4
+    assert resolution.resolved_n_swarms == 1
     assert resolution.resolved_swarm_size == 4
     assert resolution.triton_selection.triton_block_s == base_settings.triton_block_s
     assert (
@@ -350,9 +356,12 @@ def test_manual_modes_skip_tuners_and_preserve_settings(
     particle = payload["particle"]
     assert isinstance(particle, dict)
     assert particle["source"] == "manual"
+    assert particle["requested_n_swarms"] == 1
+    assert particle["requested_swarm_size"] == 4
     assert particle["requested_particles"] == 4
-    assert particle["selected_particles"] == 4
+    assert particle["selected_n_swarms"] == 1
     assert particle["selected_swarm_size"] == 4
+    assert particle["selected_particles"] == 4
     triton = payload["triton"]
     assert isinstance(triton, dict)
     assert triton["triton_block_s"] == base_settings.triton_block_s
@@ -363,10 +372,65 @@ def test_manual_modes_skip_tuners_and_preserve_settings(
     assert runner.metadata["tuning"] == payload
 
 
+def test_default_triton_modes_are_auto_and_fallback_on_cpu(
+    data_dir: Path,
+) -> None:
+    """Default settings select Triton Auto and report tested-default fallback on CPU."""
+    reporter = _RecordingReporter()
+    settings = RunSettings(
+        run={"n_GALLOP_iters": 1, "device": "cpu", "seed": 123},
+        structure={"ignore_H_atoms": True},
+        optimiser={
+            "find_lr": False,
+            "n_LO_iters": 1,
+            "n_cooldown": 1,
+            "learning_rate_schedule": "constant",
+            "lr": 0.01,
+        },
+        pso={"n_swarms": 1, "swarm_size": 4},
+        backend={"backend": "reference", "allow_compile": False},
+    )
+    assert settings.backend.triton_block_mode == "auto"
+    assert settings.backend.intensity_triton_blocks == "auto"
+    runner = Runner(
+        RunRequest(
+            data_file=str(data_dir / "Famotidine.sdi"),
+            source="DASH",
+            zmatrices=[str(data_dir / "FOGVIG03_1.zmatrix")],
+            settings=settings,
+            save_cif=False,
+            save_trajectories=False,
+        ),
+        reporter=reporter,
+    )
+    resolution = runner.prepare_tuning()
+    assert resolution.triton_block_mode == "auto"
+    assert resolution.intensity_triton_blocks == "auto"
+    assert resolution.tuning_performed is True
+    assert resolution.triton_selection.triton_block_s == DEFAULT_SAMPLE_BLOCK_S
+    assert (
+        resolution.triton_selection.sample_block_result.provenance.source
+        is TuningSource.FALLBACK
+    )
+    assert resolution.triton_selection.intensity_result is not None
+    assert (
+        resolution.triton_selection.intensity_result.provenance.source
+        is TuningSource.FALLBACK
+    )
+    assert runner.settings.triton_block_s == DEFAULT_SAMPLE_BLOCK_S
+    payload = _strict_json(resolution.to_dict())
+    assert payload["requested_modes"]["triton_block_mode"] == "auto"
+    assert payload["requested_modes"]["intensity_triton_blocks"] == "auto"
+    assert any(
+        "Triton block auto-tuning fell back to tested defaults" in warning
+        for warning in reporter.warnings
+    )
+
+
 def test_particle_auto_applies_resolved_population_and_provenance(
     data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Auto particle tuning applies the selected swarm size and records JSON provenance."""
+    """Auto particle tuning resolves swarms with fixed swarm_size and records provenance."""
     reporter = _RecordingReporter()
     monkeypatch.setattr(
         run_tuning_module,
@@ -385,7 +449,8 @@ def test_particle_auto_applies_resolved_population_and_provenance(
     result = _particle_result(
         source=TuningSource.PROBE,
         selected_particles=2000,
-        selected_swarm_size=200,
+        selected_swarm_size=100,
+        n_swarms=20,
         selected_measurement=selected,
         measurements=(failed, selected),
     )
@@ -422,7 +487,7 @@ def test_particle_auto_applies_resolved_population_and_provenance(
     assert call["structure"] is runner.structure
     assert call["settings"] is runner._base_settings
     assert call["cache_dir"] == tmp_path
-    assert call["requested_particles"] == 1000
+    assert call["requested_n_swarms"] == 10
     assert call["device"] == torch.device("cuda:0")
     assert call["dtype"] is torch.float32
     assert call["n_reflections"] == runner.n_reflections
@@ -431,21 +496,25 @@ def test_particle_auto_applies_resolved_population_and_provenance(
     assert call["learning_rate"] == pytest.approx(runner._base_settings.lr)
     assert call["force_refresh"] is False
     assert resolution.resolved_particles == 2000
-    assert resolution.resolved_swarm_size == 200
+    assert resolution.resolved_n_swarms == 20
+    assert resolution.resolved_swarm_size == 100
     assert resolution.particle_source is TuningSource.PROBE
-    assert runner.settings.swarm_size == 200
-    assert runner.settings.n_swarms == 10
+    assert runner.settings.swarm_size == 100
+    assert runner.settings.n_swarms == 20
     assert runner.request.settings.pso.swarm_size == 100
+    assert runner.request.settings.pso.n_swarms == 10
     assert reporter.phases == ["tuning"]
     assert reporter.warnings == []
     payload = _strict_json(resolution.to_dict())
     assert runner.metadata["tuning"] == payload
     particle = payload["particle"]
     assert isinstance(particle, dict)
-    assert particle["requested_particles"] == 1000
+    assert particle["requested_n_swarms"] == 10
     assert particle["requested_swarm_size"] == 100
+    assert particle["requested_particles"] == 1000
+    assert particle["selected_n_swarms"] == 20
+    assert particle["selected_swarm_size"] == 100
     assert particle["selected_particles"] == 2000
-    assert particle["selected_swarm_size"] == 200
     assert particle["source"] == "probe"
     assert particle["cache_key"] == "a" * 64
     assert particle["fallback_reason"] is None
@@ -466,7 +535,8 @@ def test_particle_auto_applies_resolved_population_and_provenance(
     refreshed = runner.prepare_tuning(force_refresh=True)
     assert len(tune_calls) == 2
     assert tune_calls[1]["force_refresh"] is True
-    assert refreshed.resolved_swarm_size == 200
+    assert refreshed.resolved_n_swarms == 20
+    assert refreshed.resolved_swarm_size == 100
 
 
 def test_particle_auto_fallback_keeps_configured_population_and_warns(
@@ -512,6 +582,7 @@ def test_particle_auto_fallback_keeps_configured_population_and_warns(
     resolution = runner.prepare_tuning()
     assert resolution.particle_source is TuningSource.FALLBACK
     assert resolution.resolved_particles == 1000
+    assert resolution.resolved_n_swarms == 10
     assert resolution.resolved_swarm_size == 100
     assert runner.settings is base_settings
     assert runner.settings.swarm_size == 100
@@ -524,6 +595,9 @@ def test_particle_auto_fallback_keeps_configured_population_and_warns(
     assert isinstance(particle, dict)
     assert particle["source"] == "fallback"
     assert particle["fallback_reason"] == "probe produced no usable candidate"
+    assert particle["requested_n_swarms"] == 10
+    assert particle["selected_n_swarms"] == 10
+    assert particle["selected_swarm_size"] == 100
     assert particle["selected_particles"] == 1000
     assert particle["measurements"]["failed"] == 1
 
@@ -677,6 +751,7 @@ def test_triton_auto_resolves_once_and_forwards_to_local_loop(
     assert runner.settings.triton_block_s == 64
     assert runner.request.settings.backend.triton_block_s == 128
     assert runner.settings.swarm_size == 4
+    assert first.resolved_n_swarms == 1
     assert first.resolved_swarm_size == 4
     assert first.use_resolved_intensity_options is True
     assert len(find_lr_calls) == 1
@@ -1096,6 +1171,8 @@ def test_resolve_run_tuning_direct_manual_resolution_uses_configured_values(
         allow_compile=False,
         device="cpu",
         triton_block_s=32,
+        triton_block_mode="manual",
+        intensity_triton_blocks="default",
         n_swarms=2,
         swarm_size=5,
     )
@@ -1107,6 +1184,7 @@ def test_resolve_run_tuning_direct_manual_resolution_uses_configured_values(
         cache_dir=None,
     )
     assert resolution.resolved_particles == 10
+    assert resolution.resolved_n_swarms == 2
     assert resolution.resolved_swarm_size == 5
     assert resolution.triton_selection.triton_block_s == 32
     assert resolution.apply_to_settings(settings) is settings

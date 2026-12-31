@@ -24,6 +24,7 @@ import type { LocalProgress, ResourceStats, RunSnapshot, TuningResolution } from
 import {
   applyTuningResolvedEvent,
   formatCacheAge,
+  formatParticleResolution,
   formatPeakMemory,
   formatThroughput,
   formatTuningSeconds,
@@ -587,11 +588,7 @@ function RunTuningProvenance({ snapshot }: { snapshot: RunSnapshot }) {
         <dl className="review-dl">
           <div>
             <dt>Particle count</dt>
-            <dd className="mono">
-              {formatCompact(particle.requested_particles)} requested →{' '}
-              {formatCompact(particle.selected_particles)} resolved · {particle.selected_swarm_size} per swarm ×{' '}
-              {particle.n_swarms} swarms
-            </dd>
+            <dd className="mono">{formatParticleResolution(particle)}</dd>
           </div>
           <div>
             <dt>Requested modes</dt>
@@ -1501,8 +1498,8 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
                 <dt>Tuning modes</dt>
                 <dd className="mono">
                   particle {summary.particle_count_mode ?? 'manual'} ({summary.particle_source ?? '—'}) · sample{' '}
-                  {summary.triton_block_mode ?? 'manual'} · intensity{' '}
-                  {summary.intensity_triton_blocks ?? 'default'}
+                  {summary.triton_block_mode ?? 'auto'} · intensity{' '}
+                  {summary.intensity_triton_blocks ?? 'auto'}
                   {summary.tuning_performed ? ' · tuned during preparation' : ''}
                 </dd>
               </div>

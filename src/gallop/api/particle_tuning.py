@@ -14,13 +14,16 @@ Public integration surface:
 * :func:`validate_particle_tuning_context` rejects CPU and multi-GPU contexts
   with :class:`ParticleTuningValidationError` before any probe or cache work.
 * :func:`generate_particle_candidates` builds a bounded, log-spaced candidate
-  list including the requested population and nearby swarm multiples.
+  list of totals that are positive multiples of fixed ``swarm_size``,
+  including the requested swarm count and nearby larger swarm-count multiples.
 * :func:`probe_particle_throughput` measures an explicit or generated candidate
   set with warm-up, explicit device synchronisation, robust median step timing,
   incremental peak-memory capture, OOM handling and time/memory/plateau stop
   rules.
 * :func:`tune_particle_count` wraps the probe with the schema-versioned tuning
-  cache, plateau selection, fixed-swarm rounding and a clean manual fallback.
+  cache, plateau selection, fixed-``swarm_size`` rounding and a clean manual
+  fallback. Automatic population tuning selects the number of swarms while
+  keeping particles per swarm fixed.
   Callers supply the cache directory (for example a workspace tuning folder).
 
 Auto probing requires a single CUDA device. The configured structure must
@@ -79,9 +82,10 @@ from gallop.tuning import (
     TuningProvenance,
     TuningSource,
     cache_key_for,
+    derive_swarm_count,
     payload_fingerprint,
     predict_iteration_seconds,
-    round_particles_to_swarm_multiple,
+    round_particles_to_swarm_size_multiple,
     select_plateau_candidate,
 )
 
@@ -97,7 +101,8 @@ DEFAULT_PROBE_MAX_CANDIDATES = 20
 DEFAULT_PROBE_PLATEAU_GAIN = 0.03
 DEFAULT_PSO_OVERHEAD_TIMED_STEPS = 3
 
-_CACHE_LAYER = "particle_count"
+_CACHE_LAYER = "particle_count_swarms"
+_CACHE_PAYLOAD_VERSION = 2
 _TIME_BUDGET_FAILURE = "probe time budget exhausted"
 _MEMORY_BUDGET_FAILURE = "peak memory exceeds configured memory budget"
 
@@ -124,9 +129,10 @@ class ParticleProbeResult:
         measurements: Candidate measurements in probe order, including failed
             candidates with their failure reasons.
         requested_particles: Configured total particle count the probe included
-            as its reference candidate.
-        n_swarms: Fixed PSO swarm count used for candidate bounds and PSO
-            overhead measurement.
+            as its reference candidate (``requested_n_swarms * swarm_size``).
+        requested_n_swarms: Configured number of PSO swarms at probe time.
+        swarm_size: Fixed particles per swarm used for every candidate and for
+            deriving each candidate's PSO overhead swarm count.
         n_local_iterations: Configured local-optimiser steps per GALLOP
             iteration used for iteration-time predictions.
         device: Resolved CUDA device string used for the probe.
@@ -136,12 +142,14 @@ class ParticleProbeResult:
         memory_budget_bytes: Effective incremental memory budget, when known.
         pso_overhead_seconds: Measured PSO update overhead for the
             highest-throughput candidate, when measurable.
-        candidate_particles: Candidate counts actually attempted or queued.
+        candidate_particles: Candidate totals actually attempted or queued;
+            every total is a positive multiple of ``swarm_size``.
     """
 
     measurements: tuple[CandidateMeasurement, ...]
     requested_particles: int
-    n_swarms: int
+    requested_n_swarms: int
+    swarm_size: int
     n_local_iterations: int
     device: str
     gpu_name: str | None
@@ -206,71 +214,68 @@ def validate_particle_tuning_context(
 
 
 def generate_particle_candidates(
-    requested_particles: int,
-    n_swarms: int,
+    requested_n_swarms: int,
+    swarm_size: int,
     *,
     max_particles: int | None = None,
     max_candidates: int = DEFAULT_PROBE_MAX_CANDIDATES,
 ) -> tuple[int, ...]:
-    """Generate a bounded, sorted, de-duplicated particle-count candidate set.
+    """Generate a bounded, sorted, de-duplicated swarm-multiple candidate set.
 
-    Candidates start at ``max(1000, n_swarms)`` (or the cap if smaller) and
-    double up to ``max_candidates`` log-spaced points. The requested count, its
-    nearest positive multiple of ``n_swarms`` and the largest multiple of
-    ``n_swarms`` at or below ``max_particles`` are added when in bounds.
+    Every returned total is a positive integer multiple of the fixed
+    ``swarm_size``. Absolute log-spaced totals double from one swarm or roughly
+    ``DEFAULT_PROBE_CANDIDATE_START`` particles up to ``max_candidates``
+    entries, and the requested swarm count, nearby half/double/quadruple swarm
+    counts and the largest whole-swarm multiple at or below ``max_particles``
+    are added when in bounds.
 
     Args:
-        requested_particles: Currently configured total particle count.
-        n_swarms: Fixed positive number of PSO swarms.
+        requested_n_swarms: Currently configured number of PSO swarms.
+        swarm_size: Fixed positive particles per PSO swarm.
         max_particles: Optional user maximum total particle count; ``None`` has
             no user cap.
         max_candidates: Maximum number of log-spaced base candidates to emit.
 
     Returns:
-        Sorted tuple of candidate particle counts within
-        ``[n_swarms, max_particles]``; empty when ``max_particles`` is smaller
-        than ``n_swarms``.
+        Sorted tuple of candidate total particle counts within
+        ``[swarm_size, max_particles]``; empty when ``max_particles`` is
+        smaller than ``swarm_size``.
 
     Raises:
         ValueError: If a count is non-positive, ``max_particles`` is
             non-positive, or ``max_candidates`` is non-positive.
     """
-    _require_positive_int("requested_particles", requested_particles)
-    _require_positive_int("n_swarms", n_swarms)
+    _require_positive_int("requested_n_swarms", requested_n_swarms)
+    _require_positive_int("swarm_size", swarm_size)
     _require_positive_int("max_candidates", max_candidates)
     if max_particles is not None:
         _require_positive_int("max_particles", max_particles)
-        if max_particles < n_swarms:
+        if max_particles < swarm_size:
             return ()
     limit = max_particles
-    start = DEFAULT_PROBE_CANDIDATE_START
-    if limit is not None:
-        start = min(start, limit)
-    start = max(start, n_swarms)
+    start_swarms = max(1, math.ceil(DEFAULT_PROBE_CANDIDATE_START / swarm_size))
     raw: list[int] = []
-    value = start
+    value = start_swarms * swarm_size
     for _ in range(max_candidates):
         if limit is not None and value > limit:
             break
-        if value >= n_swarms:
-            raw.append(value)
+        raw.append(value)
         value *= 2
 
-    def add_if_in_bounds(candidate: int) -> None:
-        """Append one candidate when it satisfies the swarm and user bounds."""
-        if candidate >= n_swarms and (limit is None or candidate <= limit):
+    def add_swarm_count(count: int) -> None:
+        """Append one whole-swarm total when it satisfies the user bounds."""
+        if count <= 0:
+            return
+        candidate = count * swarm_size
+        if limit is None or candidate <= limit:
             raw.append(candidate)
 
-    add_if_in_bounds(requested_particles)
-    add_if_in_bounds(
-        round_particles_to_swarm_multiple(
-            requested_particles, n_swarms, rounding="nearest"
-        )
-    )
+    add_swarm_count(max(1, requested_n_swarms // 2))
+    add_swarm_count(requested_n_swarms)
+    add_swarm_count(requested_n_swarms * 2)
+    add_swarm_count(requested_n_swarms * 4)
     if limit is not None:
-        add_if_in_bounds(
-            round_particles_to_swarm_multiple(limit, n_swarms, rounding="down")
-        )
+        add_swarm_count(limit // swarm_size)
     return tuple(sorted(set(raw)))
 
 
@@ -279,7 +284,7 @@ def probe_particle_throughput(
     settings: Settings,
     *,
     candidates: Sequence[int] | None = None,
-    requested_particles: int | None = None,
+    requested_n_swarms: int | None = None,
     device: torch.device | str | None = None,
     dtype: torch.dtype = torch.float32,
     n_reflections: int | None = None,
@@ -307,11 +312,12 @@ def probe_particle_throughput(
         structure: Prepared GALLOP structure with data, Z-matrices and any
             restraints already attached.
         settings: Frozen optimiser/PSO/backend settings.
-        candidates: Optional explicit candidate total particle counts. When
-            omitted, :func:`generate_particle_candidates` builds the set.
-        requested_particles: Configured total particle count included in the
-            generated candidate set; defaults to
-            ``settings.n_swarms * settings.swarm_size``.
+        candidates: Optional explicit candidate total particle counts. Every
+            candidate must be a positive multiple of ``settings.swarm_size``;
+            when omitted, :func:`generate_particle_candidates` builds the set.
+        requested_n_swarms: Configured number of PSO swarms included in the
+            generated candidate set; defaults to ``settings.n_swarms``. Each
+            candidate total is ``candidate_swarms * settings.swarm_size``.
         device: Optional single CUDA device override.
         dtype: Floating-point dtype used by the local optimiser.
         n_reflections: Optional reflection subset size.
@@ -341,7 +347,10 @@ def probe_particle_throughput(
             non-positive.
     """
     resolved_device = validate_particle_tuning_context(settings, device)
-    resolved_requested = _resolve_requested_particles(settings, requested_particles)
+    resolved_n_swarms, swarm_size = _resolve_requested_population(
+        settings, requested_n_swarms
+    )
+    resolved_requested = resolved_n_swarms * swarm_size
     effective_probe_seconds = _resolve_probe_seconds(settings, probe_seconds)
     effective_max_particles = _resolve_max_particles(settings, max_particles)
     effective_memory_fraction = _resolve_memory_fraction(settings, memory_fraction)
@@ -355,8 +364,8 @@ def probe_particle_throughput(
     )
     candidate_particles = _resolve_candidate_list(
         candidates,
-        requested_particles=resolved_requested,
-        n_swarms=int(settings.n_swarms),
+        requested_n_swarms=resolved_n_swarms,
+        swarm_size=swarm_size,
         max_particles=effective_max_particles,
     )
     _clear_cuda_cache()
@@ -403,7 +412,8 @@ def probe_particle_throughput(
     return ParticleProbeResult(
         measurements=measurements,
         requested_particles=resolved_requested,
-        n_swarms=int(settings.n_swarms),
+        requested_n_swarms=resolved_n_swarms,
+        swarm_size=swarm_size,
         n_local_iterations=int(settings.n_LO_iters),
         device=str(resolved_device),
         gpu_name=gpu_name,
@@ -421,7 +431,7 @@ def tune_particle_count(
     *,
     cache_dir: Path | str | None = None,
     candidates: Sequence[int] | None = None,
-    requested_particles: int | None = None,
+    requested_n_swarms: int | None = None,
     device: torch.device | str | None = None,
     dtype: torch.dtype = torch.float32,
     n_reflections: int | None = None,
@@ -436,16 +446,19 @@ def tune_particle_count(
 ) -> ParticleTuningResult:
     """Resolve an automatic particle population using cache, probe or fallback.
 
-    In ``manual`` mode the configured population is returned with
-    :class:`TuningSource.MANUAL` provenance without touching the CUDA device or
-    cache. In ``auto_throughput`` mode the function validates a single-CUDA
-    context, reads a valid cache entry when available unless ``force_refresh``
-    is true, otherwise probes candidate counts and selects the smallest
-    candidate whose measured local-step throughput is within 5% of the maximum
-    observed throughput. The selected count is rounded to the nearest positive
-    multiple of the fixed ``n_swarms`` population. Failed or unusable probes
-    return the configured manual count with :class:`TuningSource.FALLBACK` and
-    a reason instead of raising.
+    In ``manual`` mode the configured population (``settings.n_swarms *
+    settings.swarm_size``) is returned with :class:`TuningSource.MANUAL`
+    provenance without touching the CUDA device or cache. In
+    ``auto_throughput`` mode the function validates a single-CUDA context,
+    reads a valid cache entry when available unless ``force_refresh`` is true,
+    otherwise probes candidate totals that are whole multiples of the fixed
+    ``settings.swarm_size`` and selects the smallest candidate whose measured
+    local-step throughput is within 5% of the maximum observed throughput. The
+    selected total is rounded to the nearest positive multiple of the fixed
+    ``swarm_size``; the resolved number of swarms is ``selected_particles //
+    swarm_size``. Failed or unusable probes return the configured manual
+    population with :class:`TuningSource.FALLBACK` and a reason instead of
+    raising.
 
     Args:
         structure: Prepared GALLOP structure with data, Z-matrices and any
@@ -454,9 +467,12 @@ def tune_particle_count(
             determines manual versus automatic resolution.
         cache_dir: Caller-supplied tuning cache directory; when ``None`` no
             cache entry is read or written.
-        candidates: Optional explicit candidate total particle counts.
-        requested_particles: Configured total particle count; defaults to
-            ``settings.n_swarms * settings.swarm_size``.
+        candidates: Optional explicit candidate total particle counts, each a
+            positive multiple of ``settings.swarm_size``.
+        requested_n_swarms: Configured number of PSO swarms; defaults to
+            ``settings.n_swarms``. Particles per swarm stay fixed at
+            ``settings.swarm_size`` and automatic resolution selects the
+            resolved number of swarms.
         device: Optional single CUDA device override.
         dtype: Floating-point dtype used by the local optimiser.
         n_reflections: Optional reflection subset size.
@@ -473,22 +489,24 @@ def tune_particle_count(
             :func:`probe_particle_throughput`.
 
     Returns:
-        :class:`ParticleTuningResult` carrying resolved particles/swarm size,
-        measurements, predicted iteration time/throughput, memory and
-        provenance. Never raises for probe failure or empty candidate sets.
+        :class:`ParticleTuningResult` carrying resolved particles, fixed
+        particles per swarm and resolved swarm count, measurements, predicted
+        iteration time/throughput, memory and provenance. Never raises for
+        probe failure or empty candidate sets.
 
     Raises:
         ParticleTuningValidationError: In automatic mode when the context is
             not a single CUDA device.
         ValueError: If option or count arguments are invalid.
     """
-    resolved_requested = _resolve_requested_particles(settings, requested_particles)
-    n_swarms = int(settings.n_swarms)
+    resolved_requested_n_swarms, swarm_size = _resolve_requested_population(
+        settings, requested_n_swarms
+    )
     requested_mode = str(settings.particle_count_mode)
     if settings.particle_count_mode != "auto_throughput":
         return _manual_result(
-            resolved_requested,
-            n_swarms,
+            resolved_requested_n_swarms,
+            swarm_size,
             source=TuningSource.MANUAL,
             requested_mode=requested_mode,
             fallback_reason=None,
@@ -519,7 +537,7 @@ def tune_particle_count(
         profile=profile,
         step=step,
         learning_rate=learning_rate,
-        requested_particles=resolved_requested,
+        requested_n_swarms=resolved_requested_n_swarms,
         probe_seconds=effective_probe_seconds,
         warmup_steps=warmup_steps,
         timed_steps=timed_steps,
@@ -535,6 +553,8 @@ def tune_particle_count(
                 entry,
                 cache_key=cache_key,
                 requested_mode=requested_mode,
+                requested_n_swarms=resolved_requested_n_swarms,
+                swarm_size=swarm_size,
             )
             if cached is not None:
                 return cached
@@ -542,7 +562,7 @@ def tune_particle_count(
         structure,
         settings,
         candidates=candidates,
-        requested_particles=resolved_requested,
+        requested_n_swarms=resolved_requested_n_swarms,
         device=resolved_device,
         dtype=dtype,
         n_reflections=n_reflections,
@@ -560,26 +580,27 @@ def tune_particle_count(
     if selected is None:
         reason = _fallback_reason(probe_result)
         return _manual_result(
-            resolved_requested,
-            n_swarms,
+            resolved_requested_n_swarms,
+            swarm_size,
             source=TuningSource.FALLBACK,
             requested_mode=requested_mode,
             fallback_reason=reason,
             measurements=probe_result.measurements,
             cache_key=cache_key,
         )
-    selected_particles = round_particles_to_swarm_multiple(
-        selected.candidate, n_swarms, rounding="nearest"
+    selected_particles = round_particles_to_swarm_size_multiple(
+        selected.candidate, swarm_size, rounding="nearest"
     )
     if (
         effective_max_particles is not None
         and selected_particles > effective_max_particles
     ):
-        bounded = round_particles_to_swarm_multiple(
-            effective_max_particles, n_swarms, rounding="down"
+        bounded = round_particles_to_swarm_size_multiple(
+            effective_max_particles, swarm_size, rounding="down"
         )
-        if bounded >= n_swarms:
+        if bounded >= swarm_size:
             selected_particles = bounded
+    selected_n_swarms = derive_swarm_count(selected_particles, swarm_size)
     predicted_iteration_seconds = selected.predicted_iteration_seconds
     predicted_throughput: float | None = None
     if (
@@ -600,12 +621,19 @@ def tune_particle_count(
         predicted_iteration_seconds=predicted_iteration_seconds,
         predicted_throughput=predicted_throughput,
         peak_memory_bytes=selected.peak_memory_bytes,
-        n_swarms=n_swarms,
-        selected_swarm_size=selected_particles // n_swarms,
+        n_swarms=selected_n_swarms,
+        selected_swarm_size=swarm_size,
     )
     if cache is not None:
         try:
-            cache.write(cache_key, _result_to_cache_payload(result))
+            cache.write(
+                cache_key,
+                _result_to_cache_payload(
+                    result,
+                    requested_n_swarms=resolved_requested_n_swarms,
+                    swarm_size=swarm_size,
+                ),
+            )
         except OSError as exc:
             logger.warning("Could not write particle tuning cache entry: %s", exc)
     return result
@@ -618,15 +646,16 @@ def _require_positive_int(name: str, value: Any) -> int:
     return value
 
 
-def _resolve_requested_particles(
-    settings: Settings, requested_particles: int | None
-) -> int:
-    """Resolve the configured total particle count from arguments or settings."""
-    if requested_particles is None:
-        value = int(settings.swarm_size) * int(settings.n_swarms)
-    else:
-        value = requested_particles
-    return _require_positive_int("requested_particles", value)
+def _resolve_requested_population(
+    settings: Settings, requested_n_swarms: int | None
+) -> tuple[int, int]:
+    """Resolve requested swarm count and fixed particles per swarm."""
+    swarm_size = _require_positive_int("swarm_size", int(settings.swarm_size))
+    value: Any = (
+        int(settings.n_swarms) if requested_n_swarms is None else requested_n_swarms
+    )
+    n_swarms = _require_positive_int("requested_n_swarms", value)
+    return n_swarms, swarm_size
 
 
 def _resolve_probe_seconds(settings: Settings, probe_seconds: float | None) -> float:
@@ -696,15 +725,15 @@ def _validate_probe_options(
 def _resolve_candidate_list(
     candidates: Sequence[int] | None,
     *,
-    requested_particles: int,
-    n_swarms: int,
+    requested_n_swarms: int,
+    swarm_size: int,
     max_particles: int | None,
 ) -> tuple[int, ...]:
-    """Resolve explicit candidates or generate a bounded candidate sequence."""
+    """Resolve explicit swarm-multiple candidates or generate a bounded sequence."""
     if candidates is None:
         return generate_particle_candidates(
-            requested_particles,
-            n_swarms,
+            requested_n_swarms,
+            swarm_size,
             max_particles=max_particles,
         )
     resolved: list[int] = []
@@ -713,8 +742,10 @@ def _resolve_candidate_list(
             raise ValueError("candidate particle counts must be positive integers")
         if candidate <= 0:
             raise ValueError("candidate particle counts must be positive integers")
-        if candidate < n_swarms:
-            continue
+        if candidate % swarm_size != 0:
+            raise ValueError(
+                "candidate particle counts must be positive multiples of swarm_size"
+            )
         if max_particles is not None and candidate > max_particles:
             continue
         resolved.append(candidate)
@@ -722,8 +753,8 @@ def _resolve_candidate_list(
 
 
 def _manual_result(
-    requested_particles: int,
-    n_swarms: int,
+    requested_n_swarms: int,
+    swarm_size: int,
     *,
     source: TuningSource,
     requested_mode: str,
@@ -731,12 +762,9 @@ def _manual_result(
     measurements: tuple[CandidateMeasurement, ...] = (),
     cache_key: str | None = None,
 ) -> ParticleTuningResult:
-    """Build a manual or fallback result for the configured population."""
-    selected_particles = round_particles_to_swarm_multiple(
-        requested_particles, n_swarms, rounding="nearest"
-    )
+    """Build a manual or fallback result keeping configured swarms and swarm size."""
     return ParticleTuningResult(
-        selected_particles=selected_particles,
+        selected_particles=requested_n_swarms * swarm_size,
         provenance=TuningProvenance(
             source=source,
             cache_key=cache_key,
@@ -744,8 +772,8 @@ def _manual_result(
             requested_mode=requested_mode,
         ),
         measurements=measurements,
-        n_swarms=n_swarms,
-        selected_swarm_size=selected_particles // n_swarms,
+        n_swarms=requested_n_swarms,
+        selected_swarm_size=swarm_size,
     )
 
 
@@ -991,6 +1019,7 @@ def _measure_real_candidate(
                     candidate,
                     external.detach().cpu().numpy(),
                     internal.detach().cpu().numpy(),
+                    swarm_size=int(settings.swarm_size),
                     deadline=deadline,
                 )
             predicted_iteration_seconds = predict_iteration_seconds(
@@ -1048,16 +1077,17 @@ def _measure_pso_overhead_seconds(
     external: np.ndarray,
     internal: np.ndarray,
     *,
+    swarm_size: int,
     deadline: float | None,
     timed_steps: int = DEFAULT_PSO_OVERHEAD_TIMED_STEPS,
 ) -> float | None:
-    """Measure the real numpy PSO position-update time for one candidate."""
-    n_swarms = int(settings.n_swarms)
-    if n_swarms <= 0:
+    """Measure PSO position-update time using the candidate's derived swarm count."""
+    if swarm_size <= 0 or candidate <= 0:
         return None
-    effective_particles = candidate - (candidate % n_swarms)
-    if effective_particles < n_swarms:
+    if candidate % swarm_size != 0:
         return None
+    n_swarms = derive_swarm_count(candidate, swarm_size)
+    effective_particles = candidate
     if deadline is not None and time.monotonic() >= deadline:
         return None
     try:
@@ -1473,7 +1503,7 @@ def _settings_fingerprint_payload(
     settings: Settings,
     *,
     learning_rate: float | None,
-    requested_particles: int,
+    requested_n_swarms: int,
     n_reflections: int | None,
     profile: bool,
     step: int,
@@ -1534,7 +1564,8 @@ def _settings_fingerprint_payload(
         "auto_memory_fraction": settings.auto_memory_fraction,
         "auto_probe_seconds": settings.auto_probe_seconds,
         "probe_seconds": probe_seconds,
-        "requested_particles": requested_particles,
+        "requested_n_swarms": requested_n_swarms,
+        "requested_particles": requested_n_swarms * int(settings.swarm_size),
         "n_reflections": n_reflections,
         "profile": profile,
         "step": step,
@@ -1555,7 +1586,7 @@ def _build_cache_key_payload(
     profile: bool,
     step: int,
     learning_rate: float | None,
-    requested_particles: int,
+    requested_n_swarms: int,
     probe_seconds: float,
     warmup_steps: int,
     timed_steps: int,
@@ -1574,7 +1605,7 @@ def _build_cache_key_payload(
         _settings_fingerprint_payload(
             settings,
             learning_rate=learning_rate,
-            requested_particles=requested_particles,
+            requested_n_swarms=requested_n_swarms,
             n_reflections=n_reflections,
             profile=profile,
             step=step,
@@ -1588,6 +1619,7 @@ def _build_cache_key_payload(
     payload = _json_normalise(
         {
             "layer": _CACHE_LAYER,
+            "payload_version": _CACHE_PAYLOAD_VERSION,
             "schema_version": TUNING_CACHE_SCHEMA_VERSION,
             "gallop_version": str(gallop.__version__),
             "gpu": _gpu_metadata(device),
@@ -1597,8 +1629,9 @@ def _build_cache_key_payload(
             "device": str(device),
             "structure_fingerprint": _structure_fingerprint(structure),
             "settings_fingerprint": payload_fingerprint(settings_payload),
-            "requested_particles": requested_particles,
-            "n_swarms": int(settings.n_swarms),
+            "requested_n_swarms": requested_n_swarms,
+            "swarm_size": int(settings.swarm_size),
+            "requested_particles": requested_n_swarms * int(settings.swarm_size),
         }
     )
     return cast(dict[str, Any], payload)
@@ -1663,11 +1696,19 @@ def _measurement_from_payload(payload: Any) -> CandidateMeasurement | None:
         return None
 
 
-def _result_to_cache_payload(result: ParticleTuningResult) -> dict[str, Any]:
+def _result_to_cache_payload(
+    result: ParticleTuningResult,
+    *,
+    requested_n_swarms: int,
+    swarm_size: int,
+) -> dict[str, Any]:
     """Serialise one resolved tuning result into a compact cache payload."""
     return {
         "layer": _CACHE_LAYER,
+        "payload_version": _CACHE_PAYLOAD_VERSION,
         "schema_version": TUNING_CACHE_SCHEMA_VERSION,
+        "requested_n_swarms": requested_n_swarms,
+        "swarm_size": swarm_size,
         "selected_particles": int(result.selected_particles),
         "selected_candidate": (
             None
@@ -1675,7 +1716,7 @@ def _result_to_cache_payload(result: ParticleTuningResult) -> dict[str, Any]:
             else int(result.selected_measurement.candidate)
         ),
         "selected_swarm_size": result.selected_swarm_size,
-        "n_swarms": result.n_swarms,
+        "selected_n_swarms": result.n_swarms,
         "measurements": [
             _measurement_to_payload(measurement) for measurement in result.measurements
         ],
@@ -1690,10 +1731,18 @@ def _result_from_cache_entry(
     *,
     cache_key: str,
     requested_mode: str,
+    requested_n_swarms: int,
+    swarm_size: int,
 ) -> ParticleTuningResult | None:
     """Parse a cache entry into a result with cache provenance, or None on corruption."""
     payload = entry.payload
     if payload.get("layer") != _CACHE_LAYER:
+        return None
+    if payload.get("payload_version") != _CACHE_PAYLOAD_VERSION:
+        return None
+    if payload.get("requested_n_swarms") != requested_n_swarms:
+        return None
+    if payload.get("swarm_size") != swarm_size:
         return None
     raw_measurements = payload.get("measurements")
     if not isinstance(raw_measurements, list):
@@ -1720,7 +1769,7 @@ def _result_from_cache_entry(
             return None
         selected_measurement = max(matches, key=lambda item: item.throughput)
     selected_particles = payload.get("selected_particles")
-    n_swarms = payload.get("n_swarms")
+    selected_n_swarms = payload.get("selected_n_swarms")
     selected_swarm_size = payload.get("selected_swarm_size")
     predicted_iteration = payload.get("predicted_iteration_seconds")
     predicted_throughput = payload.get("predicted_throughput")
@@ -1728,14 +1777,15 @@ def _result_from_cache_entry(
     if (
         isinstance(selected_particles, bool)
         or not isinstance(selected_particles, int)
-        or isinstance(n_swarms, bool)
-        or not isinstance(n_swarms, int)
-    ):
-        return None
-    if selected_swarm_size is not None and (
-        isinstance(selected_swarm_size, bool)
+        or isinstance(selected_n_swarms, bool)
+        or not isinstance(selected_n_swarms, int)
+        or isinstance(selected_swarm_size, bool)
         or not isinstance(selected_swarm_size, int)
     ):
+        return None
+    if selected_swarm_size != swarm_size:
+        return None
+    if selected_n_swarms * selected_swarm_size != selected_particles:
         return None
     for value in (predicted_iteration, predicted_throughput):
         if value is not None and (
@@ -1765,7 +1815,7 @@ def _result_from_cache_entry(
                 None if predicted_throughput is None else float(predicted_throughput)
             ),
             peak_memory_bytes=peak_memory,
-            n_swarms=n_swarms,
+            n_swarms=selected_n_swarms,
             selected_swarm_size=selected_swarm_size,
         )
     except (TypeError, ValueError):

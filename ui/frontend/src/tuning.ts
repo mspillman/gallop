@@ -138,9 +138,9 @@ export function snapshotRequestedModes(
   const summary = snapshot.settings_summary ?? {};
   return {
     particle: resolution?.requested_modes.particle_count_mode ?? summary.particle_count_mode ?? 'manual',
-    tritonBlock: resolution?.requested_modes.triton_block_mode ?? summary.triton_block_mode ?? 'manual',
+    tritonBlock: resolution?.requested_modes.triton_block_mode ?? summary.triton_block_mode ?? 'auto',
     intensityBlocks:
-      resolution?.requested_modes.intensity_triton_blocks ?? summary.intensity_triton_blocks ?? 'default',
+      resolution?.requested_modes.intensity_triton_blocks ?? summary.intensity_triton_blocks ?? 'auto',
   };
 }
 
@@ -173,19 +173,20 @@ export function parseTuningResolution(value: unknown): TuningResolution | null {
   const normalized: TuningResolution = {
     requested_modes: {
       particle_count_mode: String(value.requested_modes.particle_count_mode ?? 'manual'),
-      triton_block_mode: String(value.requested_modes.triton_block_mode ?? 'manual'),
-      intensity_triton_blocks: String(value.requested_modes.intensity_triton_blocks ?? 'default'),
+      triton_block_mode: String(value.requested_modes.triton_block_mode ?? 'auto'),
+      intensity_triton_blocks: String(value.requested_modes.intensity_triton_blocks ?? 'auto'),
     },
     cache_dir_present: Boolean(value.cache_dir_present),
     cache_dir: typeof value.cache_dir === 'string' ? value.cache_dir : null,
     tuning_performed: Boolean(value.tuning_performed),
     particle: {
       requested_mode: String(value.particle.requested_mode ?? value.requested_modes.particle_count_mode ?? 'manual'),
-      requested_particles: Number(value.particle.requested_particles ?? 0),
+      requested_n_swarms: Number(value.particle.requested_n_swarms ?? 0),
       requested_swarm_size: Number(value.particle.requested_swarm_size ?? 0),
-      n_swarms: Number(value.particle.n_swarms ?? 0),
+      requested_particles: Number(value.particle.requested_particles ?? 0),
+      selected_n_swarms: Number(value.particle.selected_n_swarms ?? 0),
+      selected_swarm_size: Number(value.particle.selected_swarm_size ?? 0),
       selected_particles: Number(value.particle.selected_particles),
-      selected_swarm_size: Number(value.particle.selected_swarm_size ?? value.particle.selected_particles),
       source: String(value.particle.source ?? 'manual') as TuningSource,
       cache_key: typeof value.particle.cache_key === 'string' ? value.particle.cache_key : null,
       cache_age_seconds:
@@ -216,12 +217,14 @@ export function parseTuningResolution(value: unknown): TuningResolution | null {
     triton: {
       requested_modes: {
         triton_block_mode: String(
-          value.triton.requested_modes?.triton_block_mode ?? value.requested_modes.triton_block_mode ?? 'manual',
+          value.triton.requested_modes?.triton_block_mode ??
+            value.requested_modes.triton_block_mode ??
+            'auto',
         ),
         intensity_triton_blocks: String(
           value.triton.requested_modes?.intensity_triton_blocks ??
             value.requested_modes.intensity_triton_blocks ??
-            'default',
+            'auto',
         ),
       },
       triton_block_s: Number(value.triton.triton_block_s),
@@ -259,8 +262,11 @@ export function applyTuningToSettingsSummary(
   next.triton_block_mode = modes.triton_block_mode;
   next.intensity_triton_blocks = modes.intensity_triton_blocks;
   const particle = resolution.particle;
+  next.requested_swarms = particle.requested_n_swarms;
   next.requested_swarm_size = particle.requested_swarm_size;
   next.requested_total_particles = particle.requested_particles;
+  next.swarms = particle.selected_n_swarms;
+  next.resolved_swarms = particle.selected_n_swarms;
   next.swarm_size = particle.selected_swarm_size;
   next.resolved_swarm_size = particle.selected_swarm_size;
   next.total_particles = particle.selected_particles;
@@ -310,15 +316,35 @@ export function applyTuningResolvedEvent(
   };
 }
 
-/** Format a short selected-versus-requested particle summary for panels. */
-export function formatParticleResolution(
-  requestedParticles: number,
-  selectedParticles: number,
-  requestedSwarmSize: number,
-  selectedSwarmSize: number,
+/** Format one population layout as total, particles per swarm and swarm count. */
+export function formatParticlePopulation(
+  totalParticles: number,
+  swarmSize: number,
+  nSwarms: number,
 ): string {
-  if (requestedParticles === selectedParticles && requestedSwarmSize === selectedSwarmSize) {
-    return `${formatCompact(selectedParticles)} particles (${selectedSwarmSize} per swarm)`;
-  }
-  return `${formatCompact(requestedParticles)} requested → ${formatCompact(selectedParticles)} selected (${requestedSwarmSize} → ${selectedSwarmSize} per swarm)`;
+  const swarmLabel = nSwarms === 1 ? 'swarm' : 'swarms';
+  return `${formatCompact(totalParticles)} total · ${formatCompact(swarmSize)} per swarm × ${formatCompact(nSwarms)} ${swarmLabel}`;
+}
+
+/** Format requested versus selected particle totals with fixed per-swarm size and resolved swarms. */
+export function formatParticleResolution(particle: {
+  requested_particles: number;
+  requested_swarm_size: number;
+  requested_n_swarms: number;
+  selected_particles: number;
+  selected_swarm_size: number;
+  selected_n_swarms: number;
+}): string {
+  const requested = formatParticlePopulation(
+    particle.requested_particles,
+    particle.requested_swarm_size,
+    particle.requested_n_swarms,
+  );
+  const selected = formatParticlePopulation(
+    particle.selected_particles,
+    particle.selected_swarm_size,
+    particle.selected_n_swarms,
+  );
+  if (requested === selected) return selected;
+  return `${requested} → ${selected}`;
 }

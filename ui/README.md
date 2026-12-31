@@ -168,11 +168,13 @@ focus rings.
 - **Tuning preflight and provenance:** `POST /api/v1/workspaces/{id}/tuning/estimate`
   accepts `{draft, force_refresh}` and returns the resolved tuning summary,
   warnings and effective settings summary without launching a run or mutating
-  the draft. Manual modes are the defaults and always win. Auto particle count
-  (`pso.particle_count_mode=auto_throughput`) requires a single CUDA device
-  (blocked on CPU/multi-GPU), keeps `n_swarms` fixed and derives `swarm_size`;
-  v1 does not implement internal step chunking or multi-GPU tuning. Auto Triton
-  blocks (`backend.triton_block_mode=auto`, `backend.intensity_triton_blocks=auto`)
+  the draft. Manual/default overrides always win; Triton block auto-tuning is
+  the default for both Triton block modes. Auto particle count
+  (`pso.particle_count_mode=auto_throughput`, opt-in) requires a single CUDA
+  device (blocked on CPU/multi-GPU), keeps particles per swarm (`swarm_size`)
+  fixed and selects the number of swarms (`n_swarms`); v1 does not implement
+  internal step chunking or multi-GPU tuning. Auto Triton blocks
+  (`backend.triton_block_mode=auto`, `backend.intensity_triton_blocks=auto`)
   tune fused kernels and fall back to tested defaults with warnings on
   unsupported hardware/backends. Probe results are cached under
   `<workspace>/tuning_cache/`; resolved concrete values and provenance (source,
@@ -246,8 +248,9 @@ while idle.
 - Presets marked illustrative are not domain-approved scientific presets.
 - Automatic particle-count tuning supports single CUDA devices only; CPU and
   multi-GPU auto population are blocked and must use manual mode. v1 auto
-  population derives `swarm_size` with fixed `n_swarms` and does not implement
-  internal local-step chunking or multi-GPU tuning. Triton block auto-tuning
-  falls back to tested defaults on unsupported hardware/backends.
+  population keeps particles per swarm (`swarm_size`) fixed and selects the
+  number of swarms (`n_swarms`), and does not implement internal local-step
+  chunking or multi-GPU tuning. Triton block auto-tuning (the default) falls
+  back to tested defaults on unsupported hardware/backends.
 - Frontend types are hand-maintained against the Pydantic API models rather
   than generated from OpenAPI.

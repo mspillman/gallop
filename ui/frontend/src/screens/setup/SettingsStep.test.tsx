@@ -112,7 +112,7 @@ const schema = {
       shadow_iters: 10,
       Z_prime: 1,
     },
-    backend: { triton_block_mode: 'manual', intensity_triton_blocks: 'default' },
+    backend: { triton_block_mode: 'auto', intensity_triton_blocks: 'auto' },
   },
   launch_defaults: { structure_name: '', profile: false, step: 1, save_trajectories: false, memory_opt: false },
   field_order: [

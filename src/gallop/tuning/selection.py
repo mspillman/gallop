@@ -56,27 +56,27 @@ def select_plateau_candidate(
     )
 
 
-def round_particles_to_swarm_multiple(
+def round_particles_to_swarm_size_multiple(
     requested_particles: int,
-    n_swarms: int,
+    swarm_size: int,
     *,
     rounding: Literal["nearest", "down", "up"] = "nearest",
 ) -> int:
-    """Round a total particle count to a positive multiple of fixed ``n_swarms``.
+    """Round a total particle count to a positive multiple of fixed ``swarm_size``.
 
-    The number of swarms is kept fixed and the result is always at least
-    ``n_swarms`` so every swarm receives at least one particle. ``nearest``
-    rounds exact half-way cases up, ``down`` floors and clamps to one particle
-    per swarm, and ``up`` ceils.
+    Particles per swarm are kept fixed and the result is always at least
+    ``swarm_size`` so at least one swarm is present. ``nearest`` rounds exact
+    half-way cases up, ``down`` floors and clamps to one swarm, and ``up``
+    ceils.
 
     Args:
         requested_particles: Requested total particle count; must be positive.
-        n_swarms: Fixed number of PSO swarms; must be positive.
+        swarm_size: Fixed particles per PSO swarm; must be positive.
         rounding: Which positive multiple to choose: ``"nearest"``,
             ``"down"`` or ``"up"``.
 
     Returns:
-        Total particle count that is a positive multiple of ``n_swarms``.
+        Total particle count that is a positive multiple of ``swarm_size``.
 
     Raises:
         ValueError: If either count is not positive or ``rounding`` is not a
@@ -84,19 +84,42 @@ def round_particles_to_swarm_multiple(
     """
     if requested_particles <= 0:
         raise ValueError("requested_particles must be a positive integer")
-    if n_swarms <= 0:
-        raise ValueError("n_swarms must be a positive integer")
-    quotient, remainder = divmod(requested_particles, n_swarms)
+    if swarm_size <= 0:
+        raise ValueError("swarm_size must be a positive integer")
+    quotient, remainder = divmod(requested_particles, swarm_size)
     if rounding == "down":
-        swarm_multiple = max(1, quotient)
+        swarm_count = max(1, quotient)
     elif rounding == "up":
-        swarm_multiple = quotient + (1 if remainder else 0)
+        swarm_count = quotient + (1 if remainder else 0)
     elif rounding == "nearest":
-        swarm_multiple = quotient + (1 if remainder * 2 >= n_swarms else 0)
-        swarm_multiple = max(1, swarm_multiple)
+        swarm_count = quotient + (1 if remainder * 2 >= swarm_size else 0)
+        swarm_count = max(1, swarm_count)
     else:
         raise ValueError("rounding must be 'nearest', 'down' or 'up'")
-    return swarm_multiple * n_swarms
+    return swarm_count * swarm_size
+
+
+def derive_swarm_count(selected_particles: int, swarm_size: int) -> int:
+    """Return the resolved number of swarms for a fixed-``swarm_size`` population.
+
+    Args:
+        selected_particles: Selected total particle count; must be positive.
+        swarm_size: Fixed particles per PSO swarm; must be positive.
+
+    Returns:
+        Number of whole swarms represented by ``selected_particles``.
+
+    Raises:
+        ValueError: If either count is not positive or ``selected_particles``
+            is not a positive multiple of ``swarm_size``.
+    """
+    if selected_particles <= 0:
+        raise ValueError("selected_particles must be a positive integer")
+    if swarm_size <= 0:
+        raise ValueError("swarm_size must be a positive integer")
+    if selected_particles % swarm_size != 0:
+        raise ValueError("selected_particles must be a positive multiple of swarm_size")
+    return selected_particles // swarm_size
 
 
 def predict_iteration_seconds(
