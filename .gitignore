@@ -145,3 +145,6 @@ tests/tools/pso_converge_smoke_results/
 # never commit them.
 tests/tools/pso_bench_results/
 tests/tools/fast_trig_matrix_results.json
+
+# Planning documents are maintained locally and are not tracked or published.
+/plans/
