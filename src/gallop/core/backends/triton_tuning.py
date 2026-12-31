@@ -966,9 +966,9 @@ def _time_candidate(
                 synchronize()
                 start_event = torch.cuda.Event(enable_timing=True)  # type: ignore[no-untyped-call]
                 end_event = torch.cuda.Event(enable_timing=True)  # type: ignore[no-untyped-call]
-                start_event.record()  # type: ignore[no-untyped-call]
+                cast(Any, start_event).record()
                 run_once()
-                end_event.record()  # type: ignore[no-untyped-call]
+                cast(Any, end_event).record()
                 synchronize()
                 elapsed = _cuda_event_elapsed_seconds(start_event, end_event)
             else:

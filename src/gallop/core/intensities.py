@@ -149,7 +149,8 @@ def apply_md_po_correction(
             (((factor + eps) ** 2) * cos_p) ** 2 + sin_p**2 / ((factor + eps) ** 2)
         )
     ) ** 3
-    return cast(Tensor, calculated_intensities * A_all)
+    modified_intensities: Tensor = calculated_intensities * A_all
+    return modified_intensities
 
 
 # ---------------------------------------------------------------------------
