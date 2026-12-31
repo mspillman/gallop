@@ -167,7 +167,7 @@ function SwarmPanel({
       </div>
       {view === 'strip' && data.sampled && (
         <p className="field-hint">
-          Quantile sample: {data.points.length.toLocaleString()} representative particles of {data.total_particles.toLocaleString()}
+          Quantile sample: {data.points.length.toLocaleString()} representative particles of {data.total_particles.toLocaleString()}{' '}
           are plotted. Best χ² and percentiles use the full swarm; switch to Density for the full-swarm KDE.
         </p>
       )}
