@@ -16,16 +16,20 @@
   smallest successful candidate within 5% of observed maximum per-step
   throughput; `n_swarms` is resolved in whole-swarm multiples. Measurements use
   3 warm-ups, 15 timed samples by default, require at least 3 timed samples, and
-  record sample count, MAD and range. Plateau stopping counts only candidates
-  whose throughput does not strictly exceed the running best (2 consecutive
-  confirmations after a minimum candidate count), so small positive gains do
-  not terminate a rising sweep before a later jump, with time/memory
-  pre-estimate/OOM stops. Partial/truncated probes (time budget, insufficient
-  samples, candidate error) are never cached or reused. CPU, multi-GPU and any
+  record sample count, MAD and range. Plateau stopping compares each candidate
+  with the running best: gains at or below `plateau_gain_threshold` (default
+  3%), equal results and regressions count as confirmations, and the sweep
+  stops after 3 consecutive confirmations once at least 5 successful candidates
+  have been measured. A later gain above the threshold resets the streak and is
+  probed, while monotone micro-noise plateaus in bounded candidates; time and
+  memory pre-estimate/OOM stops remain. Partial/truncation-dependent probes
+  (time budget, insufficient samples, candidate error, memory budget,
+  out-of-memory) are never cached or reused. CPU, multi-GPU and any
   probe/runtime failure return a cap-bounded fallback population with
   `fallback` provenance and a non-blocking warning; a positive
   `auto_max_particles` cap must be at least `swarm_size` and clamps configured
-  fallback totals to the largest whole-swarm multiple at or below the cap. The
+  fallback totals to the largest whole-swarm multiple at or below the cap; the
+  resolved capped population is also used for Triton input preparation. The
   particle cache key uses content-only structure fingerprints
   (no filenames/paths), deterministic backend metadata, all backend settings
   and the resolved probe CUDA kernel block configuration, so estimates are

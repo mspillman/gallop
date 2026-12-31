@@ -662,6 +662,59 @@ def test_particle_auto_capped_fallback_applies_bounded_population(
     assert "clamped" in str(particle["fallback_reason"])
 
 
+def test_capped_particle_fallback_population_prepares_triton_inputs(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cap-clamped fallback population feeds Triton preparation, not configured counts."""
+    reporter = _RecordingReporter()
+    selection = _triton_selection(
+        block_s=64,
+        source=TuningSource.FALLBACK,
+        fallback_reason="test fallback",
+    )
+    resolve_calls: list[dict[str, Any]] = []
+
+    def fake_resolve_triton(inputs: Any, **kwargs: Any) -> TritonBlockSelection:
+        """Record prepared Triton inputs and return a fixed selection."""
+        resolve_calls.append({"inputs": inputs, **kwargs})
+        return selection
+
+    monkeypatch.setattr(
+        run_tuning_module, "_triton_probe_unavailable_reason", _allow_triton_probe
+    )
+    monkeypatch.setattr(run_tuning_module, "resolve_triton_blocks", fake_resolve_triton)
+    runner = Runner(
+        _request(
+            data_dir,
+            run={"device": "cpu"},
+            pso={
+                "n_swarms": 10,
+                "swarm_size": 10,
+                "particle_count_mode": "auto_throughput",
+                "auto_max_particles": 40,
+            },
+            backend={
+                "backend": "reference",
+                "allow_compile": False,
+                "triton_block_mode": "auto",
+                "intensity_triton_blocks": "auto",
+            },
+        ),
+        reporter=reporter,
+        tuning_cache_dir=tmp_path,
+    )
+    resolution = runner.prepare_tuning()
+    assert resolution.particle_source is TuningSource.FALLBACK
+    assert resolution.resolved_n_swarms == 4
+    assert resolution.resolved_particles == 40
+    assert len(resolve_calls) == 1
+    inputs = resolve_calls[0]["inputs"]
+    assert inputs.external is not None
+    assert inputs.external.shape[0] == resolution.resolved_particles == 40
+    assert runner.settings.n_swarms == 4
+    assert runner.settings.swarm_size == 10
+
+
 def test_particle_auto_falls_back_on_cpu_and_multi_gpu_contexts(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -958,7 +1011,7 @@ def test_triton_auto_resolves_once_and_forwards_to_local_loop(
                 "find_lr_auto_mult": True,
                 "torsion_shadowing": True,
                 "shadow_iters": 1,
-                "Z_prime": 1,
+                "Z_prime": 7,
             },
             pso={"n_swarms": 1, "swarm_size": 4},
             backend={
@@ -978,8 +1031,9 @@ def test_triton_auto_resolves_once_and_forwards_to_local_loop(
     assert len(resolve_calls) == 1
     assert len(minimise_calls) == 4
     call = resolve_calls[0]
-    assert call["inputs"].external.shape[0] == 4
-    assert call["inputs"].internal.shape[0] == 4
+    assert call["inputs"].external.shape == (4, 7)
+    assert call["inputs"].internal is not None
+    assert call["inputs"].internal.shape == (4, 7)
     assert call["restraint_inputs"] is None
     assert call["asymmetric_frac_coords"] is None
     assert call["triton_block_s"] == 128
@@ -1183,8 +1237,11 @@ def test_triton_auto_multigpu_uses_test_defaults_without_probing(
     assert triton["families"]["sample_block"]["source"] == "fallback"
 
 
-def test_triton_probe_reason_handles_reference_and_restraint_contexts() -> None:
-    """The probe gate skips non-fused runs and restraint-only fused tiers."""
+def test_triton_probe_reason_handles_reference_and_restraint_contexts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The probe gate allows restraint-only fused tiers and rejects fully reference runs."""
+    monkeypatch.setattr(run_tuning_module, "triton_available", lambda: True)
     base = Settings(
         backend="reference",
         allow_compile=False,
@@ -1202,6 +1259,7 @@ def test_triton_probe_reason_handles_reference_and_restraint_contexts() -> None:
     )
     assert reason is not None
     assert "fused CUDA kernel backend" in reason
+    assert "active restraint kernels" in reason
     fused_reason = run_tuning_module._triton_probe_unavailable_reason(
         settings=base,
         device=torch.device("cuda:0"),
@@ -1225,12 +1283,44 @@ def test_triton_probe_reason_handles_reference_and_restraint_contexts() -> None:
         intensity_backend="reference",
         has_restraints=True,
     )
-    assert restraint_reason is not None
-    assert "fused CUDA kernel backend" in restraint_reason
+    assert restraint_reason is None
+    reference_restraint = Settings(
+        backend="reference",
+        device="cpu",
+        triton_block_mode="auto",
+        intensity_triton_blocks="default",
+    )
+    reference_reason = run_tuning_module._triton_probe_unavailable_reason(
+        settings=reference_restraint,
+        device=torch.device("cuda:0"),
+        use_multi_gpu=False,
+        geometry_backend="reference",
+        intensity_backend="reference",
+        has_restraints=True,
+    )
+    assert reference_reason is not None
+    assert "active restraint kernels" in reference_reason
+    inactive_restraint = run_tuning_module.triton_probe_unavailable_reason(
+        is_multi_gpu=False,
+        is_cuda=True,
+        device_label="cuda:0",
+        cuda_kernel_support=True,
+        geometry_backend="reference",
+        intensity_backend="reference",
+        restraint_backend="fused",
+        has_restraints=False,
+    )
+    assert inactive_restraint is not None
 
 
+@pytest.mark.parametrize(
+    ("global_backend", "expect_probe"),
+    [("auto", True), ("reference", False)],
+)
 def test_validation_and_run_probe_gate_agree_for_reference_overrides_with_restraints(
     monkeypatch: pytest.MonkeyPatch,
+    global_backend: str,
+    expect_probe: bool,
 ) -> None:
     """Preflight warning and run probe gate agree for per-domain reference overrides."""
     from gallop.ui.capabilities import BackendPreview
@@ -1253,7 +1343,7 @@ def test_validation_and_run_probe_gate_agree_for_reference_overrides_with_restra
             ]
         },
         backend={
-            "backend": "auto",
+            "backend": global_backend,
             "geometry_backend": "reference",
             "intensities_backend": "reference",
             "triton_block_mode": "auto",
@@ -1261,7 +1351,7 @@ def test_validation_and_run_probe_gate_agree_for_reference_overrides_with_restra
         },
     )
     runtime_settings = Settings(
-        backend="auto",
+        backend=global_backend,
         geometry_backend="reference",
         intensities_backend="reference",
         triton_block_mode="auto",
@@ -1276,7 +1366,7 @@ def test_validation_and_run_probe_gate_agree_for_reference_overrides_with_restra
         has_restraints=True,
     )
     preview = BackendPreview(
-        requested="auto",
+        requested=global_backend,
         resolved="reference",
         geometry_backend="reference",
         intensities_backend="reference",
@@ -1288,9 +1378,11 @@ def test_validation_and_run_probe_gate_agree_for_reference_overrides_with_restra
     validation_issues = [
         issue for issue in issues if issue.code == "triton_auto_fallback"
     ]
-    if run_reason is None:
+    if expect_probe:
+        assert run_reason is None
         assert validation_issues == []
     else:
+        assert run_reason is not None
         assert len(validation_issues) == 2
         assert all(
             "fused CUDA kernel backend" in issue.message for issue in validation_issues

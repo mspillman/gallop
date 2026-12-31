@@ -31,6 +31,7 @@ from gallop.api.particle_tuning import (
 from gallop.api.runner_models import Reporter
 from gallop.core.backends import (
     Backend,
+    parse_backend,
     run_cache_scope,
     triton_available,
 )
@@ -352,7 +353,10 @@ def resolve_run_tuning(
             selected_swarm_size=configured_swarm_size,
         )
 
-    if particle_source in (TuningSource.PROBE, TuningSource.CACHE):
+    if particle_source in (TuningSource.PROBE, TuningSource.CACHE) or (
+        resolved_n_swarms,
+        resolved_swarm_size,
+    ) != (configured_n_swarms, configured_swarm_size):
         execution_settings = replace(
             settings,
             n_swarms=resolved_n_swarms,
@@ -580,6 +584,28 @@ def _resolved_backend_names(
     return str(metadata["geometry_backend"]), str(metadata["intensities_backend"])
 
 
+def resolved_restraint_backend_name(
+    *,
+    restraint_request: Backend | str,
+    is_cuda: bool,
+    cuda_kernel_support: bool,
+    has_restraints: bool,
+) -> str:
+    """Return the restraint kernel tier name used by CUDA kernel probe gating.
+
+    Restraint backends follow the global ``backend`` setting rather than the
+    per-domain geometry/intensity overrides. Explicit ``compile`` is not
+    supported for restraint penalties and is treated as a non-fused tier here.
+    """
+    if not has_restraints:
+        return Backend.REFERENCE.value
+    explicit = parse_backend(restraint_request)
+    if explicit is Backend.REFERENCE or explicit is Backend.COMPILE:
+        return Backend.REFERENCE.value
+    fused_active = is_cuda and cuda_kernel_support
+    return Backend.FUSED.value if fused_active else Backend.REFERENCE.value
+
+
 def triton_probe_unavailable_reason(
     *,
     is_multi_gpu: bool,
@@ -588,12 +614,16 @@ def triton_probe_unavailable_reason(
     cuda_kernel_support: bool,
     geometry_backend: str | None,
     intensity_backend: str | None,
+    restraint_backend: str | None = None,
+    has_restraints: bool = False,
 ) -> str | None:
     """Return why automatic CUDA kernel block probing must fall back, or None to probe.
 
     This shared predicate is used by both preflight validation and run
     preparation so the UI warning and the actual probe gate cannot disagree for
-    the same device, backend, and per-domain reference override combination.
+    the same device, backend, per-domain override and restraint-tier
+    combination. Geometry, intensity and active restraint kernels each count
+    as a probe-eligible fused tier.
     """
     if is_multi_gpu:
         return "multi-GPU runs are not supported for automatic CUDA kernel block tuning"
@@ -607,12 +637,17 @@ def triton_probe_unavailable_reason(
             "automatic CUDA kernel block tuning requires fused CUDA kernel "
             "support on this host"
         )
+    restraint_fused = bool(has_restraints and restraint_backend == Backend.FUSED.value)
     if (
         geometry_backend == Backend.FUSED.value
         or intensity_backend == Backend.FUSED.value
+        or restraint_fused
     ):
         return None
-    return "the fused CUDA kernel backend is not active for this run"
+    return (
+        "the fused CUDA kernel backend is not active for geometry, intensity "
+        "or active restraint kernels"
+    )
 
 
 def _triton_probe_unavailable_reason(
@@ -625,14 +660,22 @@ def _triton_probe_unavailable_reason(
     has_restraints: bool,
 ) -> str | None:
     """Return why automatic CUDA kernel block probing must fall back, or None to probe."""
-    del has_restraints
+    cuda_kernel_support = triton_available()
+    restraint_backend = resolved_restraint_backend_name(
+        restraint_request=settings.backend,
+        is_cuda=device.type == "cuda",
+        cuda_kernel_support=cuda_kernel_support,
+        has_restraints=has_restraints,
+    )
     reason = triton_probe_unavailable_reason(
         is_multi_gpu=use_multi_gpu or settings.device == "multi",
         is_cuda=device.type == "cuda",
         device_label=str(device),
-        cuda_kernel_support=triton_available(),
+        cuda_kernel_support=cuda_kernel_support,
         geometry_backend=geometry_backend,
         intensity_backend=intensity_backend,
+        restraint_backend=restraint_backend,
+        has_restraints=has_restraints,
     )
     return None if reason is None else f"{reason}; using tested defaults"
 

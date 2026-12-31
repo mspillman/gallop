@@ -206,6 +206,48 @@ def test_validation_tuning_modes_against_device_and_backend(
     )
 
 
+def test_validation_capped_particle_fallback_reports_clamped_population(
+    client: TestClient,
+) -> None:
+    """Capped unsupported-context warnings report the clamped fallback total."""
+    base, _version = _tiny_draft(client)
+    cpu = copy.deepcopy(base)
+    cpu["settings"]["pso"].update(
+        {
+            "n_swarms": 10,
+            "swarm_size": 50,
+            "particle_count_mode": "auto_throughput",
+            "auto_max_particles": 100,
+        }
+    )
+    multi = copy.deepcopy(cpu)
+    multi["settings"]["run"].update(
+        {"device": "multi", "particle_division": [[0, 50.0], [1, 50.0]]}
+    )
+
+    for draft, context in ((cpu, "resolves to cpu"), (multi, "multi-GPU")):
+        payload = client.post("/api/v1/workspaces/default/validate", json=draft).json()
+        unsupported = [
+            issue
+            for issue in payload["issues"]
+            if issue["code"] == "particle_tuning_unsupported"
+        ]
+        assert len(unsupported) == 1
+        message = unsupported[0]["message"]
+        assert context in message
+        assert "cap-clamped population" in message
+        assert "2 swarms x 50 particles per swarm = 100 particles" in message
+        assert "configured particle counts (" not in message
+        assert "will be used" not in message
+        cap_issues = [
+            issue
+            for issue in payload["issues"]
+            if issue["code"] == "particle_tuning_cap"
+        ]
+        assert cap_issues
+        assert "100 particles" in cap_issues[0]["message"]
+
+
 def test_estimate_endpoint_manual_shape_cache_forwarding_and_cleanup(
     client: TestClient,
     workspace_root: Path,
@@ -840,3 +882,90 @@ def test_estimate_endpoint_serializes_concurrent_requests(
     thread.join(timeout=10.0)
     assert not thread.is_alive()
     assert captured["status"] == 200
+
+
+def test_launch_endpoint_rejects_while_estimate_in_progress(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A launch while an estimate holds the lock returns structured 409 and leaks nothing."""
+    draft, _version = _tiny_draft(client)
+    manager = client.app.state.manager  # type: ignore[attr-defined]
+    lock = client.app.state.estimate_lock  # type: ignore[attr-defined]
+
+    def fake_start(record: runs.RunRecord) -> None:
+        """Do not spawn a worker process for the fake launch."""
+        del record
+
+    monkeypatch.setattr(manager, "_start_run_locked", fake_start)
+    lock.acquire()
+    try:
+        response = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["code"] == "estimate_in_progress"
+        assert body["message"]
+        assert body["issues"][0]["code"] == "estimate_in_progress"
+        assert body["issues"][0]["path"] == "run.device"
+        assert lock.locked()
+    finally:
+        lock.release()
+    assert not lock.locked()
+    retried = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
+    assert retried.status_code == 201, retried.text
+    assert not lock.locked()
+
+
+def test_launch_endpoint_succeeds_after_estimate_completes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A normal launch after a completed estimate succeeds and the lock is released."""
+    draft, _version = _tiny_draft(client)
+    draft["settings"]["backend"].update(
+        {"triton_block_mode": "manual", "intensity_triton_blocks": "default"}
+    )
+    manager = client.app.state.manager  # type: ignore[attr-defined]
+    lock = client.app.state.estimate_lock  # type: ignore[attr-defined]
+
+    def fake_start(record: runs.RunRecord) -> None:
+        """Do not spawn a worker process for the fake launch."""
+        del record
+
+    monkeypatch.setattr(manager, "_start_run_locked", fake_start)
+    estimate = client.post(
+        "/api/v1/workspaces/default/tuning/estimate", json={"draft": draft}
+    )
+    assert estimate.status_code == 200, estimate.text
+    assert not lock.locked()
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
+    assert launch.status_code == 201, launch.text
+    assert not lock.locked()
+
+
+def test_rerun_endpoint_rejects_while_estimate_in_progress(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rerun launches share the estimate exclusion guard and release the lock."""
+    draft, _version = _tiny_draft(client)
+    manager = client.app.state.manager  # type: ignore[attr-defined]
+    lock = client.app.state.estimate_lock  # type: ignore[attr-defined]
+
+    def fake_start(record: runs.RunRecord) -> None:
+        """Do not spawn a worker process for the fake runs."""
+        del record
+
+    monkeypatch.setattr(manager, "_start_run_locked", fake_start)
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
+    assert launch.status_code == 201, launch.text
+    run_id = launch.json()["run_id"]
+    lock.acquire()
+    try:
+        response = client.post(f"/api/v1/runs/{run_id}/rerun", json={})
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == "estimate_in_progress"
+        assert lock.locked()
+    finally:
+        lock.release()
+    assert not lock.locked()
+    rerun = client.post(f"/api/v1/runs/{run_id}/rerun", json={})
+    assert rerun.status_code == 201, rerun.text
+    assert not lock.locked()

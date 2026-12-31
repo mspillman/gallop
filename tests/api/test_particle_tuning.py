@@ -167,10 +167,10 @@ def test_default_probe_constants_are_robust() -> None:
     assert DEFAULT_PROBE_WARMUP_STEPS >= 3
     assert DEFAULT_PROBE_TIMED_STEPS >= 15
     assert DEFAULT_PROBE_MIN_SAMPLES == 3
-    assert DEFAULT_PROBE_PLATEAU_CONFIRMATIONS == 2
-    assert DEFAULT_PROBE_MIN_CANDIDATES >= 4
+    assert DEFAULT_PROBE_PLATEAU_CONFIRMATIONS == 3
+    assert DEFAULT_PROBE_MIN_CANDIDATES >= 5
     assert DEFAULT_PROBE_PLATEAU_GAIN == 0.03
-    assert PARTICLE_CACHE_PAYLOAD_VERSION == 3
+    assert PARTICLE_CACHE_PAYLOAD_VERSION == 4
     assert CANDIDATE_GENERATOR_VERSION
 
 
@@ -250,13 +250,14 @@ def test_probe_rejects_explicit_candidates_not_multiple_of_swarm_size(
 
 
 def test_probe_candidates_confirms_plateau_over_running_best() -> None:
-    """Two consecutive non-improving candidates stop the sweep after the minimum count."""
+    """Three consecutive non-improving candidates stop the sweep after five successes."""
     outcomes = {
         1000: _CandidateProbeOutcome(_measurement(1000, 100.0)),
         2000: _CandidateProbeOutcome(_measurement(2000, 200.0)),
         4000: _CandidateProbeOutcome(_measurement(4000, 195.0)),
         8000: _CandidateProbeOutcome(_measurement(8000, 190.0)),
-        16000: _CandidateProbeOutcome(_measurement(16000, 400.0)),
+        16000: _CandidateProbeOutcome(_measurement(16000, 185.0)),
+        32000: _CandidateProbeOutcome(_measurement(32000, 400.0)),
     }
     calls: list[int] = []
 
@@ -266,20 +267,26 @@ def test_probe_candidates_confirms_plateau_over_running_best() -> None:
         return outcomes[candidate]
 
     measurements, stop_reason = _probe_candidates(
-        (1000, 2000, 4000, 8000, 16000),
+        (1000, 2000, 4000, 8000, 16000, 32000),
         measure=measure,
         deadline=None,
         clock=lambda: 0.0,
         memory_budget_bytes=None,
         plateau_gain_threshold=0.03,
     )
-    assert calls == [1000, 2000, 4000, 8000]
-    assert [item.candidate for item in measurements] == [1000, 2000, 4000, 8000]
+    assert calls == [1000, 2000, 4000, 8000, 16000]
+    assert [item.candidate for item in measurements] == [
+        1000,
+        2000,
+        4000,
+        8000,
+        16000,
+    ]
     assert stop_reason is ProbeStopReason.PLATEAU
 
 
 def test_probe_candidates_small_positive_gains_do_not_stop_before_jump() -> None:
-    """Sub-threshold positive gains do not confirm a plateau before a later jump."""
+    """A +1%, +1% weak-gain run still reaches a later 16000-particle jump."""
     outcomes = {
         1000: _CandidateProbeOutcome(_measurement(1000, 100.0)),
         2000: _CandidateProbeOutcome(_measurement(2000, 200.0)),
@@ -300,13 +307,78 @@ def test_probe_candidates_small_positive_gains_do_not_stop_before_jump() -> None
         deadline=None,
         clock=lambda: 0.0,
         memory_budget_bytes=None,
-        plateau_gain_threshold=0.03,
+        plateau_gain_threshold=DEFAULT_PROBE_PLATEAU_GAIN,
     )
     assert calls == [1000, 2000, 4000, 8000, 16000]
     assert stop_reason is ProbeStopReason.COMPLETED
     selected = tuning_module.select_plateau_candidate(measurements)
     assert selected is not None
     assert selected.candidate == 16000
+
+
+def test_probe_candidates_monotone_micro_noise_plateaus_bounded() -> None:
+    """Monotone +0.1% micro-noise stops after a bounded number of candidates."""
+    candidates = (1000, 2000, 4000, 8000, 16000, 32000)
+    throughputs = tuple(1000.0 * (1.001**index) for index in range(len(candidates)))
+    outcomes = {
+        candidate: _CandidateProbeOutcome(_measurement(candidate, throughput))
+        for candidate, throughput in zip(candidates, throughputs)
+    }
+    calls: list[int] = []
+
+    def measure(candidate: int) -> _CandidateProbeOutcome:
+        """Record called candidates and return the micro-noise outcome."""
+        calls.append(candidate)
+        return outcomes[candidate]
+
+    measurements, stop_reason = _probe_candidates(
+        candidates,
+        measure=measure,
+        deadline=None,
+        clock=lambda: 0.0,
+        memory_budget_bytes=None,
+        plateau_gain_threshold=DEFAULT_PROBE_PLATEAU_GAIN,
+    )
+    assert stop_reason is ProbeStopReason.PLATEAU
+    assert calls == list(candidates[:5])
+    assert len(measurements) == 5
+
+
+def test_probe_candidates_plateau_gain_threshold_controls_streak_reset() -> None:
+    """Gains above plateau_gain_threshold reset confirmations; gains below do not."""
+    candidates = (1000, 2000, 4000, 8000, 16000, 32000, 64000)
+    throughputs = tuple(1000.0 * (1.02**index) for index in range(len(candidates)))
+    outcomes = {
+        candidate: _CandidateProbeOutcome(_measurement(candidate, throughput))
+        for candidate, throughput in zip(candidates, throughputs)
+    }
+
+    def run_with_threshold(threshold: float) -> tuple[list[int], ProbeStopReason]:
+        """Probe the +2% curve with one plateau tolerance and return calls/reason."""
+        calls: list[int] = []
+
+        def measure(candidate: int) -> _CandidateProbeOutcome:
+            """Record called candidates and return the +2% outcome."""
+            calls.append(candidate)
+            return outcomes[candidate]
+
+        _measurements, reason = _probe_candidates(
+            candidates,
+            measure=measure,
+            deadline=None,
+            clock=lambda: 0.0,
+            memory_budget_bytes=None,
+            plateau_gain_threshold=threshold,
+        )
+        return calls, reason
+
+    weak_calls, weak_reason = run_with_threshold(0.03)
+    assert weak_calls == list(candidates[:5])
+    assert weak_reason is ProbeStopReason.PLATEAU
+
+    strong_calls, strong_reason = run_with_threshold(0.01)
+    assert strong_calls == list(candidates)
+    assert strong_reason is ProbeStopReason.COMPLETED
 
 
 def test_probe_candidates_minimum_candidates_blocks_early_plateau() -> None:
@@ -689,6 +761,7 @@ def test_probe_particle_throughput_mocked_cuda_orchestration_preserves_rng(
         timed_steps=3,
         probe_seconds=30.0,
         memory_fraction=0.5,
+        plateau_confirmations=2,
         min_candidates=4,
     )
     assert [item.candidate for item in result.measurements] == [100, 200, 400, 800]
@@ -1495,7 +1568,7 @@ def test_cache_key_payload_contains_documented_components(
         candidates=None,
     )
     assert payload["layer"] == "particle_count_swarms"
-    assert payload["payload_version"] == PARTICLE_CACHE_PAYLOAD_VERSION == 3
+    assert payload["payload_version"] == PARTICLE_CACHE_PAYLOAD_VERSION == 4
     assert payload["schema_version"] == 1
     assert payload["gallop_version"]
     assert payload["gpu"]["name"] == "Fake Test GPU"
@@ -1733,6 +1806,39 @@ def test_measure_real_candidate_supports_torsion_shadowing(data_dir: Path) -> No
     assert outcome.measurement.sample_count == 3
 
 
+def test_measure_real_candidate_supports_torsion_shadowing_with_z_prime(
+    data_dir: Path,
+) -> None:
+    """Torsion shadowing with Z_prime > 1 builds shadow permutations for probe candidates."""
+    structure = _famotidine(data_dir)
+    settings = _auto_settings(
+        torsion_shadowing=True,
+        Z_prime=7,
+        n_LO_iters=4,
+        n_cooldown=1,
+        n_swarms=2,
+        swarm_size=8,
+    )
+    outcome = _measure_real_candidate(
+        structure,
+        settings,
+        16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=8,
+        profile=False,
+        step=1,
+        learning_rate=0.02,
+        warmup_steps=1,
+        timed_steps=3,
+        deadline=None,
+        memory_budget_bytes=None,
+    )
+    assert outcome.measurement.succeeded is True
+    assert outcome.measurement.failure_reason is None
+    assert outcome.measurement.sample_count == 3
+
+
 def test_measure_real_candidate_retains_prepare_and_warmup_peak_memory(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1841,7 +1947,12 @@ def test_tune_rejects_particle_cap_smaller_than_swarm_size(data_dir: Path) -> No
 
 @pytest.mark.parametrize(
     "stop_reason",
-    [ProbeStopReason.TIME_BUDGET, ProbeStopReason.INSUFFICIENT_SAMPLES],
+    [
+        ProbeStopReason.TIME_BUDGET,
+        ProbeStopReason.INSUFFICIENT_SAMPLES,
+        ProbeStopReason.MEMORY_BUDGET,
+        ProbeStopReason.OUT_OF_MEMORY,
+    ],
 )
 def test_tune_does_not_cache_partial_probe_results(
     data_dir: Path,
@@ -1879,10 +1990,22 @@ def test_tune_does_not_cache_partial_probe_results(
     assert len(probe_calls) == 2
 
 
+@pytest.mark.parametrize(
+    "stop_reason",
+    [
+        ProbeStopReason.TIME_BUDGET,
+        ProbeStopReason.INSUFFICIENT_SAMPLES,
+        ProbeStopReason.MEMORY_BUDGET,
+        ProbeStopReason.OUT_OF_MEMORY,
+    ],
+)
 def test_tune_treats_partial_cache_entry_as_miss(
-    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_reason: ProbeStopReason,
 ) -> None:
-    """A cached time-budget entry is ignored and recomputed instead of reused."""
+    """A cached truncated-sweep entry is ignored and recomputed instead of reused."""
     structure = _famotidine(data_dir)
     _fake_cuda_context(monkeypatch)
     probe_calls: list[int] = []
@@ -1907,7 +2030,7 @@ def test_tune_treats_partial_cache_entry_as_miss(
     assert first.provenance.source is TuningSource.PROBE
     cache_file = next(tmp_path.glob("*.json"))
     envelope = json.loads(cache_file.read_text(encoding="utf-8"))
-    envelope["payload"]["stop_reason"] = ProbeStopReason.TIME_BUDGET.value
+    envelope["payload"]["stop_reason"] = stop_reason.value
     cache_file.write_text(json.dumps(envelope), encoding="utf-8")
     recomputed = tune_particle_count(structure, settings, cache_dir=tmp_path)
     assert recomputed.provenance.source is TuningSource.PROBE

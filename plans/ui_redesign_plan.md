@@ -1,6 +1,6 @@
 # GALLOP Browser UI Redesign — Product, Design and Operating-Model Plan
 
-**Status:** Design proposal; an unmerged prototype exists on `prototype/ui-redesign` (`70e7a62`) awaiting maintainer testing/feedback (Streamlit remains the shipped UI).
+**Status:** Historical design proposal; an unmerged prototype exists on `prototype/ui-redesign` (`70e7a62`) awaiting maintainer testing/feedback (Streamlit remains the shipped UI). The implemented tuning snapshot contract is documented in `plans/throughput_autotuning_plan.md`: `settings.json` retains the requested settings and tuning modes, while effective resolved values live in `settings_summary` and `metadata.tuning`.
 **Audience:** Maintainers, product/design, scientific users, and engineering contributors
 **Scope:** Replace the Streamlit browser interface with a lightweight, attractive, maintainable browser application around the existing `Runner` API
 **Basis:** Audited on branch `refactor` (v0.2.0 code head) and the near-final Streamlit-through-`Runner` lane (`lane/app-runner`, commit `a29b305`). The lane describes the intended current-app behaviour and is treated as the parity baseline where it differs from `refactor`.
@@ -365,7 +365,7 @@ Workspace:  Famotidine-form-B
     ├── <run-id>/             # immutable record, created at launch
     │   ├── inputs/           # snapshot of exact files used
     │   ├── request.json      # RunRequest-equivalent snapshot (typed, versioned)
-    │   ├── settings.json     # RunSettings snapshot (effective values, incl. resolved lr/mult)
+    │   ├── settings.json     # requested RunSettings snapshot (effective values live in settings_summary/metadata.tuning)
     │   ├── manifest.json     # provenance: hashes, versions, device, resolved backend, warnings
     │   ├── log.txt           # structured/text run log
     │   └── outputs/
@@ -569,7 +569,7 @@ Workspace:  Famotidine-form-B
 - **Downloads:** normal HTTP artifact endpoints with `Content-Disposition`; archive generation server-side; progress for large archives; no base64 in DOM.
 - **Contents of a run archive (parity plus provenance):**
   - `cifs/` per-iteration best CIFs (matching current `*_chisqd_*` outputs) and a clearly named `best_<name>.cif`.
-  - `settings.json` — effective `RunSettings` (post learning-rate selection/mult).
+  - `settings.json` — requested `RunSettings` snapshot; effective resolved values (including tuning and post-learning-rate selection/mult values) live in `settings_summary` and `metadata.tuning`/`manifest.metadata`.
   - `request.json` — snapshot of the request (inputs, source, profile/step, save flags).
   - `manifest.json` — input file names/hashes, package versions, device, resolved backend/fallback notes, seed, timestamps, run outcome, warnings.
   - `animation_*.html` if enabled.

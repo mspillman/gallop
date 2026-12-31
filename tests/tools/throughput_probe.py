@@ -32,6 +32,11 @@ from tool_data import repo_path  # noqa: E402
 
 import gallop  # noqa: E402
 from gallop.api.particle_tuning import (  # noqa: E402
+    DEFAULT_PROBE_MIN_CANDIDATES,
+    DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
+    DEFAULT_PROBE_PLATEAU_GAIN,
+    DEFAULT_PROBE_TIMED_STEPS,
+    DEFAULT_PROBE_WARMUP_STEPS,
     ParticleTuningValidationError,
     tune_particle_count,
 )
@@ -83,13 +88,21 @@ def _parse_args() -> argparse.Namespace:
         default=20000,
         help="user particle cap for generated or explicit candidates; 0 means no cap",
     )
-    parser.add_argument("--warmup-steps", type=int, default=3)
-    parser.add_argument("--timed-steps", type=int, default=15)
+    parser.add_argument("--warmup-steps", type=int, default=DEFAULT_PROBE_WARMUP_STEPS)
+    parser.add_argument("--timed-steps", type=int, default=DEFAULT_PROBE_TIMED_STEPS)
     parser.add_argument("--probe-seconds", type=float, default=30.0)
     parser.add_argument("--memory-fraction", type=float, default=0.8)
-    parser.add_argument("--plateau-gain", type=float, default=0.03)
-    parser.add_argument("--plateau-confirmations", type=int, default=2)
-    parser.add_argument("--min-candidates", type=int, default=4)
+    parser.add_argument(
+        "--plateau-gain", type=float, default=DEFAULT_PROBE_PLATEAU_GAIN
+    )
+    parser.add_argument(
+        "--plateau-confirmations",
+        type=int,
+        default=DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
+    )
+    parser.add_argument(
+        "--min-candidates", type=int, default=DEFAULT_PROBE_MIN_CANDIDATES
+    )
     parser.add_argument("--n-reflections", type=int, default=None)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--step", type=int, default=1)

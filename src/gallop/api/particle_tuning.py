@@ -102,21 +102,21 @@ DEFAULT_PROBE_WARMUP_STEPS = 3
 DEFAULT_PROBE_TIMED_STEPS = 15
 DEFAULT_PROBE_MAX_CANDIDATES = 20
 DEFAULT_PROBE_PLATEAU_GAIN = 0.03
-DEFAULT_PROBE_PLATEAU_CONFIRMATIONS = 2
-DEFAULT_PROBE_MIN_CANDIDATES = 4
+DEFAULT_PROBE_PLATEAU_CONFIRMATIONS = 3
+DEFAULT_PROBE_MIN_CANDIDATES = 5
 DEFAULT_PROBE_MIN_SAMPLES = 3
 CANDIDATE_GENERATOR_VERSION = "whole-swarm-grid-v2"
 PROBE_PREDICTION_SCOPE = "local_optimisation_phase"
 
 _CACHE_LAYER = "particle_count_swarms"
-_CACHE_PAYLOAD_VERSION = 3
+_CACHE_PAYLOAD_VERSION = 4
 PARTICLE_CACHE_PAYLOAD_VERSION = _CACHE_PAYLOAD_VERSION
 _TIME_BUDGET_FAILURE = "probe time budget exhausted"
 _MEMORY_BUDGET_FAILURE = "peak memory exceeds configured memory budget"
 _LOW_SAMPLE_FAILURE = "insufficient timed samples"
-_CACHEABLE_STOP_REASONS = frozenset(
-    {"completed", "plateau", "memory_budget", "out_of_memory"}
-)
+# Memory budget and OOM stops depend on transient free device memory, which is
+# not part of the cache key, so those truncated sweeps must never be reused.
+_CACHEABLE_STOP_REASONS = frozenset({"completed", "plateau"})
 
 
 def _is_cacheable_stop_reason(stop_reason: str | None) -> bool:
@@ -344,10 +344,11 @@ def probe_particle_throughput(
             positive cap must be at least ``swarm_size``.
         memory_fraction: Fraction of free device memory usable for one
             candidate; defaults to ``settings.auto_memory_fraction``.
-        plateau_gain_threshold: Retained plateau-policy tolerance in ``[0, 1]``.
-            Plateau confirmations count only candidates whose throughput does
-            not strictly exceed the running best; sub-threshold positive gains
-            do not terminate a rising sweep.
+        plateau_gain_threshold: Relative throughput gain in ``[0, 1]`` that must
+            be exceeded to reset the plateau confirmation streak. Gains at or
+            below this fraction count as non-improving confirmations, so a
+            later jump above the threshold still resets the streak and is
+            probed.
         plateau_confirmations: Number of consecutive non-improving candidates
             required before a plateau stop.
         min_candidates: Minimum number of successful candidates before a
@@ -494,8 +495,9 @@ def tune_particle_count(
     any probe/runtime failure return a bounded manual population with
     :class:`TuningSource.FALLBACK` and a reason instead of raising; fallbacks
     clamp the configured population to the largest whole-swarm multiple at or
-    below a positive ``auto_max_particles`` cap. Partial/truncated probes are
-    never cached or reused.
+    below a positive ``auto_max_particles`` cap. Partial or truncation-dependent
+    probes (time budget, insufficient samples, candidate error, memory budget
+    or out-of-memory stops) are never cached or reused.
 
     Args:
         structure: Prepared GALLOP structure with data, Z-matrices and any
@@ -521,8 +523,8 @@ def tune_particle_count(
         timed_steps: Maximum number of measured optimiser steps per candidate.
         probe_seconds: Total probe time budget; defaults to
             ``settings.auto_probe_seconds``.
-        plateau_gain_threshold: Retained plateau-policy tolerance passed to
-            :func:`probe_particle_throughput`.
+        plateau_gain_threshold: Relative throughput gain in ``[0, 1]`` that must
+            be exceeded to reset the plateau confirmation streak.
         plateau_confirmations: Confirmed non-improving candidates required to stop.
         min_candidates: Minimum successful candidates before a plateau stop.
         min_timed_samples: Minimum timed samples per usable candidate; must be
@@ -1344,15 +1346,18 @@ def _probe_candidates(
     """Run candidate measurements with budget, memory, OOM and confirmed-plateau stops.
 
     Plateau detection compares each successful candidate against the running
-    best throughput rather than only the immediately previous candidate. Only
-    candidates whose throughput does not strictly exceed the running best count
-    as non-improving, and the sweep stops after ``plateau_confirmations``
-    consecutive non-improving candidates once at least ``min_candidates``
-    successful candidates have been measured. A positive gain, even smaller
-    than ``plateau_gain_threshold``, resets the confirmation streak so a later
-    occupancy jump is still probed. Before each candidate it estimates time and
-    memory requirements from the previous successful candidate so a budget or
-    memory ceiling stops recursion before an oversized allocation occurs.
+    best throughput rather than only the immediately previous candidate. A
+    gain strictly above ``plateau_gain_threshold`` of the running best resets
+    the confirmation streak; smaller positive gains, equal results and
+    regressions count as non-improving confirmations. The sweep stops after
+    ``plateau_confirmations`` consecutive confirmations once at least
+    ``min_candidates`` successful candidates have been measured. Because every
+    strict gain advances the running best, gradual micro-noise at or below the
+    threshold cannot keep resetting the streak, while a later occupancy jump
+    above the threshold still resets it and is probed. Before each candidate it
+    estimates time and memory requirements from the previous successful
+    candidate so a budget or memory ceiling stops recursion before an oversized
+    allocation occurs.
     """
     measurements: list[CandidateMeasurement] = []
     stop_reason = ProbeStopReason.COMPLETED
@@ -1422,12 +1427,19 @@ def _probe_candidates(
         if measurement.succeeded:
             throughput = measurement.throughput
             previous_best = running_best
-            if previous_best is None or throughput > previous_best:
+            if previous_best is None:
                 running_best = throughput
-                # Any strict gain breaks a non-improving streak. Gains below
-                # plateau_gain_threshold still reset confirmations so gradual
-                # rises do not hide a later throughput jump.
                 non_improving = 0
+            elif throughput > previous_best:
+                running_best = throughput
+                # Only a gain above the configured tolerance breaks the
+                # confirmation streak; smaller positive gains count as
+                # confirmations while still advancing the running best, so
+                # monotone micro-noise plateaus and a later real jump resets.
+                if throughput > previous_best * (1.0 + plateau_gain_threshold):
+                    non_improving = 0
+                else:
+                    non_improving += 1
             else:
                 non_improving += 1
             successful_count += 1

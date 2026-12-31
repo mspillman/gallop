@@ -22,7 +22,10 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
-from gallop.api.run_tuning import triton_probe_unavailable_reason
+from gallop.api.run_tuning import (
+    resolved_restraint_backend_name,
+    triton_probe_unavailable_reason,
+)
 from gallop.config import RunSettings
 from gallop.core.crystal import Crystal
 from gallop.core.fragments import Fragment
@@ -276,6 +279,11 @@ def _tuning_issues(
                     ),
                 )
             )
+            fallback_note = (
+                "Fallback runs will use the minimum one-swarm population "
+                f"({configured_swarm_size} particles) because no positive "
+                "whole-swarm total fits the cap."
+            )
         elif auto_max_particles > 0 and configured_total > auto_max_particles:
             capped_swarms = auto_max_particles // configured_swarm_size
             capped_total = capped_swarms * configured_swarm_size
@@ -298,11 +306,17 @@ def _tuning_issues(
                     ),
                 )
             )
-        fallback_note = (
-            "The configured particle counts "
-            f"({configured_swarms} swarms x {configured_swarm_size} particles per swarm "
-            f"= {configured_total} particles) will be used."
-        )
+            fallback_note = (
+                "Fallback runs will use the cap-clamped population "
+                f"({capped_swarms} swarms x {configured_swarm_size} particles per swarm "
+                f"= {capped_total} particles), not the configured particle counts."
+            )
+        else:
+            fallback_note = (
+                "The configured particle counts "
+                f"({configured_swarms} swarms x {configured_swarm_size} particles per swarm "
+                f"= {configured_total} particles) will be used."
+            )
         if uses_multi_gpu:
             message = (
                 "Automatic particle-count tuning requires a single CUDA device; "
@@ -337,13 +351,23 @@ def _tuning_issues(
         auto_fields.append(("backend.intensity_triton_blocks", "intensity block sizes"))
     if not auto_fields:
         return
+    is_cuda = preview.device is not None and preview.device.startswith("cuda")
+    has_restraints = bool(settings.optimiser.restraints)
+    restraint_backend = resolved_restraint_backend_name(
+        restraint_request=settings.backend.backend,
+        is_cuda=is_cuda,
+        cuda_kernel_support=preview.fused_available,
+        has_restraints=has_restraints,
+    )
     reason = triton_probe_unavailable_reason(
         is_multi_gpu=settings.run.device == "multi",
-        is_cuda=preview.device is not None and preview.device.startswith("cuda"),
+        is_cuda=is_cuda,
         device_label=preview.device or "unavailable",
         cuda_kernel_support=preview.fused_available,
         geometry_backend=preview.geometry_backend,
         intensity_backend=preview.intensities_backend,
+        restraint_backend=restraint_backend,
+        has_restraints=has_restraints,
     )
     if reason is None:
         return

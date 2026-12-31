@@ -717,6 +717,26 @@ def create_app(
             },
         )
 
+    def _estimate_in_progress_error() -> ApiError:
+        """Build the structured 409 error returned while an estimate holds the GPU."""
+        message = (
+            "A performance tuning estimate is in progress. Wait for it to finish "
+            "before launching a run."
+        )
+        issue = Issue(
+            path="run.device",
+            severity="error",
+            code="estimate_in_progress",
+            message=message,
+            action="Wait for the estimate to finish, then launch the run.",
+        )
+        return ApiError(
+            409,
+            message,
+            issues=[issue],
+            extra={"code": "estimate_in_progress"},
+        )
+
     @app.post("/api/v1/workspaces/{workspace_id}/tuning/estimate")
     def estimate_tuning(
         workspace_id: str,
@@ -769,7 +789,11 @@ def create_app(
 
     @app.post("/api/v1/workspaces/{workspace_id}/runs", status_code=201)
     def launch_run(workspace_id: str, payload: RunLaunchRequest) -> RunLaunchResponse:
-        """Validate the draft, snapshot inputs/settings and launch or queue a run."""
+        """Validate the draft, snapshot inputs/settings and launch or queue a run.
+
+        Launches are mutually exclusive with an in-flight tuning estimate probe;
+        launching while the estimate lock is held returns a structured 409.
+        """
         store.get_workspace(workspace_id)
         draft = (
             payload.draft
@@ -783,7 +807,13 @@ def create_app(
                 "Draft has blocking issues. Resolve them before launching.",
                 issues=plan.validation.issues,
             )
-        return manager.create_run(workspace_id, draft, plan)
+        estimate_lock = app.state.estimate_lock
+        if not estimate_lock.acquire(blocking=False):
+            raise _estimate_in_progress_error()
+        try:
+            return manager.create_run(workspace_id, draft, plan)
+        finally:
+            estimate_lock.release()
 
     # ------------------------------------------------------------------
     # Runs, SSE and artifacts
@@ -890,10 +920,15 @@ def create_app(
     def rerun(run_id: str, payload: RerunRequest) -> RunLaunchResponse:
         """Start a new run using the exact stored snapshot."""
         store.find_run_dir(run_id)
+        estimate_lock = app.state.estimate_lock
+        if not estimate_lock.acquire(blocking=False):
+            raise _estimate_in_progress_error()
         try:
             return manager.rerun_from_snapshot(run_id)
         except ValueError as exc:
             raise ApiError(422, str(exc)) from exc
+        finally:
+            estimate_lock.release()
 
     @app.post("/api/v1/runs/{run_id}/duplicate")
     def duplicate_run(run_id: str) -> dict[str, Any]:
