@@ -16,14 +16,21 @@
   smallest successful candidate within 5% of observed maximum per-step
   throughput; `n_swarms` is resolved in whole-swarm multiples. Measurements use
   3 warm-ups, 15 timed samples by default, require at least 3 timed samples, and
-  record sample count, MAD and range. Plateau stopping uses a running-best
-  3% gain with 2 confirmations and a minimum candidate count, with time/memory
-  pre-estimate/OOM stops. CPU, multi-GPU and any probe/runtime failure return
-  the configured population with `fallback` provenance and a non-blocking
-  warning. The particle cache key uses content-only structure fingerprints
-  (no filenames/paths), deterministic backend metadata and all Triton/backend
-  settings, so estimates are reusable by matching runs and Triton/backend
-  changes invalidate them. Provenance records effective `n_swarms`,
+  record sample count, MAD and range. Plateau stopping counts only candidates
+  whose throughput does not strictly exceed the running best (2 consecutive
+  confirmations after a minimum candidate count), so small positive gains do
+  not terminate a rising sweep before a later jump, with time/memory
+  pre-estimate/OOM stops. Partial/truncated probes (time budget, insufficient
+  samples, candidate error) are never cached or reused. CPU, multi-GPU and any
+  probe/runtime failure return a cap-bounded fallback population with
+  `fallback` provenance and a non-blocking warning; a positive
+  `auto_max_particles` cap must be at least `swarm_size` and clamps configured
+  fallback totals to the largest whole-swarm multiple at or below the cap. The
+  particle cache key uses content-only structure fingerprints
+  (no filenames/paths), deterministic backend metadata, all backend settings
+  and the resolved probe CUDA kernel block configuration, so estimates are
+  reusable by matching runs and backend/kernel changes invalidate them.
+  Provenance records effective `n_swarms`,
   `swarm_size`, `total_particles`, stop reason, probe elapsed time, sample
   dispersion, and probe versus run CUDA kernel block configuration. The probe
   measures with the configured sample block size and default intensity blocks;
@@ -211,10 +218,15 @@ API/library:
 
 - Expose a tuning function/endpoint accepting validated structure/run
   configuration and returning the probe curve and recommendation.
-- Resolve auto particle settings before writing the immutable run snapshot so
-  `settings.json`/`manifest.json` record the concrete particle count and
-  provenance.
 - Report a distinct tuning/preparation phase in progress events/logs.
+- **Implemented artifact contract:** launch snapshots are written before tuning
+  preparation. `settings.json`, `provenance.request.settings` and
+  `manifest.settings` retain the requested settings and tuning modes so reruns
+  and duplicates reproduce the requested configuration and re-resolve from the
+  tuning cache. Effective concrete values are recorded in
+  `settings_summary`, `metadata.tuning` (mirrored to `provenance.metadata` and
+  `manifest.metadata`) and the `tuning.resolved` event; the snapshot,
+  provenance and manifest carry the same summary/tuning payloads.
 
 ### 1.7 Cache and provenance
 
@@ -235,7 +247,16 @@ Invalidate when hardware, runtime, structure or settings change; allow forced
 recomputation and report cache age. Record requested mode, resolved particle
 count, probe timings, memory estimate, cache key/fresh marker and fallback
 reason in run provenance. The timing itself is hardware-dependent; the
-resolved particle count must be frozen in the snapshot for reproducibility.
+resolved particle count is frozen in the run snapshot's effective
+`settings_summary` and `metadata.tuning` for reproducibility, while requested
+settings remain in `settings.json`/`provenance.settings`.
+
+Tuning budgets are separate and reported in `resolution.probe_budgets`:
+`auto_probe_seconds` bounds the particle probe, while CUDA kernel block
+auto-tuning uses the larger per-family `TritonProbePolicy` budgets (30 s
+candidate timeout, 120 s family budget by default, across geometry/restraints
+plus intensity families). The estimate UI must not present `auto_probe_seconds`
+as an overall upper bound when CUDA kernel block auto modes are enabled.
 
 ### 1.8 Validation plan
 

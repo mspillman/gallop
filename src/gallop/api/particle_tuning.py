@@ -3,9 +3,11 @@
 The module owns the device-side measurement path for opt-in automatic particle
 population tuning. It reuses the real local-optimiser configuration, input
 preparation, forward/backward step, loss, restraint, preferred-orientation,
-profile and backend dispatch path, then predicts a full GALLOP iteration time
-from the measured step time and PSO-update overhead. Candidate peak memory is
-recorded as the incremental peak above the pre-candidate allocation baseline;
+profile and backend dispatch path, then predicts the local-optimisation phase
+time from the measured median per-local-step time; PSO-update overhead is not
+modelled because it is negligible for the per-local-step objective. Candidate
+peak memory is recorded as the incremental peak above the pre-candidate
+allocation baseline, including preparation, warm-up and timed steps;
 per-step wall timing brackets each step with explicit device synchronisation so
 host dispatch overhead is included in the measured step duration.
 
@@ -15,22 +17,22 @@ Public integration surface:
   with :class:`ParticleTuningValidationError` before any probe or cache work.
 * :func:`generate_particle_candidates` builds a bounded, log-spaced candidate
   list of totals that are positive multiples of fixed ``swarm_size``,
-  including the requested swarm count and nearby larger swarm-count multiples.
+  independent of the configured manual ``n_swarms``.
 * :func:`probe_particle_throughput` measures an explicit or generated candidate
   set with warm-up, explicit device synchronisation, robust median step timing,
   incremental peak-memory capture, OOM handling and time/memory/plateau stop
   rules.
 * :func:`tune_particle_count` wraps the probe with the schema-versioned tuning
-  cache, plateau selection, fixed-``swarm_size`` rounding and a clean manual
-  fallback. Automatic population tuning selects the number of swarms while
-  keeping particles per swarm fixed.
+  cache, plateau selection, whole-swarm selection and a clean manual fallback.
+  Automatic population tuning selects the number of swarms while keeping
+  particles per swarm fixed.
   Callers supply the cache directory (for example a workspace tuning folder).
 
 Auto probing requires a single CUDA device. The configured structure must
 already carry its PXRD data, Z-matrices and any restraints, matching the
-structure prepared by the run orchestrator. Probe functions do not mutate the
-structure and preserve PyTorch/NumPy/Python random state so probing cannot
-alter subsequent optimisation trajectories.
+structure prepared by the run orchestrator. Probe functions preserve
+PyTorch/NumPy/Python random state so probing cannot alter subsequent
+optimisation trajectories.
 """
 
 from __future__ import annotations
@@ -72,8 +74,10 @@ from gallop.optim.local.preparation import (
 )
 from gallop.optim.schedules import update_learning_rate
 from gallop.optim.settings import Settings
+from gallop.optim.swarm import Swarm
 from gallop.tuning import (
     DEFAULT_PLATEAU_TOLERANCE,
+    MIN_SELECTION_SAMPLES,
     SELECTION_ALGORITHM_VERSION,
     TUNING_CACHE_SCHEMA_VERSION,
     CandidateMeasurement,
@@ -96,7 +100,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROBE_WARMUP_STEPS = 3
 DEFAULT_PROBE_TIMED_STEPS = 15
-DEFAULT_PROBE_CANDIDATE_START = 1000
 DEFAULT_PROBE_MAX_CANDIDATES = 20
 DEFAULT_PROBE_PLATEAU_GAIN = 0.03
 DEFAULT_PROBE_PLATEAU_CONFIRMATIONS = 2
@@ -111,6 +114,14 @@ PARTICLE_CACHE_PAYLOAD_VERSION = _CACHE_PAYLOAD_VERSION
 _TIME_BUDGET_FAILURE = "probe time budget exhausted"
 _MEMORY_BUDGET_FAILURE = "peak memory exceeds configured memory budget"
 _LOW_SAMPLE_FAILURE = "insufficient timed samples"
+_CACHEABLE_STOP_REASONS = frozenset(
+    {"completed", "plateau", "memory_budget", "out_of_memory"}
+)
+
+
+def _is_cacheable_stop_reason(stop_reason: str | None) -> bool:
+    """Return whether a probe stop reason represents a complete cacheable sweep."""
+    return stop_reason is not None and stop_reason in _CACHEABLE_STOP_REASONS
 
 
 class ParticleTuningValidationError(ValueError):
@@ -329,32 +340,39 @@ def probe_particle_throughput(
         probe_seconds: Total probe time budget; defaults to
             ``settings.auto_probe_seconds``.
         max_particles: Optional user maximum total particle count; defaults to
-            ``settings.auto_max_particles`` where ``0`` means no limit.
+            ``settings.auto_max_particles`` where ``0`` means no limit. A
+            positive cap must be at least ``swarm_size``.
         memory_fraction: Fraction of free device memory usable for one
             candidate; defaults to ``settings.auto_memory_fraction``.
-        plateau_gain_threshold: Stop after confirmed candidates fail to improve
-            on the running-best throughput by this fraction.
+        plateau_gain_threshold: Retained plateau-policy tolerance in ``[0, 1]``.
+            Plateau confirmations count only candidates whose throughput does
+            not strictly exceed the running best; sub-threshold positive gains
+            do not terminate a rising sweep.
         plateau_confirmations: Number of consecutive non-improving candidates
             required before a plateau stop.
         min_candidates: Minimum number of successful candidates before a
             plateau stop is allowed.
         min_timed_samples: Minimum timed samples required for a usable
-            candidate measurement.
+            candidate measurement; must be at least
+            :data:`gallop.tuning.MIN_SELECTION_SAMPLES` and no larger than
+            ``timed_steps``.
 
     Returns:
         Summary-only :class:`ParticleProbeResult` with candidate measurements,
-        stop reason, memory budget and probe Triton configuration.
+        stop reason, memory budget and probe CUDA kernel block configuration.
 
     Raises:
         ParticleTuningValidationError: If the device context is not a single
             CUDA device.
         ValueError: If probe options are invalid or explicit candidates are
-            non-positive.
+            non-positive or not whole-swarm multiples.
     """
     resolved_device = validate_particle_tuning_context(settings, device)
     swarm_size = _require_positive_int("swarm_size", int(settings.swarm_size))
     effective_probe_seconds = _resolve_probe_seconds(settings, probe_seconds)
-    effective_max_particles = _resolve_max_particles(settings, max_particles)
+    effective_max_particles = _resolve_max_particles(
+        settings, max_particles, swarm_size=swarm_size
+    )
     effective_memory_fraction = _resolve_memory_fraction(settings, memory_fraction)
     _validate_probe_options(
         warmup_steps=warmup_steps,
@@ -473,8 +491,11 @@ def tune_particle_count(
     multiples of the fixed ``settings.swarm_size`` and selects the smallest
     candidate whose measured per-local-step throughput is within 5% of the
     maximum observed throughput. Unsupported devices (CPU or multi-GPU) and
-    any probe/runtime failure return the configured manual population with
-    :class:`TuningSource.FALLBACK` and a reason instead of raising.
+    any probe/runtime failure return a bounded manual population with
+    :class:`TuningSource.FALLBACK` and a reason instead of raising; fallbacks
+    clamp the configured population to the largest whole-swarm multiple at or
+    below a positive ``auto_max_particles`` cap. Partial/truncated probes are
+    never cached or reused.
 
     Args:
         structure: Prepared GALLOP structure with data, Z-matrices and any
@@ -500,18 +521,21 @@ def tune_particle_count(
         timed_steps: Maximum number of measured optimiser steps per candidate.
         probe_seconds: Total probe time budget; defaults to
             ``settings.auto_probe_seconds``.
-        plateau_gain_threshold: Probe stop threshold passed to
+        plateau_gain_threshold: Retained plateau-policy tolerance passed to
             :func:`probe_particle_throughput`.
-        plateau_confirmations: Confirmed plateau candidates required to stop.
+        plateau_confirmations: Confirmed non-improving candidates required to stop.
         min_candidates: Minimum successful candidates before a plateau stop.
-        min_timed_samples: Minimum timed samples per usable candidate.
+        min_timed_samples: Minimum timed samples per usable candidate; must be
+            at least :data:`gallop.tuning.MIN_SELECTION_SAMPLES` and no larger
+            than ``timed_steps``.
 
     Returns:
         :class:`ParticleTuningResult` carrying resolved effective particles,
         fixed particles per swarm and resolved swarm count, measurements,
         local-phase predicted time, per-step predicted throughput, memory and
         provenance. Never raises for unsupported devices, probe failure or
-        empty candidate sets.
+        empty candidate sets; invalid options or explicit candidate counts
+        raise :class:`ValueError`.
 
     Raises:
         ValueError: If option or count arguments are invalid.
@@ -528,18 +552,10 @@ def tune_particle_count(
             requested_mode=requested_mode,
             fallback_reason=None,
         )
-    try:
-        resolved_device = validate_particle_tuning_context(settings, device)
-    except ParticleTuningValidationError as exc:
-        return _manual_result(
-            resolved_requested_n_swarms,
-            swarm_size,
-            source=TuningSource.FALLBACK,
-            requested_mode=requested_mode,
-            fallback_reason=str(exc),
-        )
     effective_probe_seconds = _resolve_probe_seconds(settings, probe_seconds)
-    effective_max_particles = _resolve_max_particles(settings, max_particles=None)
+    effective_max_particles = _resolve_max_particles(
+        settings, max_particles=None, swarm_size=swarm_size
+    )
     effective_memory_fraction = _resolve_memory_fraction(settings, memory_fraction=None)
     _validate_probe_options(
         warmup_steps=warmup_steps,
@@ -555,8 +571,23 @@ def tune_particle_count(
     effective_candidates = (
         None
         if candidates is None
-        else tuple(sorted({int(candidate) for candidate in candidates}))
+        else _resolve_candidate_list(
+            candidates,
+            swarm_size=swarm_size,
+            max_particles=effective_max_particles,
+        )
     )
+    try:
+        resolved_device = validate_particle_tuning_context(settings, device)
+    except ParticleTuningValidationError as exc:
+        return _manual_result(
+            resolved_requested_n_swarms,
+            swarm_size,
+            source=TuningSource.FALLBACK,
+            requested_mode=requested_mode,
+            fallback_reason=str(exc),
+            max_particles=effective_max_particles,
+        )
     cache_key: str | None = None
     try:
         cache_key_payload = _build_cache_key_payload(
@@ -593,7 +624,7 @@ def tune_particle_count(
         probe_result = probe_particle_throughput(
             structure,
             settings,
-            candidates=candidates,
+            candidates=effective_candidates,
             device=resolved_device,
             dtype=dtype,
             n_reflections=n_reflections,
@@ -619,6 +650,7 @@ def tune_particle_count(
             requested_mode=requested_mode,
             fallback_reason=reason,
             cache_key=cache_key,
+            max_particles=effective_max_particles,
         )
     if probe_result.stop_reason is ProbeStopReason.CANDIDATE_ERROR:
         reason = _fallback_reason(probe_result)
@@ -635,6 +667,7 @@ def tune_particle_count(
             probe_triton_block_s=probe_result.probe_triton_block_s,
             probe_intensity_blocks=probe_result.probe_intensity_blocks,
             probe_fast_trig=probe_result.probe_fast_trig,
+            max_particles=effective_max_particles,
         )
     bounded_measurements = tuple(
         measurement
@@ -658,6 +691,7 @@ def tune_particle_count(
             probe_triton_block_s=probe_result.probe_triton_block_s,
             probe_intensity_blocks=probe_result.probe_intensity_blocks,
             probe_fast_trig=probe_result.probe_fast_trig,
+            max_particles=effective_max_particles,
         )
     if selected.candidate % swarm_size != 0:
         return _manual_result(
@@ -676,6 +710,7 @@ def tune_particle_count(
             probe_triton_block_s=probe_result.probe_triton_block_s,
             probe_intensity_blocks=probe_result.probe_intensity_blocks,
             probe_fast_trig=probe_result.probe_fast_trig,
+            max_particles=effective_max_particles,
         )
     selected_particles = selected.candidate
     selected_n_swarms = derive_swarm_count(selected_particles, swarm_size)
@@ -706,7 +741,7 @@ def tune_particle_count(
         probe_intensity_blocks=probe_result.probe_intensity_blocks,
         probe_fast_trig=probe_result.probe_fast_trig,
     )
-    if cache is not None:
+    if cache is not None and _is_cacheable_stop_reason(result.stop_reason):
         try:
             cache.write(
                 cache_key,
@@ -749,11 +784,20 @@ def _resolve_probe_seconds(settings: Settings, probe_seconds: float | None) -> f
     return float(value)
 
 
-def _resolve_max_particles(settings: Settings, max_particles: int | None) -> int | None:
+def _resolve_max_particles(
+    settings: Settings,
+    max_particles: int | None,
+    *,
+    swarm_size: int,
+) -> int | None:
     """Resolve the effective user particle cap, treating zero as unlimited."""
     value: Any = settings.auto_max_particles if max_particles is None else max_particles
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError("max_particles must be a non-negative integer or None")
+    if value > 0 and value < swarm_size:
+        raise ValueError(
+            f"max_particles must be 0 or at least swarm_size ({value} < {swarm_size})"
+        )
     return None if value == 0 else int(value)
 
 
@@ -794,6 +838,13 @@ def _validate_probe_options(
     _require_positive_int("plateau_confirmations", plateau_confirmations)
     _require_positive_int("min_candidates", min_candidates)
     _require_positive_int("min_timed_samples", min_timed_samples)
+    if timed_steps < min_timed_samples:
+        raise ValueError("timed_steps must be at least min_timed_samples")
+    if min_timed_samples < MIN_SELECTION_SAMPLES:
+        raise ValueError(
+            "min_timed_samples must be at least MIN_SELECTION_SAMPLES "
+            f"({MIN_SELECTION_SAMPLES})"
+        )
     if not math.isfinite(probe_seconds) or probe_seconds <= 0.0:
         raise ValueError("probe_seconds must be positive and finite")
     if not math.isfinite(memory_fraction) or not 0.0 < memory_fraction <= 1.0:
@@ -834,6 +885,33 @@ def _resolve_candidate_list(
     return tuple(sorted(set(resolved)))
 
 
+def _bounded_fallback_population(
+    requested_n_swarms: int,
+    swarm_size: int,
+    max_particles: int | None,
+) -> tuple[int, str | None]:
+    """Bound a fallback population by the positive user cap as whole swarms."""
+    if max_particles is None:
+        return requested_n_swarms, None
+    requested_total = requested_n_swarms * swarm_size
+    if requested_total <= max_particles:
+        return requested_n_swarms, None
+    capped_n_swarms = max_particles // swarm_size
+    if capped_n_swarms < 1:
+        return 1, (
+            f"auto_max_particles {max_particles} is smaller than swarm_size "
+            f"{swarm_size}; using the minimum one-swarm population "
+            f"({swarm_size} particles) because no positive whole-swarm total "
+            "fits the cap"
+        )
+    capped_total = capped_n_swarms * swarm_size
+    return capped_n_swarms, (
+        f"configured fallback population {requested_total} particles exceeds "
+        f"auto_max_particles {max_particles}; clamped to {capped_total} particles "
+        f"({capped_n_swarms} swarms x {swarm_size} particles per swarm)"
+    )
+
+
 def _manual_result(
     requested_n_swarms: int,
     swarm_size: int,
@@ -848,18 +926,31 @@ def _manual_result(
     probe_triton_block_s: int | None = None,
     probe_intensity_blocks: tuple[int, int, int, int] | None = None,
     probe_fast_trig: bool | None = None,
+    max_particles: int | None = None,
 ) -> ParticleTuningResult:
-    """Build a manual or fallback result keeping configured swarms and swarm size."""
+    """Build a manual or capped fallback result keeping fixed ``swarm_size``."""
+    effective_n_swarms = requested_n_swarms
+    effective_reason = fallback_reason
+    if source is TuningSource.FALLBACK:
+        effective_n_swarms, cap_reason = _bounded_fallback_population(
+            requested_n_swarms,
+            swarm_size,
+            max_particles,
+        )
+        if cap_reason is not None:
+            effective_reason = (
+                f"{fallback_reason}; {cap_reason}" if fallback_reason else cap_reason
+            )
     return ParticleTuningResult(
-        selected_particles=requested_n_swarms * swarm_size,
+        selected_particles=effective_n_swarms * swarm_size,
         provenance=TuningProvenance(
             source=source,
             cache_key=cache_key,
-            fallback_reason=fallback_reason,
+            fallback_reason=effective_reason,
             requested_mode=requested_mode,
         ),
         measurements=measurements,
-        n_swarms=requested_n_swarms,
+        n_swarms=effective_n_swarms,
         selected_swarm_size=swarm_size,
         stop_reason=stop_reason,
         probe_elapsed_seconds=probe_elapsed_seconds,
@@ -974,6 +1065,30 @@ def _build_probe_overrides(
     )
 
 
+def _probe_initial_positions(
+    structure: Crystal,
+    settings: Settings,
+    candidate: int,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Return valid initial coordinates for torsion-shadowed probe candidates.
+
+    Non-shadowed probes let ``prepare_run`` sample coordinates internally.
+    Torsion shadowing requires explicit internal coordinates to build the
+    shadow permutations, so a deterministic one-swarm swarm layout supplies
+    correctly shaped positions without changing the timed work.
+    """
+    if not settings.torsion_shadowing:
+        return None, None
+    swarm = Swarm(
+        crystal=structure,
+        settings=settings,
+        n_particles=candidate,
+        n_swarms=1,
+    )
+    external, internal = swarm.get_initial_positions()
+    return np.asarray(external), np.asarray(internal)
+
+
 def _run_optimisation_step(
     prepared: PreparedRun,
     config: MinimiseConfig,
@@ -1080,11 +1195,14 @@ def _measure_real_candidate(
                 intensity_fast_trig=intensity_fast_trig,
             )
             config = resolve_config(structure, settings, overrides)
+            initial_external, initial_internal = _probe_initial_positions(
+                structure, settings, candidate
+            )
             prepared = prepare_run(
                 structure,
                 config,
-                external=None,
-                internal=None,
+                external=initial_external,
+                internal=initial_internal,
                 n_samples=candidate,
             )
             step_index = 0
@@ -1103,7 +1221,6 @@ def _measure_real_candidate(
                 _run_optimisation_step(prepared, config, step_index)
                 step_index += 1
             _synchronize_device(device)
-            _reset_cuda_peak_memory_stats(device)
             for _ in range(timed_steps):
                 if deadline is not None and time.monotonic() >= deadline:
                     break
@@ -1227,13 +1344,15 @@ def _probe_candidates(
     """Run candidate measurements with budget, memory, OOM and confirmed-plateau stops.
 
     Plateau detection compares each successful candidate against the running
-    best throughput rather than only the immediately previous candidate, and
-    only stops after ``plateau_confirmations`` consecutive candidates fail to
-    improve on the running best by ``plateau_gain_threshold`` once at least
-    ``min_candidates`` successful candidates have been measured. Before each
-    candidate it estimates time and memory requirements from the previous
-    successful candidate so a budget or memory ceiling stops recursion before
-    an oversized allocation occurs.
+    best throughput rather than only the immediately previous candidate. Only
+    candidates whose throughput does not strictly exceed the running best count
+    as non-improving, and the sweep stops after ``plateau_confirmations``
+    consecutive non-improving candidates once at least ``min_candidates``
+    successful candidates have been measured. A positive gain, even smaller
+    than ``plateau_gain_threshold``, resets the confirmation streak so a later
+    occupancy jump is still probed. Before each candidate it estimates time and
+    memory requirements from the previous successful candidate so a budget or
+    memory ceiling stops recursion before an oversized allocation occurs.
     """
     measurements: list[CandidateMeasurement] = []
     stop_reason = ProbeStopReason.COMPLETED
@@ -1305,10 +1424,9 @@ def _probe_candidates(
             previous_best = running_best
             if previous_best is None or throughput > previous_best:
                 running_best = throughput
-            meaningful_improvement = previous_best is None or (
-                throughput >= previous_best * (1.0 + plateau_gain_threshold)
-            )
-            if meaningful_improvement:
+                # Any strict gain breaks a non-improving streak. Gains below
+                # plateau_gain_threshold still reset confirmations so gradual
+                # rises do not hide a later throughput jump.
                 non_improving = 0
             else:
                 non_improving += 1
@@ -1769,8 +1887,13 @@ def _build_cache_key_payload(
     disable state so process-local backend failures cannot make estimate and
     fresh-worker keys differ. The payload excludes configured ``n_swarms`` and
     requested particle totals; it includes structure content, hardware/runtime
-    metadata, dtype/device and all backend and Triton/CUDA kernel settings.
+    metadata, dtype/device and all backend and CUDA kernel block settings,
+    including the actual resolved probe sample block, intensity blocks and
+    fast-trig mode so changed kernel defaults invalidate cached timings.
     """
+    probe_triton_block_s, probe_intensity_blocks, probe_fast_trig = (
+        _resolve_probe_triton_config(settings)
+    )
     backend_metadata = resolved_backend_metadata(
         settings,
         is_cuda=True,
@@ -1814,6 +1937,11 @@ def _build_cache_key_payload(
                 "intensities_backend": settings.intensities_backend,
                 "allow_compile": settings.allow_compile,
                 "compile_mode": settings.compile_mode,
+            },
+            "probe_triton": {
+                "triton_block_s": probe_triton_block_s,
+                "intensity_blocks": list(probe_intensity_blocks),
+                "fast_trig": probe_fast_trig,
             },
             "dtype": str(dtype),
             "device": str(device),
@@ -1942,8 +2070,9 @@ def _result_from_cache_entry(
     """Parse a cache entry into a result with cache provenance, or None on corruption.
 
     Selection is re-derived from the stored measurements with the current
-    selection algorithm and must match the stored selected candidate; stale or
-    inconsistent entries are treated as cache misses.
+    selection algorithm and must match the stored selected candidate. Stale,
+    inconsistent or truncated (time-budget/insufficient-sample/candidate-error)
+    entries are treated as cache misses.
     """
     payload = entry.payload
     if payload.get("layer") != _CACHE_LAYER:
@@ -1983,7 +2112,7 @@ def _result_from_cache_entry(
     if selected_n_swarms * swarm_size != selected_particles:
         return None
     stop_reason = payload.get("stop_reason")
-    if stop_reason is not None and not isinstance(stop_reason, str):
+    if not isinstance(stop_reason, str) or not _is_cacheable_stop_reason(stop_reason):
         return None
     probe_elapsed = payload.get("probe_elapsed_seconds")
     if probe_elapsed is not None and (
@@ -2072,7 +2201,6 @@ def _preserve_rng_state() -> Iterator[None]:
 
 __all__ = [
     "CANDIDATE_GENERATOR_VERSION",
-    "DEFAULT_PROBE_CANDIDATE_START",
     "DEFAULT_PROBE_MAX_CANDIDATES",
     "DEFAULT_PROBE_MIN_CANDIDATES",
     "DEFAULT_PROBE_MIN_SAMPLES",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import shutil
 from pathlib import Path
 from typing import Any
@@ -253,8 +254,8 @@ def test_probe_candidates_confirms_plateau_over_running_best() -> None:
     outcomes = {
         1000: _CandidateProbeOutcome(_measurement(1000, 100.0)),
         2000: _CandidateProbeOutcome(_measurement(2000, 200.0)),
-        4000: _CandidateProbeOutcome(_measurement(4000, 202.0)),
-        8000: _CandidateProbeOutcome(_measurement(8000, 204.0)),
+        4000: _CandidateProbeOutcome(_measurement(4000, 195.0)),
+        8000: _CandidateProbeOutcome(_measurement(8000, 190.0)),
         16000: _CandidateProbeOutcome(_measurement(16000, 400.0)),
     }
     calls: list[int] = []
@@ -275,6 +276,37 @@ def test_probe_candidates_confirms_plateau_over_running_best() -> None:
     assert calls == [1000, 2000, 4000, 8000]
     assert [item.candidate for item in measurements] == [1000, 2000, 4000, 8000]
     assert stop_reason is ProbeStopReason.PLATEAU
+
+
+def test_probe_candidates_small_positive_gains_do_not_stop_before_jump() -> None:
+    """Sub-threshold positive gains do not confirm a plateau before a later jump."""
+    outcomes = {
+        1000: _CandidateProbeOutcome(_measurement(1000, 100.0)),
+        2000: _CandidateProbeOutcome(_measurement(2000, 200.0)),
+        4000: _CandidateProbeOutcome(_measurement(4000, 202.0)),
+        8000: _CandidateProbeOutcome(_measurement(8000, 204.0)),
+        16000: _CandidateProbeOutcome(_measurement(16000, 400.0)),
+    }
+    calls: list[int] = []
+
+    def measure(candidate: int) -> _CandidateProbeOutcome:
+        """Record called candidates and return the synthetic outcome."""
+        calls.append(candidate)
+        return outcomes[candidate]
+
+    measurements, stop_reason = _probe_candidates(
+        (1000, 2000, 4000, 8000, 16000),
+        measure=measure,
+        deadline=None,
+        clock=lambda: 0.0,
+        memory_budget_bytes=None,
+        plateau_gain_threshold=0.03,
+    )
+    assert calls == [1000, 2000, 4000, 8000, 16000]
+    assert stop_reason is ProbeStopReason.COMPLETED
+    selected = tuning_module.select_plateau_candidate(measurements)
+    assert selected is not None
+    assert selected.candidate == 16000
 
 
 def test_probe_candidates_minimum_candidates_blocks_early_plateau() -> None:
@@ -639,8 +671,8 @@ def test_probe_particle_throughput_mocked_cuda_orchestration_preserves_rng(
         torch.rand(4)
         np.random.rand(4)
         throughput = 100.0 if candidate == 100 else 200.0
-        if candidate == 400:
-            throughput = 201.0
+        if candidate == 800:
+            throughput = 190.0
         return _CandidateProbeOutcome(
             _measurement(candidate, throughput, peak_memory_bytes=1_000)
         )
@@ -648,6 +680,7 @@ def test_probe_particle_throughput_mocked_cuda_orchestration_preserves_rng(
     monkeypatch.setattr(tuning_module, "_measure_real_candidate", fake_measure)
     torch_state_before = torch.get_rng_state()
     numpy_state_before = np.random.get_state()
+    python_state_before = random.getstate()
     result = probe_particle_throughput(
         structure,
         _auto_settings(),
@@ -667,9 +700,12 @@ def test_probe_particle_throughput_mocked_cuda_orchestration_preserves_rng(
     assert result.probe_triton_block_s == 64
     assert result.probe_intensity_blocks == (32, 8, 64, 4)
     assert result.probe_fast_trig is False
+    numpy_state_after = np.random.get_state()
     assert torch.equal(torch.get_rng_state(), torch_state_before)
-    assert np.random.get_state()[0] == numpy_state_before[0]
-    assert np.array_equal(np.random.get_state()[1], numpy_state_before[1])
+    assert random.getstate() == python_state_before
+    assert numpy_state_after[0] == numpy_state_before[0]
+    assert np.array_equal(numpy_state_after[1], numpy_state_before[1])
+    assert numpy_state_after[2:] == numpy_state_before[2:]
 
 
 def test_tune_selects_plateau_and_populates_result(
@@ -1664,6 +1700,352 @@ def test_measure_real_candidate_handles_oom_deadline_and_low_samples(
     assert runtime_outcome.measurement.succeeded is False
     assert runtime_outcome.measurement.failure_reason is not None
     assert "kernel launch error" in runtime_outcome.measurement.failure_reason
+
+
+def test_measure_real_candidate_supports_torsion_shadowing(data_dir: Path) -> None:
+    """The real CPU step path builds shadow permutations from valid initial coordinates."""
+    structure = _famotidine(data_dir)
+    settings = _auto_settings(
+        torsion_shadowing=True,
+        Z_prime=1,
+        n_LO_iters=4,
+        n_cooldown=1,
+        n_swarms=2,
+        swarm_size=8,
+    )
+    outcome = _measure_real_candidate(
+        structure,
+        settings,
+        16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=8,
+        profile=False,
+        step=1,
+        learning_rate=0.02,
+        warmup_steps=1,
+        timed_steps=3,
+        deadline=None,
+        memory_budget_bytes=None,
+    )
+    assert outcome.measurement.succeeded is True
+    assert outcome.measurement.failure_reason is None
+    assert outcome.measurement.sample_count == 3
+
+
+def test_measure_real_candidate_retains_prepare_and_warmup_peak_memory(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Memory budget checks the maximum peak across preparation, warm-up and timed steps."""
+    structure = _famotidine(data_dir)
+    settings = _auto_settings(n_LO_iters=4, n_cooldown=1, n_swarms=2, swarm_size=8)
+    baseline = 1_000
+    simulated: dict[str, int] = {"peak": baseline}
+
+    monkeypatch.setattr(
+        tuning_module, "_cuda_memory_allocated", lambda device: baseline
+    )
+
+    def reset_peak(device: torch.device) -> None:
+        """Reset the simulated peak counter to the current baseline."""
+        del device
+        simulated["peak"] = baseline
+
+    def current_peak(device: torch.device) -> int:
+        """Return the simulated peak allocated bytes."""
+        del device
+        return simulated["peak"]
+
+    def step_with_peak(prepared: Any, config: Any, step_index: int) -> None:
+        """Simulate a high warm-up peak and a lower timed-step peak."""
+        del prepared, config
+        simulated["peak"] = max(simulated["peak"], 3_000 if step_index == 0 else 1_800)
+
+    monkeypatch.setattr(tuning_module, "_reset_cuda_peak_memory_stats", reset_peak)
+    monkeypatch.setattr(tuning_module, "_cuda_max_memory_allocated", current_peak)
+    monkeypatch.setattr(tuning_module, "_run_optimisation_step", step_with_peak)
+    outcome = _measure_real_candidate(
+        structure,
+        settings,
+        16,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        n_reflections=8,
+        profile=False,
+        step=1,
+        learning_rate=0.02,
+        warmup_steps=1,
+        timed_steps=3,
+        deadline=None,
+        memory_budget_bytes=1_500,
+    )
+    assert outcome.measurement.succeeded is False
+    assert outcome.measurement.peak_memory_bytes == 2_000
+    assert outcome.measurement.failure_reason is not None
+    assert "memory budget" in outcome.measurement.failure_reason
+
+
+def test_tune_cpu_and_probe_fallbacks_respect_auto_max_particles(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fallback populations cannot exceed a positive whole-swarm particle cap."""
+    structure = _famotidine(data_dir)
+    cpu = tune_particle_count(
+        structure,
+        _auto_settings(
+            device="cpu",
+            n_swarms=10,
+            swarm_size=100,
+            auto_max_particles=400,
+        ),
+        cache_dir=None,
+    )
+    assert cpu.provenance.source is TuningSource.FALLBACK
+    assert cpu.selected_particles == 400
+    assert cpu.n_swarms == 4
+    assert cpu.selected_swarm_size == 100
+    assert cpu.provenance.fallback_reason is not None
+    assert "clamped" in cpu.provenance.fallback_reason
+
+    _fake_cuda_context(monkeypatch)
+
+    def fail_probe(*args: Any, **kwargs: Any) -> ParticleProbeResult:
+        """Simulate a probe runtime failure after CUDA validation."""
+        del args, kwargs
+        raise RuntimeError("CUDA kernel launch failed")
+
+    monkeypatch.setattr(tuning_module, "probe_particle_throughput", fail_probe)
+    failed = tune_particle_count(
+        structure,
+        _auto_settings(n_swarms=10, swarm_size=100, auto_max_particles=400),
+        cache_dir=None,
+    )
+    assert failed.provenance.source is TuningSource.FALLBACK
+    assert failed.selected_particles == 400
+    assert failed.n_swarms == 4
+    assert failed.provenance.fallback_reason is not None
+    assert "CUDA kernel launch failed" in failed.provenance.fallback_reason
+    assert "clamped" in failed.provenance.fallback_reason
+
+
+def test_tune_rejects_particle_cap_smaller_than_swarm_size(data_dir: Path) -> None:
+    """A positive cap that cannot fit one whole swarm raises ValueError."""
+    structure = _famotidine(data_dir)
+    with pytest.raises(ValueError, match="at least swarm_size"):
+        tune_particle_count(
+            structure,
+            _auto_settings(device="cpu", swarm_size=1000, auto_max_particles=500),
+            cache_dir=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "stop_reason",
+    [ProbeStopReason.TIME_BUDGET, ProbeStopReason.INSUFFICIENT_SAMPLES],
+)
+def test_tune_does_not_cache_partial_probe_results(
+    data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_reason: ProbeStopReason,
+) -> None:
+    """Time-budget and low-sample partial sweeps are not written to or reused from cache."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    probe_calls: list[int] = []
+    measurement = _measurement(
+        1000,
+        2500.0,
+        step_time_seconds=0.0004,
+        predicted_iteration_seconds=0.0032,
+    )
+
+    def fake_probe(
+        structure_arg: Any, settings_arg: Any, **kwargs: Any
+    ) -> ParticleProbeResult:
+        """Count probes and return a truncated probe result."""
+        del structure_arg, settings_arg, kwargs
+        probe_calls.append(len(probe_calls) + 1)
+        return _probe_result((measurement,), swarm_size=100, stop_reason=stop_reason)
+
+    monkeypatch.setattr(tuning_module, "probe_particle_throughput", fake_probe)
+    settings = _auto_settings()
+    first = tune_particle_count(structure, settings, cache_dir=tmp_path)
+    assert first.provenance.source is TuningSource.PROBE
+    assert len(probe_calls) == 1
+    assert not list(tmp_path.glob("*.json"))
+    second = tune_particle_count(structure, settings, cache_dir=tmp_path)
+    assert second.provenance.source is TuningSource.PROBE
+    assert len(probe_calls) == 2
+
+
+def test_tune_treats_partial_cache_entry_as_miss(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached time-budget entry is ignored and recomputed instead of reused."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    probe_calls: list[int] = []
+
+    def fake_probe(
+        structure_arg: Any, settings_arg: Any, **kwargs: Any
+    ) -> ParticleProbeResult:
+        """Count probes and return a complete measurement."""
+        del structure_arg, settings_arg, kwargs
+        probe_calls.append(len(probe_calls) + 1)
+        measurement = _measurement(
+            1000,
+            2500.0,
+            step_time_seconds=0.0004,
+            predicted_iteration_seconds=0.0032,
+        )
+        return _probe_result((measurement,), swarm_size=100)
+
+    monkeypatch.setattr(tuning_module, "probe_particle_throughput", fake_probe)
+    settings = _auto_settings()
+    first = tune_particle_count(structure, settings, cache_dir=tmp_path)
+    assert first.provenance.source is TuningSource.PROBE
+    cache_file = next(tmp_path.glob("*.json"))
+    envelope = json.loads(cache_file.read_text(encoding="utf-8"))
+    envelope["payload"]["stop_reason"] = ProbeStopReason.TIME_BUDGET.value
+    cache_file.write_text(json.dumps(envelope), encoding="utf-8")
+    recomputed = tune_particle_count(structure, settings, cache_dir=tmp_path)
+    assert recomputed.provenance.source is TuningSource.PROBE
+    assert len(probe_calls) == 2
+
+
+def test_tune_rejects_invalid_explicit_candidates_with_value_error(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invalid explicit candidate totals raise ValueError instead of becoming fallback."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    with pytest.raises(ValueError, match="multiples of swarm_size"):
+        tune_particle_count(
+            structure,
+            _auto_settings(swarm_size=1000),
+            candidates=(1500,),
+            cache_dir=None,
+        )
+
+
+def test_tune_normalizes_explicit_candidates_before_cache_key(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Candidates filtered by the particle cap share the cache key of the bounded grid."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    probe_calls: list[tuple[int, ...] | None] = []
+
+    def fake_probe(
+        structure_arg: Any, settings_arg: Any, **kwargs: Any
+    ) -> ParticleProbeResult:
+        """Record explicit candidates and return one deterministic measurement."""
+        del structure_arg, settings_arg
+        probe_calls.append(kwargs.get("candidates"))
+        measurement = _measurement(
+            100, 2500.0, step_time_seconds=0.0004, predicted_iteration_seconds=0.0032
+        )
+        return _probe_result((measurement,), swarm_size=100)
+
+    monkeypatch.setattr(tuning_module, "probe_particle_throughput", fake_probe)
+    settings = _auto_settings(swarm_size=100, auto_max_particles=5_000)
+    first = tune_particle_count(
+        structure,
+        settings,
+        candidates=(100, 50_000),
+        cache_dir=tmp_path,
+    )
+    assert first.provenance.source is TuningSource.PROBE
+    assert probe_calls == [(100,)]
+    second = tune_particle_count(
+        structure,
+        settings,
+        candidates=(100,),
+        cache_dir=tmp_path,
+    )
+    assert second.provenance.source is TuningSource.CACHE
+    assert first.provenance.cache_key == second.provenance.cache_key
+    assert len(probe_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("timed_steps", "min_timed_samples"),
+    [(2, 3), (3, 2)],
+)
+def test_probe_rejects_inconsistent_timing_minimums(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    timed_steps: int,
+    min_timed_samples: int,
+) -> None:
+    """Probe options enforce timed_steps >= min_timed_samples >= selection minimum."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    with pytest.raises(ValueError):
+        probe_particle_throughput(
+            structure,
+            _auto_settings(),
+            candidates=(100,),
+            timed_steps=timed_steps,
+            min_timed_samples=min_timed_samples,
+        )
+    with pytest.raises(ValueError):
+        tune_particle_count(
+            structure,
+            _auto_settings(),
+            timed_steps=timed_steps,
+            min_timed_samples=min_timed_samples,
+            cache_dir=None,
+        )
+
+
+def test_cache_key_changes_with_resolved_probe_kernel_config(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The particle cache key includes the resolved probe kernel block configuration."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    kwargs: dict[str, Any] = {
+        "device": torch.device("cuda:0"),
+        "dtype": torch.float32,
+        "n_reflections": None,
+        "profile": False,
+        "step": 1,
+        "learning_rate": None,
+        "probe_seconds": 30.0,
+        "warmup_steps": DEFAULT_PROBE_WARMUP_STEPS,
+        "timed_steps": DEFAULT_PROBE_TIMED_STEPS,
+        "plateau_gain_threshold": DEFAULT_PROBE_PLATEAU_GAIN,
+        "plateau_confirmations": DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
+        "min_candidates": DEFAULT_PROBE_MIN_CANDIDATES,
+        "min_timed_samples": DEFAULT_PROBE_MIN_SAMPLES,
+        "candidates": None,
+    }
+    settings = _auto_settings()
+    monkeypatch.setattr(
+        tuning_module,
+        "_resolve_probe_triton_config",
+        lambda settings_arg: (64, (32, 8, 64, 4), False),
+    )
+    first = _build_cache_key_payload(structure, settings, **kwargs)
+    monkeypatch.setattr(
+        tuning_module,
+        "_resolve_probe_triton_config",
+        lambda settings_arg: (128, (128, 16, 128, 8), True),
+    )
+    second = _build_cache_key_payload(structure, settings, **kwargs)
+    assert first["probe_triton"] == {
+        "triton_block_s": 64,
+        "intensity_blocks": [32, 8, 64, 4],
+        "fast_trig": False,
+    }
+    assert second["probe_triton"] == {
+        "triton_block_s": 128,
+        "intensity_blocks": [128, 16, 128, 8],
+        "fast_trig": True,
+    }
+    assert payload_fingerprint(first) != payload_fingerprint(second)
 
 
 @pytest.mark.cuda

@@ -213,6 +213,7 @@ def create_app(
     app.state.manager = manager
     app.state.host = host
     app.state.port = port
+    app.state.estimate_lock = threading.Lock()
     allowed_host = _allowed_host_checker(host)
 
     @app.middleware("http")
@@ -689,44 +690,82 @@ def create_app(
             )
         return plan.validation
 
+    def _gpu_run_conflict(run: RunSnapshot) -> ApiError:
+        """Build the structured 409 error returned while a GPU run is active."""
+        message = (
+            f"A GPU run ({run.id}) is {run.status}. Wait for it to finish or cancel "
+            "it before estimating performance tuning."
+        )
+        issue = Issue(
+            path="run.device",
+            severity="error",
+            code="gpu_run_active",
+            message=message,
+            action=(
+                "Wait for the active or queued GPU run to finish or cancel it, then "
+                "estimate again."
+            ),
+        )
+        return ApiError(
+            409,
+            message,
+            issues=[issue],
+            extra={
+                "code": "gpu_run_active",
+                "active_run_id": run.id,
+                "active_run_status": run.status,
+            },
+        )
+
     @app.post("/api/v1/workspaces/{workspace_id}/tuning/estimate")
     def estimate_tuning(
         workspace_id: str,
         payload: TuningEstimateRequest = Body(default_factory=TuningEstimateRequest),
     ) -> TuningEstimateResponse:
-        """Preflight tuning resolution without creating a run or mutating the draft."""
+        """Preflight tuning resolution without creating a run or mutating the draft.
+
+        Estimates are single-flight and never probe the GPU while another
+        active or queued GPU run exists across any workspace.
+        """
         store.get_workspace(workspace_id)
-        draft = (
-            payload.draft
-            if payload.draft is not None
-            else store.read_draft(workspace_id).draft
-        )
-        plan = validate_draft(store, workspace_id, draft)
-        if not plan.validation.ready:
-            raise ApiError(
-                422,
-                "Draft has blocking issues. Resolve them before estimating tuning.",
-                issues=plan.validation.issues,
+        active_gpu_run = manager.active_gpu_run()
+        if active_gpu_run is not None:
+            raise _gpu_run_conflict(active_gpu_run)
+        with app.state.estimate_lock:
+            active_gpu_run = manager.active_gpu_run()
+            if active_gpu_run is not None:
+                raise _gpu_run_conflict(active_gpu_run)
+            draft = (
+                payload.draft
+                if payload.draft is not None
+                else store.read_draft(workspace_id).draft
             )
-        try:
-            return run_tuning_estimate(
-                store,
-                workspace_id,
-                plan,
-                force_refresh=payload.force_refresh,
-            )
-        except ParticleTuningValidationError as exc:
-            issue = Issue(
-                path="pso.particle_count_mode",
-                severity="error",
-                code="particle_tuning_unsupported",
-                message=str(exc),
-                action=(
-                    "Use Manual particle count mode, or select a single CUDA "
-                    "device for this run."
-                ),
-            )
-            raise ApiError(422, str(exc), issues=[issue]) from exc
+            plan = validate_draft(store, workspace_id, draft)
+            if not plan.validation.ready:
+                raise ApiError(
+                    422,
+                    "Draft has blocking issues. Resolve them before estimating tuning.",
+                    issues=plan.validation.issues,
+                )
+            try:
+                return run_tuning_estimate(
+                    store,
+                    workspace_id,
+                    plan,
+                    force_refresh=payload.force_refresh,
+                )
+            except ParticleTuningValidationError as exc:
+                issue = Issue(
+                    path="pso.particle_count_mode",
+                    severity="error",
+                    code="particle_tuning_unsupported",
+                    message=str(exc),
+                    action=(
+                        "Use Manual particle count mode, or select a single CUDA "
+                        "device for this run."
+                    ),
+                )
+                raise ApiError(422, str(exc), issues=[issue]) from exc
 
     @app.post("/api/v1/workspaces/{workspace_id}/runs", status_code=201)
     def launch_run(workspace_id: str, payload: RunLaunchRequest) -> RunLaunchResponse:

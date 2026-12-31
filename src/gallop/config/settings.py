@@ -306,6 +306,7 @@ class ParticleSwarmSettings(_TypedSection):
         default=0.8,
         gt=0.0,
         le=1.0,
+        allow_inf_nan=False,
         description=(
             "Fraction of available device memory that automatic throughput "
             "selection may use, in (0, 1]."
@@ -314,8 +315,19 @@ class ParticleSwarmSettings(_TypedSection):
     auto_probe_seconds: float = Field(
         default=30.0,
         gt=0.0,
+        allow_inf_nan=False,
         description="Time budget in seconds for an automatic throughput probe.",
     )
+
+    @model_validator(mode="after")
+    def _validate_auto_max_particles(self) -> ParticleSwarmSettings:
+        """Require a positive automatic particle cap to fit at least one swarm."""
+        if 0 < self.auto_max_particles < self.swarm_size:
+            raise ValueError(
+                "pso.auto_max_particles must be 0 or at least pso.swarm_size "
+                f"({self.auto_max_particles} < {self.swarm_size})"
+            )
+        return self
 
     @field_validator("inertia_bounds")
     @classmethod

@@ -448,7 +448,7 @@ def test_default_triton_modes_are_auto_and_fallback_on_cpu(
     assert payload["requested_modes"]["triton_block_mode"] == "auto"
     assert payload["requested_modes"]["intensity_triton_blocks"] == "auto"
     assert any(
-        "Triton block auto-tuning fell back to tested defaults" in warning
+        "CUDA kernel block auto-tuning fell back to tested defaults" in warning
         for warning in reporter.warnings
     )
 
@@ -624,6 +624,42 @@ def test_particle_auto_fallback_keeps_configured_population_and_warns(
     assert "requested_particles" not in particle
     assert "selected_n_swarms" not in particle
     assert particle["measurements"]["failed"] == 1
+
+
+def test_particle_auto_capped_fallback_applies_bounded_population(
+    data_dir: Path,
+) -> None:
+    """A positive particle cap bounds the executed fallback population and warns."""
+    reporter = _RecordingReporter()
+    runner = Runner(
+        _request(
+            data_dir,
+            pso={
+                "n_swarms": 10,
+                "swarm_size": 100,
+                "particle_count_mode": "auto_throughput",
+                "auto_max_particles": 400,
+            },
+        ),
+        reporter=reporter,
+    )
+    resolution = runner.prepare_tuning()
+    assert resolution.particle_source is TuningSource.FALLBACK
+    assert resolution.resolved_n_swarms == 4
+    assert resolution.resolved_swarm_size == 100
+    assert resolution.resolved_particles == 400
+    assert runner.settings.n_swarms == 4
+    assert runner.settings.swarm_size == 100
+    assert any(
+        "cap-bounded population" in warning and "clamped" in warning
+        for warning in reporter.warnings
+    )
+    payload = _strict_json(resolution.to_dict())
+    particle = payload["particle"]
+    assert isinstance(particle, dict)
+    assert particle["n_swarms"] == 4
+    assert particle["total_particles"] == 400
+    assert "clamped" in str(particle["fallback_reason"])
 
 
 def test_particle_auto_falls_back_on_cpu_and_multi_gpu_contexts(
@@ -1032,7 +1068,7 @@ def test_triton_auto_non_triton_path_uses_test_defaults_without_probing(
     assert runner.settings.swarm_size == 4
     assert reporter.phases == ["tuning"]
     assert len(reporter.warnings) == 1
-    assert "Triton block auto-tuning fell back" in reporter.warnings[0]
+    assert "CUDA kernel block auto-tuning fell back" in reporter.warnings[0]
     assert "CUDA" in reporter.warnings[0]
     payload = _strict_json(resolution.to_dict())
     triton = payload["triton"]
@@ -1148,7 +1184,7 @@ def test_triton_auto_multigpu_uses_test_defaults_without_probing(
 
 
 def test_triton_probe_reason_handles_reference_and_restraint_contexts() -> None:
-    """The probe gate skips non-fused runs and allows active restraint fusion."""
+    """The probe gate skips non-fused runs and restraint-only fused tiers."""
     base = Settings(
         backend="reference",
         allow_compile=False,
@@ -1165,7 +1201,7 @@ def test_triton_probe_reason_handles_reference_and_restraint_contexts() -> None:
         has_restraints=False,
     )
     assert reason is not None
-    assert "fused Triton backend" in reason
+    assert "fused CUDA kernel backend" in reason
     fused_reason = run_tuning_module._triton_probe_unavailable_reason(
         settings=base,
         device=torch.device("cuda:0"),
@@ -1189,7 +1225,110 @@ def test_triton_probe_reason_handles_reference_and_restraint_contexts() -> None:
         intensity_backend="reference",
         has_restraints=True,
     )
-    assert restraint_reason is None
+    assert restraint_reason is not None
+    assert "fused CUDA kernel backend" in restraint_reason
+
+
+def test_validation_and_run_probe_gate_agree_for_reference_overrides_with_restraints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preflight warning and run probe gate agree for per-domain reference overrides."""
+    from gallop.ui.capabilities import BackendPreview
+    from gallop.ui.models import Issue
+    from gallop.ui.validation import _tuning_issues
+
+    monkeypatch.setattr(run_tuning_module, "triton_available", lambda: True)
+    settings = _settings(
+        run={"device": "auto"},
+        pso={"particle_count_mode": "manual"},
+        optimiser={
+            "restraints": [
+                {
+                    "type": "distance",
+                    "atom1": "C1",
+                    "atom2": "C6",
+                    "value": 2.0,
+                    "weight": 0.5,
+                }
+            ]
+        },
+        backend={
+            "backend": "auto",
+            "geometry_backend": "reference",
+            "intensities_backend": "reference",
+            "triton_block_mode": "auto",
+            "intensity_triton_blocks": "auto",
+        },
+    )
+    runtime_settings = Settings(
+        backend="auto",
+        geometry_backend="reference",
+        intensities_backend="reference",
+        triton_block_mode="auto",
+        intensity_triton_blocks="auto",
+    )
+    run_reason = run_tuning_module._triton_probe_unavailable_reason(
+        settings=runtime_settings,
+        device=torch.device("cuda:0"),
+        use_multi_gpu=False,
+        geometry_backend="reference",
+        intensity_backend="reference",
+        has_restraints=True,
+    )
+    preview = BackendPreview(
+        requested="auto",
+        resolved="reference",
+        geometry_backend="reference",
+        intensities_backend="reference",
+        device="cuda:0",
+        fused_available=True,
+    )
+    issues: list[Issue] = []
+    _tuning_issues(settings, preview, issues)
+    validation_issues = [
+        issue for issue in issues if issue.code == "triton_auto_fallback"
+    ]
+    if run_reason is None:
+        assert validation_issues == []
+    else:
+        assert len(validation_issues) == 2
+        assert all(
+            "fused CUDA kernel backend" in issue.message for issue in validation_issues
+        )
+        assert all("Triton" not in issue.message for issue in validation_issues)
+
+
+def test_resolution_exposes_separate_particle_and_kernel_probe_budgets(
+    data_dir: Path,
+) -> None:
+    """Resolution provenance reports particle and CUDA kernel probe budgets separately."""
+    runner = Runner(
+        _request(
+            data_dir,
+            pso={
+                "n_swarms": 1,
+                "swarm_size": 4,
+                "particle_count_mode": "manual",
+                "auto_probe_seconds": 12.5,
+            },
+            backend={
+                "backend": "reference",
+                "allow_compile": False,
+                "triton_block_mode": "manual",
+                "intensity_triton_blocks": "default",
+            },
+        )
+    )
+    payload = _strict_json(runner.prepare_tuning().to_dict())
+    budgets = payload["probe_budgets"]
+    assert isinstance(budgets, dict)
+    assert budgets["particle_probe_seconds"] == pytest.approx(12.5)
+    assert budgets["cuda_kernel_candidate_timeout_seconds"] == pytest.approx(30.0)
+    assert budgets["cuda_kernel_family_probe_time_budget_seconds"] == pytest.approx(
+        120.0
+    )
+    assert budgets["cuda_kernel_probe_warmup"] == 2
+    assert budgets["cuda_kernel_probe_repeats"] == 5
 
 
 def test_triton_auto_probe_fallback_warns_with_reason(
@@ -1232,7 +1371,7 @@ def test_triton_auto_probe_fallback_warns_with_reason(
     resolution = runner.prepare_tuning()
     assert resolution.triton_selection.triton_block_s == 64
     assert reporter.warnings
-    assert "Triton block auto-tuning fell back" in reporter.warnings[0]
+    assert "CUDA kernel block auto-tuning fell back" in reporter.warnings[0]
     assert "candidate timed out" in reporter.warnings[0]
     payload = _strict_json(resolution.to_dict())
     assert payload["warnings"] == reporter.warnings

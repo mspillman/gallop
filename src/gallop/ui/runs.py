@@ -386,6 +386,30 @@ class RunManager:
             logger.warning("Run %s snapshot failed validation: %s", run_id, exc)
             return _corrupt_snapshot_model(run_id, workspace_id, raw, str(exc))
 
+    def active_gpu_run(self) -> RunSnapshot | None:
+        """Return one active or queued GPU run across workspaces, if present.
+
+        Preflight tuning probes must not run concurrently with optimisation
+        compute on a shared CUDA device. Runs resolving to CPU do not block
+        estimates.
+        """
+        with self._lock:
+            for record in self._records.values():
+                snapshot = record.snapshot
+                if snapshot.get("status") not in ACTIVE_STATUSES:
+                    continue
+                device = snapshot.get("device")
+                uses_gpu = isinstance(device, str) and device.startswith("cuda")
+                if not uses_gpu:
+                    settings = (snapshot.get("provenance") or {}).get("settings") or {}
+                    requested = (settings.get("run") or {}).get("device", "")
+                    uses_gpu = isinstance(requested, str) and (
+                        requested.startswith("cuda") or requested == "multi"
+                    )
+                if uses_gpu:
+                    return RunSnapshot.model_validate(self._snapshot_copy(record))
+        return None
+
     def list_runs(
         self,
         *,
@@ -619,6 +643,10 @@ class RunManager:
         worker_request["hkl_file"] = str(run_dir / hkl_rel) if hkl_rel else None
         worker_request["mdb_file"] = str(run_dir / mdb_rel) if mdb_rel else None
         _write_json_atomic(run_dir / "request.json", logical_request)
+        # settings.json and provenance.settings retain the requested settings
+        # and tuning modes for rerun/duplicate provenance. Effective resolved
+        # values are written to settings_summary and metadata.tuning when
+        # tuning preparation publishes its resolution.
         _write_json_atomic(run_dir / "settings.json", settings_dump)
         now = utc_now()
         launch_payload = {

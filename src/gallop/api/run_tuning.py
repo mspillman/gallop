@@ -15,7 +15,7 @@ import math
 import random
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,12 +25,12 @@ import torch
 from gallop.api.metadata import resolved_backend_metadata
 from gallop.api.particle_tuning import (
     PROBE_PREDICTION_SCOPE,
+    _bounded_fallback_population,
     tune_particle_count,
 )
 from gallop.api.runner_models import Reporter
 from gallop.core.backends import (
     Backend,
-    parse_backend,
     run_cache_scope,
     triton_available,
 )
@@ -42,6 +42,7 @@ from gallop.core.backends.triton_tuning import (
     RESTRAINTS_FAMILY,
     SAMPLE_BLOCK_FAMILY,
     TritonBlockSelection,
+    TritonProbePolicy,
     intensity_family_name,
     resolve_triton_blocks,
 )
@@ -85,6 +86,8 @@ class RunTuningResolution:
             be forwarded explicitly to minimisation and dispatch.
         cache_dir: Caller-supplied tuning cache directory, when present.
         warnings: Concise fallback warnings emitted during resolution.
+        particle_probe_seconds: Configured time budget for the particle probe.
+        triton_probe_policy: Per-family CUDA kernel block probe budget policy.
     """
 
     particle_mode: str
@@ -99,6 +102,8 @@ class RunTuningResolution:
     use_resolved_intensity_options: bool
     cache_dir: Path | str | None = None
     warnings: tuple[str, ...] = ()
+    particle_probe_seconds: float | None = None
+    triton_probe_policy: TritonProbePolicy = field(default_factory=TritonProbePolicy)
 
     @property
     def resolved_particles(self) -> int:
@@ -108,17 +113,21 @@ class RunTuningResolution:
     def apply_to_settings(self, settings: Settings) -> Settings:
         """Return execution settings with resolved concrete values applied.
 
-        Particle population updates are applied only when a probe or cache
-        supplied the selection; fallbacks retain the configured population.
         Automatic population resolution selects ``n_swarms`` while keeping
-        ``swarm_size`` fixed. Resolved sample blocks are applied only in
-        automatic sample-block mode, and manual/default modes return the
-        original settings object unchanged.
+        ``swarm_size`` fixed. Probe and cache selections are always applied;
+        fallbacks are applied only when a positive particle cap clamped the
+        fallback population away from the configured counts, so uncapped
+        fallbacks keep the original settings object. Resolved sample blocks are
+        applied only in automatic sample-block mode, and manual/default modes
+        return the original settings object unchanged.
         """
         apply_particle = self.particle_source in (
             TuningSource.PROBE,
             TuningSource.CACHE,
-        )
+        ) or (
+            self.resolved_n_swarms,
+            self.resolved_swarm_size,
+        ) != (int(settings.n_swarms), int(settings.swarm_size))
         apply_sample_block = self.triton_block_mode == "auto"
         resolved_block = self.triton_selection.triton_block_s
         if apply_particle and apply_sample_block:
@@ -187,6 +196,18 @@ class RunTuningResolution:
             "fast_trig": selection.fast_trig,
             "families": family_summaries,
         }
+        policy = self.triton_probe_policy
+        probe_budgets = {
+            "particle_probe_seconds": _finite_or_none(self.particle_probe_seconds),
+            "cuda_kernel_candidate_timeout_seconds": _finite_or_none(
+                policy.candidate_timeout_seconds
+            ),
+            "cuda_kernel_family_probe_time_budget_seconds": _finite_or_none(
+                policy.probe_time_budget_seconds
+            ),
+            "cuda_kernel_probe_warmup": policy.warmup,
+            "cuda_kernel_probe_repeats": policy.repeats,
+        }
         return {
             "requested_modes": {
                 "particle_count_mode": self.particle_mode,
@@ -198,6 +219,7 @@ class RunTuningResolution:
             "tuning_performed": self.tuning_performed,
             "particle": particle_summary,
             "triton": triton_summary,
+            "probe_budgets": probe_budgets,
             "warnings": list(self.warnings),
         }
 
@@ -284,6 +306,7 @@ def resolve_run_tuning(
                 configured_swarm_size,
                 requested_mode=particle_mode,
                 fallback_reason=reason,
+                max_particles=_positive_particle_cap(settings),
             )
         if particle_result.provenance.source is TuningSource.FALLBACK:
             resolved_n_swarms, resolved_swarm_size = _resolved_swarm_population(
@@ -294,11 +317,19 @@ def resolve_run_tuning(
                 particle_result.provenance.fallback_reason
                 or "particle throughput probe unavailable"
             )
-            message = (
-                "Particle-count auto-tuning fell back to the configured population "
-                f"({resolved_n_swarms} swarms x {resolved_swarm_size} particles per swarm): "
-                f"{reason}"
-            )
+            configured_total = configured_n_swarms * configured_swarm_size
+            if resolved_n_swarms * resolved_swarm_size < configured_total:
+                message = (
+                    "Particle-count auto-tuning fell back to a cap-bounded population "
+                    f"({resolved_n_swarms} swarms x {resolved_swarm_size} particles per swarm): "
+                    f"{reason}"
+                )
+            else:
+                message = (
+                    "Particle-count auto-tuning fell back to the configured population "
+                    f"({resolved_n_swarms} swarms x {resolved_swarm_size} particles per swarm): "
+                    f"{reason}"
+                )
             warnings.append(message)
             _warn(reporter, message)
         else:
@@ -363,7 +394,7 @@ def resolve_run_tuning(
                         )
             except Exception as exc:
                 reason = (
-                    f"Triton block auto-tuning failed "
+                    f"CUDA kernel block auto-tuning failed "
                     f"({type(exc).__name__}: {exc}); using tested defaults"
                 )
                 selection = _synthetic_triton_selection(
@@ -403,6 +434,8 @@ def resolve_run_tuning(
         use_resolved_intensity_options=intensity_mode == "auto",
         cache_dir=cache_dir,
         warnings=tuple(warnings),
+        particle_probe_seconds=float(settings.auto_probe_seconds),
+        triton_probe_policy=TritonProbePolicy(),
     )
 
 
@@ -439,22 +472,39 @@ def prepare_tuning_for_request(
     return runner.prepare_tuning(force_refresh=force_refresh)
 
 
+def _positive_particle_cap(settings: Settings) -> int | None:
+    """Return the positive automatic particle cap, or None when unlimited."""
+    value = int(settings.auto_max_particles)
+    return value if value > 0 else None
+
+
 def _fallback_particle_result(
     configured_n_swarms: int,
     configured_swarm_size: int,
     *,
     requested_mode: str,
     fallback_reason: str,
+    max_particles: int | None = None,
 ) -> ParticleTuningResult:
-    """Build a clean manual-count fallback result for an automatic particle failure."""
+    """Build a clean capped fallback result for an automatic particle failure."""
+    bounded_n_swarms, cap_reason = _bounded_fallback_population(
+        configured_n_swarms,
+        configured_swarm_size,
+        max_particles,
+    )
+    effective_reason = (
+        f"{fallback_reason}; {cap_reason}"
+        if cap_reason is not None and fallback_reason
+        else (cap_reason or fallback_reason)
+    )
     return ParticleTuningResult(
-        selected_particles=configured_n_swarms * configured_swarm_size,
+        selected_particles=bounded_n_swarms * configured_swarm_size,
         provenance=TuningProvenance(
             source=TuningSource.FALLBACK,
-            fallback_reason=fallback_reason,
+            fallback_reason=effective_reason,
             requested_mode=requested_mode,
         ),
-        n_swarms=configured_n_swarms,
+        n_swarms=bounded_n_swarms,
         selected_swarm_size=configured_swarm_size,
     )
 
@@ -530,6 +580,41 @@ def _resolved_backend_names(
     return str(metadata["geometry_backend"]), str(metadata["intensities_backend"])
 
 
+def triton_probe_unavailable_reason(
+    *,
+    is_multi_gpu: bool,
+    is_cuda: bool,
+    device_label: str,
+    cuda_kernel_support: bool,
+    geometry_backend: str | None,
+    intensity_backend: str | None,
+) -> str | None:
+    """Return why automatic CUDA kernel block probing must fall back, or None to probe.
+
+    This shared predicate is used by both preflight validation and run
+    preparation so the UI warning and the actual probe gate cannot disagree for
+    the same device, backend, and per-domain reference override combination.
+    """
+    if is_multi_gpu:
+        return "multi-GPU runs are not supported for automatic CUDA kernel block tuning"
+    if not is_cuda:
+        return (
+            "automatic CUDA kernel block tuning requires a CUDA device "
+            f"(resolved {device_label})"
+        )
+    if not cuda_kernel_support:
+        return (
+            "automatic CUDA kernel block tuning requires fused CUDA kernel "
+            "support on this host"
+        )
+    if (
+        geometry_backend == Backend.FUSED.value
+        or intensity_backend == Backend.FUSED.value
+    ):
+        return None
+    return "the fused CUDA kernel backend is not active for this run"
+
+
 def _triton_probe_unavailable_reason(
     *,
     settings: Settings,
@@ -539,32 +624,17 @@ def _triton_probe_unavailable_reason(
     intensity_backend: str,
     has_restraints: bool,
 ) -> str | None:
-    """Return why automatic Triton probing must fall back, or None to probe."""
-    if use_multi_gpu or settings.device == "multi":
-        return (
-            "automatic Triton block tuning is not supported for multi-GPU runs; "
-            "using tested defaults"
-        )
-    if device.type != "cuda":
-        return (
-            "automatic Triton block tuning requires a CUDA device "
-            f"(resolved {device}); using tested defaults"
-        )
-    if not triton_available():
-        return (
-            "automatic Triton block tuning requires the Triton package; "
-            "using tested defaults"
-        )
-    if (
-        geometry_backend == Backend.FUSED.value
-        or intensity_backend == Backend.FUSED.value
-    ):
-        return None
-    if has_restraints:
-        restraint_request = parse_backend(settings.backend)
-        if restraint_request is Backend.FUSED or restraint_request is None:
-            return None
-    return "the fused Triton backend is not active for this run; using tested defaults"
+    """Return why automatic CUDA kernel block probing must fall back, or None to probe."""
+    del has_restraints
+    reason = triton_probe_unavailable_reason(
+        is_multi_gpu=use_multi_gpu or settings.device == "multi",
+        is_cuda=device.type == "cuda",
+        device_label=str(device),
+        cuda_kernel_support=triton_available(),
+        geometry_backend=geometry_backend,
+        intensity_backend=intensity_backend,
+    )
+    return None if reason is None else f"{reason}; using tested defaults"
 
 
 def _default_intensity_settings() -> tuple[bool, tuple[int, int, int, int]]:
@@ -602,7 +672,7 @@ def _synthetic_triton_selection(
     if sample_auto:
         sample_reason = (
             fallback_reason
-            or "automatic Triton block tuning unavailable; using tested defaults"
+            or "automatic CUDA kernel block tuning unavailable; using tested defaults"
         )
         sample_result = TritonBlockTuningResult(
             block_sizes=default_sample,
@@ -642,7 +712,7 @@ def _synthetic_triton_selection(
     if intensity_auto:
         intensity_reason = (
             fallback_reason
-            or "automatic Triton block tuning unavailable; using tested defaults"
+            or "automatic CUDA kernel block tuning unavailable; using tested defaults"
         )
         intensity_result = TritonBlockTuningResult(
             block_sizes=intensity_blocks,
@@ -761,21 +831,22 @@ def _resolve_triton_selection_for_run(
 
 
 def _triton_fallback_messages(selection: TritonBlockSelection) -> tuple[str, ...]:
-    """Return one concise warning for Triton fallback results, if any."""
+    """Return one concise warning for CUDA kernel block fallback results, if any."""
     reasons: list[str] = []
     for result in selection.results.values():
         if result.provenance.source is not TuningSource.FALLBACK:
             continue
         reason = (
             result.provenance.fallback_reason
-            or "automatic Triton block tuning unavailable"
+            or "automatic CUDA kernel block tuning unavailable"
         )
         if reason not in reasons:
             reasons.append(reason)
     if not reasons:
         return ()
     return (
-        "Triton block auto-tuning fell back to tested defaults: " + "; ".join(reasons),
+        "CUDA kernel block auto-tuning fell back to tested defaults: "
+        + "; ".join(reasons),
     )
 
 

@@ -28,7 +28,14 @@ def build_settings_summary(
     memory_opt: bool,
     save_trajectories: bool,
 ) -> dict[str, Any]:
-    """Build the snapshot settings summary from requested or resolved settings."""
+    """Build the snapshot settings summary from requested or resolved settings.
+
+    ``settings.json`` and ``provenance.settings`` keep the requested settings
+    document; this summary is later updated with effective resolved values by
+    :func:`apply_tuning_to_settings_summary` when a run or estimate resolves
+    tuning. The initial summary before tuning therefore matches the requested
+    population until a resolution arrives.
+    """
     n_swarms = int(settings.pso.n_swarms)
     swarm_size = int(settings.pso.swarm_size)
     total_particles = n_swarms * swarm_size

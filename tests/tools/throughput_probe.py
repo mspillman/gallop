@@ -36,6 +36,7 @@ from gallop.api.particle_tuning import (  # noqa: E402
     tune_particle_count,
 )
 from gallop.core.crystal import Crystal  # noqa: E402
+from gallop.core.device import resolve_device  # noqa: E402
 from gallop.io.zmatrix import add_zmatrix  # noqa: E402
 from gallop.optim.settings import Settings  # noqa: E402
 from gallop.tuning import ParticleTuningResult  # noqa: E402
@@ -166,14 +167,37 @@ def _build_settings(args: argparse.Namespace) -> Settings:
     )
 
 
-def _device_summary() -> dict[str, Any]:
-    """Return a compact summary of the CUDA device used by the probe."""
+def _device_summary(requested_device: str = "auto") -> dict[str, Any]:
+    """Return a compact summary of the device actually used by the probe.
+
+    Resolves the same requested device string as the tuner so ``--device
+    cuda:1`` reports GPU 1 rather than always reporting the first device.
+    """
     if not torch.cuda.is_available():
         return {"device": "cpu", "name": None, "compute_capability": None}
-    capability = torch.cuda.get_device_capability(0)
+    try:
+        resolved = resolve_device(requested_device)
+    except Exception:
+        return {
+            "device": requested_device,
+            "name": None,
+            "compute_capability": None,
+        }
+    if resolved.type != "cuda":
+        return {"device": "cpu", "name": None, "compute_capability": None}
+    index = 0 if resolved.index is None else int(resolved.index)
+    try:
+        capability = torch.cuda.get_device_capability(index)
+        name = str(torch.cuda.get_device_name(index))
+    except Exception:
+        return {
+            "device": f"cuda:{index}",
+            "name": None,
+            "compute_capability": None,
+        }
     return {
-        "device": "cuda:0",
-        "name": torch.cuda.get_device_name(0),
+        "device": f"cuda:{index}",
+        "name": name,
         "compute_capability": f"sm_{capability[0]}{capability[1]}",
     }
 
@@ -233,7 +257,7 @@ def _result_summary(
     return {
         "measurement": "particle_throughput_probe",
         "dataset": args.dataset,
-        "device": _device_summary(),
+        "device": _device_summary(str(args.device)),
         "versions": {
             "gallop": gallop.__version__,
             "torch": torch.__version__,
@@ -350,6 +374,8 @@ def main() -> None:
         raise SystemExit("--swarm-size must be a positive integer")
     if args.n_swarms <= 0:
         raise SystemExit("--n-swarms must be a positive integer")
+    if args.max_particles > 0 and args.max_particles < args.swarm_size:
+        raise SystemExit("--max-particles must be 0 or at least --swarm-size")
     if candidates is not None and any(
         candidate % args.swarm_size != 0 for candidate in candidates
     ):

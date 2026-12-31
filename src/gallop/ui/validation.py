@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from gallop.api.run_tuning import triton_probe_unavailable_reason
 from gallop.config import RunSettings
 from gallop.core.crystal import Crystal
 from gallop.core.fragments import Fragment
@@ -256,6 +257,47 @@ def _tuning_issues(
         configured_swarms = int(settings.pso.n_swarms)
         configured_swarm_size = int(settings.pso.swarm_size)
         configured_total = configured_swarms * configured_swarm_size
+        auto_max_particles = int(settings.pso.auto_max_particles)
+        if auto_max_particles > 0 and auto_max_particles < configured_swarm_size:
+            issues.append(
+                Issue(
+                    path="pso.auto_max_particles",
+                    severity="warning",
+                    code="particle_tuning_cap",
+                    message=(
+                        "Automatic particle-count tuning has a maximum of "
+                        f"{auto_max_particles} particles, which is smaller than "
+                        f"particles per swarm ({configured_swarm_size}). No positive "
+                        "whole-swarm population fits this cap."
+                    ),
+                    action=(
+                        "Set Maximum particles to at least "
+                        f"{configured_swarm_size}, or set it to 0 for no limit."
+                    ),
+                )
+            )
+        elif auto_max_particles > 0 and configured_total > auto_max_particles:
+            capped_swarms = auto_max_particles // configured_swarm_size
+            capped_total = capped_swarms * configured_swarm_size
+            issues.append(
+                Issue(
+                    path="pso.auto_max_particles",
+                    severity="warning",
+                    code="particle_tuning_cap",
+                    message=(
+                        "The configured particle counts "
+                        f"({configured_swarms} swarms x {configured_swarm_size} "
+                        f"particles per swarm = {configured_total} particles) exceed "
+                        f"the automatic particle cap of {auto_max_particles}. "
+                        "Fallback runs will be clamped to "
+                        f"{capped_total} particles ({capped_swarms} swarms)."
+                    ),
+                    action=(
+                        "Raise Maximum particles to at least the configured total, "
+                        "or lower the configured particle counts."
+                    ),
+                )
+            )
         fallback_note = (
             "The configured particle counts "
             f"({configured_swarms} swarms x {configured_swarm_size} particles per swarm "
@@ -295,24 +337,14 @@ def _tuning_issues(
         auto_fields.append(("backend.intensity_triton_blocks", "intensity block sizes"))
     if not auto_fields:
         return
-    reason: str | None = None
-    if settings.run.device == "multi":
-        reason = "multi-GPU runs use tested defaults without probing"
-    elif preview.device is None or not preview.device.startswith("cuda"):
-        reason = (
-            f"the resolved device ({preview.device or 'unavailable'}) is not CUDA, "
-            "so tested defaults will be used without probing"
-        )
-    elif not preview.fused_available:
-        reason = (
-            "Triton kernels are not available on this host/backend, so tested "
-            "defaults will be used without probing"
-        )
-    elif "fused" not in {preview.geometry_backend, preview.intensities_backend}:
-        reason = (
-            "the fused Triton backend is not active for this run, so tested "
-            "defaults will be used without probing"
-        )
+    reason = triton_probe_unavailable_reason(
+        is_multi_gpu=settings.run.device == "multi",
+        is_cuda=preview.device is not None and preview.device.startswith("cuda"),
+        device_label=preview.device or "unavailable",
+        cuda_kernel_support=preview.fused_available,
+        geometry_backend=preview.geometry_backend,
+        intensity_backend=preview.intensities_backend,
+    )
     if reason is None:
         return
     for path, label in auto_fields:
@@ -322,12 +354,12 @@ def _tuning_issues(
                 severity="warning",
                 code="triton_auto_fallback",
                 message=(
-                    f"Automatic Triton {label} tuning is unavailable for this run: "
-                    f"{reason}."
+                    f"Automatic CUDA kernel {label} tuning is unavailable for this "
+                    f"run: {reason}; tested defaults will be used without probing."
                 ),
                 action=(
                     "Use the Manual/Default setting to silence this note, or run on a "
-                    "single CUDA device with fused Triton kernels to enable probing."
+                    "single CUDA device with fused CUDA kernels to enable probing."
                 ),
             )
         )
@@ -886,10 +918,13 @@ def validate_draft(store: WorkspaceStore, workspace_id: str, draft: Draft) -> Ru
             loc = [str(part) for part in error.get("loc", ())]
             raw_message = str(error.get("msg", "Invalid setting value"))
             path = ".".join(loc)
-            if not path:
-                # Cross-section model validators report at root with dotted field names in the message.
+            if not path or path not in FIELD_META:
+                # Cross-section and section model validators report at the
+                # root or section path with dotted field names in the message.
                 matches = []
                 for candidate in FIELD_META:
+                    if path and not candidate.startswith(f"{path}."):
+                        continue
                     tokens = {candidate, candidate.rsplit(".", 1)[-1]}
                     positions = [
                         raw_message.find(token)
@@ -901,7 +936,7 @@ def validate_draft(store: WorkspaceStore, workspace_id: str, draft: Draft) -> Ru
                 if matches:
                     matches.sort(key=lambda item: item[0])
                     path = matches[0][1]
-                else:
+                elif not path:
                     path = "settings"
             clean_message = raw_message.removeprefix("Value error, ")
             settings_issues.append(

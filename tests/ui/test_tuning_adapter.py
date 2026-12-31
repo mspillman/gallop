@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -168,6 +169,41 @@ def test_validation_tuning_modes_against_device_and_backend(
     }
     assert all(issue["severity"] == "warning" for issue in fallback_issues)
     assert all("tested defaults" in issue["message"] for issue in fallback_issues)
+    assert all("CUDA kernel" in issue["message"] for issue in fallback_issues)
+    assert all("Triton" not in issue["message"] for issue in fallback_issues)
+
+    capped = copy.deepcopy(particle)
+    capped["settings"]["pso"].update(
+        {
+            "n_swarms": 10,
+            "swarm_size": 50,
+            "particle_count_mode": "auto_throughput",
+            "auto_max_particles": 100,
+        }
+    )
+    capped_result = client.post(
+        "/api/v1/workspaces/default/validate", json=capped
+    ).json()
+    assert capped_result["ready"] is True
+    cap_issue = next(
+        issue
+        for issue in capped_result["issues"]
+        if issue["code"] == "particle_tuning_cap"
+    )
+    assert cap_issue["path"] == "pso.auto_max_particles"
+    assert cap_issue["severity"] == "warning"
+    assert "clamped" in cap_issue["message"]
+
+    invalid_cap = copy.deepcopy(capped)
+    invalid_cap["settings"]["pso"]["auto_max_particles"] = 25
+    invalid_cap_result = client.post(
+        "/api/v1/workspaces/default/validate", json=invalid_cap
+    ).json()
+    assert invalid_cap_result["ready"] is False
+    assert any(
+        issue["severity"] == "error" and issue["path"] == "pso.auto_max_particles"
+        for issue in invalid_cap_result["issues"]
+    )
 
 
 def test_estimate_endpoint_manual_shape_cache_forwarding_and_cleanup(
@@ -273,7 +309,7 @@ def test_estimate_endpoint_cpu_triton_auto_returns_fallback_warning(
     payload = response.json()
     assert payload["warnings"]
     assert any(
-        "Triton block auto-tuning fell back to tested defaults" in warning
+        "CUDA kernel block auto-tuning fell back to tested defaults" in warning
         for warning in payload["warnings"]
     )
     resolution = payload["resolution"]
@@ -387,6 +423,12 @@ def test_create_run_payload_cache_and_tuning_phase_supervisor_mapping(
     assert settings_summary["intensity_blocks"] == [128, 16, 128, 8]
     assert "tuning fallback warning" in record.snapshot["warnings"]
     assert "tuning fallback warning" in record.snapshot["provenance"]["warnings"]
+    requested_settings = record.snapshot["provenance"]["settings"]
+    assert requested_settings["pso"]["n_swarms"] == 1
+    assert requested_settings["pso"]["swarm_size"] == 50
+    assert requested_settings["pso"]["particle_count_mode"] == "manual"
+    assert requested_settings["backend"]["triton_block_s"] == 128
+    assert requested_settings["backend"]["triton_block_mode"] == "auto"
 
 
 def _worker_payload(tmp_path: Path, *, tuning_cache: str | None) -> dict[str, Any]:
@@ -536,8 +578,13 @@ def test_cpu_triton_auto_launch_persists_tuning_snapshot_and_manifest(
 ) -> None:
     """A CPU Triton-auto launch persists fallback provenance, summary and manifest."""
     draft, _version = _tiny_draft(client)
+    draft["settings"]["pso"]["particle_count_mode"] = "auto_throughput"
     draft["settings"]["backend"].update(
-        {"triton_block_mode": "auto", "intensity_triton_blocks": "auto"}
+        {
+            "triton_block_s": 64,
+            "triton_block_mode": "auto",
+            "intensity_triton_blocks": "auto",
+        }
     )
     validation_response = client.post(
         "/api/v1/workspaces/default/validate", json=draft
@@ -560,7 +607,7 @@ def test_cpu_triton_auto_launch_persists_tuning_snapshot_and_manifest(
     assert snapshot["provenance"]["metadata"]["tuning"] == tuning_summary
     assert snapshot["provenance"]["warnings"] == snapshot["warnings"]
     assert any(
-        "Triton block auto-tuning fell back to tested defaults" in warning
+        "CUDA kernel block auto-tuning fell back to tested defaults" in warning
         for warning in snapshot["warnings"]
     )
     summary = snapshot["settings_summary"]
@@ -589,9 +636,21 @@ def test_cpu_triton_auto_launch_persists_tuning_snapshot_and_manifest(
     assert manifest["metadata"]["tuning"] == tuning_summary
     assert manifest["settings_summary"] == summary
     assert any(
-        "Triton block auto-tuning fell back to tested defaults" in warning
+        "CUDA kernel block auto-tuning fell back to tested defaults" in warning
         for warning in manifest["warnings"]
     )
+    settings_json = json.loads((run_dir / "settings.json").read_text(encoding="utf-8"))
+    requested_settings = snapshot["provenance"]["settings"]
+    assert settings_json == requested_settings == manifest["settings"]
+    assert settings_json["pso"]["n_swarms"] == 1
+    assert settings_json["pso"]["swarm_size"] == 50
+    assert settings_json["pso"]["particle_count_mode"] == "auto_throughput"
+    assert settings_json["backend"]["triton_block_s"] == 64
+    assert summary["requested_triton_block_s"] == 64
+    assert summary["triton_block_s"] == 128
+    assert summary["resolved_triton_block_s"] == 128
+    assert snapshot["provenance"]["metadata"]["tuning"] == tuning_summary
+    assert "probe_budgets" in tuning_summary
     assert not list(workspace_root.glob(".validate-*"))
 
 
@@ -696,3 +755,88 @@ def test_validation_default_particle_auto_on_cpu_is_non_blocking_warning(
     assert particle_issues
     assert all(issue["severity"] == "warning" for issue in particle_issues)
     assert all("will be used" in issue["message"] for issue in particle_issues)
+
+
+def test_estimate_endpoint_rejects_active_or_queued_gpu_run(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Estimate returns structured 409 while an active or queued GPU run exists."""
+    draft, _version = _tiny_draft(client)
+    manager = client.app.state.manager  # type: ignore[attr-defined]
+
+    def fake_start(record: runs.RunRecord) -> None:
+        """Do not spawn a worker process for the fake GPU run."""
+        del record
+
+    monkeypatch.setattr(manager, "_start_run_locked", fake_start)
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
+    assert launch.status_code == 201, launch.text
+    run_id = launch.json()["run_id"]
+    record = manager._records[run_id]
+    for status in ("queued", "running"):
+        record.snapshot["status"] = status
+        record.snapshot["phase"] = status
+        record.snapshot["device"] = "cuda:0"
+        response = client.post(
+            "/api/v1/workspaces/default/tuning/estimate", json={"draft": draft}
+        )
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["code"] == "gpu_run_active"
+        assert body["active_run_id"] == run_id
+        assert body["active_run_status"] == status
+        assert body["message"]
+        assert body["issues"][0]["code"] == "gpu_run_active"
+        assert body["issues"][0]["path"] == "run.device"
+
+
+def test_estimate_endpoint_allows_estimate_while_cpu_run_is_queued(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An active or queued CPU run does not block a GPU tuning estimate."""
+    draft, _version = _tiny_draft(client)
+    manager = client.app.state.manager  # type: ignore[attr-defined]
+
+    def fake_start(record: runs.RunRecord) -> None:
+        """Do not spawn a worker process for the fake CPU run."""
+        del record
+
+    monkeypatch.setattr(manager, "_start_run_locked", fake_start)
+    launch = client.post("/api/v1/workspaces/default/runs", json={"draft": draft})
+    assert launch.status_code == 201, launch.text
+    run_id = launch.json()["run_id"]
+    record = manager._records[run_id]
+    record.snapshot["status"] = "queued"
+    record.snapshot["device"] = "cpu"
+    response = client.post(
+        "/api/v1/workspaces/default/tuning/estimate", json={"draft": draft}
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_estimate_endpoint_serializes_concurrent_requests(
+    client: TestClient,
+) -> None:
+    """The estimate endpoint holds its single-flight lock across resolution work."""
+    draft, _version = _tiny_draft(client)
+    lock = client.app.state.estimate_lock  # type: ignore[attr-defined]
+    captured: dict[str, Any] = {}
+
+    def call_estimate() -> None:
+        """Perform one estimate request and record its outcome."""
+        response = client.post(
+            "/api/v1/workspaces/default/tuning/estimate", json={"draft": draft}
+        )
+        captured["status"] = response.status_code
+        captured["body"] = response.json()
+
+    lock.acquire()
+    thread = threading.Thread(target=call_estimate)
+    thread.start()
+    time.sleep(0.25)
+    assert thread.is_alive()
+    assert "status" not in captured
+    lock.release()
+    thread.join(timeout=10.0)
+    assert not thread.is_alive()
+    assert captured["status"] == 200

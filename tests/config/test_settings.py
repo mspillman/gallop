@@ -196,6 +196,10 @@ def test_tuning_settings_accept_boundary_values() -> None:
         backend={"triton_block_mode": "auto", "intensity_triton_blocks": "auto"},
     )
     assert settings.pso.auto_max_particles == 0
+    exact_cap = RunSettings(
+        pso={"swarm_size": 1000, "auto_max_particles": 1000},
+    )
+    assert exact_cap.pso.auto_max_particles == 1000
     assert settings.pso.auto_memory_fraction == pytest.approx(1.0)
     assert settings.pso.auto_probe_seconds == pytest.approx(0.1)
     assert settings.backend.triton_block_mode == "auto"
@@ -208,11 +212,14 @@ def test_tuning_settings_accept_boundary_values() -> None:
         ("pso", {"particle_count_mode": "auto"}),
         ("pso", {"particle_count_mode": "manual_throughput"}),
         ("pso", {"auto_max_particles": -1}),
+        ("pso", {"auto_max_particles": 500, "swarm_size": 1000}),
         ("pso", {"auto_memory_fraction": 0.0}),
         ("pso", {"auto_memory_fraction": -0.1}),
         ("pso", {"auto_memory_fraction": 1.01}),
         ("pso", {"auto_probe_seconds": 0.0}),
         ("pso", {"auto_probe_seconds": -5.0}),
+        ("pso", {"auto_probe_seconds": float("inf")}),
+        ("pso", {"auto_probe_seconds": float("nan")}),
         ("backend", {"triton_block_mode": "default"}),
         ("backend", {"triton_block_mode": "auto_tuned"}),
         ("backend", {"intensity_triton_blocks": "manual"}),

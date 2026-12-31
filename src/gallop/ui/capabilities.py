@@ -165,7 +165,7 @@ def preview_backend(
     if not device_str.startswith("cuda"):
         fused_reason: str | None = "device is not CUDA"
     elif not triton_available:
-        fused_reason = "Triton kernels are not available"
+        fused_reason = "fused CUDA kernels are not available"
     else:
         fused_reason = None
     geometry_request: str | None = settings.backend.geometry_backend
@@ -220,7 +220,7 @@ def preview_backend(
         resolved = f"{geometry_backend.value}+{intensity_backend.value}"
     if str(settings.backend.backend) == "auto":
         if device_str.startswith("cuda") and fused_reason is None:
-            notes.append("Auto resolved to fused Triton kernels on CUDA.")
+            notes.append("Auto resolved to fused CUDA kernels on CUDA.")
         elif device_str.startswith("cuda"):
             notes.append(f"Auto fell back to reference: {fused_reason}.")
         else:
