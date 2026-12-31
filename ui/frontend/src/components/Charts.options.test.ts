@@ -5,6 +5,7 @@ import type { LearningRateResult, ProfileSeries, SwarmSeries } from '../types';
 import {
   buildLineOption,
   buildLrSweepOption,
+  buildPatternPreviewOption,
   buildProfileOption,
   buildSwarmDensityOption,
   buildSwarmOption,
@@ -128,6 +129,22 @@ describe('real ECharts option rendering (SSR)', () => {
     const lrSvg = renderOption(buildLrSweepOption({ sweep: normaliseLrSweep(lr, 0.005), palette }));
     expect(lrSvg).toContain('<svg');
     expect(lrSvg).toContain('Trial learning rate');
+  });
+
+  it('renders every observed PXRD preview point without chart downsampling', () => {
+    const x = Array.from({ length: 2000 }, (_, index) => index * 0.01);
+    const observed = x.map((value) => Math.sin(value) + 2);
+    const option = buildPatternPreviewOption({
+      x,
+      observed,
+      xLabel: '2θ (°)',
+      palette,
+      zoom,
+    }) as any;
+    const series = option.series[0];
+    expect(series.data).toHaveLength(2000);
+    expect(series.sampling).toBeUndefined();
+    expect(series.samplingThreshold).toBeUndefined();
   });
 
   it('renders a single-swarm and empty-profile edge case', () => {

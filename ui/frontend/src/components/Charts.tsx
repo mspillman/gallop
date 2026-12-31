@@ -2240,8 +2240,6 @@ export function buildPatternPreviewOption({
         showSymbol: false,
         lineStyle: { color: palette.observed, width: 1.3 },
         itemStyle: { color: palette.observed },
-        sampling: 'lttb',
-        samplingThreshold: 500,
         animation: false,
       },
     ],
