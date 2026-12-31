@@ -147,6 +147,41 @@ describe('real ECharts option rendering (SSR)', () => {
     expect(series.samplingThreshold).toBeUndefined();
   });
 
+  it('places the canonical best-particle label in the top swarm row even on rounded ties', () => {
+    const tied: SwarmSeries = {
+      ...swarm,
+      n_swarms: 2,
+      swarm_size: 2,
+      total_particles: 4,
+      best_particle: 2,
+      best_chisqd: 40,
+      points: [
+        { particle: 0, swarm: 1, chisqd: 40 },
+        { particle: 1, swarm: 1, chisqd: 100 },
+        { particle: 2, swarm: 2, chisqd: 40 },
+        { particle: 3, swarm: 2, chisqd: 150 },
+      ],
+      per_swarm: [
+        { swarm: 1, count: 2, min: 40, median: 70, max: 100, best_chisqd: 40, best_particle: 0 },
+        { swarm: 2, count: 2, min: 40, median: 95, max: 150, best_chisqd: 40, best_particle: 2 },
+      ],
+    };
+    const option = buildSwarmOption({
+      data: tied,
+      logScale: false,
+      sortByBest: true,
+      palette,
+      zoom,
+    }) as any;
+    const points = option.series[0].data as any[];
+    const labeled = points.filter((point) => point.isBest);
+    expect(labeled).toHaveLength(1);
+    expect(labeled[0].particle).toBe(2);
+    expect(Math.round(labeled[0].value[1])).toBe(1);
+    expect(option.yAxis.axisLabel.formatter(1)).toBe('S2');
+    expect(labeled[0].label.formatter).toBe('best 40');
+  });
+
   it('renders a single-swarm and empty-profile edge case', () => {
     const singleSwarmSvg = renderOption(
       buildSwarmOption({

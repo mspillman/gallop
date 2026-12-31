@@ -284,10 +284,16 @@ def resolve_run_tuning(
     if tuning_performed:
         _report_phase(reporter, "tuning")
 
-    if particle_auto:
+    def run_particle_resolution(
+        *,
+        probe_block_s: int | None = None,
+        probe_blocks: tuple[int, int, int, int] | None = None,
+        probe_fast_trig: bool | None = None,
+    ) -> ParticleTuningResult:
+        """Resolve the particle population, optionally with explicit probe kernel blocks."""
         try:
             with _preserve_rng_state():
-                particle_result = tune_particle_count(
+                return tune_particle_count(
                     structure,
                     settings,
                     cache_dir=cache_dir,
@@ -299,46 +305,55 @@ def resolve_run_tuning(
                     step=step,
                     learning_rate=learning_rate,
                     force_refresh=force_refresh,
+                    probe_triton_block_s=probe_block_s,
+                    probe_intensity_blocks=probe_blocks,
+                    probe_fast_trig=probe_fast_trig,
                 )
         except Exception as exc:
             reason = f"particle throughput probe failed ({type(exc).__name__}: {exc})"
-            particle_result = _fallback_particle_result(
+            return _fallback_particle_result(
                 configured_n_swarms,
                 configured_swarm_size,
                 requested_mode=particle_mode,
                 fallback_reason=reason,
                 max_particles=_positive_particle_cap(settings),
             )
-        if particle_result.provenance.source is TuningSource.FALLBACK:
-            resolved_n_swarms, resolved_swarm_size = _resolved_swarm_population(
-                particle_result,
-                fallback_swarm_size=configured_swarm_size,
-            )
+
+    def summarize_particle_result(
+        result: ParticleTuningResult,
+    ) -> tuple[int, int, TuningSource]:
+        """Derive effective population/source and record fallback warnings once."""
+        n_swarms, swarm_size = _resolved_swarm_population(
+            result,
+            fallback_swarm_size=configured_swarm_size,
+        )
+        source = result.provenance.source
+        if source is TuningSource.FALLBACK:
             reason = (
-                particle_result.provenance.fallback_reason
+                result.provenance.fallback_reason
                 or "particle throughput probe unavailable"
             )
             configured_total = configured_n_swarms * configured_swarm_size
-            if resolved_n_swarms * resolved_swarm_size < configured_total:
+            if n_swarms * swarm_size < configured_total:
                 message = (
                     "Particle-count auto-tuning fell back to a cap-bounded population "
-                    f"({resolved_n_swarms} swarms x {resolved_swarm_size} particles per swarm): "
-                    f"{reason}"
+                    f"({n_swarms} swarms x {swarm_size} particles per swarm): {reason}"
                 )
             else:
                 message = (
                     "Particle-count auto-tuning fell back to the configured population "
-                    f"({resolved_n_swarms} swarms x {resolved_swarm_size} particles per swarm): "
-                    f"{reason}"
+                    f"({n_swarms} swarms x {swarm_size} particles per swarm): {reason}"
                 )
-            warnings.append(message)
-            _warn(reporter, message)
-        else:
-            resolved_n_swarms, resolved_swarm_size = _resolved_swarm_population(
-                particle_result,
-                fallback_swarm_size=configured_swarm_size,
-            )
-        particle_source = particle_result.provenance.source
+            if message not in warnings:
+                warnings.append(message)
+                _warn(reporter, message)
+        return n_swarms, swarm_size, source
+
+    if particle_auto:
+        particle_result = run_particle_resolution()
+        resolved_n_swarms, resolved_swarm_size, particle_source = (
+            summarize_particle_result(particle_result)
+        )
     else:
         resolved_n_swarms = configured_n_swarms
         resolved_swarm_size = configured_swarm_size
@@ -424,6 +439,37 @@ def resolve_run_tuning(
             default_blocks=default_blocks,
             fallback_reason=None,
         )
+
+    if (
+        particle_auto
+        and triton_auto
+        and particle_source in (TuningSource.PROBE, TuningSource.CACHE)
+        and particle_result.probe_triton_block_s is not None
+    ):
+        probe_config = (
+            particle_result.probe_triton_block_s,
+            particle_result.probe_intensity_blocks,
+            particle_result.probe_fast_trig,
+        )
+        run_config = (
+            int(selection.triton_block_s),
+            tuple(int(value) for value in selection.intensity_blocks),
+            bool(selection.fast_trig),
+        )
+        if probe_config != run_config:
+            particle_result = run_particle_resolution(
+                probe_block_s=run_config[0],
+                probe_blocks=(
+                    run_config[1][0],
+                    run_config[1][1],
+                    run_config[1][2],
+                    run_config[1][3],
+                ),
+                probe_fast_trig=run_config[2],
+            )
+            resolved_n_swarms, resolved_swarm_size, particle_source = (
+                summarize_particle_result(particle_result)
+            )
 
     return RunTuningResolution(
         particle_mode=particle_mode,

@@ -38,12 +38,14 @@
   reusable by matching runs and backend/kernel changes invalidate them.
   Provenance records effective `n_swarms`,
   `swarm_size`, `total_particles`, stop reason, probe elapsed time, sample
-  dispersion, and probe versus run CUDA kernel block configuration. The probe
-  measures with the configured sample block size and default intensity blocks;
-  when automatic Triton block resolution selects different run blocks,
-  provenance records both configurations and the `triton_config_matches_run`
-  flag instead of introducing circular re-probing. Internal particle chunking,
-  time-budget selection and multi-GPU tuning remain out of scope for v1.
+  dispersion, and probe versus run CUDA kernel block configuration. When
+  automatic Triton block resolution selects blocks that differ from the initial
+  particle-probe configuration, the particle probe is re-run with those
+  resolved run blocks (using the same cache/provenance contract) so the
+  estimate's predicted timings match the blocks the run executes. The
+  `triton_config_matches_run` flag remains as a diagnostic for inconsistent or
+  legacy results. Internal particle chunking, time-budget selection and
+  multi-GPU tuning remain out of scope for v1.
 - **Repeated probing:** after the first plateau-confirmed sweep, the measured
   candidate sequence is repeated across `probe_repeats` passes (default 3;
   odd passes reverse candidate order) and all raw timed samples are combined

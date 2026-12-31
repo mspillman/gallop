@@ -303,6 +303,9 @@ def probe_particle_throughput(
     warmup_steps: int = DEFAULT_PROBE_WARMUP_STEPS,
     timed_steps: int = DEFAULT_PROBE_TIMED_STEPS,
     probe_repeats: int = DEFAULT_PROBE_REPEATS,
+    probe_triton_block_s: int | None = None,
+    probe_intensity_blocks: tuple[int, int, int, int] | None = None,
+    probe_fast_trig: bool | None = None,
     probe_seconds: float | None = None,
     max_particles: int | None = None,
     memory_fraction: float | None = None,
@@ -399,7 +402,12 @@ def probe_particle_throughput(
         max_particles=effective_max_particles,
     )
     probe_triton_block_s, probe_intensity_blocks, probe_fast_trig = (
-        _resolve_probe_triton_config(settings)
+        _probe_triton_config_for(
+            settings,
+            block_s=probe_triton_block_s,
+            blocks=probe_intensity_blocks,
+            fast_trig=probe_fast_trig,
+        )
     )
     _clear_cuda_cache()
     free_bytes = _cuda_free_memory(resolved_device)
@@ -531,6 +539,9 @@ def tune_particle_count(
     warmup_steps: int = DEFAULT_PROBE_WARMUP_STEPS,
     timed_steps: int = DEFAULT_PROBE_TIMED_STEPS,
     probe_repeats: int = DEFAULT_PROBE_REPEATS,
+    probe_triton_block_s: int | None = None,
+    probe_intensity_blocks: tuple[int, int, int, int] | None = None,
+    probe_fast_trig: bool | None = None,
     probe_seconds: float | None = None,
     plateau_gain_threshold: float = DEFAULT_PROBE_PLATEAU_GAIN,
     plateau_confirmations: int = DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
@@ -667,6 +678,9 @@ def tune_particle_count(
             warmup_steps=warmup_steps,
             timed_steps=timed_steps,
             probe_repeats=probe_repeats,
+            probe_triton_block_s=probe_triton_block_s,
+            probe_intensity_blocks=probe_intensity_blocks,
+            probe_fast_trig=probe_fast_trig,
             plateau_gain_threshold=plateau_gain_threshold,
             plateau_confirmations=plateau_confirmations,
             min_candidates=min_candidates,
@@ -699,6 +713,9 @@ def tune_particle_count(
             warmup_steps=warmup_steps,
             timed_steps=timed_steps,
             probe_repeats=probe_repeats,
+            probe_triton_block_s=probe_triton_block_s,
+            probe_intensity_blocks=probe_intensity_blocks,
+            probe_fast_trig=probe_fast_trig,
             probe_seconds=effective_probe_seconds,
             max_particles=effective_max_particles,
             memory_fraction=effective_memory_fraction,
@@ -1050,33 +1067,77 @@ def _fallback_reason(probe_result: ParticleProbeResult) -> str:
 
 def _resolve_probe_triton_config(
     settings: Settings,
+    *,
+    block_s: int | None = None,
+    blocks: tuple[int, int, int, int] | None = None,
+    fast_trig: bool | None = None,
 ) -> tuple[int, tuple[int, int, int, int], bool]:
-    """Resolve the sample block and default intensity CUDA kernel config for probing.
+    """Resolve the sample block and intensity CUDA kernel config for probing.
 
-    Returns the sample block size, four-block intensity tuple and fast-trig mode
-    the probe actually measures with, so provenance can record them and compare
+    Explicit overrides take precedence over settings/process defaults. Returns
+    the sample block size, four-block intensity tuple and fast-trig mode the
+    probe actually measures with, so provenance can record them and compare
     them with the run-resolved Triton configuration.
     """
-    block_s = int(settings.triton_block_s)
+    resolved_block_s = int(settings.triton_block_s) if block_s is None else block_s
+    if (
+        isinstance(resolved_block_s, bool)
+        or not isinstance(resolved_block_s, int)
+        or resolved_block_s <= 0
+    ):
+        raise ValueError("probe sample block size must be a positive integer")
+    resolved_blocks = (128, 16, 128, 8)
+    resolved_fast_trig = True
     try:
         from gallop.core.backends import state as backend_state
 
         module = backend_state.load_backend_module("intensities_triton")
         options = module.resolve_intensity_kernel_options()
-        blocks = tuple(int(value) for value in options.blocks)
-        if len(blocks) == 4:
-            return (
-                block_s,
-                (blocks[0], blocks[1], blocks[2], blocks[3]),
-                bool(options.fast_trig),
-            )
+        defaults = tuple(int(value) for value in options.blocks)
+        if len(defaults) == 4:
+            resolved_blocks = (defaults[0], defaults[1], defaults[2], defaults[3])
+        resolved_fast_trig = bool(options.fast_trig)
     except Exception:
         logger.debug(
             "using documented intensity block defaults because the fused "
             "intensity module could not be queried",
             exc_info=True,
         )
-    return block_s, (128, 16, 128, 8), True
+    if blocks is not None:
+        if len(blocks) != 4 or any(
+            isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            for value in blocks
+        ):
+            raise ValueError(
+                "probe intensity blocks must contain four positive integers"
+            )
+        resolved_blocks = (
+            int(blocks[0]),
+            int(blocks[1]),
+            int(blocks[2]),
+            int(blocks[3]),
+        )
+    if fast_trig is not None:
+        resolved_fast_trig = bool(fast_trig)
+    return resolved_block_s, resolved_blocks, resolved_fast_trig
+
+
+def _probe_triton_config_for(
+    settings: Settings,
+    *,
+    block_s: int | None = None,
+    blocks: tuple[int, int, int, int] | None = None,
+    fast_trig: bool | None = None,
+) -> tuple[int, tuple[int, int, int, int], bool]:
+    """Call the probe-config resolver with overrides only when supplied."""
+    if block_s is None and blocks is None and fast_trig is None:
+        return _resolve_probe_triton_config(settings)
+    return _resolve_probe_triton_config(
+        settings,
+        block_s=block_s,
+        blocks=blocks,
+        fast_trig=fast_trig,
+    )
 
 
 def _build_probe_overrides(
@@ -2043,6 +2104,9 @@ def _build_cache_key_payload(
     warmup_steps: int,
     timed_steps: int,
     probe_repeats: int = DEFAULT_PROBE_REPEATS,
+    probe_triton_block_s: int | None = None,
+    probe_intensity_blocks: tuple[int, int, int, int] | None = None,
+    probe_fast_trig: bool | None = None,
     plateau_gain_threshold: float = DEFAULT_PROBE_PLATEAU_GAIN,
     plateau_confirmations: int = DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
     min_candidates: int = DEFAULT_PROBE_MIN_CANDIDATES,
@@ -2060,7 +2124,12 @@ def _build_cache_key_payload(
     fast-trig mode so changed kernel defaults invalidate cached timings.
     """
     probe_triton_block_s, probe_intensity_blocks, probe_fast_trig = (
-        _resolve_probe_triton_config(settings)
+        _probe_triton_config_for(
+            settings,
+            block_s=probe_triton_block_s,
+            blocks=probe_intensity_blocks,
+            fast_trig=probe_fast_trig,
+        )
     )
     backend_metadata = resolved_backend_metadata(
         settings,

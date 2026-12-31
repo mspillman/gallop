@@ -192,8 +192,11 @@ finishes. The summary shows effective particles, throughput per local step,
 estimated local-optimisation time per iteration (`n_LO_iters × median local
 step`), total estimated local-optimisation time with the local-phase caveat,
 peak memory, source/cache age, stopping reason, sample count/dispersion
-(MAD/range), probe-versus-run CUDA kernel block match warnings, and the measured
-candidate/family tables behind a disclosure. The last estimate stays visible in
+(MAD/range), and the measured candidate/family tables behind a disclosure. When
+CUDA kernel auto-tuning resolves blocks that differ from the initial particle
+probe configuration, the particle probe is repeated with the resolved run blocks
+so predicted timings match the launched configuration; a mismatch warning is
+only recorded if an inconsistent/fallback configuration remains. The last estimate stays visible in
 the Performance check panel and is marked stale when performance-relevant
 settings change; shared effective summaries ignore stale values and show the
 current Manual counts or `Auto — pending`, and stale total LO time is marked

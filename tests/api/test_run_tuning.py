@@ -864,10 +864,10 @@ def test_default_particle_auto_falls_back_on_cpu_with_warning(
     assert payload["particle"]["total_particles"] == 8
 
 
-def test_particle_probe_triton_config_is_recorded_and_compared_with_run(
+def test_particle_probe_repeats_with_resolved_triton_blocks_when_they_differ(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Particle provenance records probe and run CUDA kernel block configurations."""
+    """Particle probe is re-measured with run-resolved CUDA kernel blocks when they differ."""
     reporter = _RecordingReporter()
     selected = CandidateMeasurement(
         candidate=2000,
@@ -876,7 +876,7 @@ def test_particle_probe_triton_config_is_recorded_and_compared_with_run(
         predicted_iteration_seconds=2.0,
         peak_memory_bytes=8192,
     )
-    result = _particle_result(
+    default_result = _particle_result(
         source=TuningSource.PROBE,
         selected_particles=2000,
         selected_swarm_size=100,
@@ -887,9 +887,32 @@ def test_particle_probe_triton_config_is_recorded_and_compared_with_run(
         probe_intensity_blocks=(128, 16, 128, 8),
         probe_fast_trig=True,
     )
-    monkeypatch.setattr(
-        run_tuning_module, "tune_particle_count", lambda *a, **k: result
+    resolved_result = _particle_result(
+        source=TuningSource.PROBE,
+        selected_particles=2000,
+        selected_swarm_size=100,
+        n_swarms=20,
+        selected_measurement=selected,
+        measurements=(selected,),
+        probe_triton_block_s=64,
+        probe_intensity_blocks=(32, 8, 64, 4),
+        probe_fast_trig=False,
     )
+    tune_calls: list[dict[str, Any]] = []
+
+    def fake_tune(
+        structure_arg: Any, settings_arg: Any, **kwargs: Any
+    ) -> ParticleTuningResult:
+        """Return the default-config result first, then the resolved-config result."""
+        del structure_arg, settings_arg
+        tune_calls.append(kwargs)
+        return (
+            resolved_result
+            if kwargs.get("probe_triton_block_s") == 64
+            else default_result
+        )
+
+    monkeypatch.setattr(run_tuning_module, "tune_particle_count", fake_tune)
     selection = _triton_selection(
         block_s=64,
         intensity_blocks=(32, 8, 64, 4),
@@ -927,19 +950,23 @@ def test_particle_probe_triton_config_is_recorded_and_compared_with_run(
         reporter=reporter,
     )
     resolution = runner.prepare_tuning()
+    assert len(tune_calls) == 2
+    assert tune_calls[1]["probe_triton_block_s"] == 64
+    assert tune_calls[1]["probe_intensity_blocks"] == (32, 8, 64, 4)
+    assert tune_calls[1]["probe_fast_trig"] is False
     payload = _strict_json(resolution.to_dict())
     particle = payload["particle"]
     assert particle["probe_triton"] == {
-        "triton_block_s": 128,
-        "intensity_blocks": [128, 16, 128, 8],
-        "fast_trig": True,
+        "triton_block_s": 64,
+        "intensity_blocks": [32, 8, 64, 4],
+        "fast_trig": False,
     }
     assert particle["run_triton"] == {
         "triton_block_s": 64,
         "intensity_blocks": [32, 8, 64, 4],
         "fast_trig": False,
     }
-    assert particle["triton_config_matches_run"] is False
+    assert particle["triton_config_matches_run"] is True
     assert payload["triton"]["triton_block_s"] == 64
 
 

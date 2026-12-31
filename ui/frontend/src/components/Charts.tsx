@@ -1753,7 +1753,6 @@ export function buildSwarmOption({
     xFormatter = (value) => fmtTick(value);
     tickValues = niceTicks(xMin, xMax, 5);
   }
-  const bestValue = data.best_chisqd;
   const singleSwarm = nSwarms === 1;
   const collapsed = singleSwarm;
   const perSwarmBest = new Map<number, number>();
@@ -1770,11 +1769,44 @@ export function buildSwarmOption({
       if (current == null || point.chisqd < current) perSwarmBest.set(swarmIndex, point.chisqd);
     }
   }
+  // Use one canonical best particle for the label, tooltip and row ordering.
+  // Prefer the backend's global best_particle when it is present in the plotted
+  // points; otherwise fall back to the minimum plotted point. This keeps the
+  // label and the top row in sync even when rounded per-swarm minima tie.
+  let canonicalBest = data.best_particle != null
+    ? finite.find((point) => point.particle === data.best_particle)
+    : undefined;
+  if (!canonicalBest) {
+    canonicalBest = finite.reduce<SwarmSeries['points'][number] | undefined>((best, point) => {
+      if (!best) return point;
+      if (point.chisqd < best.chisqd) return point;
+      if (point.chisqd === best.chisqd && point.particle < best.particle) return point;
+      return best;
+    }, undefined);
+  }
+  const canonicalBestSwarm = canonicalBest
+    ? Math.max(0, Math.min(nSwarms - 1, Math.round(canonicalBest.swarm) - 1))
+    : -1;
+  const bestValue = canonicalBest ? canonicalBest.chisqd : data.best_chisqd;
+  if (canonicalBest) {
+    const existing = perSwarmBest.get(canonicalBestSwarm);
+    if (existing == null || canonicalBest.chisqd <= existing) {
+      perSwarmBest.set(canonicalBestSwarm, canonicalBest.chisqd);
+    }
+  }
   const swarmOrder = Array.from({ length: nSwarms }, (_, index) => index);
   if (sortByBest) {
     // Highest y is rendered at the top, so order worst-to-best to place the
-    // best sub-swarm at the top of the plot.
-    swarmOrder.sort((a, b) => (perSwarmBest.get(b) ?? -Infinity) - (perSwarmBest.get(a) ?? -Infinity));
+    // best sub-swarm at the top of the plot. When rounded per-swarm minima tie,
+    // the canonical best swarm is explicitly placed last (top row).
+    swarmOrder.sort((a, b) => {
+      const aValue = perSwarmBest.get(a) ?? -Infinity;
+      const bValue = perSwarmBest.get(b) ?? -Infinity;
+      if (aValue !== bValue) return bValue - aValue;
+      if (a === canonicalBestSwarm) return 1;
+      if (b === canonicalBestSwarm) return -1;
+      return a - b;
+    });
   }
   const rowForSwarm = new Map<number, number>(swarmOrder.map((swarmIndex, row) => [swarmIndex, row]));
   const scatterData = finite
@@ -1787,7 +1819,7 @@ export function buildSwarmOption({
       // Leave room above the top and below the bottom swarm so jitter is not
       // clamped onto the plot boundary.
       const yPosition = baseY + rawJitter;
-      const isBest = point.particle === data.best_particle;
+      const isBest = canonicalBest != null && point.particle === canonicalBest.particle;
       return {
         value: [xPosition(point.chisqd), yPosition],
         particle: point.particle,

@@ -479,7 +479,8 @@ function ResultsHelp() {
             throughput per local step,
             estimated local-optimisation time per iteration, total estimated local-optimisation time (with the
             local-phase caveat), peak memory, source/cache age, stopping reason, sample count/dispersion (MAD/range) and
-            probe-versus-run CUDA kernel block match warnings; candidate/family tables, probe configuration and
+            probe-versus-run CUDA kernel block match diagnostics (the particle probe is repeated with the resolved
+            CUDA kernel blocks when auto-tuning selects different blocks); candidate/family tables, probe configuration and
             per-family details are behind “How these numbers were measured”.
           </li>
           <li>
