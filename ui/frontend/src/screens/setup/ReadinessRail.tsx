@@ -65,6 +65,7 @@ export function ReadinessRail({
       )
     : null;
   const activeRunBusy = Boolean(activeRun && isActiveStatus(activeRun.status));
+  const activeRunInOtherWorkspace = Boolean(activeRun?.workspace_id && activeRun.workspace_id !== workspaceId);
 
   const handleQuickSolve = () => {
     // Skip review always asks for confirmation, showing effective population, tuning and queue state.
@@ -265,8 +266,10 @@ export function ReadinessRail({
           <p>
             <strong>Queue:</strong>{' '}
             {activeRunBusy && activeRun
-              ? `a run is already active (${activeRun.name}); this run will queue behind it and start automatically when it finishes.`
-              : 'no run is currently active; launching now starts immediately.'}
+              ? activeRun.status === 'queued'
+                ? `a run is already queued (${activeRun.name}${activeRunInOtherWorkspace ? ' in another workspace' : ''}); this run will queue behind it and start automatically when earlier runs finish.`
+                : `a run is already active (${activeRun.name}${activeRunInOtherWorkspace ? ' in another workspace' : ''}); this run will queue behind it and start automatically when it finishes.`
+              : 'no run is currently active or queued anywhere on this host; launching now starts immediately.'}
           </p>
         </div>
       </Modal>

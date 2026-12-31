@@ -226,7 +226,7 @@ const tuningResolution: TuningResolution = {
       },
     },
   },
-  warnings: ['Triton block auto-tuning fell back to tested defaults'],
+  warnings: ['CUDA kernel block auto-tuning fell back to tested defaults'],
 };
 
 const preparingRun = {
@@ -296,9 +296,7 @@ describe('RunMonitor tuning phase and provenance', () => {
       settings_summary: {
         ...preparingRun.settings_summary,
         swarms: 4,
-        resolved_swarms: 4,
         total_particles: 400,
-        resolved_total_particles: 400,
         resolved_triton_block_s: 64,
         triton_block_s: 64,
         particle_source: 'cache',
@@ -334,11 +332,42 @@ describe('RunMonitor tuning phase and provenance', () => {
     expect(screen.getAllByText(/triton_block_s=64/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Probe and run CUDA kernel blocks differ/).length).toBeGreaterThan(0);
     expect(screen.getByText('Tuning fallback recorded')).toBeTruthy();
-    expect(screen.getAllByText(/Triton block auto-tuning fell back to tested defaults/)).toHaveLength(1);
+    expect(screen.getAllByText(/CUDA kernel block auto-tuning fell back to tested defaults/)).toHaveLength(1);
     expect(screen.getAllByText('Non-tuning runner warning')).toHaveLength(1);
     expect(screen.getByText('Runner warning')).toBeTruthy();
     expect(screen.queryByText(/→/)).toBeNull();
     expect(source).toBeTruthy();
+  });
+
+  it('reports terminal Auto runs without a tuning resolution instead of resolving forever', async () => {
+    const failedAutoRun = {
+      ...preparingRun,
+      id: 'run-failed-auto',
+      status: 'failed',
+      phase: 'tuning',
+      metadata: {},
+      warnings: [],
+      error: {
+        code: 'worker_failed',
+        message: 'Worker exited before tuning completed',
+        phase: 'tuning',
+        recovery: ['Check the run log.'],
+        raw: 'worker exited',
+      },
+    };
+    mocks.api.getRun.mockResolvedValue(failedAutoRun);
+    mocks.api.getLog.mockRejectedValue(new Error('no log'));
+    window.history.replaceState(null, '', '/runs/run-failed-auto');
+    render(
+      <RouterProvider>
+        <RunMonitorScreen runId="run-failed-auto" />
+      </RouterProvider>,
+    );
+
+    expect((await screen.findAllByText('Auto — not resolved (run ended before tuning completed)')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Auto — resolving…')).toBeNull();
+    expect(screen.queryByText(/Automatic tuning is resolving/)).toBeNull();
+    expect(screen.getByText('Automatic tuning was not resolved')).toBeTruthy();
   });
 
   it('shows Auto — resolving… before tuning.resolved instead of the configured requested count', async () => {

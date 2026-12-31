@@ -156,10 +156,12 @@ re-enable all Auto or turn all off. Manual/default overrides always win.
   `total particles (n swarms × particles per swarm)` (or `Auto — pending
   (<size> per swarm)` before an estimate exists or while a stored estimate is
   stale; the run monitor shows `Auto — resolving…` until a resolution or
-  fallback is recorded). On CPU, multi-GPU or unsupported contexts, and on
-  any probe/runtime failure, it falls back to the configured counts with a
-  non-blocking warning and fallback provenance. v1 does not add internal
-  local-step chunking or multi-GPU tuning.
+  fallback is recorded, or `Auto — not resolved (run ended before tuning
+  completed)` if the run reaches a terminal status first). On CPU, multi-GPU or
+  unsupported contexts, and on any probe/runtime failure, it falls back to the
+  configured counts, clamped to a positive `auto_max_particles` cap when one is
+  set, with a non-blocking warning and fallback provenance. v1 does not add
+  internal local-step chunking or multi-GPU tuning.
 - `backend.triton_block_mode = auto` and
   `backend.intensity_triton_blocks = auto` are the defaults and tune fused
   CUDA kernel block sizes for this structure and device. Manual sample blocks
@@ -171,14 +173,18 @@ re-enable all Auto or turn all off. Manual/default overrides always win.
 The **Performance check** panel resolves the current draft without launching a
 run, changing the draft or running automatically when Review opens. **Estimate**
 reuses cached probe results when available; **Recompute ignoring cache** forces a
-fresh probe. Particle probing is bounded by the configured
-`pso.auto_probe_seconds` budget (30 s by default); CUDA kernel block tuning may
-additionally probe and cache on first use with separate per-family budgets, so
-the whole estimate is not promised to complete within the particle budget. Only
-one estimate probe runs at a time, an in-flight estimate can be cancelled, and
-both actions are disabled while blocking validation issues remain or while a run
-is active or queued (the server also rejects a racing estimate with a structured
-409). The summary shows effective particles, throughput per local step,
+fresh probe. Particle probing uses a best-effort `pso.auto_probe_seconds` budget
+(30 s by default) checked between probe steps and candidates; it does not
+preempt a prepare, compile or single timed step. CUDA kernel block tuning may
+additionally probe and cache on first use with separate per-family budgets
+(candidate timeout, per-family time budget, warm-up and repeats), so the whole
+estimate is not promised to complete within the particle budget. Only one
+estimate probe runs at a time. **Stop waiting** only stops waiting for the
+estimate in this panel: a server-side probe already in flight may finish and
+fill the tuning cache, and a later estimate may wait behind it. Both actions are
+disabled while blocking validation issues remain or while a run is active or
+queued anywhere on this host (the server also rejects a racing estimate with a
+structured 409). The summary shows effective particles, throughput per local step,
 estimated local-optimisation time per iteration (`n_LO_iters × median local
 step`), total estimated local-optimisation time with the local-phase caveat,
 peak memory, source/cache age, stopping reason, sample count/dispersion
@@ -202,7 +208,8 @@ recorded and compared (`triton_config_matches_run`). The run monitor shows a
 tuning preparation phase (also in the active-run pill) and a **Performance
 tuning** card that is collapsed to a summary line by default, opens
 automatically on fallback/warnings and is suppressed when no tuning work
-occurred.
+occurred. A terminal run with Auto modes and no recorded resolution states that
+automatic tuning was not resolved instead of showing a resolving banner.
 
 Presets store full settings documents. Saving a preset while the draft has
 restraints and/or a collection temperature set warns and lets you exclude

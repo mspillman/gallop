@@ -92,6 +92,13 @@ const resolution: TuningResolution = {
       },
     },
   },
+  probe_budgets: {
+    particle_probe_seconds: 30,
+    cuda_kernel_candidate_timeout_seconds: 20,
+    cuda_kernel_family_probe_time_budget_seconds: 120,
+    cuda_kernel_probe_warmup: 2,
+    cuda_kernel_probe_repeats: 5,
+  },
   warnings: ['CUDA kernel block auto-tuning fell back to tested defaults'],
 };
 
@@ -523,21 +530,47 @@ describe('estimate staleness and parsing', () => {
       totalParticles: null,
       text: 'Auto — resolving…',
     });
+
+    for (const status of ['failed', 'cancelled', 'interrupted'] as const) {
+      const terminalAuto = { ...preResolutionAuto, status } as RunSnapshot;
+      expect(effectiveParticleSummaryFromSnapshot(terminalAuto, null)).toMatchObject({
+        auto: true,
+        resolved: false,
+        totalParticles: null,
+        text: 'Auto — not resolved (run ended before tuning completed)',
+      });
+    }
   });
 
-  it('describes particle and CUDA kernel probe budgets separately without promising one total', () => {
+  it('describes particle and CUDA kernel probe budgets separately using the backend response shape', () => {
     const settings = makeDraft().settings;
     const text = probeBudgetDescription(settings, null);
     expect(text).toContain('auto_probe_seconds');
     expect(text).toContain('30s');
+    expect(text).toContain('best-effort');
+    expect(text).toContain('checked between probe steps and candidates');
     expect(text).toContain('CUDA kernel block tuning');
     expect(text).not.toMatch(/takes up to/i);
-    const withBudgets = probeBudgetDescription(settings, {
-      resolution,
+
+    const backendResponse = {
+      resolution: {
+        ...resolution,
+        probe_budgets: {
+          particle_probe_seconds: 45,
+          cuda_kernel_candidate_timeout_seconds: 20,
+          cuda_kernel_family_probe_time_budget_seconds: 120,
+          cuda_kernel_probe_warmup: 2,
+          cuda_kernel_probe_repeats: 5,
+        },
+      },
       warnings: [],
       settings_summary: {},
-      probe_budgets: { cuda_kernel_probe_seconds_per_family: 120 },
-    });
-    expect(withBudgets).toContain('2m 00s');
+    };
+    const withBudgets = probeBudgetDescription(settings, backendResponse);
+    expect(withBudgets).toContain('currently 45s');
+    expect(withBudgets).toContain('2m 00s per kernel family');
+    expect(parseTuningResolution(backendResponse.resolution)?.probe_budgets).toEqual(
+      backendResponse.resolution.probe_budgets,
+    );
   });
 });

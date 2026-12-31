@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
-import { api } from '../../api';
+import { useState } from 'react';
 import { useApp } from '../../state';
 import { formatSpaceGroupSetting } from '../../utils';
 import { Badge, Banner, Button, Card, Drawer, IssueList } from '../../components/ui';
 import { Icon } from '../../components/Icon';
-import type { Issue, RunSnapshot, SettingsFieldMeta } from '../../types';
+import type { Issue, SettingsFieldMeta } from '../../types';
 import { TuningEstimatePanel } from './TuningEstimatePanel';
 import {
   effectiveKernelSummary,
@@ -68,19 +67,6 @@ export function ReviewStep({
   const { draft, updateDraft, validation, schema, system, activeRun, workspaceId, tuningEstimate } = useApp();
   const [diffOpen, setDiffOpen] = useState(false);
   const [tuningDetailsOpen, setTuningDetailsOpen] = useState(false);
-  const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .listRuns({ status: 'active' })
-      .then((runs) => {
-        if (!cancelled) setActiveRuns(runs);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeRun?.id, activeRun?.status]);
   if (!draft) return null;
   const structure = validation?.structure ?? null;
   const planned = validation?.planned ?? {};
@@ -132,11 +118,10 @@ export function ReviewStep({
   );
   const ackIssues = issues.filter((issue) => issue.requires_ack);
   const blocked = !validation?.ready || blockers.length > 0;
-  const activeRunMap = new Map<string, RunSnapshot>();
-  if (activeRun) activeRunMap.set(activeRun.id, activeRun);
-  for (const run of activeRuns) activeRunMap.set(run.id, run);
-  const allActiveRuns = Array.from(activeRunMap.values()).filter((run) => isActiveStatus(run.status));
-  const queuedBehindRun = allActiveRuns.find((run) => run.status !== 'queued') ?? allActiveRuns[0] ?? null;
+  const queuedBehindRun = activeRun && isActiveStatus(activeRun.status) ? activeRun : null;
+  const queuedRunInOtherWorkspace = Boolean(
+    queuedBehindRun?.workspace_id && queuedBehindRun.workspace_id !== workspaceId,
+  );
   const gpxFiles = gsasGpxFiles(draft.files);
   const trustAcknowledged = isGsasPickleAcknowledged(draft.acknowledgements, gpxFiles);
 
@@ -172,10 +157,15 @@ export function ReviewStep({
           </Banner>
         )}
         {queuedBehindRun && (
-          <Banner severity="warning" title="A run is already active">
-            <strong>{queuedBehindRun.name}</strong> is {queuedBehindRun.status.replace(/_/g, ' ')}. One compute worker
-            runs at a time, so launching now queues this run behind the active run; it starts automatically when the
-            active run finishes.
+          <Banner
+            severity="warning"
+            title={queuedBehindRun.status === 'queued' ? 'A run is already queued' : 'A run is already active'}
+          >
+            <strong>{queuedBehindRun.name}</strong>
+            {queuedRunInOtherWorkspace ? ' (in another workspace)' : ''} is{' '}
+            {queuedBehindRun.status.replace(/_/g, ' ')}. One compute worker runs at a time, so launching now queues this
+            run behind the {queuedBehindRun.status === 'queued' ? 'queued' : 'active'} run; it starts automatically when
+            earlier runs finish.
           </Banner>
         )}
         {(ackIssues.length > 0 || gpxFiles.length > 0) && (
@@ -591,11 +581,7 @@ export function ReviewStep({
         subtitle="Modes, resolved values, provenance and candidate measurements. Estimating never launches a run or changes the draft."
         width={720}
       >
-        <TuningEstimatePanel
-          className="tuning-drawer-panel"
-          title="Performance check"
-          subtitle="Resolves automatic particle count and CUDA kernel block sizes for this structure and device. Particle probing is bounded by the configured budget; CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets. Does not launch a run, change the draft, or run automatically."
-        />
+        <TuningEstimatePanel className="tuning-drawer-panel" title="Performance check" />
       </Drawer>
 
       <Drawer

@@ -276,11 +276,30 @@ describe('ReadinessRail', () => {
     await waitFor(() => expect(onQuickSolve).toHaveBeenCalledTimes(1));
   });
 
+  it('reports host-wide cross-workspace active and queued runs in the queue confirmation', async () => {
+    renderRail({ state: { activeRun: { ...activeRun, workspace_id: 'ws-2' } } });
+    fireEvent.click(screen.getByRole('button', { name: /Skip review & launch/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toMatch(
+      /a run is already active \(Active run in another workspace\); this run will queue behind it/,
+    );
+
+    cleanup();
+    renderRail({
+      state: { activeRun: { ...activeRun, workspace_id: 'ws-2', status: 'queued', phase: 'queued' } },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Skip review & launch/ }));
+    const queuedDialog = await screen.findByRole('dialog');
+    expect(queuedDialog.textContent).toMatch(
+      /a run is already queued \(Active run in another workspace\); this run will queue behind it/,
+    );
+  });
+
   it('reports no active run in the confirmation and hides launch on Review', async () => {
     renderRail({ state: { activeRun: null } });
     fireEvent.click(screen.getByRole('button', { name: /Skip review & launch/ }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toMatch(/no run is currently active; launching now starts immediately/);
+    expect(dialog.textContent).toMatch(/no run is currently active or queued anywhere on this host; launching now starts immediately/);
     cleanup();
     renderRail({ step: 'review' });
     expect(screen.queryByRole('button', { name: /Skip review & launch/ })).toBeNull();

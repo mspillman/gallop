@@ -57,6 +57,7 @@ import {
   formatDuration,
   formatNumber,
   isActiveStatus,
+  isTerminalStatus,
   markerLabel,
 } from '../utils';
 
@@ -557,6 +558,22 @@ function RunTuningProvenance({ snapshot }: { snapshot: RunSnapshot }) {
   if (!resolution) {
     if (!performed) return null;
     const { particle, tritonBlock, intensityBlocks } = snapshotRequestedModes(snapshot, null);
+    if (isTerminalStatus(snapshot.status)) {
+      return (
+        <Card
+          title="Performance tuning"
+          subtitle="The run ended before automatic tuning was resolved."
+          className="tuning-provenance-card"
+        >
+          <Banner severity="info" title="Automatic tuning was not resolved">
+            Auto — not resolved (run ended before tuning completed). Particle count: {particleModeLabel(particle)} ·
+            CUDA kernel block sizes: {tritonBlockModeLabel(tritonBlock)} · Intensity CUDA kernel blocks:{' '}
+            {intensityBlocksModeLabel(intensityBlocks)}. No concrete resolved values or source provenance were recorded
+            for this run.
+          </Banner>
+        </Card>
+      );
+    }
     return (
       <Card
         title="Performance tuning"
@@ -1044,7 +1061,7 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
         savedEnvelope = await api.putDraft(targetWorkspace, targetDraft, result.draft.version);
       }
       const reducedSummary =
-        'particle count switched to Manual at half or less of the previous effective population, reflections halved and capped at 50%, Auto particle/memory caps lowered and memory warm-up enabled (Expert setting)';
+        'particle count switched to Manual at up to half of the previous effective population where it can be reduced (a 1-particle population cannot be halved further), reflections halved and capped at 50% without raising lower values, Auto particle/memory caps lowered without raising existing limits, and memory warm-up enabled (Expert setting)';
       if (targetWorkspace !== workspaceId) {
         setWorkspaceId(targetWorkspace);
         pushToast(

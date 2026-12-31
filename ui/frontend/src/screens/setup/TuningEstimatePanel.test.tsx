@@ -223,6 +223,13 @@ function makeResponse(overrides: Partial<TuningEstimateResponse> = {}): TuningEs
           },
         },
       },
+      probe_budgets: {
+        particle_probe_seconds: 30,
+        cuda_kernel_candidate_timeout_seconds: 20,
+        cuda_kernel_family_probe_time_budget_seconds: 120,
+        cuda_kernel_probe_warmup: 2,
+        cuda_kernel_probe_repeats: 5,
+      },
       warnings: [],
     },
     warnings: [],
@@ -287,10 +294,14 @@ describe('TuningEstimatePanel (Performance check)', () => {
       screen.getByText(/Resolves automatic particle count and CUDA kernel block sizes/),
     ).toBeTruthy();
     expect(
-      screen.getByText(/Particle probing is bounded by the configured auto_probe_seconds budget/),
+      screen.getByText(/Particle probing uses a best-effort auto_probe_seconds budget/),
     ).toBeTruthy();
+    expect(screen.getByText(/checked between probe steps and candidates/)).toBeTruthy();
     expect(screen.getByText(/CUDA kernel block tuning may additionally probe and cache on first use/)).toBeTruthy();
     expect(screen.queryByText(/Takes up to ~30 s/)).toBeNull();
+    expect(
+      screen.getByText(/Stop waiting stops waiting for this estimate; a server-side probe already in flight/),
+    ).toBeTruthy();
     expect(screen.getByText(/Auto — pending \(100 per swarm\)/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Estimate' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Recompute ignoring cache' })).toBeTruthy();
@@ -335,6 +346,23 @@ describe('TuningEstimatePanel (Performance check)', () => {
     expect(app?.draft?.settings.pso.particle_count_mode).toBe('auto_throughput');
   });
 
+  it('displays particle and CUDA kernel probe budgets from the backend resolution payload', async () => {
+    await mountPanel(autoDraft);
+    const response = makeResponse();
+    response.resolution.probe_budgets = {
+      particle_probe_seconds: 45,
+      cuda_kernel_candidate_timeout_seconds: 20,
+      cuda_kernel_family_probe_time_budget_seconds: 120,
+      cuda_kernel_probe_warmup: 2,
+      cuda_kernel_probe_repeats: 5,
+    };
+    mocks.api.estimateTuning.mockResolvedValue(response);
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findAllByText('20,000 particles (20 swarms × 1,000 per swarm)');
+    expect(screen.getByText(/currently 45s/)).toBeTruthy();
+    expect(screen.getByText(/up to 2m 00s per kernel family/)).toBeTruthy();
+  });
+
   it('shows manual no-override details and probe/run config mismatch warnings', async () => {
     await mountPanel(manualDraft);
     const manualResponse = makeResponse();
@@ -358,8 +386,11 @@ describe('TuningEstimatePanel (Performance check)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
     expect((await screen.findAllByText('200 particles (2 swarms × 100 per swarm)')).length).toBeGreaterThan(0);
     expect(screen.getByText('Manual tuning requested')).toBeTruthy();
-    expect(screen.getAllByText(/Probe and run CUDA kernel blocks differ/).length).toBeGreaterThan(0);
     const disclosure = screen.getByText('How these numbers were measured').closest('details') as HTMLDetailsElement;
+    disclosure.open = true;
+    fireEvent(disclosure, new Event('toggle'));
+    expect(disclosure.open).toBe(true);
+    expect(screen.getAllByText(/Probe and run CUDA kernel blocks differ/)).toHaveLength(1);
     expect(within(disclosure).getByText(/No population override occurs in manual mode/)).toBeTruthy();
     expect(within(disclosure).getByText(/Manual particle count: no probe measurements/)).toBeTruthy();
   });
@@ -427,10 +458,10 @@ describe('TuningEstimatePanel (Performance check)', () => {
     expect(screen.getByText(/Performance-relevant settings changed after this estimate/)).toBeTruthy();
   });
 
-  it('disables Estimate and Recompute and warns while a queued run exists', async () => {
+  it('disables Estimate and Recompute and warns while a queued run exists in another workspace', async () => {
     const queuedRun = {
       id: 'run-queued',
-      workspace_id: 'ws-1',
+      workspace_id: 'ws-2',
       name: 'Queued run',
       slug: 'queued-run',
       status: 'queued',
@@ -456,6 +487,7 @@ describe('TuningEstimatePanel (Performance check)', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Estimate' }) as HTMLButtonElement).disabled).toBe(true));
     expect((screen.getByRole('button', { name: 'Recompute ignoring cache' }) as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findByText('A run is active or queued')).toBeTruthy();
+    expect(screen.getByText(/\(in another workspace\)/)).toBeTruthy();
     expect(screen.getAllByText(/Performance probing is disabled/).length).toBeGreaterThan(0);
   });
 
@@ -463,24 +495,31 @@ describe('TuningEstimatePanel (Performance check)', () => {
     await mountPanel(autoDraft);
     mocks.api.estimateTuning.mockRejectedValue(
       new mocks.MockApiError(
-        'Performance estimation is unavailable while a run is active or queued.',
+        'A GPU run (run-active) is running. Wait for it to finish or cancel it before estimating performance tuning.',
         409,
         [
           {
-            path: 'pso.particle_count_mode',
-            severity: 'warning',
-            code: 'estimate_busy',
-            message: 'Wait for the active run to finish before estimating performance.',
+            path: 'run.device',
+            severity: 'error',
+            code: 'gpu_run_active',
+            message:
+              'A GPU run (run-active) is running. Wait for it to finish or cancel it before estimating performance tuning.',
+            action: 'Wait for the active or queued GPU run to finish or cancel it, then estimate again.',
           },
         ],
+        { code: 'gpu_run_active', active_run_id: 'run-active', active_run_status: 'running' },
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
     expect(await screen.findByText('Performance check unavailable')).toBeTruthy();
     expect(
-      screen.getAllByText('Performance estimation is unavailable while a run is active or queued.').length,
+      screen.getAllByText(
+        'A GPU run (run-active) is running. Wait for it to finish or cancel it before estimating performance tuning.',
+      ).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByText('Wait for the active run to finish before estimating performance.')).toBeTruthy();
+    expect(
+      screen.getByText('Wait for the active or queued GPU run to finish or cancel it, then estimate again.'),
+    ).toBeTruthy();
     await waitFor(() => expect((screen.getByRole('button', { name: 'Estimate' }) as HTMLButtonElement).disabled).toBe(false));
   });
 
@@ -499,14 +538,14 @@ describe('TuningEstimatePanel (Performance check)', () => {
     expect(within(disclosure).queryByText('CUDA kernel fallback warning')).toBeNull();
   });
 
-  it('cancels an in-flight estimate and aborts its request', async () => {
+  it('stops waiting for an in-flight estimate by aborting its browser request', async () => {
     await mountPanel(autoDraft);
     const pending = deferred<TuningEstimateResponse>();
     mocks.api.estimateTuning.mockReturnValue(pending.promise);
     fireEvent.click(screen.getByRole('button', { name: 'Estimate' }));
     expect(await screen.findByText(/Estimating performance for this structure and device/)).toBeTruthy();
     const signal = mocks.api.estimateTuning.mock.calls[0][3] as AbortSignal;
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop waiting' }));
     await waitFor(() => expect(signal.aborted).toBe(true));
     await waitFor(() =>
       expect(screen.queryByText(/Estimating performance for this structure and device/)).toBeNull(),

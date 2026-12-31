@@ -353,6 +353,14 @@ export interface TuningTritonSummary {
   families: Record<string, TuningTritonFamilySummary>;
 }
 
+export interface TuningProbeBudgets {
+  particle_probe_seconds?: number | null;
+  cuda_kernel_candidate_timeout_seconds?: number | null;
+  cuda_kernel_family_probe_time_budget_seconds?: number | null;
+  cuda_kernel_probe_warmup?: number | null;
+  cuda_kernel_probe_repeats?: number | null;
+}
+
 export interface TuningResolution {
   requested_modes: TuningRequestedModes;
   cache_dir_present: boolean;
@@ -360,6 +368,7 @@ export interface TuningResolution {
   tuning_performed: boolean;
   particle: TuningParticleSummary;
   triton: TuningTritonSummary;
+  probe_budgets?: TuningProbeBudgets | null;
   warnings: string[];
 }
 
@@ -368,19 +377,10 @@ export interface TuningEstimateRequest {
   force_refresh: boolean;
 }
 
-export interface TuningProbeBudgets {
-  particle_probe_seconds?: number | null;
-  cuda_kernel_probe_seconds_per_family?: number | null;
-  cuda_kernel_family_probe_seconds?: number | null;
-  cuda_kernel_probe_families?: number | null;
-  [key: string]: unknown;
-}
-
 export interface TuningEstimateResponse {
   resolution: TuningResolution;
   warnings: string[];
   settings_summary: Record<string, any>;
-  probe_budgets?: TuningProbeBudgets | null;
 }
 
 export interface Preset {

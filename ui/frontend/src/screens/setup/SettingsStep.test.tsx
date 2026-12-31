@@ -82,7 +82,7 @@ const schema = {
         field('pso.swarm_size', 'Particles per swarm', 'standard'),
         field('pso.particle_count_mode', 'Particle count mode', 'advanced', 'enum', {
           options: ['manual', 'auto_throughput'],
-          option_labels: { manual: 'Manual counts', auto_throughput: 'Auto measured' },
+          option_labels: { manual: 'Manual', auto_throughput: 'Auto' },
         }),
         field('pso.auto_max_particles', 'Maximum particles for auto mode', 'advanced'),
         field('pso.auto_memory_fraction', 'Memory fraction limit', 'advanced', 'float'),
@@ -99,6 +99,9 @@ const schema = {
           option_labels: { Adam: 'Adam optimiser', DiffGrad: 'DiffGrad optimiser', Yogi: 'Yogi optimiser' },
         }),
         field('optimiser.n_LO_iters', 'LO steps per iteration', 'standard'),
+        field('optimiser.find_lr', 'Find learning rate', 'standard', 'bool'),
+        field('optimiser.find_lr_auto_mult', 'Auto multiplication factor', 'advanced', 'bool'),
+        field('optimiser.mult', 'Manual multiplication factor', 'advanced', 'float'),
         field('optimiser.learning_rate_schedule', 'LR schedule', 'advanced', 'enum', {
           options: ['1cycle', 'sqrt', 'constant'],
           option_labels: { '1cycle': '1-cycle', sqrt: 'Square root', constant: 'Constant' },
@@ -124,11 +127,11 @@ const schema = {
       fields: [
         field('backend.triton_block_mode', 'CUDA kernel block size mode', 'expert', 'enum', {
           options: ['manual', 'auto'],
-          option_labels: { manual: 'Manual block', auto: 'Auto block' },
+          option_labels: { manual: 'Manual', auto: 'Auto' },
         }),
         field('backend.intensity_triton_blocks', 'Intensity CUDA kernel block sizes', 'expert', 'enum', {
           options: ['default', 'auto'],
-          option_labels: { default: 'Tested fixed sizes', auto: 'Auto blocks' },
+          option_labels: { default: 'Tested defaults', auto: 'Auto' },
         }),
       ],
     },
@@ -147,6 +150,9 @@ const schema = {
     optimiser: {
       optim: 'Adam',
       n_LO_iters: 25,
+      find_lr: false,
+      find_lr_auto_mult: true,
+      mult: 0.75,
       learning_rate_schedule: '1cycle',
       loss: 'sum',
       restraints: [],
@@ -177,6 +183,9 @@ const schema = {
     'pso.auto_probe_seconds',
     'optimiser.optim',
     'optimiser.n_LO_iters',
+    'optimiser.find_lr',
+    'optimiser.find_lr_auto_mult',
+    'optimiser.mult',
     'optimiser.learning_rate_schedule',
     'optimiser.loss',
     'optimiser.restraints',
@@ -208,6 +217,9 @@ const quickPreset: Preset = {
     optimiser: {
       optim: 'Adam',
       n_LO_iters: 25,
+      find_lr: false,
+      find_lr_auto_mult: true,
+      mult: 0.75,
       learning_rate_schedule: '1cycle',
       loss: 'sum',
       restraints: [],
@@ -248,6 +260,9 @@ function makeDraft(overrides?: (draft: Draft) => void): Draft {
       optimiser: {
         optim: 'Adam',
         n_LO_iters: 25,
+        find_lr: false,
+        find_lr_auto_mult: true,
+        mult: 0.75,
         learning_rate_schedule: 'array',
         loss: 'sum',
         restraints: [],
@@ -541,15 +556,15 @@ describe('SettingsStep', () => {
     const particleOptions = Array.from((screen.getByLabelText('Particle count mode') as HTMLSelectElement).options).map(
       (option) => option.textContent,
     );
-    expect(particleOptions).toEqual(['Manual counts', 'Auto measured']);
+    expect(particleOptions).toEqual(['Manual', 'Auto']);
     const kernelOptions = Array.from(
       (screen.getByLabelText('CUDA kernel block size mode') as HTMLSelectElement).options,
     ).map((option) => option.textContent);
-    expect(kernelOptions).toEqual(['Manual block', 'Auto block']);
+    expect(kernelOptions).toEqual(['Manual', 'Auto']);
     const intensityOptions = Array.from(
       (screen.getByLabelText('Intensity CUDA kernel block sizes') as HTMLSelectElement).options,
     ).map((option) => option.textContent);
-    expect(intensityOptions).toEqual(['Tested fixed sizes', 'Auto blocks']);
+    expect(intensityOptions).toEqual(['Tested defaults', 'Auto']);
     const optimiserOptions = Array.from(
       (screen.getByLabelText('Local optimiser') as HTMLSelectElement).options,
     ).map((option) => option.textContent);
@@ -586,6 +601,26 @@ describe('SettingsStep', () => {
     fireEvent.click(hiddenButton);
     await waitFor(() => expect(screen.getByText('Torsion shadowing')).toBeTruthy());
     expect(screen.getByRole('radio', { name: 'Expert' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('does not count optimiser.mult as hidden or try to reveal it while find_lr_auto_mult hides it', async () => {
+    const draftWithHiddenMult = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.optimiser.find_lr = true;
+      draft.settings.optimiser.find_lr_auto_mult = true;
+      draft.settings.optimiser.mult = 0.5;
+      draft.settings.optimiser.torsion_shadowing = true;
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+    });
+    await renderSettingsStep({ draft: draftWithHiddenMult });
+    expect(screen.queryByText('Manual multiplication factor')).toBeNull();
+    const hiddenButton = screen.getByRole('button', { name: '1 hidden by detail level' });
+    fireEvent.click(hiddenButton);
+    await waitFor(() => expect(screen.getByText('Torsion shadowing')).toBeTruthy());
+    expect(screen.queryByText('Manual multiplication factor')).toBeNull();
+    expect(screen.getByText('Auto multiplication factor')).toBeTruthy();
+    expect(document.activeElement?.id).toBe('field-optimiser-torsion_shadowing');
   });
 
   it('shows the CUDA kernel summary on Hardware and flips to Expert when Change is clicked', async () => {
@@ -680,6 +715,46 @@ describe('SettingsStep', () => {
       [0, 50],
       [1, 50],
     ]);
+  });
+
+  it('renders unavailable device warnings as non-radio alerts outside the device radio group', async () => {
+    const oneGpuSystem = {
+      ...system,
+      cuda_available: true,
+      device_count: 1,
+      devices: [{ index: 0, name: 'Only GPU', total_memory_bytes: 8_000_000_000, capability: '8.6', available: true }],
+      default_device: 'cuda:0',
+    } as unknown as SystemInfo;
+    const multiDraft = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+      draft.settings.run.device = 'multi';
+      draft.settings.run.particle_division = [[0, 100]];
+    });
+    await renderSettingsStep({ draft: multiDraft, system: oneGpuSystem });
+    const multiAlert = screen
+      .getAllByRole('alert')
+      .find((node) => node.textContent?.includes('Multiple GPUs (unavailable)'));
+    expect(multiAlert).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /Multiple GPUs \(unavailable\)/ })).toBeNull();
+    const group = screen.getByRole('radiogroup', { name: 'Device' });
+    expect(within(group).queryByText(/Multiple GPUs \(unavailable\)/)).toBeNull();
+
+    cleanup();
+    app = null;
+    const missingGpuDraft = makeDraft((draft) => {
+      draft.settings.optimiser.learning_rate_schedule = '1cycle';
+      draft.settings.backend.triton_block_mode = 'auto';
+      draft.settings.backend.intensity_triton_blocks = 'auto';
+      draft.settings.run.device = 'cuda:3';
+    });
+    await renderSettingsStep({ draft: missingGpuDraft, system: oneGpuSystem });
+    const cudaAlert = screen
+      .getAllByRole('alert')
+      .find((node) => node.textContent?.includes('cuda:3 (unavailable)'));
+    expect(cudaAlert).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /cuda:3 \(unavailable\)/ })).toBeNull();
   });
 
   it('adds focus ids to launch toggles so hidden-by-detail reveal can focus them', async () => {

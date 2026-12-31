@@ -13,10 +13,11 @@ import type {
   TuningKernelConfig,
   TuningMeasurement,
   TuningParticleSummary,
+  TuningProbeBudgets,
   TuningResolution,
   TuningSource,
 } from './types';
-import { formatBytes, formatCompact, formatDuration, formatNumber } from './utils';
+import { formatBytes, formatCompact, formatDuration, formatNumber, isTerminalStatus } from './utils';
 
 /** Store the workspace/draft identity alongside a preflight estimate response. */
 export interface StoredTuningEstimate {
@@ -440,6 +441,19 @@ function parseMeasurements(value: unknown): TuningParticleSummary['measurements'
   };
 }
 
+function parseProbeBudgets(value: unknown): TuningProbeBudgets | null {
+  if (!isRecord(value)) return null;
+  return {
+    particle_probe_seconds: optionalFiniteNumber(value.particle_probe_seconds),
+    cuda_kernel_candidate_timeout_seconds: optionalFiniteNumber(value.cuda_kernel_candidate_timeout_seconds),
+    cuda_kernel_family_probe_time_budget_seconds: optionalFiniteNumber(
+      value.cuda_kernel_family_probe_time_budget_seconds,
+    ),
+    cuda_kernel_probe_warmup: optionalFiniteNumber(value.cuda_kernel_probe_warmup),
+    cuda_kernel_probe_repeats: optionalFiniteNumber(value.cuda_kernel_probe_repeats),
+  };
+}
+
 /** Validate that a snapshot metadata payload looks like a tuning resolution object. */
 export function parseTuningResolution(value: unknown): TuningResolution | null {
   if (!isRecord(value)) return null;
@@ -462,6 +476,7 @@ export function parseTuningResolution(value: unknown): TuningResolution | null {
   if (tritonBlock == null) return null;
   const tritonRequestedModes = isRecord(value.triton.requested_modes) ? value.triton.requested_modes : {};
   const requestedModesSource = value.requested_modes;
+  const probeBudgets = parseProbeBudgets(value.probe_budgets);
   const normalized: TuningResolution = {
     requested_modes: {
       particle_count_mode: String(
@@ -527,6 +542,7 @@ export function parseTuningResolution(value: unknown): TuningResolution | null {
         ? (value.triton.families as TuningResolution['triton']['families'])
         : {},
     },
+    ...(probeBudgets ? { probe_budgets: probeBudgets } : {}),
     warnings: Array.isArray(value.warnings) ? value.warnings.map((item: unknown) => String(item)) : [],
   };
   return normalized;
@@ -758,6 +774,7 @@ export function effectiveParticleSummaryFromSnapshot(
   const nSwarms = optionalFiniteNumber(summary.swarms);
   const total = optionalFiniteNumber(summary.total_particles);
   if (auto && !summary.particle_source) {
+    const terminal = isTerminalStatus(snapshot.status);
     return {
       mode: modes.particle,
       auto,
@@ -767,7 +784,9 @@ export function effectiveParticleSummaryFromSnapshot(
       swarmSize,
       totalParticles: null,
       source: null,
-      text: 'Auto — resolving…',
+      text: terminal
+        ? 'Auto — not resolved (run ended before tuning completed)'
+        : 'Auto — resolving…',
       sourceLabel: null,
     };
   }
@@ -860,7 +879,11 @@ function finiteBudgetValue(value: unknown): number | null {
 function readProbeBudget(response: TuningEstimateResponse | null | undefined, keys: string[]): number | null {
   if (!response) return null;
   const topLevel = response as unknown as Record<string, unknown>;
-  const containers: Record<string, unknown>[] = [topLevel];
+  const containers: Record<string, unknown>[] = [];
+  if (isRecord(topLevel.resolution) && isRecord(topLevel.resolution.probe_budgets)) {
+    containers.push(topLevel.resolution.probe_budgets);
+  }
+  // Tolerate a flattened top-level probe_budgets container if a server emits one.
   if (isRecord(topLevel.probe_budgets)) containers.push(topLevel.probe_budgets);
   for (const container of containers) {
     for (const key of keys) {
@@ -874,25 +897,21 @@ function readProbeBudget(response: TuningEstimateResponse | null | undefined, ke
 /**
  * Describe what bounds the Performance check probe without promising a total wall time.
  *
- * Particle probing uses `pso.auto_probe_seconds`; CUDA kernel block tuning uses separate
- * per-family policies and may probe/cache on first use, so the panel must not claim the
- * whole estimate finishes within the particle budget.
+ * Particle probing uses a best-effort `pso.auto_probe_seconds` budget checked between
+ * steps and candidates rather than preempting a prepare, compile or single timed step.
+ * CUDA kernel block tuning uses separate per-family policies and may probe/cache on
+ * first use, so the panel must not claim the whole estimate finishes within the
+ * particle budget.
  */
 export function probeBudgetDescription(
   settings: Record<string, any> | null | undefined,
   response?: TuningEstimateResponse | null,
 ): string {
   const configuredParticle = finiteBudgetValue(settings?.pso?.auto_probe_seconds);
-  const responseParticle = readProbeBudget(response, ['particle_probe_seconds', 'particle_probe_budget_seconds']);
+  const responseParticle = readProbeBudget(response, ['particle_probe_seconds']);
   const particleBudget = responseParticle ?? configuredParticle ?? 30;
-  const cudaFamilyBudget = readProbeBudget(response, [
-    'cuda_kernel_probe_seconds_per_family',
-    'cuda_kernel_family_probe_seconds',
-    'cuda_kernel_probe_budget_seconds',
-    'cuda_probe_time_budget_seconds',
-    'triton_probe_time_budget_seconds',
-  ]);
-  const particleClause = `Particle probing is bounded by the configured auto_probe_seconds budget (currently ${formatDuration(particleBudget)}).`;
+  const cudaFamilyBudget = readProbeBudget(response, ['cuda_kernel_family_probe_time_budget_seconds']);
+  const particleClause = `Particle probing uses a best-effort auto_probe_seconds budget (currently ${formatDuration(particleBudget)}), checked between probe steps and candidates rather than preempting a prepare, compile or single timed step.`;
   const cudaClause =
     cudaFamilyBudget != null
       ? `CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets (up to ${formatDuration(cudaFamilyBudget)} per kernel family).`

@@ -101,6 +101,7 @@ interface AppStateValue {
   estimateTuning: (forceRefresh?: boolean) => Promise<void>;
   cancelTuningEstimate: () => void;
 
+  /** Active or queued run anywhere on the host (the compute worker queue is host-wide). */
   activeRun: RunSnapshot | null;
   refreshActiveRun: () => Promise<void>;
 }
@@ -151,6 +152,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const draftWorkspaceRef = useRef<string | null>(null);
   const workspaceLoadSeq = useRef(0);
   const workspaceSwitchSeq = useRef(0);
+  const activeRunSeq = useRef(0);
   const tuningEstimateSeq = useRef(0);
   const tuningEstimateAbort = useRef<AbortController | null>(null);
   const tuningEstimateInFlight = useRef(false);
@@ -173,6 +175,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  /**
+   * Stop waiting for the in-flight estimate request and discard its response.
+   *
+   * This aborts only the browser request: a server-side probe already in flight may
+   * finish and fill the tuning cache, and a later estimate may wait behind it.
+   */
   const cancelTuningEstimate = useCallback(() => {
     tuningEstimateSeq.current += 1;
     if (tuningEstimateAbort.current) {
@@ -351,10 +359,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const retryBootstrap = useCallback(() => setBootstrapNonce((n) => n + 1), []);
 
   const refreshActiveRun = useCallback(async () => {
-    const id = workspaceIdRef.current;
-    if (!id) return;
+    if (!workspaceIdRef.current) return;
+    const seq = activeRunSeq.current + 1;
+    activeRunSeq.current = seq;
     try {
-      const runs = await api.listRuns({ workspace: id, status: 'active' });
+      // The compute-worker queue is host-wide, so gating and queue wording use all
+      // active/queued runs rather than only the selected workspace's runs.
+      const runs = await api.listRuns({ status: 'active' });
+      if (activeRunSeq.current !== seq) return;
       const running = runs.find((run) => run.status !== 'queued');
       setActiveRun(running ?? runs[0] ?? null);
     } catch {
@@ -675,6 +687,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
       const switchSeq = workspaceSwitchSeq.current + 1;
       workspaceSwitchSeq.current = switchSeq;
+      activeRunSeq.current += 1;
+      setActiveRun(null);
       cancelTuningEstimate();
       setTuningEstimate(null);
       setTuningEstimateError(null);
@@ -716,6 +730,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const switchSeq = workspaceSwitchSeq.current + 1;
       workspaceSwitchSeq.current = switchSeq;
       const created = await api.createWorkspace(name);
+      if (workspaceSwitchSeq.current !== switchSeq) return created;
+      activeRunSeq.current += 1;
+      setActiveRun(null);
       try {
         await flushSave();
       } catch {

@@ -3237,6 +3237,17 @@ kbd {
   border-color: var(--warning-border);
 }
 
+.device-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 9px;
+}
+
+.device-warnings .device-card {
+  cursor: default;
+}
+
 .device-card-text {
   display: flex;
   flex-direction: column;

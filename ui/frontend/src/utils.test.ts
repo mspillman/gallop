@@ -180,6 +180,26 @@ describe('preset and launch option merging', () => {
   });
 });
 
+function makeOomDraft(settings: Record<string, any>): Draft {
+  return {
+    source: 'upload',
+    example_id: null,
+    program: 'DASH',
+    files: [],
+    settings,
+    launch: {
+      structure_name: '',
+      profile: false,
+      step: 1,
+      save_trajectories: false,
+      memory_opt: false,
+    },
+    h_torsion_choice: null,
+    acknowledgements: [],
+    preset_id: null,
+  } as unknown as Draft;
+}
+
 describe('out-of-memory reduced load', () => {
   it('halves particles and reflections, caps reflections at 50% and enables warm-up', () => {
     const draft = {
@@ -264,6 +284,49 @@ describe('out-of-memory reduced load', () => {
     expect(resolvedAuto.settings.pso.n_swarms * resolvedAuto.settings.pso.swarm_size).toBeLessThanOrEqual(
       10000,
     );
+  });
+
+  it('never raises low valid reflections or memory fraction', () => {
+    for (const [current, expected] of [
+      [0.1, 0.1],
+      [0.5, 0.25],
+      [1, 0.5],
+    ] as const) {
+      const draft = makeOomDraft({
+        pso: { swarm_size: 100, auto_memory_fraction: 0.8 },
+        calculation: { reflection_percentage: current },
+      });
+      applyOutOfMemoryReductions(draft);
+      expect(draft.settings.calculation.reflection_percentage).toBe(expected);
+    }
+
+    const lowFraction = makeOomDraft({
+      pso: { swarm_size: 100, auto_memory_fraction: 0.05 },
+      calculation: { reflection_percentage: 100 },
+    });
+    applyOutOfMemoryReductions(lowFraction);
+    expect(lowFraction.settings.pso.auto_memory_fraction).toBe(0.04);
+    expect(lowFraction.settings.pso.auto_memory_fraction).toBeLessThanOrEqual(0.05);
+    expect(lowFraction.settings.pso.auto_memory_fraction).toBeGreaterThanOrEqual(0.01);
+  });
+
+  it('keeps a 1 x 1 population at one particle while enabling warm-up', () => {
+    const draft = makeOomDraft({
+      pso: {
+        particle_count_mode: 'auto_throughput',
+        n_swarms: 1,
+        swarm_size: 1,
+        auto_max_particles: 0,
+        auto_memory_fraction: 0.8,
+      },
+      calculation: { reflection_percentage: 100 },
+    });
+    applyOutOfMemoryReductions(draft);
+    expect(draft.settings.pso.particle_count_mode).toBe('manual');
+    expect(draft.settings.pso.n_swarms).toBe(1);
+    expect(draft.settings.pso.swarm_size).toBe(1);
+    expect(draft.settings.pso.auto_max_particles).toBe(1);
+    expect(draft.launch.memory_opt).toBe(true);
   });
 
   it('detects editable keyboard targets', () => {

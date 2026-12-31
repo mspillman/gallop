@@ -5,6 +5,7 @@ import { AppStateProvider, draftHasContent, useApp } from './state';
 import type {
   Draft,
   DraftEnvelope,
+  RunSnapshot,
   SettingsSchema,
   SystemInfo,
   TuningEstimateResponse,
@@ -351,20 +352,33 @@ describe('tuning estimate concurrency and cache hygiene', () => {
 
   it('surfaces a structured 409 conflict and aborts in-flight probes on workspace switch', async () => {
     const state = await mountWith(defaultDraft());
-    const conflict = new mocks.MockApiError('A run is active on this host.') as InstanceType<
-      typeof mocks.MockApiError
-    > & { status: number; issues: any[] };
+    const conflict = new mocks.MockApiError(
+      'A GPU run (run-active) is running. Wait for it to finish or cancel it before estimating performance tuning.',
+    ) as InstanceType<typeof mocks.MockApiError> & { status: number; issues: any[]; extra: Record<string, any> };
     conflict.status = 409;
     conflict.issues = [
-      { path: 'pso.particle_count_mode', severity: 'warning', code: 'estimate_busy', message: 'Run active.' },
+      {
+        path: 'run.device',
+        severity: 'error',
+        code: 'gpu_run_active',
+        message:
+          'A GPU run (run-active) is running. Wait for it to finish or cancel it before estimating performance tuning.',
+        action: 'Wait for the active or queued GPU run to finish or cancel it, then estimate again.',
+      },
     ];
+    conflict.extra = { code: 'gpu_run_active', active_run_id: 'run-active', active_run_status: 'running' };
     mocks.api.estimateTuning.mockRejectedValueOnce(conflict);
     await act(async () => {
       await state.estimateTuning();
     });
-    await waitFor(() => expect(app?.tuningEstimateError).toBe('A run is active on this host.'));
+    await waitFor(() =>
+      expect(app?.tuningEstimateError).toBe(
+        'A GPU run (run-active) is running. Wait for it to finish or cancel it before estimating performance tuning.',
+      ),
+    );
     expect(app?.tuningEstimateErrorStatus).toBe(409);
-    expect(app?.tuningEstimateIssues[0].code).toBe('estimate_busy');
+    expect(app?.tuningEstimateIssues[0].code).toBe('gpu_run_active');
+    expect(app?.tuningEstimateIssues[0].path).toBe('run.device');
     expect(app?.tuningEstimateLoading).toBe(false);
 
     const pending = deferred<TuningEstimateResponse>();
@@ -483,6 +497,76 @@ describe('workspace and validation guards', () => {
 
     expect(app?.validation?.issues.some((issue) => issue.code === 'stale_validation')).toBe(false);
     expect(app?.validation?.ready).toBe(true);
+  });
+
+  it('tracks active and queued runs host-wide across workspaces', async () => {
+    const state = await mountWith(defaultDraft());
+    const otherWorkspaceRun = {
+      id: 'run-other-workspace',
+      workspace_id: 'ws-2',
+      name: 'Other workspace run',
+      status: 'running',
+      phase: 'running',
+      progress_fraction: 0.4,
+    } as unknown as RunSnapshot;
+    mocks.api.listRuns.mockResolvedValue([otherWorkspaceRun]);
+    await act(async () => {
+      await state.refreshActiveRun();
+    });
+    expect(app?.activeRun?.id).toBe('run-other-workspace');
+    expect(mocks.api.listRuns).toHaveBeenLastCalledWith({ status: 'active' });
+  });
+
+  it('resets and sequence-guards the host-wide active-run poll on workspace switch', async () => {
+    const state = await mountWith(defaultDraft());
+    const ws2 = { ...workspace, id: 'ws-2', name: 'Second', path: '/tmp/ws-2' } as WorkspaceOverview;
+    const ws1Run = {
+      id: 'run-ws-1',
+      workspace_id: 'ws-1',
+      name: 'Workspace one run',
+      status: 'running',
+      phase: 'running',
+    } as unknown as RunSnapshot;
+    const ws2Run = {
+      id: 'run-ws-2',
+      workspace_id: 'ws-2',
+      name: 'Workspace two run',
+      status: 'queued',
+      phase: 'queued',
+    } as unknown as RunSnapshot;
+    mocks.api.listRuns.mockResolvedValue([ws1Run]);
+    await act(async () => {
+      await state.refreshActiveRun();
+    });
+    expect(app?.activeRun?.id).toBe('run-ws-1');
+
+    const stalePoll = deferred<RunSnapshot[]>();
+    const freshPoll = deferred<RunSnapshot[]>();
+    mocks.api.listRuns.mockReset();
+    mocks.api.listRuns.mockImplementationOnce(() => stalePoll.promise).mockImplementationOnce(() => freshPoll.promise);
+    act(() => {
+      void state.refreshActiveRun();
+    });
+    await waitFor(() => expect(mocks.api.listRuns).toHaveBeenCalledTimes(1));
+
+    mocks.api.getWorkspace.mockResolvedValue(ws2);
+    mocks.api.getDraft.mockResolvedValue({ draft: defaultDraft(), version: 1, updated_at: '2026-05-02T00:00:00Z' });
+    mocks.api.putDraft.mockResolvedValue({ draft: defaultDraft(), version: 2, updated_at: '2026-05-02T00:00:00Z' });
+    act(() => state.setWorkspaceId('ws-2'));
+    expect(app?.activeRun).toBeNull();
+
+    await waitFor(() => expect(mocks.api.listRuns).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      freshPoll.resolve([ws2Run]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(app?.activeRun?.id).toBe('run-ws-2'));
+
+    await act(async () => {
+      stalePoll.resolve([ws1Run]);
+      await Promise.resolve();
+    });
+    expect(app?.activeRun?.id).toBe('run-ws-2');
   });
 
   it('revalidates the reloaded remote draft after a conflict reload', async () => {

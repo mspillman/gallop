@@ -228,7 +228,6 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    mocks.api.listRuns.mockResolvedValue([activeRun]);
   });
 
   afterEach(() => cleanup());
@@ -237,6 +236,7 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     const onLaunch = vi.fn();
     let updatedAcknowledgements: string[] = [];
     mocks.state.value = stateWith({
+      activeRun: { ...activeRun, workspace_id: 'ws-2' },
       updateDraft: vi.fn((mutator: (next: Draft) => void) => {
         const next = structuredClone(draft);
         mutator(next);
@@ -258,6 +258,7 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     );
 
     expect(await screen.findByText(/queues this run behind the active run/)).toBeTruthy();
+    expect(screen.getByText(/in another workspace/)).toBeTruthy();
     expect(screen.queryByText(/run concurrently/)).toBeNull();
 
     const checkbox = screen.getByRole('checkbox', { name: /Files: first\.gpx, second\.gpx/ });
@@ -268,7 +269,6 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Launch run' }));
     expect(onLaunch).toHaveBeenCalledTimes(1);
     expect(onLaunch).toHaveBeenCalledWith();
-    await waitFor(() => expect(mocks.api.listRuns).toHaveBeenCalled());
   });
 
   it('shows a full-width How this will run strip for auto modes without auto-running an estimate', async () => {
@@ -337,7 +337,7 @@ describe('ReviewStep acknowledgements, queue notice and run summary', () => {
   it('de-duplicates tuning warnings from the generic warnings card', async () => {
     const auto = autoDraft();
     const tuningMessage =
-      'Automatic Triton sample block size tuning is unavailable for this run: the resolved device (cpu) is not CUDA.';
+      'Automatic CUDA kernel sample block size tuning is unavailable for this run: the resolved device (cpu) is not CUDA; tested defaults will be used without probing.';
     const validationWithTuning: ValidationResult = {
       ...validation,
       issues: [

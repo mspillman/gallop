@@ -145,8 +145,12 @@ describe('Help documentation invariants', () => {
     cleanup();
     await renderHelp('/help/troubleshooting');
     expect(
-      screen.getByText(/particle count switched to Manual at half or less of the previous effective population/),
+      screen.getByText(
+        /particle count switched to Manual at up to half of the previous effective population where it can be reduced/,
+      ),
     ).toBeTruthy();
+    expect(screen.getByText(/1-particle population cannot be halved further/)).toBeTruthy();
+    expect(screen.getByText(/without raising values already below the floor/)).toBeTruthy();
     expect(screen.getByText(/Auto cannot re-select the same or a larger count/)).toBeTruthy();
     expect(screen.getByText(/writes a final log and manifest/)).toBeTruthy();
     expect(screen.getByText(/workspaces\/<workspace-id>\//)).toBeTruthy();
@@ -178,8 +182,18 @@ describe('Help documentation invariants', () => {
     expect(screen.getByText(/CUDA kernel block tuning may additionally probe and cache on first use/)).toBeTruthy();
     expect(screen.queryByText(/probe time budget, 30 s by default/)).toBeNull();
     expect(screen.getByText(/only one estimate probe runs at a time/i)).toBeTruthy();
-    expect(screen.getByText(/while a run is active or queued/)).toBeTruthy();
+    expect(screen.getByText(/while a run is active or queued anywhere on this host/)).toBeTruthy();
     expect(screen.getAllByText(/Auto — pending/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain(
+      'Auto — not resolved (run ended before tuning completed)',
+    );
+    expect(document.body.textContent).toContain('Particle probing uses a best-effort');
+    expect(document.body.textContent).toContain('checked between probe steps and candidates');
+    expect(document.body.textContent).toContain('Stop waiting');
+    expect(document.body.textContent).toContain(
+      'clamped to a positive auto_max_particles cap when one is set',
+    );
+    expect(document.body.textContent).toContain('per-family budgets (candidate timeout, per-family time budget');
     expect(screen.getByText('Presets and draft-specific data')).toBeTruthy();
     expect(screen.getByText(/exclude either or/)).toBeTruthy();
     expect(screen.getByText(/Structure name is excluded by/)).toBeTruthy();
@@ -190,5 +204,8 @@ describe('Help documentation invariants', () => {
     expect(screen.getByText('Performance tuning fallback')).toBeTruthy();
     expect(screen.getByText(/falls back without failing the run/)).toBeTruthy();
     expect(screen.getByText(/configured population/)).toBeTruthy();
+    expect(document.body.textContent).toContain(
+      'clamped to a positive auto_max_particles cap when set',
+    );
   });
 });

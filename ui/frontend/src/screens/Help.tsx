@@ -322,9 +322,11 @@ function SettingsReference() {
           All <code>RunSettings</code> fields reported by the server schema are listed here. Their controls live across
           Setup: structure temperature, hydrogen handling and restraints in Structure &amp; restraints, and the
           remaining search, hardware and local-optimiser fields in Search &amp; hardware at their
-          Standard/Advanced/Expert disclosure level. The <code>array</code> learning-rate schedule is internal to the
-          learning-rate finder and is not offered for persisted run settings; use <code>1cycle</code>,{' '}
-          <code>sqrt</code> or <code>constant</code>.
+          Standard/Advanced/Expert disclosure level. Structure temperature sits in a fixed Advanced disclosure on
+          Structure &amp; restraints regardless of the selected Setup detail level, and the Search &amp; hardware
+          hidden-change count excludes cross-step fields such as temperature and restraints. The <code>array</code>{' '}
+          learning-rate schedule is internal to the learning-rate finder and is not offered for persisted run
+          settings; use <code>1cycle</code>, <code>sqrt</code> or <code>constant</code>.
         </p>
       </Card>
       {filtered.map((section) => (
@@ -431,7 +433,8 @@ function ResultsHelp() {
             effective resolved population (e.g. “12,000 particles (12 swarms × 1,000 per swarm)”) — never a
             requested-versus-selected arrow — and show “Auto — pending (1,000 per swarm)” before an estimate exists or
             when the stored estimate is stale. The Run monitor shows “Auto — resolving…” until a resolution or
-            fallback has been recorded.
+            fallback has been recorded, or “Auto — not resolved (run ended before tuning completed)” if the run
+            reaches a terminal status first.
           </li>
           <li>
             <strong>Auto particle count</strong> measures throughput per local-optimiser step (particles evaluated per
@@ -444,9 +447,10 @@ function ResultsHelp() {
           <li>
             <strong>Device limits and fallback</strong> — automatic particle count tuning requires a single CUDA device.
             On CPU or multi-GPU runs validation emits a non-blocking warning and preparation falls back to the
-            configured counts with fallback provenance; it does not fail the run. Choose a single CUDA device or turn
-            Performance tuning off when you want to select counts yourself. The Multiple GPUs device choice is only
-            offered when at least two CUDA devices are available on the host.
+            configured counts, clamped to a positive <code>auto_max_particles</code> cap when one is set, with fallback
+            provenance; it does not fail the run. Choose a single CUDA device or turn Performance tuning off when you
+            want to select counts yourself. The Multiple GPUs device choice is only offered when at least two CUDA
+            devices are available on the host.
           </li>
           <li>
             <strong>CUDA kernel blocks</strong> — Auto measures block sizes for the fused geometry, restraint and
@@ -459,12 +463,16 @@ function ResultsHelp() {
             <strong>Performance check (Estimate and Recompute)</strong> — the Performance check panel resolves the
             current draft without launching a run, mutating the draft or running automatically when Review opens.
             <em>Estimate</em> reuses cached probe results when available; <em>Recompute ignoring cache</em> forces a
-            fresh measurement. Particle probing is bounded by <code>pso.auto_probe_seconds</code> (30 s by default);
-            CUDA kernel block tuning may additionally probe and cache on first use with separate per-family budgets,
-            so the whole estimate is not promised to finish within the particle budget. Only one estimate probe runs at
-            a time and an in-flight estimate can be cancelled. Both actions are disabled while blocking validation
-            issues remain or while a run is active or queued (the server also returns a structured 409 if a run becomes
-            active before the request starts). The summary shows effective particles, throughput per local step,
+            fresh measurement. Particle probing uses a best-effort <code>pso.auto_probe_seconds</code> budget (30 s by
+            default) checked between probe steps and candidates; it does not preempt a prepare, compile or single timed
+            step. CUDA kernel block tuning may additionally probe and cache on first use with separate per-family
+            budgets (candidate timeout, per-family time budget, warm-up and repeats), so the whole estimate is not
+            promised to finish within the particle budget. Only one estimate probe runs at a time. <em>Stop waiting</em>{' '}
+            only stops waiting for the estimate in this panel: a server-side probe already in flight may finish and fill
+            the tuning cache, and a later estimate may wait behind it. Both actions are disabled while blocking
+            validation issues remain or while a run is active or queued anywhere on this host (the server also returns
+            a structured 409 if a run becomes active before the request starts). The summary shows effective particles,
+            throughput per local step,
             estimated local-optimisation time per iteration, total estimated local-optimisation time (with the
             local-phase caveat), peak memory, source/cache age, stopping reason, sample count/dispersion (MAD/range) and
             probe-versus-run CUDA kernel block match warnings; candidate/family tables, probe configuration and
@@ -492,7 +500,9 @@ function ResultsHelp() {
             <strong>Monitor</strong> — runs with Auto modes can pass through a tuning preparation phase (shown in the
             active-run pill and monitor) and stream a <code>tuning.resolved</code> event. The monitor’s Performance
             tuning card is collapsed to a summary line by default and opens automatically on fallback or warning; it is
-            suppressed when no tuning work occurred (manual particles and non-auto CUDA kernel modes).
+            suppressed when no tuning work occurred (manual particles and non-auto CUDA kernel modes). A terminal run
+            with Auto modes and no recorded resolution states that automatic tuning was not resolved instead of showing
+            a resolving banner.
           </li>
         </ul>
       </Card>
@@ -528,11 +538,12 @@ function TroubleshootingHelp() {
           When CUDA or host memory runs out, the worker exits cleanly, the run becomes <strong>Failed</strong> with an
           OOM panel, and completed iterations/artifacts are preserved. Concrete actions are listed in the panel, and the{' '}
           <em>Duplicate with reduced load</em> action creates a new draft (in the run's workspace, even when you are
-          viewing another workspace) with particle count switched to Manual at half or less of the previous effective
-          population (using resolved values when available, so Auto cannot re-select the same or a larger count), the
-          reflection percentage halved and capped at 50%, Auto particle/memory caps lowered for any later opt-in, and
-          memory warm-up enabled. Memory warm-up is an Expert setting under Search &amp; hardware › Hardware and
-          is also flagged on that card; the duplicate is never auto-launched.
+          viewing another workspace) with particle count switched to Manual at up to half of the previous effective
+          population where it can be reduced (a 1-particle population cannot be halved further; resolved values are
+          used when available, so Auto cannot re-select the same or a larger count), the reflection percentage halved
+          and capped at 50% without raising values already below the floor, Auto particle/memory caps lowered without
+          raising existing lower limits, and memory warm-up enabled. Memory warm-up is an Expert setting under Search
+          &amp; hardware › Hardware and is also flagged on that card; the duplicate is never auto-launched.
         </p>
       </Card>
       <Card title="Backend fallback">
@@ -556,7 +567,8 @@ function TroubleshootingHelp() {
         <p>
           Performance tuning defaults to Auto for particle count and CUDA kernel block sizes. On CPU, multi-GPU runs,
           reference backends or unsupported hardware, preparation falls back without failing the run: automatic particle
-          count uses the configured population, and automatic CUDA kernel blocks use tested defaults. Validation shows a
+          count uses the configured population, clamped to a positive <code>auto_max_particles</code> cap when set, and
+          automatic CUDA kernel blocks use tested defaults. Validation shows a
           non-blocking warning and the monitor/provenance records fallback reasons. Turn the Performance tuning master
           switch off (or set the individual Advanced/Expert modes) to silence the fallback warnings, or select a single
           CUDA device with fused kernels to enable probing. Use <em>Recompute ignoring cache</em> in Setup to bypass a

@@ -141,7 +141,6 @@ export function TuningResolutionDetails({
   const warnings = Array.from(new Set(extraWarnings.filter(Boolean)));
   const families = Object.entries(triton.families ?? {});
   const selected = particle.selected_measurement;
-  const mismatch = formatKernelConfigMismatch(particle);
   return (
     <div className="tuning-details stack-md">
       <div className="tuning-section">
@@ -242,11 +241,6 @@ export function TuningResolutionDetails({
             </div>
           )}
         </dl>
-        {mismatch && (
-          <Banner severity="warning" title="Probe and run CUDA kernel blocks differ">
-            {mismatch}
-          </Banner>
-        )}
         <p className="field-hint">
           Candidate measurements: {particle.measurements.count ?? 0} measured ({particle.measurements.succeeded ?? 0}{' '}
           succeeded, {particle.measurements.failed ?? 0} failed).
@@ -495,6 +489,7 @@ export function TuningEstimatePanel({
   const baselineParticles = effectiveParticleSummary(settings, resolution, { stale });
   const baselineKernels = effectiveKernelSummary(settings, resolution, { stale });
   const runActive = Boolean(activeRun && isActiveStatus(activeRun.status));
+  const otherWorkspaceRun = Boolean(runActive && activeRun?.workspace_id && activeRun.workspace_id !== workspaceId);
   const probingDisabled = !validationReady || tuningEstimateLoading || runActive;
   const conflictError = tuningEstimateErrorStatus === 409;
 
@@ -526,8 +521,14 @@ export function TuningEstimatePanel({
               Recompute ignoring cache
             </Button>
             {tuningEstimateLoading && typeof cancelTuningEstimate === 'function' && (
-              <Button size="sm" variant="ghost" icon="stop" onClick={() => cancelTuningEstimate()}>
-                Cancel
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="stop"
+                title="Stop waiting for this estimate. A server-side probe already in flight may finish and fill the cache; a later estimate may wait behind it."
+                onClick={() => cancelTuningEstimate()}
+              >
+                Stop waiting
               </Button>
             )}
           </>
@@ -548,16 +549,18 @@ export function TuningEstimatePanel({
       {hasAction && (
         <p className="field-hint">
           Estimate reuses cached probe results when available; Recompute ignoring cache forces a fresh measurement.
-          Only one performance probe runs at a time, and you can cancel an in-flight estimate.
+          Only one performance probe runs at a time. Stop waiting stops waiting for this estimate; a server-side probe
+          already in flight may finish and fill the cache, and a later estimate may wait behind it.
           {!validationReady && ' Resolve blocking issues before estimating performance.'}
-          {runActive && ' Performance probing is disabled while a run is active or queued.'}
+          {runActive && ' Performance probing is disabled while a run is active or queued anywhere on this host.'}
         </p>
       )}
       {runActive && activeRun && (
         <Banner severity="warning" title="A run is active or queued">
-          <strong>{activeRun.name}</strong> is {activeRun.status.replace(/_/g, ' ')}. Performance probing is disabled so
-          Estimate does not compete with the active run for GPU or CPU resources; wait for it to finish or cancel it
-          first.
+          <strong>{activeRun.name}</strong>
+          {otherWorkspaceRun ? ' (in another workspace)' : ''} is {activeRun.status.replace(/_/g, ' ')}. Performance
+          probing is disabled so Estimate does not compete with the active run for GPU or CPU resources; wait for it to
+          finish or cancel it first.
         </Banner>
       )}
       {!autoRequested && (

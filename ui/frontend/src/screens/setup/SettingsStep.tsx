@@ -240,10 +240,15 @@ export function SettingsStep({
         case 'pso.inertia_bounds':
           return currentInertiaType !== 'constant';
         case 'optimiser.find_lr_auto_mult':
-        case 'optimiser.mult':
           return currentFindLr;
+        case 'optimiser.mult':
+          return currentFindLr && !settings.optimiser?.find_lr_auto_mult;
+        case 'optimiser.lr':
+          return !currentFindLr;
         case 'optimiser.n_cooldown':
           return currentSchedule === '1cycle';
+        case 'calculation.PO_axis':
+          return Boolean(settings.calculation?.include_PO);
         default:
           return true;
       }
@@ -1029,29 +1034,36 @@ export function SettingsStep({
                 </button>
               );
             })}
-            {multiGpuUnavailable && (
-              <div className="device-card is-active is-warning" role="radio" aria-checked="true">
-                <Icon name="alert" size={16} />
-                <span className="device-card-text">
-                  <strong>Multiple GPUs (unavailable)</strong>
-                  <span>
-                    Multiple GPUs requires at least two available CUDA devices on this host. Choose Auto, CPU or an
-                    available GPU.
-                  </span>
-                </span>
-              </div>
-            )}
-            {device.startsWith('cuda:') &&
-              !(system?.devices ?? []).some((item) => `cuda:${item.index}` === device && item.available) && (
-                <div className="device-card is-active is-warning" role="radio" aria-checked="true">
+          </div>
+
+          {(multiGpuUnavailable ||
+            (device.startsWith('cuda:') &&
+              !(system?.devices ?? []).some((item) => `cuda:${item.index}` === device && item.available))) && (
+            <div className="device-warnings">
+              {multiGpuUnavailable && (
+                <div className="device-card is-warning" role="alert">
                   <Icon name="alert" size={16} />
                   <span className="device-card-text">
-                    <strong>{device} (unavailable)</strong>
-                    <span>This saved device is not present on this host. Choose Auto, CPU or an available GPU.</span>
+                    <strong>Multiple GPUs (unavailable)</strong>
+                    <span>
+                      Multiple GPUs requires at least two available CUDA devices on this host. Choose Auto, CPU or an
+                      available GPU.
+                    </span>
                   </span>
                 </div>
               )}
-          </div>
+              {device.startsWith('cuda:') &&
+                !(system?.devices ?? []).some((item) => `cuda:${item.index}` === device && item.available) && (
+                  <div className="device-card is-warning" role="alert">
+                    <Icon name="alert" size={16} />
+                    <span className="device-card-text">
+                      <strong>{device} (unavailable)</strong>
+                      <span>This saved device is not present on this host. Choose Auto, CPU or an available GPU.</span>
+                    </span>
+                  </div>
+                )}
+            </div>
+          )}
 
           {device === 'multi' && multiGpuSupported && (
             <div className="multi-gpu-panel">

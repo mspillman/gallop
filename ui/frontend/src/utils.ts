@@ -183,6 +183,12 @@ export function isActiveStatus(status: RunStatus | string): boolean {
   return (ACTIVE_STATUSES as string[]).includes(status);
 }
 
+export const TERMINAL_STATUSES: RunStatus[] = ['completed', 'failed', 'cancelled', 'interrupted'];
+
+export function isTerminalStatus(status: RunStatus | string): boolean {
+  return (TERMINAL_STATUSES as string[]).includes(status);
+}
+
 export function issueStep(issue: Issue): 'data' | 'structure' | 'settings' | 'review' {
   const path = issue.path || '';
   if (path.startsWith('files') || path === 'program' || issue.file_id) return 'data';
@@ -485,12 +491,14 @@ export function mergeLaunchOptions<T extends LaunchOptions>(
  * Apply conservative memory-load reductions to a duplicated draft after an OOM.
  *
  * Switches particle count to Manual so Auto cannot re-select an equal or larger
- * population, caps the new population at half of the previous effective count
- * (falling back to the configured counts when no effective snapshot is given),
- * halves and caps reflections at 50%, lowers the Auto caps for any later opt-in
- * and enables the memory-friendly warm-up. If the previous effective
- * population is supplied (from the run's resolved tuning), it wins over the
- * draft's requested fallback counts.
+ * population, caps the new population at up to half of the previous effective
+ * count where it can be reduced (a 1-particle population cannot be halved;
+ * falling back to configured counts when no effective snapshot is given),
+ * halves and caps reflections at 50% without raising lower valid values, lowers
+ * the Auto memory and particle caps without raising existing lower limits, and
+ * enables the memory-friendly warm-up. If the previous effective population is
+ * supplied (from the run's resolved tuning), it wins over the draft's requested
+ * fallback counts.
  */
 export function applyOutOfMemoryReductions(
   draft: Draft,
@@ -520,11 +528,13 @@ export function applyOutOfMemoryReductions(
   const existingCap = Number(pso.auto_max_particles ?? 0);
   const cappedHalf = Number.isFinite(existingCap) && existingCap > 0 ? Math.min(Math.floor(existingCap), halvedTarget) : halvedTarget;
   pso.auto_max_particles = Math.max(1, Math.min(cappedHalf, nextTotal));
-  const currentFraction = Number(pso.auto_memory_fraction ?? 0.8);
-  const loweredFraction = Math.max(0.1, (Number.isFinite(currentFraction) && currentFraction > 0 ? currentFraction : 0.8) * 0.75);
+  const rawFraction = Number(pso.auto_memory_fraction ?? 0.8);
+  const currentFraction = Number.isFinite(rawFraction) && rawFraction > 0 ? rawFraction : 0.8;
+  const loweredFraction = Math.min(currentFraction, Math.max(0.01, currentFraction * 0.75));
   pso.auto_memory_fraction = Number(loweredFraction.toFixed(2));
   const calculation = (draft.settings.calculation ??= {});
-  const currentReflections = Number(calculation.reflection_percentage ?? 100);
-  calculation.reflection_percentage = Number(Math.max(1, Math.min(currentReflections * 0.5, 50)).toFixed(2));
+  const rawReflections = Number(calculation.reflection_percentage ?? 100);
+  const currentReflections = Number.isFinite(rawReflections) && rawReflections > 0 ? rawReflections : 100;
+  calculation.reflection_percentage = Number(Math.max(0.1, Math.min(currentReflections * 0.5, 50)).toFixed(2));
   draft.launch.memory_opt = true;
 }
