@@ -410,6 +410,11 @@ class WorkspaceStore:
         run_path = self._safe_child(workspace_dir / "runs", run_id)
         return run_path
 
+    def workspace_tuning_cache_dir(self, workspace_id: str) -> Path:
+        """Return the deterministic tuning cache directory for one workspace."""
+        workspace_dir = self._workspace_dir(workspace_id)
+        return self._safe_child(workspace_dir, "tuning_cache")
+
     def find_run_dir(self, run_id: str) -> tuple[str, Path]:
         """Locate a run directory across workspaces and return (workspace_id, path)."""
         self.validate_run_id(run_id)

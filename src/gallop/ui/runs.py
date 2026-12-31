@@ -50,6 +50,7 @@ from .models import (
     ValidationResult,
 )
 from .settings_schema import settings_diff
+from .tuning import apply_tuning_to_settings_summary, build_settings_summary
 from .validation import ResolvedFile, RunPlan
 from .workspace import ConflictError, WorkspaceStore, utc_now
 
@@ -636,26 +637,13 @@ class RunManager:
         }
         total_runs = int(plan.effective_settings.run.n_GALLOP_runs)
         total_iterations = int(plan.effective_settings.run.n_GALLOP_iters)
-        settings_summary = {
-            "n_GALLOP_runs": total_runs,
-            "n_GALLOP_iters": total_iterations,
-            "n_LO_iters": int(plan.effective_settings.optimiser.n_LO_iters),
-            "swarms": int(plan.effective_settings.pso.n_swarms),
-            "swarm_size": int(plan.effective_settings.pso.swarm_size),
-            "total_particles": int(plan.effective_settings.pso.n_swarms)
-            * int(plan.effective_settings.pso.swarm_size),
-            "optimiser": plan.effective_settings.optimiser.optim.value,
-            "find_lr": bool(plan.effective_settings.optimiser.find_lr),
-            "lr": float(plan.effective_settings.optimiser.lr),
-            "profile": bool(plan.profile),
-            "step": int(plan.step),
-            "memory_opt": bool(plan.memory_opt),
-            "save_trajectories": bool(plan.save_trajectories),
-            "restraints_total": len(plan.effective_settings.optimiser.restraints),
-            "reflection_percentage": float(
-                plan.effective_settings.calculation.reflection_percentage
-            ),
-        }
+        settings_summary = build_settings_summary(
+            plan.effective_settings,
+            profile=plan.profile,
+            step=plan.step,
+            memory_opt=plan.memory_opt,
+            save_trajectories=plan.save_trajectories,
+        )
         structure_snapshot = (
             plan.validation.structure.model_dump(mode="json")
             if plan.validation.structure is not None
@@ -713,6 +701,7 @@ class RunManager:
                 "save_cif": True,
             },
             "request": worker_request,
+            "tuning_cache": str(self.store.workspace_tuning_cache_dir(workspace_id)),
             "total_runs": total_runs,
             "total_iterations": total_iterations,
         }
@@ -1057,6 +1046,7 @@ class RunManager:
             phase = str(data.get("phase", "running"))
             mapping = {
                 "preparing": "preparing",
+                "tuning": "preparing",
                 "learning_rate": "learning_rate",
                 "running": "running",
                 "finalising": "finalising",
@@ -1064,12 +1054,35 @@ class RunManager:
             snapshot["phase"] = phase
             snapshot["status"] = mapping.get(phase, snapshot.get("status", "running"))
             return
+        if event_type == "tuning.resolved":
+            tuning = data.get("tuning")
+            if isinstance(tuning, dict):
+                metadata = dict(snapshot.get("metadata") or {})
+                metadata["tuning"] = tuning
+                snapshot["metadata"] = metadata
+                snapshot.setdefault("provenance", {})["metadata"] = metadata
+                apply_tuning_to_settings_summary(
+                    snapshot.setdefault("settings_summary", {}), tuning
+                )
+            for message in data.get("warnings") or []:
+                text = str(message).strip()
+                if text and text not in snapshot.setdefault("warnings", []):
+                    snapshot["warnings"].append(text)
+            snapshot.setdefault("provenance", {})["warnings"] = snapshot.get(
+                "warnings", []
+            )
+            return
         if event_type == "run.metadata":
             metadata = dict(data.get("metadata") or {})
             for extra_key in ("use_multi_gpu", "n_reflections"):
                 if extra_key in data:
                     metadata[extra_key] = data.get(extra_key)
             snapshot["metadata"] = {**(snapshot.get("metadata") or {}), **metadata}
+            tuning = metadata.get("tuning")
+            if isinstance(tuning, dict):
+                apply_tuning_to_settings_summary(
+                    snapshot.setdefault("settings_summary", {}), tuning
+                )
             snapshot["resolved_backend"] = metadata.get(
                 "resolved_backend"
             ) or snapshot.get("resolved_backend")
@@ -1281,6 +1294,11 @@ class RunManager:
             if metadata:
                 target["metadata"] = {**(target.get("metadata") or {}), **metadata}
                 target["provenance"]["metadata"] = target["metadata"]
+                tuning = metadata.get("tuning")
+                if isinstance(tuning, dict):
+                    apply_tuning_to_settings_summary(
+                        target.setdefault("settings_summary", {}), tuning
+                    )
                 target["resolved_backend"] = metadata.get(
                     "resolved_backend"
                 ) or target.get("resolved_backend")
@@ -1635,6 +1653,7 @@ class RunManager:
             "settings": snapshot.get("provenance", {}).get("settings", {}),
             "launch": snapshot.get("provenance", {}).get("launch", {}),
             "metadata": snapshot.get("metadata", {}),
+            "settings_summary": snapshot.get("settings_summary", {}),
             "warnings": snapshot.get("warnings", []),
             "h_torsion_override": snapshot.get("provenance", {}).get(
                 "h_torsion_override", False

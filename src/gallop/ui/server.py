@@ -35,6 +35,8 @@ from fastapi.responses import (
 )
 from starlette.responses import Response
 
+from gallop.api.particle_tuning import ParticleTuningValidationError
+
 from . import UI_VERSION
 from .capabilities import gather_resource_stats, gather_system
 from .models import (
@@ -55,6 +57,8 @@ from .models import (
     SettingsDocumentCreate,
     SettingsImportRequest,
     SettingsImportResult,
+    TuningEstimateRequest,
+    TuningEstimateResponse,
     UploadResult,
     ValidationResult,
     WorkspaceCreate,
@@ -62,6 +66,7 @@ from .models import (
 )
 from .runs import TERMINAL_EVENT_TYPES, RunManager
 from .settings_schema import settings_schema
+from .tuning import estimate_tuning as run_tuning_estimate
 from .validation import validate_draft
 from .workspace import (
     DEFAULT_WORKSPACE_ID,
@@ -683,6 +688,45 @@ def create_app(
                 slug="",
             )
         return plan.validation
+
+    @app.post("/api/v1/workspaces/{workspace_id}/tuning/estimate")
+    def estimate_tuning(
+        workspace_id: str,
+        payload: TuningEstimateRequest = Body(default_factory=TuningEstimateRequest),
+    ) -> TuningEstimateResponse:
+        """Preflight tuning resolution without creating a run or mutating the draft."""
+        store.get_workspace(workspace_id)
+        draft = (
+            payload.draft
+            if payload.draft is not None
+            else store.read_draft(workspace_id).draft
+        )
+        plan = validate_draft(store, workspace_id, draft)
+        if not plan.validation.ready:
+            raise ApiError(
+                422,
+                "Draft has blocking issues. Resolve them before estimating tuning.",
+                issues=plan.validation.issues,
+            )
+        try:
+            return run_tuning_estimate(
+                store,
+                workspace_id,
+                plan,
+                force_refresh=payload.force_refresh,
+            )
+        except ParticleTuningValidationError as exc:
+            issue = Issue(
+                path="pso.particle_count_mode",
+                severity="error",
+                code="particle_tuning_unsupported",
+                message=str(exc),
+                action=(
+                    "Use Manual particle count mode, or select a single CUDA "
+                    "device for this run."
+                ),
+            )
+            raise ApiError(422, str(exc), issues=[issue]) from exc
 
     @app.post("/api/v1/workspaces/{workspace_id}/runs", status_code=201)
     def launch_run(workspace_id: str, payload: RunLaunchRequest) -> RunLaunchResponse:

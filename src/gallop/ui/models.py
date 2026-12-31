@@ -364,6 +364,21 @@ class RunLaunchResponse(ApiModel):
     position: int | None = None
 
 
+class TuningEstimateRequest(ApiModel):
+    """Preflight tuning-estimate payload for the workspace draft or a supplied draft."""
+
+    draft: Draft | None = None
+    force_refresh: bool = False
+
+
+class TuningEstimateResponse(ApiModel):
+    """Resolved tuning estimate with provenance and effective settings summary."""
+
+    resolution: dict[str, Any]
+    warnings: list[str] = Field(default_factory=list)
+    settings_summary: dict[str, Any] = Field(default_factory=dict)
+
+
 class ArtifactDescriptor(ApiModel):
     """Artifact available for download for one run."""
 

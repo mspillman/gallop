@@ -181,7 +181,7 @@ def _resolve_files(
 
 
 @contextmanager
-def _staged_resolved(
+def staged_resolved_files(
     store: WorkspaceStore, resolved: list[ResolvedFile]
 ) -> Iterator[dict[str, ResolvedFile]]:
     """Copy stored uploads into a scratch folder under original names for parsers.
@@ -189,7 +189,7 @@ def _staged_resolved(
     DASH ``.sdi`` files reference sibling ``.hcv/.pik/.tic/.dsl`` files by
     relative filename, while the workspace stores uploads with content-addressed
     prefixes. Staging restores the parser-visible layout without writing to the
-    process CWD; the scratch folder is removed after validation.
+    process CWD; the scratch folder is removed after use.
     """
     scratch_parent = store.root
     with tempfile.TemporaryDirectory(prefix=".validate-", dir=scratch_parent) as tmp:
@@ -244,6 +244,86 @@ def _event_warnings(settings: RunSettings, issues: list[Issue]) -> None:
         )
 
 
+def _tuning_issues(
+    settings: RunSettings, preview: BackendPreview, issues: list[Issue]
+) -> None:
+    """Add tuning-mode issues derived from the resolved device and backend."""
+    particle_auto = settings.pso.particle_count_mode == "auto_throughput"
+    if particle_auto:
+        uses_multi_gpu = settings.run.device == "multi"
+        resolved_device = preview.device
+        is_cuda = resolved_device is not None and resolved_device.startswith("cuda")
+        if uses_multi_gpu:
+            message = (
+                "Automatic particle-count tuning requires a single CUDA device; "
+                "this run is configured for multi-GPU execution."
+            )
+        elif not is_cuda:
+            message = (
+                "Automatic particle-count tuning requires a single CUDA device; "
+                f"this run resolves to {resolved_device or 'an unavailable device'}."
+            )
+        else:
+            message = ""
+        if message:
+            issues.append(
+                Issue(
+                    path="pso.particle_count_mode",
+                    severity="error",
+                    code="particle_tuning_unsupported",
+                    message=message,
+                    action=(
+                        "Use Manual particle count mode, or select a single CUDA "
+                        "device for this run."
+                    ),
+                )
+            )
+
+    auto_fields: list[tuple[str, str]] = []
+    if settings.backend.triton_block_mode == "auto":
+        auto_fields.append(("backend.triton_block_mode", "sample block size"))
+    if settings.backend.intensity_triton_blocks == "auto":
+        auto_fields.append(("backend.intensity_triton_blocks", "intensity block sizes"))
+    if not auto_fields:
+        return
+    reason: str | None = None
+    if settings.run.device == "multi":
+        reason = "multi-GPU runs use tested defaults without probing"
+    elif preview.device is None or not preview.device.startswith("cuda"):
+        reason = (
+            f"the resolved device ({preview.device or 'unavailable'}) is not CUDA, "
+            "so tested defaults will be used without probing"
+        )
+    elif not preview.fused_available:
+        reason = (
+            "Triton kernels are not available on this host/backend, so tested "
+            "defaults will be used without probing"
+        )
+    elif "fused" not in {preview.geometry_backend, preview.intensities_backend}:
+        reason = (
+            "the fused Triton backend is not active for this run, so tested "
+            "defaults will be used without probing"
+        )
+    if reason is None:
+        return
+    for path, label in auto_fields:
+        issues.append(
+            Issue(
+                path=path,
+                severity="warning",
+                code="triton_auto_fallback",
+                message=(
+                    f"Automatic Triton {label} tuning is unavailable for this run: "
+                    f"{reason}."
+                ),
+                action=(
+                    "Use the Manual/Default setting to silence this note, or run on a "
+                    "single CUDA device with fused Triton kernels to enable probing."
+                ),
+            )
+        )
+
+
 def _aggregate_checks(
     settings: RunSettings,
     draft: Draft,
@@ -253,6 +333,7 @@ def _aggregate_checks(
 ) -> None:
     """Collect non-structure validation issues and settings warnings."""
     issues.extend(backend_issues(preview))
+    _tuning_issues(settings, preview, issues)
     if draft.launch.profile and program != "DASH":
         issues.append(
             Issue(
@@ -1053,7 +1134,7 @@ def validate_draft(store: WorkspaceStore, workspace_id: str, draft: Draft) -> Ru
         and (primary is not None or draft.program != "SHELX")
         and zmatrices
     ):
-        with _staged_resolved(store, resolved) as staged:
+        with staged_resolved_files(store, resolved) as staged:
             staged_primary = (
                 staged.get(primary.ref.file_id) if primary is not None else None
             )

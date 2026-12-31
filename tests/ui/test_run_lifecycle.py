@@ -599,9 +599,14 @@ def test_worker_phase_classification_uses_runner_signals(
     """Failures are classified from Runner phase signals, not set eagerly by the worker."""
 
     class _FakeRunner:
-        def __init__(self, request: RunRequest, reporter: Any = None) -> None:
+        def __init__(
+            self,
+            request: RunRequest,
+            reporter: Any = None,
+            tuning_cache_dir: Any = None,
+        ) -> None:
             """Expose the attributes job_worker reads from Runner."""
-            del request
+            del request, tuning_cache_dir
             self.reporter = reporter
             self.metadata = {
                 "resolved_backend": "reference",
@@ -613,6 +618,9 @@ def test_worker_phase_classification_uses_runner_signals(
             self.settings = SimpleNamespace(find_lr="learning_rate" in phases)
             self.structure = SimpleNamespace(pawley_chisq=None)
             self.device = "cpu"
+
+        def prepare_tuning(self) -> None:
+            """Skip automatic tuning for the phase-classification fake."""
 
         def warm_memory(self) -> None:
             """No-op warm-up for the fake runner."""
@@ -661,9 +669,14 @@ def test_worker_calls_runner_memory_warmup(
     calls: list[str] = []
 
     class _FakeRunner:
-        def __init__(self, request: RunRequest, reporter: Any = None) -> None:
+        def __init__(
+            self,
+            request: RunRequest,
+            reporter: Any = None,
+            tuning_cache_dir: Any = None,
+        ) -> None:
             """Expose the attributes job_worker reads from Runner."""
-            del request, reporter
+            del request, reporter, tuning_cache_dir
             self.metadata = {
                 "resolved_backend": "reference",
                 "device": "cpu",
@@ -674,6 +687,9 @@ def test_worker_calls_runner_memory_warmup(
             self.settings = SimpleNamespace(find_lr=False)
             self.structure = SimpleNamespace(pawley_chisq=None)
             self.device = "cpu"
+
+        def prepare_tuning(self) -> None:
+            """Skip automatic tuning for the warm-up fake."""
 
         def warm_memory(self) -> None:
             """Record that Runner warm-up was invoked."""

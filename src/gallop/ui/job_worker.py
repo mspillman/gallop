@@ -46,6 +46,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def _tuning_modes_requested(settings_payload: dict[str, Any]) -> bool:
+    """Return whether requested settings enable particle or Triton auto-tuning."""
+    pso = settings_payload.get("pso")
+    backend = settings_payload.get("backend")
+    particle_mode = pso.get("particle_count_mode") if isinstance(pso, dict) else None
+    triton_mode = (
+        backend.get("triton_block_mode") if isinstance(backend, dict) else None
+    )
+    intensity_mode = (
+        backend.get("intensity_triton_blocks") if isinstance(backend, dict) else None
+    )
+    return (
+        particle_mode == "auto_throughput"
+        or triton_mode == "auto"
+        or intensity_mode == "auto"
+    )
+
+
 def _safe_float(value: Any) -> float | None:
     """Convert a numeric value into a finite float or None."""
     if value is None:
@@ -789,7 +807,52 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
             f"Preparing structure {payload.get('display_name', slug)} ({program}).",
         )
         request = RunRequest.model_validate(raw_request)
-        runner = Runner(request, reporter=Reporter())
+        tuning_cache_dir = payload.get("tuning_cache")
+        if _tuning_modes_requested(settings_payload):
+            set_phase("tuning")
+        if cancel_event.is_set():
+            raise RunCancelled("Cancelled before tuning preparation")
+        runner = Runner(
+            request,
+            reporter=Reporter(),
+            tuning_cache_dir=tuning_cache_dir,
+        )
+        if cancel_event.is_set():
+            raise RunCancelled("Cancelled before tuning preparation")
+        resolution = runner.prepare_tuning()
+        if cancel_event.is_set():
+            raise RunCancelled("Cancelled after tuning preparation")
+        if resolution is not None:
+            tuning_summary = resolution.to_dict()
+            runner.metadata["tuning"] = tuning_summary
+            for message in resolution.warnings:
+                if message not in emitter.warnings:
+                    emitter.warn(message)
+            emitter.emit(
+                "tuning.resolved",
+                tuning=tuning_summary,
+                warnings=list(resolution.warnings),
+            )
+            emitter.log(
+                "info",
+                "Tuning resolved: "
+                f"{resolution.resolved_particles} particles "
+                f"(source {resolution.particle_source.value}); "
+                f"triton block {resolution.triton_selection.triton_block_s}, "
+                f"intensity blocks {list(resolution.triton_selection.intensity_blocks)}.",
+            )
+            resolved_swarm = _get_value(
+                runner.settings, "swarm_size", pso_payload.get("swarm_size")
+            )
+            resolved_swarms = _get_value(
+                runner.settings, "n_swarms", pso_payload.get("n_swarms")
+            )
+            if isinstance(resolved_swarm, int):
+                pso_payload["swarm_size"] = resolved_swarm
+            if isinstance(resolved_swarms, int):
+                pso_payload["n_swarms"] = resolved_swarms
+        if phase == "tuning":
+            set_phase("preparing")
         emitter.emit(
             "run.metadata",
             metadata=runner.metadata,
@@ -880,7 +943,7 @@ def run_job(payload: dict[str, Any], event_queue: Any, cancel_event: Any) -> Non
                 "Reduce the reflection percentage or enable memory-friendly warm-up.",
                 "Switch to CPU or a single GPU, or use Duplicate run with reduced load.",
             ]
-        elif phase == "preparing":
+        elif phase in {"preparing", "tuning"}:
             code = "prepare_failed"
             message = "Could not prepare the structure for this run."
             recovery = [
