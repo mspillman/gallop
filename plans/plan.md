@@ -13,7 +13,7 @@ redesign / front-end swap is explicitly out of scope.
 Streamlit replacement. No TPU work. No behaviour fixes smuggled inside
 refactors — defects are pinned first, fixed deliberately.
 
-**Implementation status.** All phases 0–10, pre-push hardening A1–A4/B1–B12, final gates and post-delivery adversarial audit remediation are complete. The integrated state is delivered on `origin/development` at `caa8042` (local and remote match). Remaining open items are only the deferred/maintainer-gated PSO work, external dataset coverage and the unmerged browser UI prototype (`prototype/ui-redesign` at `70e7a62`); see `plans/TODO.md` for the current status and backlog.
+**Implementation status.** All phases 0–10, pre-push hardening A1–A4/B1–B12, final gates, post-delivery adversarial audit remediation and the later browser-UI/auto-tuning/ring-tool work are complete. The integrated state is delivered on `origin/development` at **`d0707f6`** (local and remote match; `refactor` matches). The browser UI is the primary UI and Streamlit has been removed. **Scheduled next work:** Phase 1 fixed global Debye-Waller annealing over outer GALLOP iterations only (`plans/dw_factor_annealing_plan.md`); implementation starts after compaction. Remaining open items are only the deferred/maintainer-gated PSO work and external dataset coverage; see `plans/TODO.md` for the current status, validation snapshot and backlog.
 
 **Status of this plan.** Supersedes the *ordering and several assumptions* of
 `structure_analysis.md` (rev 3) and `testing_plan.md`, which remain the evidence
@@ -892,6 +892,10 @@ mid-rename.
 
 - **Particle-count throughput auto-tuning + Triton kernel auto-tuning — DONE.** Plan, implementation summary and tools are recorded in `plans/throughput_autotuning_plan.md`. Added opt-in auto population (`pso.particle_count_mode="auto_throughput"`) with real local-step probe, cache, plateau selection, memory/time/OOM fallback and fixed per-swarm-size swarm-count selection (single-CUDA v1; no chunking/multi-GPU); Triton block auto-tuning (`backend.triton_block_mode="auto"`, `backend.intensity_triton_blocks="auto"`, now the defaults) with persistent hardware/runtime/shape-keyed cache, tested-default fallback and resolved block flow through local loop/intensity dispatch; Runner/preflight/UI integration with tuning phase, Estimate/Recompute panel and snapshot/manifest provenance; standalone probe/benchmark tools and CPU/GPU validation. `torch.compile(mode="max-autotune")` remains deferred as a separate spike.
 
+### Scheduled next work — Debye-Waller factor annealing (Phase 1 only)
+
+- **Phase 1: fixed global additive DW annealing over outer GALLOP iterations.** Detailed scope, settings contract, schedule semantics, prefix integration, provenance and validation plan are in `plans/dw_factor_annealing_plan.md`. Add an off-by-default `calculation.dw_annealing_*` global additive boost schedule (`linear`/`cosine`), apply `exp(-ΔB(t) s²)` to the existing scattering prefix once per outer iteration per independent run (learning-rate search uses the iteration-zero boost), propagate through Runner/local minimiser/MultiGpuBackend, record schedule/effective boosts in metadata/logs, and keep existing runs bit-for-bit unchanged when disabled. **Out of scope:** learned DW parameters, H/non-H split, per-atom DW factors, within-LO step annealing and CIF B-factor output changes. Validate schedule/prefix/backend consistency, settings/env/JSON/metadata, LR/multi-GPU plumbing, caches and baselines; run a fixed-seed packaged-example experiment and leave the feature off by default pending evidence.
+
 ### Backlog — explicitly not scheduled (do not start before 1.6 reports)
 
 - **Profile χ² objective ablation — `log(sum(chisqd))` loss.** Observation: minima found when optimising profile χ² appear approximately lognormal rather than normally distributed. Test `log(sum(chisqd))` as a candidate local-minimiser loss/objective and ablate it against `sum`, `sse` and `xlogx` on profile-χ² runs when selecting the profile-χ² objective form. Evaluate convergence quality, solve rate, distribution of minima/tail behaviour and numerical stability near zero χ² (clamped/`xlogy` handling); default remains unchanged pending evidence.
@@ -942,7 +946,7 @@ All mandatory hardening workstreams recorded in `plans/TODO.md` §"Pre-push hard
 
 ## Final delivery
 
-Completed: intermediate work stayed on `refactor` with no PRs; final state was integrated and pushed to `origin/development` (local and remote verified at `caa8042`; `origin/main` remains `afaf30f`).
+Completed: intermediate work stayed on `refactor` with no PRs; the initial final state was pushed to `origin/development` at `caa8042` (`origin/main` remains `afaf30f`), and subsequent browser-UI, auto-tuning and ring-tool work brought `development`/`refactor` to `d0707f6` (local and remote verified).
 
 ## Final audit
 
