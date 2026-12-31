@@ -9,7 +9,7 @@ import { formatNumber, getPath, valuesEqual } from '../../utils';
 import './structure-step.css';
 
 export function StructureStep({ onNext }: { onNext: () => void }) {
-  const { draft, updateDraft, validation, schema, validating, workspaceId, applyDraft, pushToast } = useApp();
+  const { draft, updateDraft, validation, schema, validating, workspaceId, applyDraft, pushToast, flushSave } = useApp();
   const [duplicatingFileId, setDuplicatingFileId] = useState<string | null>(null);
   if (!draft) return null;
   const structure = validation?.structure ?? null;
@@ -34,6 +34,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
     if (!fileId || !workspaceId) return;
     setDuplicatingFileId(fileId);
     try {
+      await flushSave();
       const envelope = await api.duplicateZmatrix(workspaceId, fileId);
       await applyDraft(envelope);
       pushToast(
@@ -229,7 +230,7 @@ export function StructureStep({ onNext }: { onNext: () => void }) {
 
       <Card
         title="Fragments & degrees of freedom"
-        subtitle="Displayed DoF follows the existing app convention (one redundant rotation removed when four rotation DoF apply)."
+        subtitle="Displayed DoF removes one redundant rotational DoF when four rotation DoF apply."
       >
         <div className="identity-toggle fragment-hydrogen-toggle">
           <Toggle

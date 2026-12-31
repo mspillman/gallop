@@ -10,9 +10,13 @@ import {
   formatBytes,
   formatCompact,
   formatNumber,
+  gsasGpxFiles,
+  isGsasPickleAcknowledged,
   programExtensions,
   programRequiredFiles,
+  pruneGsasPickleAcknowledgements,
   roleLabel,
+  setGsasPickleAcknowledgement,
 } from '../../utils';
 
 const PROGRAMS: { id: Program; tag?: string; description: string }[] = [
@@ -65,8 +69,9 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     validation?.planned?.reflections_available ??
     null;
   const pawleyChiSq = dataPreview?.pawley_chi_sq ?? validation?.structure?.pawley_chi_sq ?? null;
-  const gsasAcknowledged = draft.acknowledgements.includes('gsas_pickle');
-  const hasGpx = draft.files.some((file) => file.kind === 'gsas_gpx_pickle');
+  const gpxFiles = gsasGpxFiles(draft.files);
+  const gsasAcknowledged = isGsasPickleAcknowledged(draft.acknowledgements, draft.files);
+  const hasGpx = gpxFiles.length > 0;
   const showTrust = draft.program === 'GSAS-II' || hasGpx;
 
   const handleFiles = async (fileList: FileList | File[]) => {
@@ -85,6 +90,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
           } else if (!next.files.some((item) => item.file_id === stored.file_id)) {
             next.files.push(stored);
           }
+          next.acknowledgements = pruneGsasPickleAcknowledgements(next.acknowledgements, next.files);
         });
       } catch (error: any) {
         setUploadErrors((current) => [
@@ -105,7 +111,7 @@ export function DataStep({ onNext }: { onNext: () => void }) {
       next.program = program;
       next.files = next.files.filter((file) => KIND_BY_PROGRAM[program].has(file.kind));
       next.h_torsion_choice = null;
-      next.acknowledgements = next.acknowledgements.filter((code) => code !== 'gsas_pickle');
+      next.acknowledgements = pruneGsasPickleAcknowledgements(next.acknowledgements, next.files);
       if (program !== 'DASH') next.launch.profile = false;
     });
     if (removed > 0) {
@@ -121,7 +127,17 @@ export function DataStep({ onNext }: { onNext: () => void }) {
     try {
       await flushSave();
       const envelope = await api.deleteFile(workspaceId, file.file_id);
-      await applyDraft(envelope);
+      const acknowledgements = pruneGsasPickleAcknowledgements(
+        envelope.draft.acknowledgements,
+        envelope.draft.files,
+      );
+      await applyDraft({
+        ...envelope,
+        draft:
+          acknowledgements.length === envelope.draft.acknowledgements.length
+            ? envelope.draft
+            : { ...envelope.draft, acknowledgements },
+      });
       pushToast(`Removed ${file.original_name}. Past runs keep their own snapshots.`, 'info');
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'Could not remove the file.', 'error');
@@ -189,16 +205,23 @@ export function DataStep({ onNext }: { onNext: () => void }) {
                 <input
                   type="checkbox"
                   checked={gsasAcknowledged}
+                  disabled={gpxFiles.length === 0}
                   onChange={(event) => {
                     const checked = event.target.checked;
                     updateDraft((next) => {
-                      next.acknowledgements = checked
-                        ? Array.from(new Set([...next.acknowledgements, 'gsas_pickle']))
-                        : next.acknowledgements.filter((code) => code !== 'gsas_pickle');
+                      next.acknowledgements = setGsasPickleAcknowledgement(
+                        next.acknowledgements,
+                        next.files,
+                        checked,
+                      );
                     });
                   }}
                 />
-                <span>I trust this .gpx source and accept the pickle security notice for this run.</span>
+                <span>
+                  I trust {gpxFiles.length > 1 ? 'these .gpx sources' : 'this .gpx source'} and accept the pickle
+                  security notice for this run
+                  {gpxFiles.length > 0 ? ` (${gpxFiles.map((item) => item.original_name).join(', ')})` : ''}.
+                </span>
               </label>
             </Banner>
           </div>
@@ -221,6 +244,16 @@ export function DataStep({ onNext }: { onNext: () => void }) {
       >
         <div
           className={`dropzone ${dragging ? 'is-dragging' : ''}`}
+          role="button"
+          tabIndex={0}
+          aria-label={`Drop or select ${draft.program} files to upload`}
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
           onDragOver={(event) => {
             event.preventDefault();
             setDragging(true);
@@ -232,6 +265,9 @@ export function DataStep({ onNext }: { onNext: () => void }) {
             void handleFiles(event.dataTransfer.files);
           }}
         >
+          <label htmlFor="file-upload-input" className="sr-only">
+            Upload {draft.program} files
+          </label>
           <input
             ref={inputRef}
             id="file-upload-input"

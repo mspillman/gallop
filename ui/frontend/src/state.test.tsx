@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { AppStateProvider, draftHasContent, useApp } from './state';
 import type {
   Draft,
@@ -111,6 +111,14 @@ const system = {
   default_device: 'cpu',
 } as unknown as SystemInfo;
 
+afterEach(() => {
+  cleanup();
+});
+
+beforeEach(() => {
+  Object.values(mocks.api).forEach((mock) => mock.mockReset());
+});
+
 let app: ReturnType<typeof useApp> | null = null;
 function Harness() {
   app = useApp();
@@ -160,6 +168,11 @@ describe('draftHasContent', () => {
     changedLaunch.launch.profile = true;
     expect(draftHasContent(changedLaunch, schema)).toBe(true);
   });
+
+  it('treats a content-bound GSAS-II acknowledgement as draft content', () => {
+    const acknowledged = { ...defaultDraft(), acknowledgements: ['gsas_pickle:gpx-hash'] };
+    expect(draftHasContent(acknowledged, schema)).toBe(true);
+  });
 });
 
 describe('quickSolve', () => {
@@ -177,7 +190,7 @@ describe('quickSolve', () => {
 
     expect(runId).toBe('run-1');
     expect(mocks.api.loadExample).toHaveBeenCalledWith('ws-1', 'famotidine-form-b');
-    expect(mocks.api.launchRun).toHaveBeenCalledWith('ws-1', false, example);
+    expect(mocks.api.launchRun).toHaveBeenCalledWith('ws-1', example);
     expect(mocks.api.listRuns).toHaveBeenCalled();
   });
 
@@ -212,5 +225,134 @@ describe('resetDraft', () => {
     expect((submitted as Draft).settings).toEqual(schema.defaults);
     expect((submitted as Draft).example_id).toBeNull();
     await waitFor(() => expect(app?.draft?.files).toEqual([]));
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('workspace and validation guards', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('ignores a late response from a superseded workspace switch', async () => {
+    const state = await mountWith(defaultDraft());
+    const ws2 = { ...workspace, id: 'ws-2', name: 'Second', path: '/tmp/ws-2' } as WorkspaceOverview;
+    const ws2Draft = { ...exampleDraft(), launch: { ...exampleDraft().launch, structure_name: 'Workspace two draft' } };
+    const ws1Reloaded = { ...exampleDraft(), launch: { ...exampleDraft().launch, structure_name: 'Workspace one returned' } };
+    const ws2Workspace = deferred<WorkspaceOverview>();
+    const ws2DraftResult = deferred<DraftEnvelope>();
+    const ws1Workspace = deferred<WorkspaceOverview>();
+    const ws1Draft = deferred<DraftEnvelope>();
+    mocks.api.putDraft.mockResolvedValue({ draft: exampleDraft(), version: 2, updated_at: '2026-05-01T00:00:00Z' });
+    mocks.api.getWorkspace.mockImplementation((id: string) => {
+      if (id === 'ws-2') return ws2Workspace.promise;
+      if (id === 'ws-1') return ws1Workspace.promise;
+      return Promise.resolve(workspace);
+    });
+    mocks.api.getDraft.mockImplementation((id: string) => {
+      if (id === 'ws-2') return ws2DraftResult.promise;
+      if (id === 'ws-1') return ws1Draft.promise;
+      return Promise.resolve({ draft: defaultDraft(), version: 1, updated_at: '2026-05-01T00:00:00Z' });
+    });
+
+    act(() => state.setWorkspaceId('ws-2'));
+    await waitFor(() => expect(mocks.api.getWorkspace).toHaveBeenCalledWith('ws-2'));
+
+    // Return to workspace 1 before the workspace 2 request resolves.
+    act(() => state.setWorkspaceId('ws-1'));
+    await waitFor(() =>
+      expect(mocks.api.getWorkspace.mock.calls.filter(([id]) => id === 'ws-1')).toHaveLength(2),
+    );
+
+    await act(async () => {
+      ws1Workspace.resolve({ ...workspace, name: 'Default returned' });
+      ws1Draft.resolve({ draft: ws1Reloaded, version: 7, updated_at: '2026-05-01T00:00:00Z' });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(app?.workspace?.name).toBe('Default returned'));
+    expect(app?.draft?.launch.structure_name).toBe('Workspace one returned');
+
+    await act(async () => {
+      ws2Workspace.resolve(ws2);
+      ws2DraftResult.resolve({ draft: ws2Draft, version: 3, updated_at: '2026-05-01T00:00:00Z' });
+      await Promise.resolve();
+    });
+
+    expect(app?.workspace?.id).toBe('ws-1');
+    expect(app?.draft?.launch.structure_name).toBe('Workspace one returned');
+    expect(app?.version).toBe(7);
+  });
+
+  it('ignores an in-flight validation result after the draft is edited', async () => {
+    const state = await mountWith(defaultDraft());
+    const staleValidation = deferred<ValidationResult>();
+    mocks.api.validate.mockImplementationOnce(() => staleValidation.promise);
+
+    await act(async () => {
+      void state.refreshValidation();
+    });
+    expect(mocks.api.validate).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      state.updateDraft((next) => {
+        next.settings.run.n_GALLOP_runs = 7;
+      });
+    });
+
+    await act(async () => {
+      staleValidation.resolve({
+        ...readyValidation(),
+        ready: false,
+        issues: [{ path: 'files', severity: 'error', code: 'stale_validation', message: 'Stale result' }],
+      });
+      await Promise.resolve();
+    });
+
+    expect(app?.validation?.issues.some((issue) => issue.code === 'stale_validation')).toBe(false);
+    expect(app?.validation?.ready).toBe(true);
+  });
+
+  it('revalidates the reloaded remote draft after a conflict reload', async () => {
+    const state = await mountWith(defaultDraft());
+    const remoteDraft = {
+      ...exampleDraft(),
+      launch: { ...exampleDraft().launch, structure_name: 'Remote draft' },
+    };
+    const remoteEnvelope: DraftEnvelope = {
+      draft: remoteDraft,
+      version: 5,
+      updated_at: '2026-05-02T00:00:00Z',
+    };
+    const conflictError = new mocks.MockApiError('Draft changed remotely') as InstanceType<
+      typeof mocks.MockApiError
+    > & { status: number; extra: Record<string, any> };
+    conflictError.status = 409;
+    conflictError.extra = { current: remoteEnvelope };
+    mocks.api.putDraft.mockRejectedValueOnce(conflictError);
+
+    await act(async () => {
+      await state.flushSave();
+    });
+    await waitFor(() => expect(app?.conflict?.version).toBe(5));
+
+    const remoteValidation = { ...readyValidation(), derived_name: 'Remote draft' };
+    mocks.api.validate.mockResolvedValueOnce(remoteValidation);
+    act(() => app!.resolveConflictReload());
+
+    await waitFor(() => expect(app?.draft?.launch.structure_name).toBe('Remote draft'));
+    expect(app?.version).toBe(5);
+    await waitFor(() =>
+      expect(mocks.api.validate).toHaveBeenCalledWith('ws-1', expect.objectContaining({ launch: expect.objectContaining({ structure_name: 'Remote draft' }) })),
+    );
+    await waitFor(() => expect(app?.validation?.derived_name).toBe('Remote draft'));
   });
 });

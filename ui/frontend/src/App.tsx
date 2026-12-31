@@ -11,6 +11,7 @@ import { ResultsScreen } from './screens/Results';
 import { CompareScreen } from './screens/Compare';
 import { HelpScreen } from './screens/Help';
 import { PresetsScreen } from './screens/Presets';
+import { hasOpenDialog, isEditableTarget } from './utils';
 
 interface NavItem {
   id: string;
@@ -67,16 +68,7 @@ export function App() {
         return;
       }
       if (event.key !== '?') return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (isEditableTarget(event.target) || hasOpenDialog()) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       event.preventDefault();
       setShortcutsOpen((open) => !open);
@@ -84,12 +76,6 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [shortcutsOpen]);
-
-  useEffect(() => {
-    if (location.pathname === '/library' || location.pathname.startsWith('/library/')) {
-      navigate('/presets', { replace: true });
-    }
-  }, [location.pathname, navigate]);
 
   const toggleRail = () => {
     setRailCollapsed((current) => {
@@ -193,9 +179,6 @@ export function App() {
   } else if (segments[0] === 'compare') {
     screen = <CompareScreen />;
   } else if (segments[0] === 'presets') {
-    screen = <PresetsScreen />;
-  } else if (segments[0] === 'library') {
-    // The removed Library tab now lives at Presets; keep old links working while the redirect runs.
     screen = <PresetsScreen />;
   } else if (segments[0] === 'help') {
     screen = <HelpScreen />;
@@ -376,8 +359,8 @@ export function App() {
             </tbody>
           </table>
           <p className="field-hint">
-            Shortcuts are non-destructive and never fire while typing in text fields. Arrow-key navigation uses{' '}
-            <kbd>Alt</kbd> so forms keep normal editing behaviour.
+            Shortcuts are non-destructive and never fire while typing in text fields or while a dialog or drawer is
+            open. Arrow-key navigation uses <kbd>Alt</kbd> so forms keep normal editing behaviour.
           </p>
           <div>
             <Button

@@ -13,37 +13,13 @@ import {
   formatValue,
   getPath,
   isActiveStatus,
+  gsasGpxFiles,
+  isGsasPickleAcknowledged,
   issueStepForField,
   roleLabel,
+  setGsasPickleAcknowledgement,
 } from '../../utils';
 import './review-step.css';
-
-function activeRunDevice(run: RunSnapshot): string {
-  const direct = run.device ?? (run.metadata?.device as string | undefined) ?? '';
-  return String(direct).trim().toLowerCase();
-}
-
-function devicesForRun(run: RunSnapshot): string[] {
-  const settings = (run.provenance?.settings?.run ?? {}) as Record<string, any>;
-  const division = settings.particle_division;
-  if (settings.device === 'multi' && Array.isArray(division) && division.length > 0) {
-    return division.map((item: any) => `cuda:${Number(item?.[0] ?? 0)}`);
-  }
-  const device = activeRunDevice(run);
-  return device ? [device] : [];
-}
-
-function devicesForDraft(draft: any, planned: Record<string, any>, validation: any): string[] {
-  const settings = (draft.settings?.run ?? {}) as Record<string, any>;
-  const division = settings.particle_division;
-  if (settings.device === 'multi' && Array.isArray(division) && division.length > 0) {
-    return division.map((item: any) => `cuda:${Number(item?.[0] ?? 0)}`);
-  }
-  const device = String(planned.device ?? validation?.backend_preview?.device ?? settings.device ?? '')
-    .trim()
-    .toLowerCase();
-  return device && device !== 'auto' && device !== 'multi' ? [device] : [];
-}
 
 export function ReviewStep({
   onEdit,
@@ -56,9 +32,9 @@ export function ReviewStep({
 }: {
   onEdit: (step: 'data' | 'structure' | 'settings' | 'review') => void;
   onBack: () => void;
-  onLaunch: (queue: boolean) => void;
+  onLaunch: () => void;
   onSavePreset: () => void;
-  launching: 'run' | 'queue' | null;
+  launching: boolean;
   launchError: string | null;
   launchIssues: Issue[];
 }) {
@@ -92,15 +68,9 @@ export function ReviewStep({
   if (activeRun) activeRunMap.set(activeRun.id, activeRun);
   for (const run of activeRuns) activeRunMap.set(run.id, run);
   const allActiveRuns = Array.from(activeRunMap.values()).filter((run) => isActiveStatus(run.status));
-  const requestedDevices = devicesForDraft(draft, planned, validation);
-  const conflictPair = allActiveRuns
-    .map((run) => ({
-      run,
-      shared: requestedDevices.filter((device) => devicesForRun(run).includes(device)),
-    }))
-    .find((entry) => entry.shared.length > 0);
-  const conflictingRun = conflictPair?.run;
-  const conflictingDevices = conflictPair?.shared ?? [];
+  const queuedBehindRun = allActiveRuns.find((run) => run.status !== 'queued') ?? allActiveRuns[0] ?? null;
+  const gpxFiles = gsasGpxFiles(draft.files);
+  const trustAcknowledged = isGsasPickleAcknowledged(draft.acknowledgements, gpxFiles);
 
   const labelFor = (path: string): string => {
     for (const section of schema?.sections ?? []) {
@@ -133,49 +103,43 @@ export function ReviewStep({
             host.
           </Banner>
         )}
-        {conflictingRun && (
-          <Banner severity="warning" title="A run is already using this device">
-            <strong>{conflictingRun.name}</strong> is {conflictingRun.status.replace(/_/g, ' ')} on{' '}
-            <span className="mono">{conflictingDevices.join(', ') || activeRunDevice(conflictingRun) || conflictingRun.device}</span>. Launching now
-            will queue this run behind the active run; choose a different device in Run settings to run concurrently.
+        {queuedBehindRun && (
+          <Banner severity="warning" title="A run is already active">
+            <strong>{queuedBehindRun.name}</strong> is {queuedBehindRun.status.replace(/_/g, ' ')}. One compute worker
+            runs at a time, so launching now queues this run behind the active run; it starts automatically when the
+            active run finishes.
           </Banner>
         )}
-        {(ackIssues.length > 0 ||
-          draft.acknowledgements.includes('gsas_pickle') ||
-          draft.files.some((file) => file.kind === 'gsas_gpx_pickle')) && (
+        {(ackIssues.length > 0 || gpxFiles.length > 0) && (
           <div className="review-ack">
-            {(ackIssues.length > 0
-              ? ackIssues
-              : [
-                  {
-                    code: 'gsas_pickle',
-                    path: 'files',
-                    severity: 'warning' as const,
-                    message: 'GSAS-II .gpx is a Python pickle stream and requires explicit trust acknowledgement.',
-                  },
-                ]
-            ).map((issue) => (
-              <label key={issue.code} className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={Boolean(draft.acknowledgements.includes('gsas_pickle'))}
-                  onChange={(event) => {
-                    const checked = event.target.checked;
-                    updateDraft((next) => {
-                      if (checked) {
-                        next.acknowledgements = Array.from(new Set([...next.acknowledgements, 'gsas_pickle']));
-                      } else {
-                        next.acknowledgements = next.acknowledgements.filter((code) => code !== 'gsas_pickle');
-                      }
-                    });
-                  }}
-                />
-                <span>{issue.message} — I acknowledge this trust notice.</span>
-              </label>
-            ))}
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={trustAcknowledged}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  updateDraft((next) => {
+                    next.acknowledgements = setGsasPickleAcknowledgement(
+                      next.acknowledgements,
+                      next.files,
+                      checked,
+                    );
+                  });
+                }}
+              />
+              <span>
+                {ackIssues[0]?.message ??
+                  'GSAS-II .gpx is a Python pickle stream and requires explicit trust acknowledgement.'}{' '}
+                {gpxFiles.length > 0 && (
+                  <>
+                    Files: {gpxFiles.map((file) => file.original_name).join(', ')}.{' '}
+                  </>
+                )}
+                I acknowledge this trust notice for {gpxFiles.length === 1 ? 'this file' : 'these files'}.
+              </span>
+            </label>
           </div>
-        )}
-        {launchError && (
+        )}        {launchError && (
           <Banner severity="danger" title="Launch failed">
             <div className="stack-sm">
               <span>{launchError}</span>
@@ -418,7 +382,7 @@ export function ReviewStep({
         <Card
           className="review-card"
           title="Warnings & notes"
-          subtitle="Non-blocking items recorded in provenance and the run log."
+          subtitle="Non-blocking items reported by validation for this plan."
         >
           {warnings.length === 0 && infos.length === 0 ? (
             <p className="muted">No warnings for this plan.</p>
@@ -452,9 +416,9 @@ export function ReviewStep({
             variant="primary"
             size="lg"
             icon="play"
-            disabled={blocked || launching !== null}
-            loading={launching === 'run'}
-            onClick={() => onLaunch(false)}
+            disabled={blocked || launching}
+            loading={launching}
+            onClick={() => onLaunch()}
           >
             Launch run
           </Button>

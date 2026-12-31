@@ -167,7 +167,7 @@ export function ReadinessRail({
                 </dd>
               </div>
               <div>
-                <dt>Profile χ²</dt>
+                <dt>Profile χ² (DASH)</dt>
                 <dd>{planned.profile ? `on · step ${planned.step ?? 1}` : planned.profile_requested ? 'unavailable for this program' : 'off'}</dd>
               </div>
             </dl>
@@ -213,7 +213,8 @@ export function ReadinessRail({
               </>
             ))}
           <p className="rail-shortcut-hint">
-            <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> launches from any Setup step when the draft run is ready.
+            <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> launches from any Setup step when the draft run is ready
+            (ignored in text fields and open dialogs).
           </p>
         </div>
       </Card>

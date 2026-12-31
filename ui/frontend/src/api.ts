@@ -127,11 +127,11 @@ export const api = {
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(fileId)}/duplicate-zmatrix`,
     ),
-  launchRun: (workspaceId: string, queue: boolean, draft?: Draft) =>
+  launchRun: (workspaceId: string, draft?: Draft) =>
     request<{ run_id: string; status: string; queued: boolean; position?: number | null }>(
       'POST',
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/runs`,
-      { queue, draft: draft ?? null },
+      { draft: draft ?? null },
     ),
 
   listPresets: () => request<{ presets: Preset[] }>('GET', '/api/v1/presets').then((r) => r.presets),
@@ -168,11 +168,11 @@ export const api = {
   getRun: (runId: string) => request<RunSnapshot>('GET', `/api/v1/runs/${encodeURIComponent(runId)}`),
   cancelRun: (runId: string) =>
     request<RunSnapshot>('POST', `/api/v1/runs/${encodeURIComponent(runId)}/cancel`),
-  rerun: (runId: string, queue = false) =>
-    request<{ run_id: string; status: string }>(
+  rerun: (runId: string) =>
+    request<{ run_id: string; status: string; queued: boolean }>(
       'POST',
       `/api/v1/runs/${encodeURIComponent(runId)}/rerun`,
-      { queue },
+      {},
     ),
   duplicateRun: (runId: string) =>
     request<{ workspace_id: string; draft: DraftEnvelope }>(

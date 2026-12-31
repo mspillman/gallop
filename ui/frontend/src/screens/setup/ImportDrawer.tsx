@@ -4,7 +4,7 @@ import { useApp } from '../../state';
 import { Banner, Button, Drawer, Field, SelectInput, Spinner, Toggle } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import type { Issue, SettingsDocument, SettingsImportResult } from '../../types';
-import { formatValue, mergeSelectedPaths } from '../../utils';
+import { formatValue, mergeLaunchOptions, mergeSelectedPaths } from '../../utils';
 
 export function ImportDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { draft, updateDraft, pushToast, schema } = useApp();
@@ -112,7 +112,9 @@ export function ImportDrawer({ open, onClose }: { open: boolean; onClose: () => 
     const merged = mergeSelectedPaths(draft.settings, result.settings, Array.from(selectedPaths));
     updateDraft((next) => {
       next.settings = merged;
-      if (applyLaunch) next.launch = { ...next.launch, ...result.launch };
+      if (applyLaunch) {
+        next.launch = mergeLaunchOptions(next.launch, result.launch, schema?.launch_defaults);
+      }
       next.preset_id = null;
     });
     pushToast(
@@ -127,7 +129,7 @@ export function ImportDrawer({ open, onClose }: { open: boolean; onClose: () => 
       open={open}
       onClose={onClose}
       title="Import settings"
-      subtitle="Choose a saved library document or upload a JSON settings file. A grouped diff preview is shown before anything is applied."
+      subtitle="Choose a saved settings document or upload a JSON settings file. A grouped diff preview is shown before anything is applied."
       width={540}
       footer={
         <>
@@ -147,7 +149,7 @@ export function ImportDrawer({ open, onClose }: { open: boolean; onClose: () => 
     >
       <div className="stack-md">
         <div className="import-source-grid">
-          <Field label="Library document" htmlFor="import-doc">
+          <Field label="Saved settings document" htmlFor="import-doc">
             <div className="row-gap-sm">
               <SelectInput
                 id="import-doc"

@@ -81,9 +81,10 @@ function Quickstart() {
             <p>From the installed package (loopback-only by default):</p>
             <pre className="code-block">gallop-ui --port 8765</pre>
             <p>
-              The server writes workspaces under the platform user workspace root (see Diagnostics for the exact path; override with{' '}
-              <code>--workspace-root</code> or <code>GALLOP_UI_WORKSPACE_ROOT</code>) and serves the built frontend from{' '}
-              <code>src/gallop/ui/static</code>.
+              The server writes workspaces under the platform user workspace root (see Diagnostics for the exact path;
+              override with <code>--workspace-root</code> or <code>GALLOP_UI_WORKSPACE_ROOT</code>) and serves the built
+              frontend from the package's <code>gallop/ui/static</code> (source checkout:{' '}
+              <code>src/gallop/ui/static</code>).
             </p>
           </li>
           <li>
@@ -97,9 +98,13 @@ function Quickstart() {
           <li>
             <strong>First run in under a minute</strong>
             <p>
-              Start → <em>Use the Solve with defaults example</em> → review Data, Structure, Run settings → choose the{' '}
-              <em>Quick trial</em> preset (illustrative short run) → Review &amp; launch. Open Results to inspect the
-              structure, convergence, swarm plot, profile and downloads.
+              Start → <em>Use in Setup</em> on an example (or <em>New run</em> to upload files) → review Data, Structure
+              and Run settings → choose the <em>Quick trial</em> preset (illustrative short run) → Review &amp; launch.
+              Open Results to inspect the structure, convergence, swarm plot, profile and downloads.
+            </p>
+            <p className="field-hint">
+              The separate <em>Solve with defaults</em> action on Start loads the example and launches it immediately
+              with library defaults, skipping Setup and the preset choice.
             </p>
           </li>
         </ol>
@@ -117,8 +122,9 @@ ssh -L 8765:127.0.0.1:8765 user@server
         </pre>
         <p className="field-hint">
           The UI defaults to <code>127.0.0.1</code>. A non-loopback <code>--host</code> is allowed with a warning,
-          but token authentication for non-loopback binding is deferred — use an SSH tunnel or trusted network only.
-          Runs execute in a supervised server process, so closing the laptop or refreshing the page does not stop them.
+          but token authentication for non-loopback binding is not implemented — use an SSH tunnel or trusted network
+          only. Runs execute in a separate spawned worker process supervised by the server, so closing the laptop or
+          refreshing the page does not stop them.
         </p>
       </Card>
       <Card title="Keyboard shortcuts">
@@ -127,8 +133,8 @@ ssh -L 8765:127.0.0.1:8765 user@server
             <tbody>
               <tr><th><kbd>?</kbd></th><td>Open this shortcuts overlay (outside text inputs)</td></tr>
               <tr><th><kbd>Esc</kbd></th><td>Close dialogs, drawers and the shortcut overlay</td></tr>
-              <tr><th><kbd>Alt</kbd> + <kbd>←</kbd>/<kbd>→</kbd></th><td>Move between Setup steps</td></tr>
-              <tr><th><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd></th><td>Launch run from Setup › Review &amp; launch when ready</td></tr>
+              <tr><th><kbd>Alt</kbd> + <kbd>←</kbd>/<kbd>→</kbd></th><td>Move between Setup steps (ignored while typing in text fields or while a dialog or drawer is open)</td></tr>
+              <tr><th><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd></th><td>Launch the draft run from any Setup step when it is ready (ignored while typing in text fields or while a dialog or drawer is open)</td></tr>
             </tbody>
           </table>
         </div>
@@ -154,16 +160,24 @@ function DataHelp() {
           <li><code>.dbf</code> — optional MDB torsion distributions for internal-coordinate seeding.</li>
         </ul>
         <p className="field-hint">
-          The UI stores uploads with content-addressed names and restores original filenames inside a scratch
-          staging folder for validation and inside each run's <code>inputs/</code> snapshot, so DASH's relative file
-          references resolve without writing to the process CWD.
+          The UI stores uploads with name-and-content-addressed IDs (the same bytes under two different names are
+          stored separately) and restores original filenames inside a scratch staging folder for validation and inside
+          each run's <code>inputs/</code> snapshot, so DASH's relative file references resolve without writing to the
+          process CWD. Uploads are capped at 50 MB per file.
         </p>
       </Card>
       <Card title="GSAS-II">
         <p>
           GSAS-II project files use the <code>.gpx</code> extension. <strong>.gpx is a Python pickle stream</strong>:
-          opening it can execute arbitrary code. Only use trusted files. The UI blocks structure parsing and
-          launch until the trust notice is acknowledged, and records the acknowledgement in draft/snapshot state.
+          opening it can execute arbitrary code. Only use trusted files. The UI blocks structure parsing and launch
+          until the trust notice is acknowledged for every current <code>.gpx</code> file. The acknowledgement is
+          content-bound to each file's SHA-256 (<code>gsas_pickle:&lt;sha256&gt;</code>) in draft/snapshot state, so
+          replacing a file requires a fresh acknowledgement.
+        </p>
+        <p>
+          GSAS-II runs optimise integrated intensities. If the project file contains a stored powder profile, Results ›
+          Profile displays it as a static observed/calculated profile; profile χ² optimisation and ratio to Pawley are
+          DASH-only.
         </p>
       </Card>
       <Card title="TOPAS and SHELX (experimental)">
@@ -226,8 +240,9 @@ function RestraintsHelp() {
         </div>
         <p className="field-hint">
           Atom labels autocomplete from loaded fragment atoms. Invalid labels, malformed rows or non-positive weights
-          are flagged inline and block Launch. Advanced Z-matrix selectors (<code>zm1..zm4</code>) are supported by the
-          backend contract but not exposed in this editor.
+          are flagged inline and block Launch. Z-matrix selectors (<code>zm1..zm4</code>) are generated automatically
+          for ambiguous labels or multi-fragment picks and preserved with the restraint; manual selector editing is not
+          exposed.
         </p>
       </Card>
       <Card title="Restraint weight type">
@@ -302,8 +317,11 @@ function SettingsReference() {
         }
       >
         <p className="field-hint">
-          {count} field{count === 1 ? '' : 's'} shown across {filtered.length} section{filtered.length === 1 ? '' : 's'}. Every{' '}
-          <code>RunSettings</code> field is reachable in Setup (Standard/Advanced/Expert) or explicitly documented here.
+          {count} field{count === 1 ? '' : 's'} shown across {filtered.length} section{filtered.length === 1 ? '' : 's'}.
+          All <code>RunSettings</code> fields reported by the server schema are listed here and exposed in Setup at
+          their Standard/Advanced/Expert disclosure level. The <code>array</code> learning-rate schedule is internal to
+          the learning-rate finder and is not offered for persisted run settings; use <code>1cycle</code>,{' '}
+          <code>sqrt</code> or <code>constant</code>.
         </p>
       </Card>
       {filtered.map((section) => (
@@ -352,25 +370,26 @@ function ResultsHelp() {
       <Card title="χ² metrics">
         <ul className="help-list">
           <li><strong>Best χ²</strong> — lowest χ² found across all completed iterations in the run (global best).</li>
-          <li><strong>Best χ² with H</strong> — reference intensity χ² computed with hydrogens included, matching the existing app's profile statistics.</li>
-          <li><strong>Profile χ²</strong> — DASH-only rescaled profile χ² comparing calculated and observed profiles.</li>
-          <li><strong>Ratio to Pawley</strong> — profile χ² divided by the Pawley refinement χ² from the input <code>.sdi</code>; a value near 1 indicates a fit close to the Pawley baseline.</li>
+          <li><strong>Best χ² with H</strong> — reference intensity χ² recomputed with all hydrogens included in the reference calculation.</li>
+          <li><strong>Profile χ²</strong> — DASH-only rescaled profile χ² comparing calculated and observed profiles. GSAS-II runs do not compute profile χ².</li>
+          <li><strong>Ratio to Pawley</strong> — DASH-only profile χ² divided by the Pawley refinement χ² from the input <code>.sdi</code>; a value near 1 indicates a fit close to the Pawley baseline.</li>
           <li><strong>ΔI/σ residual</strong> — normalised profile residual; flat noise around zero indicates a good fit.</li>
+          <li><strong>GSAS-II static profile</strong> — Results › Profile plots the observed and calculated profile stored in the input <code>.gpx</code> when available. It is not a per-iteration profile and has no profile χ² or ratio; intensity χ² remains in Convergence and Iterations.</li>
         </ul>
       </Card>
       <Card title="Degrees of freedom and particles">
         <p>
           Each fragment contributes translational/rotational and internal (torsion) degrees of freedom. Displayed DoF
-          follows the existing app convention: one redundant rotational DoF is removed when four rotation DoF apply.
-          Total particles = swarms × particles per swarm; every particle is one trial structure evaluated by local
-          optimisation.
+          removes one redundant rotational DoF when four rotation DoF apply. Total particles = swarms × particles per
+          swarm; every particle is one trial structure evaluated by local optimisation.
         </p>
       </Card>
       <Card title="Learning rate and PSO flags">
         <ul className="help-list">
           <li><strong>Learning-rate search</strong> — optional pre-run sweep chooses a learning rate (and optionally multiplication factor). It runs as a distinct phase before iterations.</li>
-          <li><strong>Loss function</strong> — <code>sum</code>, <code>sse</code>, <code>xlogx</code>, <code>log_sum</code> (log of summed χ²) and <code>log_mean</code> (log of mean χ²) aggregate particle χ² values for local optimisation.</li>
-          <li><strong>Global update / randomise worst</strong> — periodic PSO events; markers appear on the convergence chart and iteration table when triggered.</li>
+          <li><strong>Loss function</strong> — combines per-particle χ² (χ<sub>i</sub>) with its weighted restraint penalty p<sub>i</sub> (<code>chisqd</code>: χ<sub>i</sub> × restraint penalty; <code>min_chisqd</code>: min χ² × restraint penalty; <code>constant</code>: fixed penalty). <code>sum</code> = Σ(χ<sub>i</sub> + p<sub>i</sub>); <code>sse</code> = Σ(χ<sub>i</sub>²) + Σp<sub>i</sub>; <code>xlogx</code> = Σ(χ<sub>i</sub> log χ<sub>i</sub> + p<sub>i</sub>) with χ clamped at 0; <code>log_sum</code> = log(Σ(χ<sub>i</sub> + p<sub>i</sub>)); <code>log_mean</code> = log(mean(χ<sub>i</sub> + p<sub>i</sub>)).</li>
+          <li><strong>Learning-rate schedule array</strong> — <code>array</code> is used internally by the learning-rate finder and is not intended for persisted run settings; choose <code>1cycle</code>, <code>sqrt</code> or <code>constant</code>.</li>
+          <li><strong>Global update / randomise worst</strong> — periodic PSO events. Global updates start after the first iteration; randomise-worst requires a positive randomise percentage. Markers appear on the convergence chart and iteration table when the events actually trigger.</li>
           <li><strong>Expert PSO flags</strong> — representation (<code>angles</code>/<code>sincos</code>), quaternion correction, Haar init, ASU placement, PERM and clamp fraction were JSON/env-only previously; they are exposed under Expert in Run settings.</li>
         </ul>
       </Card>
@@ -381,8 +400,11 @@ function ResultsHelp() {
           <li><code>compile</code> — torch.compile intensity tier; explicit requests have a start-up cost and need the Inductor/C++ toolchain.</li>
         </ul>
         <p className="field-hint">
-          Auto resolves to fused on CUDA with Triton, compile on non-Triton CUDA when available, and reference on CPU.
-          The Setup Hardware card previews resolved geometry/intensity backends and blocks incapable explicit requests.
+          Auto resolves per domain: geometry and intensities use <code>fused</code> on CUDA with Triton. Without Triton,
+          geometry resolves to <code>reference</code> while intensities may use <code>compile</code> on CUDA when{' '}
+          <code>allow_compile</code> and the toolchain are available (resolved as <code>reference+compile</code>). On
+          CPU, Auto uses <code>reference</code> for both domains. The Setup Hardware card previews resolved
+          geometry/intensity backends and blocks incapable explicit requests.
         </p>
       </Card>
       <Card title="UI limits">
@@ -402,10 +424,12 @@ function TroubleshootingHelp() {
     <div className="stack-md">
       <Card title="Out of memory">
         <p>
-          When CUDA or host memory runs out, the worker exits cleanly, the run becomes <strong>Failed</strong> with an OOM
-          panel, and completed iterations/artifacts are preserved. Concrete actions are listed in the panel and the
-          <em> Duplicate with reduced load</em> action pre-fills a new draft with fewer particles, a lower reflection
-          percentage and the memory warm-up enabled (highlighted as changed; never auto-launched).
+          When CUDA or host memory runs out, the worker exits cleanly, the run becomes <strong>Failed</strong> with an
+          OOM panel, and completed iterations/artifacts are preserved. Concrete actions are listed in the panel, and the{' '}
+          <em>Duplicate with reduced load</em> action creates a new draft (in the run's workspace, even when you are
+          viewing another workspace) with particles halved, the reflection percentage halved and capped at 50%, and
+          memory warm-up enabled. Memory warm-up is an Expert setting under Run settings › Hardware &amp; backend and
+          is also flagged on that card; the duplicate is never auto-launched.
         </p>
       </Card>
       <Card title="Backend fallback">
@@ -419,8 +443,10 @@ function TroubleshootingHelp() {
         <p>
           Cancel is available for queued and active runs. Queued cancellation is immediate; active cancellation is
           cooperative at the next iteration boundary with a 5-second grace before controlled process termination.
-          Completed iterations are always preserved. If the server restarts mid-run, startup marks stale runs{' '}
-          <strong>Interrupted</strong> with inputs and artifacts intact; duplicate or rerun to start a new run.
+          Completed iterations are always preserved. Only one run computes at a time; launching while another run is
+          active queues the new run automatically behind it. If the server restarts mid-run, startup marks stale runs{' '}
+          <strong>Interrupted</strong> with inputs and artifacts intact and writes a final log and manifest; duplicate
+          or rerun to start a new run.
         </p>
       </Card>
       <Card title="Learning-rate search failure">
@@ -431,10 +457,30 @@ function TroubleshootingHelp() {
       </Card>
       <Card title="Where files live">
         <p>
-          All state lives under the workspace root (see Diagnostics for the current path): workspaces under{' '}
-          <code>workspaces/&lt;id&gt;/uploads</code> and <code>runs/&lt;run-id&gt;/</code> (inputs, request.json,
-          settings.json, manifest.json, log.txt, outputs/cifs, outputs/series, archive ZIP). Nothing is written to the
-          process CWD; downloads are normal HTTP endpoints.
+          All state lives under the workspace root (see Diagnostics for the current path):
+        </p>
+        <pre className="code-block">{`<workspace-root>/
+├── workspaces/<workspace-id>/
+│   ├── meta.json
+│   ├── uploads/                 # stored uploads + index.json
+│   ├── draft.json               # versioned draft run
+│   └── runs/<run-id>/
+│       ├── inputs/              # original-name snapshot of exact run inputs
+│       ├── request.json
+│       ├── settings.json
+│       ├── manifest.json        # written at finalisation (including interrupted runs)
+│       ├── log.txt
+│       ├── worker_output.log
+│       ├── snapshot.json
+│       ├── events.jsonl
+│       ├── work/                # optimiser scratch
+│       └── outputs/             # cifs/, series/, best CIF, archive ZIP
+└── library/
+    ├── presets.json             # user presets
+    └── settings/*.json          # settings documents importable in Setup`}</pre>
+        <p className="field-hint">
+          Nothing is written to the process CWD; downloads are normal HTTP endpoints. See <code>ui/README.md</code> for
+          the full workspace layout and API summary.
         </p>
       </Card>
       <Card title="Reading logs">
@@ -578,10 +624,12 @@ function DiagnosticsHelp() {
           around it.
         </p>
         <p className="field-hint">
-          Implemented: workspace draft runs and uploads, packaged examples, parse-only validation and structured
-          issues, structured restraints, full settings metadata with Standard/Advanced/Expert disclosure, presets and
-          settings import/export, supervised real CPU runs with SSE progress, cancel/queue, history, results
-          (structure viewer, convergence, swarm, profile, iterations, files), compare, library, help and diagnostics.
+          Implemented: workspace draft runs and uploads, packaged examples, parse-only validation and structured issues,
+          structured restraints, full settings metadata with Standard/Advanced/Expert disclosure, preset export/apply
+          and settings import with diff preview, supervised runs in a spawned worker with SSE progress, cancellation
+          and automatic queueing behind the active run, history, results (structure viewer, convergence, swarm, profile,
+          iterations, files), compare (2–4 runs), help and diagnostics. Settings-document save/export and a standalone
+          library browser are not exposed in the UI.
         </p>
       </Card>
     </div>

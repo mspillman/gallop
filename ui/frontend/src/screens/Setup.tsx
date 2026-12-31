@@ -12,7 +12,7 @@ import { ReadinessRail } from './setup/ReadinessRail';
 import { ImportDrawer } from './setup/ImportDrawer';
 import { SavePresetModal } from '../components/SavePresetModal';
 import type { Issue } from '../types';
-import { draftSummary, issueStepForField, pluralize } from '../utils';
+import { draftSummary, hasOpenDialog, isEditableTarget, issueStepForField, pluralize } from '../utils';
 
 type StepId = 'data' | 'structure' | 'settings' | 'review';
 
@@ -44,7 +44,7 @@ export function SetupScreen() {
   const { segments, navigate } = useRoute();
   const stepSegment = segments[1] as StepId | undefined;
   const step: StepId = STEPS.some((item) => item.id === stepSegment) ? (stepSegment as StepId) : 'data';
-  const [launching, setLaunching] = useState<'run' | 'queue' | null>(null);
+  const [launching, setLaunching] = useState(false);
   const [quickSolving, setQuickSolving] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchIssues, setLaunchIssues] = useState<Issue[]>([]);
@@ -60,21 +60,22 @@ export function SetupScreen() {
   const nextStep = (): StepId => STEPS[Math.min(STEPS.length - 1, STEPS.findIndex((item) => item.id === step) + 1)].id;
   const prevStep = (): StepId => STEPS[Math.max(0, STEPS.findIndex((item) => item.id === step) - 1)].id;
 
-  const handleLaunch = async (queue: boolean) => {
+  const handleLaunch = async () => {
     if (!draft || !workspaceId || !validation?.ready) return;
-    setLaunching(queue ? 'queue' : 'run');
+    setLaunching(true);
     setLaunchError(null);
     setLaunchIssues([]);
     try {
-      const response = await api.launchRun(workspaceId, queue, draft);
+      const response = await api.launchRun(workspaceId, draft);
       pushToast(
         response.queued
-          ? 'Run added to the queue with a snapshot of this draft run.'
+          ? 'Run queued behind the active run with a snapshot of this draft run.'
           : 'Run launched with an immutable snapshot.',
         'success',
         {
-        action: { label: 'Open monitor', onClick: () => navigate(`/runs/${response.run_id}`) },
-      });
+          action: { label: 'Open monitor', onClick: () => navigate(`/runs/${response.run_id}`) },
+        },
+      );
       await refreshActiveRun();
       navigate(`/runs/${response.run_id}`);
     } catch (error) {
@@ -88,12 +89,12 @@ export function SetupScreen() {
         pushToast(message, 'error');
       }
     } finally {
-      setLaunching(null);
+      setLaunching(false);
     }
   };
 
   const handleQuickSolve = async () => {
-    if (quickSolving || launching !== null) return;
+    if (quickSolving || launching) return;
     setQuickSolving(true);
     setLaunchError(null);
     setLaunchIssues([]);
@@ -117,23 +118,26 @@ export function SetupScreen() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableTarget(event.target) || hasOpenDialog()) return;
       if (event.altKey && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
         event.preventDefault();
         if (event.key === 'ArrowRight') go(nextStep());
         else go(prevStep());
         return;
       }
-      // Ctrl/Cmd+Enter launches the ready draft from any setup step, not just Review.
+      // Ctrl/Cmd+Enter launches the ready draft from any Setup step, not just Review.
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-        if (validation?.ready && launching === null && !quickSolving) {
+        if (validation?.ready && !launching && !quickSolving) {
           event.preventDefault();
-          void handleLaunch(false);
+          void handleLaunch();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+    // handleLaunch/go are derived from these values; rebinding per change keeps the closure current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, validation?.ready, launching, quickSolving, draft, workspaceId, navigate]);
 
   const openSavePreset = () => {
     setPresetModalOpen(true);

@@ -28,23 +28,14 @@ Other software is required for PXRD data indexing and intensity extraction via P
 Once all data is prepared, _GALLOP_ can be used via a convenient browser-based GUI or as part of a Python program.
 
 
-#### Video showing browser interface in use
-A video showing _GALLOP_ solving CT-DMF2 (42 degrees of freedom) in real time via the _GALLOP_ browser-based interface is available in this short [YouTube video](https://www.youtube.com/watch?v=n0aovGUS4JU).
-
 ------------------------------
 ## **Try _GALLOP_ on a free cloud GPU**
-You will need a Google/Kaggle account to run the notebooks linked below. These notebooks will allow you to try _GALLOP_ for free, via your browser. You will not need to download or install anything to your computer, and you do not require local GPU hardware in order to run these notebooks.
+You will need a Google/Kaggle account to run the notebooks linked below. These notebooks allow you to try the _GALLOP_ Python interface for free without installing anything locally or needing local GPU hardware. The current browser UI (`gallop-ui`) is a local FastAPI/React application; see [ui/README.md](ui/README.md) for installation and usage.
 
 | Notebook | Description |
 |---------|--------|
-|[Colab - Browser interface](https://colab.research.google.com/drive/1z84w8CMLj9xHhFYrDrL3B0O5aY0QAMRN?usp=sharing) *| Try the _GALLOP_ browser interface |
-|[Kaggle - Browser interface](https://www.kaggle.com/mspillman/gallop-browser-interface-example) *| Try the _GALLOP_ browser interface (in general, kaggle offers faster GPUs than colab for free use) |
 |[Colab - Python mode](https://colab.research.google.com/drive/1P4VHNtDGuxNztYP17CiIyhgwEHBHHbrL?usp=sharing) | Try _GALLOP_ as part of a Python program |
 |[Kaggle - Python mode](https://www.kaggle.com/mspillman/gallop-python-mode-example) | Try _GALLOP_ as part of a Python program (in general, kaggle offers faster GPUs than colab for free use) |
-
-\* To use the browser interface notebook, you will also need an ngrok authentication key, which can be obtained for free [here](https://ngrok.com/).
-
-An overview of using the browser interface can be found in [this blog post](https://mspillman.github.io/blog/posts/2021-11-02-solving-structures-with-gallop-browser-interface.html).
 
 An overview of how to use the Python interface can be found in [this blog post](https://mspillman.github.io/blog/posts/2021-11-03-solving-structures-with-gallop-python-api.html).
 
@@ -136,24 +127,14 @@ Other programs can in principle be used to produce Z-matrices suitable for _GALL
 
 ### **Run _GALLOP_ via the browser interface**
 
-#### **Cloud operation:**
-Use this [Colab Notebook to try the _GALLOP_ browser interface for free](https://colab.research.google.com/drive/1z84w8CMLj9xHhFYrDrL3B0O5aY0QAMRN?usp=sharing).
-You will need a Google account to run the notebook, and an ngrok authentication key, which can be obtained for free at https://ngrok.com/
-Save a copy of the notebook to your own Google drive for easy access in the future.
 #### **Local operation:**
-Once _GALLOP_ has been installed successfully, Windows users can simply double click on the supplied ```run-gallop.bat``` file to automatically run the below command:
+Once _GALLOP_ has been installed successfully, Windows users can double click on the supplied ```run-gallop.bat``` file, or start the browser interface from a terminal with:
 ```
 gallop-ui
 ```
- Alternatively, those using Anaconda should open the Anaconda prompt and start the browser interface by typing:
-```
-gallop-ui
-```
+This starts a local FastAPI server on `127.0.0.1` and opens the browser UI unless `--no-browser` is given. The browser is only opened automatically for loopback hosts; remote access is documented in [ui/README.md](ui/README.md) (SSH tunnel recommended; token authentication for non-loopback binding is not implemented).
 
-A browser window will be opened displaying the _GALLOP_ interface:
-
-
-![GALLOP browser interface](https://raw.githubusercontent.com/mspillman/gallop/main/screenshot.png)
+See **[ui/README.md](ui/README.md)** for the current interface guide, screens, workspace layout, command-line flags, development setup and remote-access notes.
 
 ### **Run _GALLOP_ via Python scripts / Jupyter notebooks**
 

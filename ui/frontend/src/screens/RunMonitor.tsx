@@ -23,7 +23,9 @@ import { IterationsTable } from '../components/IterationsTable';
 import type { LocalProgress, ResourceStats, RunSnapshot } from '../types';
 import {
   ACTIVE_STATUSES,
+  applyOutOfMemoryReductions,
   classNames,
+  deepClone,
   formatBytes,
   formatChi,
   formatCompact,
@@ -756,30 +758,31 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
     setDuplicating(true);
     try {
       const result = await api.duplicateRun(snapshot.id);
-      if (result.workspace_id !== workspaceId) {
-        setWorkspaceId(result.workspace_id);
-        pushToast(`Duplicated into workspace ${result.workspace_id}.`, 'success');
+      const targetWorkspace = result.workspace_id;
+      const targetDraft = deepClone(result.draft.draft);
+      if (reduced) applyOutOfMemoryReductions(targetDraft);
+      let savedEnvelope = result.draft;
+      if (reduced) {
+        savedEnvelope = await api.putDraft(targetWorkspace, targetDraft, result.draft.version);
+      }
+      if (targetWorkspace !== workspaceId) {
+        setWorkspaceId(targetWorkspace);
+        pushToast(
+          reduced
+            ? `Duplicated into workspace ${targetWorkspace} with reduced load — particles halved, reflection percentage halved and capped at 50%, memory warm-up enabled (Expert setting). Review before launching.`
+            : `Duplicated into workspace ${targetWorkspace}.`,
+          reduced ? 'info' : 'success',
+        );
         navigate('/setup/settings');
         return;
       }
-      await applyDraft(result.draft);
-      if (reduced) {
-        updateDraft((next) => {
-          const pso = next.settings.pso ?? {};
-          pso.swarm_size = Math.max(1, Math.floor(Number(pso.swarm_size ?? 1) / 2));
-          const calculation = next.settings.calculation ?? {};
-          calculation.reflection_percentage = Math.max(
-            1,
-            Math.min(50, Number(calculation.reflection_percentage ?? 100)),
-          );
-          next.settings.pso = pso;
-          next.settings.calculation = calculation;
-          next.launch.memory_opt = true;
-        });
-        pushToast('Duplicated with suggested reduced load — review the highlighted changes before launching.', 'info');
-      } else {
-        pushToast('Duplicated run into a new editable draft.', 'success');
-      }
+      await applyDraft(savedEnvelope);
+      pushToast(
+        reduced
+          ? 'Duplicated with reduced load — particles halved, reflection percentage halved and capped at 50%, memory warm-up enabled (Expert setting). Review the changed settings before launching.'
+          : 'Duplicated run into a new editable draft.',
+        reduced ? 'info' : 'success',
+      );
       navigate('/setup/settings');
     } catch (error) {
       pushToast(error instanceof ApiError ? error.message : 'Could not duplicate the run.', 'error');
@@ -791,8 +794,13 @@ export function RunMonitorScreen({ runId }: { runId: string }) {
   const handleRerun = async () => {
     if (!snapshot) return;
     try {
-      const response = await api.rerun(snapshot.id, false);
-      pushToast('Started a new run from the stored snapshot.', 'success');
+      const response = await api.rerun(snapshot.id);
+      pushToast(
+        response.queued
+          ? 'Queued a new run behind the active run from the stored snapshot.'
+          : 'Started a new run from the stored snapshot.',
+        'success',
+      );
       await refreshActiveRun();
       navigate(`/runs/${response.run_id}`);
     } catch (error) {

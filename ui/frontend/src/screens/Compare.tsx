@@ -25,6 +25,7 @@ import {
   formatNumber,
   formatValue,
   isActiveStatus,
+  MAX_COMPARE_RUNS,
 } from '../utils';
 
 const RUN_COLORS = ['var(--chart-observed)', 'var(--chart-calculated)', 'var(--chart-run-3)', 'var(--chart-run-4)'];
@@ -82,6 +83,13 @@ export function CompareScreen() {
   const loadCompare = useCallback(async (ids: string[]) => {
     if (ids.length < 2) {
       setCompare(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    if (ids.length > MAX_COMPARE_RUNS) {
+      setCompare(null);
+      setError(`Compare supports between 2 and ${MAX_COMPARE_RUNS} runs. Remove runs to continue.`);
       setLoading(false);
       return;
     }
@@ -107,7 +115,7 @@ export function CompareScreen() {
   }, [selectedIds, loadCompare]);
 
   const addRun = (id: string) => {
-    if (!id || selectedIds.includes(id)) return;
+    if (!id || selectedIds.includes(id) || selectedIds.length >= MAX_COMPARE_RUNS) return;
     const next = [...selectedIds, id];
     setSelectedIds(next);
     syncUrl(next);
@@ -125,6 +133,7 @@ export function CompareScreen() {
     syncUrl([]);
   };
 
+  const atCompareLimit = selectedIds.length >= MAX_COMPARE_RUNS;
   const availableToAdd = (allRuns ?? []).filter((run) => !selectedIds.includes(run.id));
   const runNames = new Map((allRuns ?? []).map((run) => [run.id, run.name]));
 
@@ -139,8 +148,8 @@ export function CompareScreen() {
         <div>
           <h1>Compare runs</h1>
           <p className="screen-sub">
-            Compare two or more runs across metrics, settings diffs, convergence and structures. Different inputs are allowed
-            for settings/performance review with a clear notice.
+            Compare two to four runs across metrics, settings diffs, convergence and structures. Different inputs are
+            allowed for settings/performance review with a clear notice.
           </p>
         </div>
         <div className="head-actions wrap">
@@ -149,12 +158,15 @@ export function CompareScreen() {
               aria-label="Add run to comparison"
               value=""
               onChange={(value) => addRun(value)}
-              disabled={availableToAdd.length === 0}
+              disabled={availableToAdd.length === 0 || atCompareLimit}
               options={[
                 {
                   value: '',
-                  label:
-                    availableToAdd.length === 0 ? 'No more runs available' : 'Add a run…',
+                  label: atCompareLimit
+                    ? `Maximum ${MAX_COMPARE_RUNS} runs selected`
+                    : availableToAdd.length === 0
+                      ? 'No more runs available'
+                      : 'Add a run…',
                 },
                 ...availableToAdd.map((run) => ({
                   value: run.id,
@@ -260,8 +272,8 @@ export function CompareScreen() {
                     { key: 'status', label: 'Status', format: (v: any) => v },
                     { key: 'best_chisqd', label: 'Best χ²', numeric: true, format: (v: any) => formatChi(v) },
                     { key: 'best_chisqd_with_h', label: 'Best χ² with H', numeric: true, format: (v: any) => formatChi(v) },
-                    { key: 'profile_chisqd', label: 'Profile χ²', numeric: true, format: (v: any) => (v != null ? formatNumber(v, 2) : '—') },
-                    { key: 'profile_ratio', label: 'Ratio to Pawley', numeric: true, format: (v: any) => (v != null ? formatNumber(v, 2) : '—') },
+                    { key: 'profile_chisqd', label: 'Profile χ² (DASH only)', numeric: true, format: (v: any) => (v != null ? formatNumber(v, 2) : '—') },
+                    { key: 'profile_ratio', label: 'Ratio to Pawley (DASH only)', numeric: true, format: (v: any) => (v != null ? formatNumber(v, 2) : '—') },
                     { key: 'elapsed_seconds', label: 'Elapsed', numeric: true, format: (v: any) => formatDuration(v) },
                     { key: 'iterations_completed', label: 'Iterations completed', numeric: true, format: (v: any) => String(v ?? '—') },
                     { key: 'total_particles', label: 'Total particles', numeric: true, format: (v: any) => formatCompact(v) },
@@ -420,12 +432,19 @@ export function CompareScreen() {
               </Banner>
             ) : compare.runs.every((run) => run.program === 'DASH') ? (
               <Banner severity="info" title="Profile overlay not yet available">
-                The metrics table compares χ² profile and ratio to Pawley for each run. A synced multi-run profile
-                overlay is deferred; open each run's Results › Profile for its full observed/calculated profile.
+                The metrics table compares profile χ² and ratio to Pawley (DASH-only) for each run. A synced multi-run
+                profile overlay is deferred; open each run's Results › Profile for its full observed/calculated profile.
+              </Banner>
+            ) : compare.runs.every((run) => run.program === 'DASH' || run.program === 'GSAS-II') ? (
+              <Banner severity="info" title="Multi-run profile overlay deferred">
+                Profile χ² optimisation and ratio to Pawley are DASH-only. Open each run's Results › Profile for its own
+                profile: observed vs calculated DASH profiles, or the static profile extracted from a GSAS-II .gpx
+                input.
               </Banner>
             ) : (
-              <Banner severity="info" title="Profile plots unavailable">
-                Profile χ² and plots are available for DASH data only; at least one selected run used another program.
+              <Banner severity="info" title="Profile views not available for every program">
+                Profile views are available for DASH data and GSAS-II projects; at least one selected run used another
+                program. Open each DASH or GSAS-II run's Results › Profile individually.
               </Banner>
             )}
           </Card>

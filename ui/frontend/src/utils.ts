@@ -1,4 +1,4 @@
-import type { Draft, Issue, Program, RunStatus, SettingsFieldMeta } from './types';
+import type { Draft, FileRef, Issue, LaunchOptions, Program, RunStatus, SettingsFieldMeta } from './types';
 
 export function deepClone<T>(value: T): T {
   return structuredClone(value);
@@ -301,4 +301,106 @@ export function formatSpaceGroupSetting(structure: {
   if (structure.space_group_number) parts.push(`No. ${structure.space_group_number}`);
   if (structure.space_group_setting) parts.push(`setting ${structure.space_group_setting}`);
   return { symbol, detail: parts.join(' · ') };
+}
+
+export const MAX_COMPARE_RUNS = 4;
+
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const element = target as {
+    tagName?: string;
+    isContentEditable?: boolean;
+    closest?: (selector: string) => Element | null;
+  };
+  const tag = element.tagName?.toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (element.isContentEditable) return true;
+  return typeof element.closest === 'function' && Boolean(element.closest('[contenteditable="true"]'));
+}
+
+export function hasOpenDialog(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+}
+
+export const GSAS_PICKLE_ACK_PREFIX = 'gsas_pickle';
+
+export function isGsasGpxFile(file: FileRef): boolean {
+  return file.kind === 'gsas_gpx_pickle';
+}
+
+export function gsasGpxFiles(files: FileRef[]): FileRef[] {
+  return files.filter(isGsasGpxFile);
+}
+
+export function gsasPickleAckToken(sha256: string): string {
+  return `${GSAS_PICKLE_ACK_PREFIX}:${sha256}`;
+}
+
+export function isGsasPickleAckToken(token: string): boolean {
+  return token === GSAS_PICKLE_ACK_PREFIX || token.startsWith(`${GSAS_PICKLE_ACK_PREFIX}:`);
+}
+
+export function gsasPickleAckTokens(files: FileRef[]): string[] {
+  return Array.from(new Set(gsasGpxFiles(files).map((file) => gsasPickleAckToken(file.sha256))));
+}
+
+export function isGsasPickleAcknowledged(acknowledgements: string[], files: FileRef[]): boolean {
+  const tokens = gsasPickleAckTokens(files);
+  return tokens.length > 0 && tokens.every((token) => acknowledgements.includes(token));
+}
+
+export function setGsasPickleAcknowledgement(
+  acknowledgements: string[],
+  files: FileRef[],
+  checked: boolean,
+): string[] {
+  const retained = acknowledgements.filter((token) => !isGsasPickleAckToken(token));
+  if (!checked) return retained;
+  return Array.from(new Set([...retained, ...gsasPickleAckTokens(files)]));
+}
+
+export function pruneGsasPickleAcknowledgements(acknowledgements: string[], files: FileRef[]): string[] {
+  const current = new Set(gsasPickleAckTokens(files));
+  return acknowledgements.filter((token) => !isGsasPickleAckToken(token) || current.has(token));
+}
+
+export const LAUNCH_OPTION_KEYS: (keyof LaunchOptions)[] = [
+  'structure_name',
+  'profile',
+  'step',
+  'save_trajectories',
+  'memory_opt',
+];
+
+export function launchOptionChanges(
+  presetLaunch: Partial<LaunchOptions> | null | undefined,
+  launchDefaults: Partial<LaunchOptions> | null | undefined,
+): (keyof LaunchOptions)[] {
+  const defaults = launchDefaults ?? {};
+  return LAUNCH_OPTION_KEYS.filter((key) => {
+    const presetValue = presetLaunch?.[key];
+    if (key === 'structure_name' && !presetValue) return false;
+    return !valuesEqual(presetValue, defaults[key]);
+  });
+}
+
+export function mergeLaunchOptions<T extends LaunchOptions>(
+  current: T,
+  presetLaunch: Partial<LaunchOptions> | null | undefined,
+  launchDefaults: Partial<LaunchOptions> | null | undefined,
+): T {
+  const next = deepClone(current) as Record<string, any>;
+  for (const key of launchOptionChanges(presetLaunch, launchDefaults)) {
+    next[key] = deepClone((presetLaunch as Record<string, any>)[key]);
+  }
+  return next as T;
+}
+
+export function applyOutOfMemoryReductions(draft: Draft): void {
+  const pso = (draft.settings.pso ??= {});
+  pso.swarm_size = Math.max(1, Math.floor(Number(pso.swarm_size ?? 1) / 2));
+  const calculation = (draft.settings.calculation ??= {});
+  const currentReflections = Number(calculation.reflection_percentage ?? 100);
+  calculation.reflection_percentage = Number(Math.max(1, Math.min(currentReflections * 0.5, 50)).toFixed(2));
+  draft.launch.memory_opt = true;
 }

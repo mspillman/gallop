@@ -23,6 +23,8 @@ import {
   formatCompact,
   formatValue,
   getPath,
+  mergeLaunchOptions,
+  launchOptionChanges,
   setPath,
   valuesEqual,
 } from '../../utils';
@@ -40,6 +42,14 @@ function readDetailLevel(): DetailLevel {
   }
   return 'standard';
 }
+
+const LAUNCH_OPTION_LABELS: Record<string, string> = {
+  structure_name: 'Structure name',
+  profile: 'Profile χ² optimisation',
+  step: 'Profile step size',
+  save_trajectories: 'Save trajectory animation',
+  memory_opt: 'Memory warm-up',
+};
 
 function fieldError(issues: Issue[], path: string): { error?: string; warning?: string } {
   const matches = issues.filter(
@@ -173,7 +183,9 @@ export function SettingsStep({
       );
     }
     if (meta.kind === 'enum' || meta.kind === 'nullable_enum') {
-      const rawOptions = meta.options ?? [];
+      const rawOptions = (meta.options ?? []).filter(
+        (option) => !(path === 'optimiser.learning_rate_schedule' && option === 'array'),
+      );
       const selectValue = value == null ? '' : String(value);
       const optionLabel = (option: string | null) => {
         if (option == null) return 'Auto (inherit)';
@@ -187,6 +199,9 @@ export function SettingsStep({
           };
           return labels[option] ?? option;
         }
+        if (path === 'optimiser.learning_rate_schedule' && option === 'array') {
+          return 'array (internal only)';
+        }
         return String(option);
       };
       const selectOptions =
@@ -196,6 +211,9 @@ export function SettingsStep({
               label: optionLabel(option),
             }))
           : rawOptions.map((option) => ({ value: String(option), label: optionLabel(option) }));
+      if (path === 'optimiser.learning_rate_schedule' && selectValue === 'array') {
+        selectOptions.push({ value: 'array', label: optionLabel('array') });
+      }
       return (
         <Field key={path} label={label} htmlFor={id} hint={fullHint} error={error} changed={changed} unit={meta.unit} expert={meta.level === 'expert'}>
           <SelectInput
@@ -321,6 +339,13 @@ export function SettingsStep({
   const backendPreview = preview;
   const totalParticles = Number(settings.pso?.n_swarms ?? 0) * Number(settings.pso?.swarm_size ?? 0);
   const totalIterations = Number(settings.run?.n_GALLOP_runs ?? 0) * Number(settings.run?.n_GALLOP_iters ?? 0);
+  const memoryOptChanged = !valuesEqual(
+    Boolean(draft.launch.memory_opt),
+    Boolean(schema?.launch_defaults?.memory_opt),
+  );
+  const previewLaunchKeys = previewPreset
+    ? launchOptionChanges(previewPreset.launch, schema?.launch_defaults)
+    : [];
 
   const setDevice = (nextDevice: string) => {
     updateDraft((next) => {
@@ -354,7 +379,7 @@ export function SettingsStep({
     const previousPreset = draft.preset_id ?? null;
     updateDraft((next) => {
       next.settings = deepClone(preset.settings);
-      next.launch = { ...next.launch, ...deepClone(preset.launch) };
+      next.launch = mergeLaunchOptions(next.launch, preset.launch, schema?.launch_defaults);
       next.preset_id = preset.id;
     });
     setPreviewPreset(null);
@@ -522,16 +547,19 @@ export function SettingsStep({
           title="Hardware & backend"
           subtitle="Device selection is validated against this host before launch; the resolved preview uses the same capability predicates as Runner."
           actions={
-            (sectionChanged('run').length > 0 || draft.launch.memory_opt) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="refresh"
-                onClick={() => resetPaths(['run.device', 'run.particle_division'], ['memory_opt'])}
-              >
-                Reset hardware
-              </Button>
-            )
+            <>
+              {memoryOptChanged && <Badge tone="primary">Memory warm-up on</Badge>}
+              {(sectionChanged('run').length > 0 || draft.launch.memory_opt) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="refresh"
+                  onClick={() => resetPaths(['run.device', 'run.particle_division'], ['memory_opt'])}
+                >
+                  Reset hardware
+                </Button>
+              )}
+            </>
           }
         >
           <div className="device-grid" role="radiogroup" aria-label="Device">
@@ -729,6 +757,7 @@ export function SettingsStep({
                 })
               }
               label="Memory-friendly warm-up (expert)"
+              changed={memoryOptChanged}
               description="Best-effort pre-run warm-up: runs one gradient-free particle evaluation before optimisation to reduce start-up memory pressure. Has no effect on backend or compile selection."
             />
           )}
@@ -782,6 +811,31 @@ export function SettingsStep({
               {renderField('optimiser.learning_rate_schedule')}
               {schedule === '1cycle' && renderField('optimiser.n_cooldown')}
               {renderField('optimiser.loss')}
+            </div>
+          )}
+          {schedule === 'array' && (
+            <Banner severity="warning" title="Internal learning-rate schedule in use">
+              <code>array</code> is used internally by the learning-rate finder and is not intended for persisted run
+              settings. Choose <code>1cycle</code>, <code>sqrt</code> or <code>constant</code> before launching.
+            </Banner>
+          )}
+          {['optimiser.torsion_shadowing', 'optimiser.shadow_iters', 'optimiser.Z_prime'].some((path) => {
+            const meta = fieldMap.get(path);
+            return Boolean(meta && visible(path, meta));
+          }) && (
+            <div className="advanced-group expert-group">
+              <div className="advanced-group-title">
+                Optimiser torsion shadowing &amp; legacy parameters <Badge tone="violet">Expert</Badge>
+              </div>
+              <p className="field-hint">
+                Torsion shadowing clones torsion copies during early iterations for multi-formula-unit structures.
+                Defaults are safe; adjust only when diagnosing optimisation behaviour.
+              </p>
+              <div className="form-grid two-col">
+                {renderField('optimiser.torsion_shadowing')}
+                {renderField('optimiser.shadow_iters')}
+                {renderField('optimiser.Z_prime')}
+              </div>
             </div>
           )}
           <div className="profile-options">
@@ -882,10 +936,18 @@ export function SettingsStep({
               <strong className="tabular">{formatCompact(totalParticles)}</strong> = {settings.pso?.n_swarms ?? '—'} swarms ×{' '}
               {settings.pso?.swarm_size ?? '—'} particles
             </span>
-            {Number(settings.pso?.swarm_size ?? 1) % Number(settings.pso?.n_swarms ?? 1) !== 0 && (
-              <Badge tone="warning">Not divisible — swarm sizes may adjust</Badge>
-            )}
           </div>
+          {level !== 'standard' && (
+            <div className="advanced-group">
+              <div className="advanced-group-title">Particle count selection</div>
+              <div className="form-grid two-col">
+                {renderField('pso.particle_count_mode')}
+                {renderField('pso.auto_max_particles')}
+                {renderField('pso.auto_memory_fraction')}
+                {renderField('pso.auto_probe_seconds')}
+              </div>
+            </div>
+          )}
           {level !== 'standard' && (
             <div className="advanced-group">
               <div className="advanced-group-title">Communication & restarts</div>
@@ -970,6 +1032,8 @@ export function SettingsStep({
               {renderField('backend.geometry_backend')}
               {renderField('backend.intensities_backend')}
               {renderField('backend.triton_block_s')}
+              {renderField('backend.triton_block_mode')}
+              {renderField('backend.intensity_triton_blocks')}
               {renderField('backend.allow_compile')}
               {renderField('backend.compile_mode')}
             </div>
@@ -1013,15 +1077,19 @@ export function SettingsStep({
                 presets.
               </Banner>
             )}
-            {previewPreset.launch.memory_opt !== Boolean(draft.launch.memory_opt) ||
-            previewPreset.launch.save_trajectories !== Boolean(draft.launch.save_trajectories) ||
-            previewPreset.launch.profile !== Boolean(draft.launch.profile) ? (
+            {previewLaunchKeys.length > 0 && (
               <Banner severity="info" title="Launch options included">
-                Profile {previewPreset.launch.profile ? 'on' : 'off'} · trajectory animation{' '}
-                {previewPreset.launch.save_trajectories ? 'on' : 'off'} · memory warm-up{' '}
-                {previewPreset.launch.memory_opt ? 'on' : 'off'} · profile step {previewPreset.launch.step}.
+                <ul className="plain-list">
+                  {previewLaunchKeys.map((key) => (
+                    <li key={key}>
+                      <strong>{LAUNCH_OPTION_LABELS[key] ?? key}</strong>:{' '}
+                      {formatValue((draft.launch as Record<string, any>)[key])} →{' '}
+                      {formatValue((previewPreset.launch as Record<string, any>)[key])}
+                    </li>
+                  ))}
+                </ul>
               </Banner>
-            ) : null}
+            )}
             {presetDiff(previewPreset).length === 0 ? (
               <Banner severity="info" title="Matches library defaults">
                 This preset does not change any settings from Default.json.
@@ -1056,7 +1124,9 @@ export function SettingsStep({
               </div>
             )}
             <p className="field-hint">
-              Applying replaces the draft run settings and launch options. Use Undo in the toast to revert immediately.
+              Applying replaces the draft run settings and applies only launch options that differ from library
+              defaults; your structure name is kept unless the preset sets one. Use Undo in the toast to revert
+              immediately.
             </p>
           </div>
         )}

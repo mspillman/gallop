@@ -161,3 +161,47 @@ describe('App navigation and draft run actions', () => {
     expect(window.location.pathname).toBe('/setup/data');
   });
 });
+
+describe('workspace modal and shortcut guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => cleanup());
+
+  it('keeps focus in the workspace name field while typing across App re-renders', async () => {
+    await renderApp('/');
+    fireEvent.click(await screen.findByRole('button', { name: 'Create a new workspace' }));
+    const input = (await screen.findByLabelText('Workspace name')) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(input));
+
+    fireEvent.change(input, { target: { value: 'Test' } });
+    expect(input.value).toBe('Test');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('ignores Setup launch shortcuts while typing or when a dialog is open', async () => {
+    mocks.api.launchRun.mockResolvedValue({ run_id: 'run-1', status: 'queued', queued: false });
+    await renderApp('/setup/structure');
+    const input = await screen.findByLabelText('Structure name');
+
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(mocks.api.launchRun).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.keyDown(dialog, { key: 'Enter', ctrlKey: true });
+    expect(mocks.api.launchRun).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(mocks.api.launchRun).toHaveBeenCalledWith('ws-1', draft));
+  });
+
+  it('does not redirect removed library routes', async () => {
+    await renderApp('/library/settings');
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/library/settings');
+  });
+});

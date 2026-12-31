@@ -24,6 +24,7 @@ import {
   formatChi,
   formatDateTime,
   formatDuration,
+  MAX_COMPARE_RUNS,
 } from '../utils';
 import { RunMonitorScreen } from './RunMonitor';
 
@@ -370,8 +371,13 @@ function RunsIndex() {
 
   const handleRerun = async (run: RunSnapshot) => {
     try {
-      const response = await api.rerun(run.id, false);
-      pushToast('Started a new run from the stored snapshot.', 'success');
+      const response = await api.rerun(run.id);
+      pushToast(
+        response.queued
+          ? 'Queued a new run behind the active run from the stored snapshot.'
+          : 'Started a new run from the stored snapshot.',
+        'success',
+      );
       await refreshActiveRun();
       navigate(`/runs/${response.run_id}`);
     } catch (err) {
@@ -435,14 +441,16 @@ function RunsIndex() {
               size="sm"
               variant="primary"
               icon="compare"
-              disabled={selected.length < 2}
+              disabled={selected.length < 2 || selected.length > MAX_COMPARE_RUNS}
               onClick={() => navigate(`/compare?ids=${selected.join(',')}`)}
             >
               {selected.length === 0
                 ? 'Select items to compare'
                 : selected.length === 1
                   ? 'Select at least 2 runs'
-                  : `Compare ${selected.length} runs`}
+                  : selected.length > MAX_COMPARE_RUNS
+                    ? `Select 2–${MAX_COMPARE_RUNS} runs`
+                    : `Compare ${selected.length} runs`}
             </Button>
             <Button
               size="sm"
@@ -476,7 +484,8 @@ function RunsIndex() {
                 }
               >
                 Launch a run from Setup; while it executes you can navigate anywhere in the app, refresh the page, or
-                queue another run. One compute worker runs at a time by default.
+                launch another run. Only one run computes at a time; additional launches queue automatically behind
+                the active run.
               </EmptyState>
             </Card>
           ) : (

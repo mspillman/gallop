@@ -133,6 +133,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const toastCounter = useRef(1);
   const validationSeq = useRef(0);
   const validatedDraftRef = useRef<Draft | null>(null);
+  const draftWorkspaceRef = useRef<string | null>(null);
+  const workspaceLoadSeq = useRef(0);
+  const workspaceSwitchSeq = useRef(0);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((current) => current.filter((item) => item.id !== id));
@@ -179,6 +182,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setValidation(result);
   }, []);
 
+  const invalidateValidation = useCallback(() => {
+    validationSeq.current += 1;
+    validatedDraftRef.current = null;
+    setValidating(false);
+  }, []);
+
   const validateDraft = useCallback(
     async (ws: string, current: Draft) => {
       const seq = validationSeq.current + 1;
@@ -186,12 +195,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setValidating(true);
       try {
         const result = await api.validate(ws, current);
-        if (validationSeq.current === seq) {
+        if (validationSeq.current === seq && workspaceIdRef.current === ws) {
           validatedDraftRef.current = current;
           applyValidation(result);
         }
       } catch (error) {
-        if (validationSeq.current === seq) {
+        if (validationSeq.current === seq && workspaceIdRef.current === ws) {
           const message = error instanceof Error ? error.message : 'Validation failed';
           applyValidation({
             ready: false,
@@ -226,6 +235,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const loadWorkspace = useCallback(
     async (id: string) => {
+      const loadSeq = workspaceLoadSeq.current + 1;
+      workspaceLoadSeq.current = loadSeq;
       if (saveTimer.current !== null) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;
@@ -234,19 +245,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(validateTimer.current);
         validateTimer.current = null;
       }
-      validatedDraftRef.current = null;
+      invalidateValidation();
       setSavingState('idle');
       setSaveError(null);
       setSaveIssues([]);
       setConflict(null);
+      if (draftWorkspaceRef.current !== id) {
+        draftWorkspaceRef.current = null;
+        setDraftBoth(null);
+        setVersionBoth(null);
+        setValidation(null);
+        setWorkspace(null);
+      }
       const [overview, envelope] = await Promise.all([api.getWorkspace(id), api.getDraft(id)]);
+      if (workspaceLoadSeq.current !== loadSeq || workspaceIdRef.current !== id) return;
+      draftWorkspaceRef.current = id;
       setWorkspace(overview);
       setDraftBoth(envelope.draft);
       setVersionBoth(envelope.version);
       setSavingState('saved');
       await validateDraft(id, envelope.draft);
     },
-    [setDraftBoth, setVersionBoth, validateDraft],
+    [invalidateValidation, setDraftBoth, setVersionBoth, validateDraft],
   );
 
   // Bootstrap system/schema/examples/presets/workspaces.
@@ -335,7 +355,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
     const currentDraft = draftRef.current;
     const ws = workspaceIdRef.current;
-    if (!currentDraft || !ws) return;
+    if (!currentDraft || !ws || draftWorkspaceRef.current !== ws) return;
     setSavingState('saving');
     try {
       const envelope = await api.putDraft(ws, currentDraft, versionRef.current);
@@ -387,17 +407,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     (mutator: (draft: Draft) => void) => {
       const current = draftRef.current;
       if (!current) return;
+      if (draftWorkspaceRef.current !== workspaceIdRef.current) return;
       const next = deepClone(current);
       mutator(next);
       draftRef.current = next;
       setDraft(next);
-      validatedDraftRef.current = null;
+      invalidateValidation();
       setSavingState('saving');
       scheduleSave();
       const ws = workspaceIdRef.current;
       if (ws) scheduleValidation(ws, next);
     },
-    [scheduleSave, scheduleValidation],
+    [invalidateValidation, scheduleSave, scheduleValidation],
   );
 
   const applyDraft = useCallback(
@@ -410,19 +431,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(validateTimer.current);
         validateTimer.current = null;
       }
-      validatedDraftRef.current = null;
+      invalidateValidation();
       setConflict(null);
       setSaveError(null);
       setSaveIssues([]);
+      const ws = workspaceIdRef.current;
+      draftWorkspaceRef.current = ws;
       setDraftBoth(envelope.draft);
       setVersionBoth(envelope.version);
       setSavingState('saved');
-      const ws = workspaceIdRef.current;
       if (ws && options?.validate !== false) {
         await validateDraft(ws, envelope.draft);
       }
     },
-    [setDraftBoth, setVersionBoth, validateDraft],
+    [invalidateValidation, setDraftBoth, setVersionBoth, validateDraft],
   );
 
   const loadExample = useCallback(
@@ -438,8 +460,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         validateTimer.current = null;
       }
       const envelope = await api.loadExample(ws, exampleId);
+      if (workspaceIdRef.current !== ws) return;
       await applyDraft(envelope);
+      if (workspaceIdRef.current !== ws) return;
       const overview = await api.getWorkspace(ws);
+      if (workspaceIdRef.current !== ws) return;
       setWorkspace(overview);
       const name = examples.find((item) => item.id === exampleId)?.name ?? 'Example';
       pushToast(`Loaded ${name} into the workspace draft run.`, 'success');
@@ -458,13 +483,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       let targetDraft = draftRef.current;
       if (exampleId) {
         const envelope = await api.loadExample(ws, exampleId);
+        if (workspaceIdRef.current !== ws) throw new Error('Workspace changed before launch.');
         targetDraft = envelope.draft;
         await applyDraft(envelope, { validate: false });
         const overview = await api.getWorkspace(ws);
+        if (workspaceIdRef.current !== ws) throw new Error('Workspace changed before launch.');
         setWorkspace(overview);
       }
       if (!targetDraft) throw new Error('There is no draft run to launch yet.');
       const result = await api.validate(ws, targetDraft);
+      if (workspaceIdRef.current !== ws) throw new Error('Workspace changed before launch.');
       applyValidation(result);
       const blocking = result.issues.filter(
         (issue) => issue.severity === 'error' || issue.requires_ack,
@@ -474,7 +502,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           'This draft run is not ready to launch — resolve the blocking issues in Setup first.',
         );
       }
-      const response = await api.launchRun(ws, false, targetDraft);
+      const response = await api.launchRun(ws, targetDraft);
       await refreshActiveRun();
       pushToast('Run launched with default settings.', 'success');
       return response.run_id;
@@ -506,6 +534,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
     try {
       const envelope = await api.putDraft(ws, fresh, versionRef.current);
+      if (workspaceIdRef.current !== ws) return false;
       await applyDraft(envelope);
       pushToast('Started a fresh draft run with library defaults.', 'info');
       return true;
@@ -523,13 +552,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const setWorkspaceId = useCallback(
     (id: string) => {
-      if (id === workspaceIdRef.current) return;
+      if (id === workspaceIdRef.current) {
+        // Cancel any pending switch away from the current workspace.
+        workspaceSwitchSeq.current += 1;
+        return;
+      }
+      const switchSeq = workspaceSwitchSeq.current + 1;
+      workspaceSwitchSeq.current = switchSeq;
       void (async () => {
         try {
           await flushSave();
         } catch {
           /* flushSave handles its own errors */
         }
+        if (workspaceSwitchSeq.current !== switchSeq) return;
         if (id === workspaceIdRef.current) return;
         if (saveTimer.current !== null) {
           window.clearTimeout(saveTimer.current);
@@ -556,6 +592,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const createWorkspace = useCallback(
     async (name: string) => {
+      const switchSeq = workspaceSwitchSeq.current + 1;
+      workspaceSwitchSeq.current = switchSeq;
       const created = await api.createWorkspace(name);
       try {
         await flushSave();
@@ -571,6 +609,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         validateTimer.current = null;
       }
       await reloadWorkspaces();
+      if (workspaceSwitchSeq.current !== switchSeq) return created;
       workspaceIdRef.current = created.id;
       setWorkspaceIdState(created.id);
       try {
@@ -601,26 +640,32 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const current = conflict;
     setConflict(null);
     if (current) {
+      invalidateValidation();
+      draftWorkspaceRef.current = ws;
       setDraftBoth(current.draft);
       setVersionBoth(current.version);
       setSavingState('saved');
+      if (ws) void validateDraft(ws, current.draft);
     } else if (ws) {
       void loadWorkspace(ws);
     }
-  }, [conflict, loadWorkspace, setDraftBoth, setVersionBoth]);
+  }, [conflict, invalidateValidation, loadWorkspace, setDraftBoth, setVersionBoth, validateDraft]);
 
   const resolveConflictKeepLocal = useCallback(async () => {
     setConflict(null);
     const ws = workspaceIdRef.current;
     const current = draftRef.current;
-    if (!ws || !current) return;
+    if (!ws || !current || draftWorkspaceRef.current !== ws) return;
     try {
       const latest = await api.getDraft(ws);
+      if (workspaceIdRef.current !== ws) return;
       const envelope = await api.putDraft(ws, current, latest.version);
+      if (workspaceIdRef.current !== ws) return;
       setVersionBoth(envelope.version);
       setSavingState('saved');
       pushToast('Kept local changes and saved over the remote draft run.', 'success');
     } catch (error) {
+      if (workspaceIdRef.current !== ws) return;
       pushToast(error instanceof Error ? error.message : 'Could not save local changes.', 'error');
     }
   }, [pushToast, setVersionBoth]);

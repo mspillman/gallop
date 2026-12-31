@@ -52,9 +52,11 @@ Useful flags: `--host` (default `127.0.0.1`), `--port` (default `8765`),
 `--no-browser`, `--workspace-root <dir>` (default: platform user location, e.g.
 `~/Documents/gallop`). `--no-browser` is useful for remote hosts.
 
-`gallop-ui` starts the local server and opens the browser unless `--no-browser`
-is given. The built frontend assets in `src/gallop/ui/static/` are included in
-the package, so Node is not needed at runtime.
+`gallop-ui` starts the server on `127.0.0.1` and opens the browser unless
+`--no-browser` is given. The browser is only opened for loopback hosts
+(`127.0.0.1`, `localhost`, `::1`); a non-loopback `--host` never opens one. The
+built frontend assets are included in the package as `gallop/ui/static` (source
+checkout: `src/gallop/ui/static`), so Node is not needed at runtime.
 
 ### Frontend development
 
@@ -117,50 +119,64 @@ focus rings.
 
 | Screen | Route | Capabilities |
 |---|---|---|
-| **Start** | `/` | New run and packaged examples, system readiness, recent runs. |
-| **Setup — Data** | `/setup/data` | Program cards for DASH, GSAS-II, TOPAS and SHELX; drag-and-drop and accessible uploads; role table with hashes/sizes; GSAS `.gpx` trust acknowledgement; DASH profile χ² and step; optional `.dbf` role; no same-name overwrite. |
-| **Setup — Structure** | `/setup/structure` | Display name, temperature, Remove-H toggle, H-torsion conflict resolution, live cell/space-group/reflections/resolution/DoF, fragment table and structured restraint editor. |
-| **Setup — Run settings** | `/setup/settings` | Preset cards with diff preview, Standard/Advanced/Expert disclosure, changed-field markers, section reset, run plan, device cards and multi-GPU split, resolved backend preview, optimiser and LR controls, PSO and backend/compile options. |
-| **Setup — Review & launch** | `/setup/review` | Blocking issues, acknowledgements, input hashes, structure snapshot, run plan, hardware/backend notes, warnings, settings diff, save preset, launch or add to queue. |
-| **Runs** | `/runs`, `/runs/:id` | Active/queue and history tabs, search/filter, compare cart, cancel/delete confirmations, rerun, duplicate, archive download, live SSE monitor with reconnect and snapshot fallback, convergence/event timeline, OOM recovery and logs. |
-| **Results** | `/results/:id` | Metric tiles; Structure (vendored 3Dmol.js viewer + text fallback), Convergence, Swarms, Profile, Iterations and Files tabs; provenance drawer with downloads. |
+| **Start** | `/` | New run, packaged examples (open in Setup or solve immediately with defaults), system readiness and recent runs. |
+| **Setup — Data** | `/setup/data` | Program cards for DASH, GSAS-II, TOPAS and SHELX; drag-and-drop and labelled keyboard upload controls; role table with hashes/sizes; content-bound GSAS `.gpx` trust acknowledgement; observed-pattern preview (DASH and GSAS-II) and dataset statistics; optional `.dbf` role; no same-name overwrite. |
+| **Setup — Structure** | `/setup/structure` | Display name, temperature, Remove-H toggle, H-torsion conflict resolution, live cell/space-group and fragment DoF summary, duplicate Z-matrix and structured restraint editor. |
+| **Setup — Run settings** | `/setup/settings` | Preset selector with diff preview modal (including launch-option diffs), Standard/Advanced/Expert disclosure, changed-field markers, section reset, run plan, device cards and multi-GPU split, resolved backend preview, optimiser/LR controls (profile χ² optimisation is DASH-only), particle-count/backend tuning settings, PSO and compile options. |
+| **Setup — Review & launch** | `/setup/review` | Blocking issues, per-file GSAS `.gpx` acknowledgement, input hashes, structure snapshot, run plan, hardware/backend notes, warnings, settings diff, save preset and launch (automatically queues behind an active run). |
+| **Runs** | `/runs`, `/runs/:id` | Active/queue and history tabs, search/filter, compare cart (2–4 runs), cancel/delete confirmations, rerun, duplicate, archive download, live SSE monitor with reconnect and snapshot fallback, convergence/event timeline, OOM recovery and logs. |
+| **Results** | `/results/:id` | Metric tiles; Structure (vendored 3Dmol.js viewer + text fallback), Convergence, Swarms, Profile (DASH profile χ²; static extracted GSAS-II `.gpx` profile), Iterations and Files tabs; provenance drawer with downloads. |
 | **Compare** | `/compare?ids=...` | 2–4 run metrics table, settings diff, convergence overlay, side-by-side structures, compatibility notice and JSON export. |
-| **Library** | `/library/:section` | Built-in and user presets, settings documents, packaged examples and run archives. |
+| **Presets** | `/presets` | Built-in and user presets with apply, export and delete, plus save-current-draft-as-preset. |
 | **Help & Docs** | `/help/:topic` | Offline quickstart, data preparation, restraint guide, searchable settings reference, results guide, troubleshooting and diagnostics. |
 
 ## Backend contracts and API
 
-- **No duplicated science:** the worker builds a `RunRequest` from the run
-  snapshot and calls `Runner(request, reporter=Reporter()).run()`. The server
-  never imports optimiser internals to compute results.
+- **No duplicated optimisation logic:** the spawned worker builds a
+  `RunRequest` from the run snapshot and calls
+  `Runner(request, reporter=Reporter()).run()`. The FastAPI server process only
+  supervises the worker, stores state and serves artifacts; compute, backend
+  selection and series generation stay in the project modules. The
+  memory-friendly warm-up performs a single gradient-free particle evaluation
+  through those project modules before optimisation.
 - **Reporter bridge:** `Runner` callbacks become typed iteration, local
   progress, learning-rate, warning and log events. CIFs and downsampled series
   are written inside the run folder.
-- **Input staging:** uploaded files are content-addressed; validation stages
-  them under the workspace root; run snapshots copy them into the run folder
-  under their original names so existing parsers need no CWD access.
+- **Input staging:** uploaded files are stored under name-and-content-addressed
+  IDs (`sha256(name:content)[:12]`), so identical bytes under two names are
+  stored twice. Validation stages them under the workspace root; run snapshots
+  copy them into the run folder under their original names so existing parsers
+  need no CWD access.
 - **Typed validation boundary:** drafts store raw settings JSON for
   intermediate states; `POST /validate` validates with `RunSettings`, builds a
   parse-only `Crystal`, resolves restraints and returns structured issues.
-- **Run snapshots:** launches copy inputs, write `request.json`,
-  `settings.json` and `manifest.json`, and freeze the run folder.
+- **GSAS-II trust acknowledgement:** acknowledgements are content-bound tokens
+  (`gsas_pickle:<primary_gpx_sha256>`) recorded in draft/snapshot state, so
+  replacing a `.gpx` input requires a fresh acknowledgement.
+- **Run snapshots:** launches copy inputs and write `request.json`,
+  `settings.json` and `snapshot.json`, then freeze the run folder.
+  `manifest.json`, `log.txt` and the archive ZIP are written on finalisation
+  (including startup-interrupted runs).
 - **Lifecycle:** `queued → preparing → learning_rate → running → finalising →
   completed | failed | cancelled | interrupted`. One compute worker is active
-  at a time; startup marks non-terminal runs as interrupted. Cancellation is
-  cooperative with a grace fallback.
+  at a time; launching while a run is active queues the new run automatically.
+  Startup marks non-terminal runs as interrupted and writes their final log and
+  manifest. Cancellation is cooperative with a grace fallback.
 - **Backend preview:** capabilities mirror `Runner._build_metadata` so hardware
   and review screens show requested vs resolved backend, device, compile and
   Triton availability with concrete blocking errors.
 
 API summary under `/api/v1`: health/system resources, settings metadata,
-examples, presets, settings documents/import, workspaces, uploads, examples,
-draft read/write, validation, run launch/list/detail/events/cancel/rerun/
-duplicate/delete, artifacts, convergence/swarm/profile series, structure CIF,
-log and compare. OpenAPI schema: `/api/openapi.json`; docs: `/api/docs`.
+examples, presets, settings documents/import, workspaces (list/create/get/
+delete), uploads (upload/list/delete and duplicate-zmatrix), draft read/write,
+validation, run launch/list/detail/events/cancel/rerun/duplicate/delete,
+artifacts, convergence/swarm/profile series, structure CIF, log and compare.
+OpenAPI schema: `/api/openapi.json`; docs: `/api/docs`.
 
-SSE frames use `id: <n>` and `data: {"id","type","data","timestamp"}`;
-reconnect resumes from `Last-Event-ID` (or `?after=`), with replay for finished
-runs and a heartbeat while idle.
+SSE frames carry `id: <n>` and `data: {"id","type","data","timestamp"}`;
+transient `local.progress` frames carry no `id:`. Reconnect resumes from
+`Last-Event-ID` (or `?after=`), with replay for finished runs and a heartbeat
+while idle.
 
 ### Workspace layout
 
@@ -168,26 +184,26 @@ runs and a heartbeat while idle.
 <workspace-root>/
 ├── workspaces/<workspace-id>/
 │   ├── meta.json
-│   ├── uploads/                 # content-addressed files + index.json
+│   ├── uploads/                 # name+content-addressed files + index.json
 │   ├── draft.json               # versioned draft
 │   └── runs/<run-id>/
 │       ├── inputs/              # original-name snapshot of exact run inputs
 │       ├── request.json
 │       ├── settings.json
-│       ├── manifest.json
+│       ├── snapshot.json
+│       ├── manifest.json        # written at finalisation
 │       ├── log.txt
 │       ├── worker_output.log
 │       ├── outputs/
 │       │   ├── cifs/
-│       │   ├── series/          # swarm_<n>.json, profile_<n>.json, convergence.csv
+│       │   ├── series/          # swarm_<n>.json, profile_<n>.json (or profile_gpx.json), convergence.csv
 │       │   ├── <slug>_best.cif
 │       │   └── <slug>_results_<run-id>.zip
 │       ├── work/                # scratch for optimiser CIF writes
-│       ├── events.jsonl
-│       └── snapshot.json
+│       └── events.jsonl
 └── library/
     ├── presets.json             # user presets
-    └── settings/*.json          # user settings documents
+    └── settings/*.json          # settings documents importable in Setup
 ```
 
 ## Current limits and deferred features
@@ -197,12 +213,18 @@ runs and a heartbeat while idle.
 - Remote-mode token authentication for non-loopback binding is not
   implemented; use an SSH tunnel or trusted network.
 - Legacy `GALLOP_results/<date>/*.zip` archive browsing is not implemented;
-  run archives are listed from run snapshots.
+  archives are downloadable from each terminal run's monitor/Results.
+- Settings-document save/export and a standalone library browser are not
+  exposed in the UI; preset export/apply and settings import (Setup › Import
+  settings) are available.
 - GSAS-II, TOPAS and SHELX file roles and parser wiring exist, but only the
   packaged DASH examples are covered by end-to-end repository tests.
+- Profile χ² optimisation and ratio to Pawley are DASH-only; GSAS-II runs plot
+  the static observed/calculated profile extracted from the input `.gpx`.
 - Multi-run profile overlay is deferred when inputs match; per-run profile tabs
-  are available.
+  are available (DASH profile χ² and GSAS-II static profiles).
+- Compare accepts 2–4 runs; the UI and backend both enforce the limit.
 - Upload size is capped at 50 MB per file.
 - Presets marked illustrative are not domain-approved scientific presets.
-- Frontend types are hand-maintained against the Pydantic contracts with
-  contract tests rather than generated from OpenAPI.
+- Frontend types are hand-maintained against the Pydantic API models rather
+  than generated from OpenAPI.

@@ -483,26 +483,67 @@ export function Tabs({
   ariaLabel: string;
   className?: string;
 }) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const selectTabAt = (index: number) => {
+    const enabled = tabs.filter((tab) => !tab.disabled);
+    if (enabled.length === 0) return;
+    const wrapped = ((index % enabled.length) + enabled.length) % enabled.length;
+    const next = enabled[wrapped];
+    onChange(next.id);
+    window.setTimeout(() => {
+      const button = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []).find(
+        (item) => item.id === `tab-${next.id}`,
+      );
+      button?.focus();
+    }, 0);
+  };
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const enabled = tabs.filter((tab) => !tab.disabled);
+    const currentIndex = enabled.findIndex((tab) => tab.id === value);
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      selectTabAt(currentIndex < 0 ? 0 : currentIndex + 1);
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      selectTabAt(currentIndex < 0 ? enabled.length - 1 : currentIndex - 1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      selectTabAt(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      selectTabAt(enabled.length - 1);
+    }
+  };
   return (
-    <div className={classNames('tabs', className)} role="tablist" aria-label={ariaLabel}>
-      {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          role="tab"
-          id={`tab-${tab.id}`}
-          aria-selected={value === tab.id}
-          aria-controls={`panel-${tab.id}`}
-          disabled={tab.disabled}
-          title={tab.title}
-          className={classNames('tab', value === tab.id && 'is-active')}
-          onClick={() => onChange(tab.id)}
-        >
-          {tab.icon && <Icon name={tab.icon} size={15} />}
-          <span>{tab.label}</span>
-          {tab.count != null && <span className="tab-count">{tab.count}</span>}
-        </button>
-      ))}
+    <div
+      ref={listRef}
+      className={classNames('tabs', className)}
+      role="tablist"
+      aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
+    >
+      {tabs.map((tab) => {
+        const active = value === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`tab-${tab.id}`}
+            aria-selected={active}
+            aria-controls={`panel-${tab.id}`}
+            tabIndex={active ? 0 : -1}
+            disabled={tab.disabled}
+            title={tab.title}
+            className={classNames('tab', active && 'is-active')}
+            onClick={() => onChange(tab.id)}
+          >
+            {tab.icon && <Icon name={tab.icon} size={15} />}
+            <span>{tab.label}</span>
+            {tab.count != null && <span className="tab-count">{tab.count}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -647,36 +688,45 @@ function useFocusTrap(
   onClose: () => void,
   containerRef: React.RefObject<HTMLDivElement | null>,
 ) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  if (open && !wasOpenRef.current && typeof document !== 'undefined') {
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+  }
+  wasOpenRef.current = open;
   useEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previouslyFocused = previousFocusRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const timer = window.setTimeout(() => {
-      const node = containerRef.current;
-      if (!node) return;
-      const focusable = node.querySelector<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    const node = containerRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (!node || !active || !node.contains(active) || active === node) {
+      const explicit = node?.querySelector<HTMLElement>('[autofocus]');
+      const firstField = node?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
       );
-      (focusable ?? node).focus();
-    }, 20);
+      (explicit ?? firstField ?? node)?.focus();
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
-      const node = containerRef.current;
-      if (!node) return;
+      const container = containerRef.current;
+      if (!container) return;
       const focusable = Array.from(
-        node.querySelectorAll<HTMLElement>(
+        container.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
       ).filter((item) => item.offsetParent !== null);
       if (focusable.length === 0) {
         event.preventDefault();
-        node.focus();
+        container.focus();
         return;
       }
       const first = focusable[0];
@@ -691,12 +741,11 @@ function useFocusTrap(
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      window.clearTimeout(timer);
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose, containerRef]);
+  }, [open, containerRef]);
 }
 
 export function Modal({

@@ -201,8 +201,13 @@ export function ResultsScreen({ runId }: { runId: string }) {
     if (!run) return;
     setBusyAction('rerun');
     try {
-      const response = await api.rerun(run.id, false);
-      pushToast('Started a new run from the stored snapshot.', 'success');
+      const response = await api.rerun(run.id);
+      pushToast(
+        response.queued
+          ? 'Queued a new run behind the active run from the stored snapshot.'
+          : 'Started a new run from the stored snapshot.',
+        'success',
+      );
       await refreshActiveRun();
       navigate(`/runs/${response.run_id}`);
     } catch (err) {
@@ -248,6 +253,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
   const active = isActiveStatus(run.status);
   const hasResults = run.series.length > 0;
   const profileAvailable = run.program === 'DASH' || run.program === 'GSAS-II';
+  const profileChiAvailable = run.program === 'DASH';
   const settings = run.provenance?.settings ?? {};
   const bestIterationEntry =
     run.series.find((point) => point.index === run.best_iteration_index) ?? run.series[run.series.length - 1];
@@ -392,7 +398,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
           label="Best χ² with H"
           value={formatChi(run.best_chisqd_with_h)}
           sub={settings.structure?.ignore_H_atoms ? 'H included in reference stats' : 'H included in refinement'}
-          help="Reference χ² with all hydrogens included, matching the existing app's profile statistics."
+          help="Reference intensity χ² with all hydrogens included in the reference calculation."
         />
         <StatTile
           label="Profile χ²"
@@ -400,12 +406,14 @@ export function ResultsScreen({ runId }: { runId: string }) {
           sub={
             run.profile_ratio != null
               ? `ratio to Pawley ≈ ${formatNumber(run.profile_ratio, 2)}`
-              : profileAvailable
+              : run.program === 'DASH'
                 ? 'profile optimisation off'
-                : 'DASH only'
+                : run.program === 'GSAS-II'
+                  ? 'DASH only; static .gpx profile in Profile tab'
+                  : 'DASH only'
           }
-          tone={profileAvailable ? 'default' : 'warning'}
-          help="DASH profile χ² of the best iteration. Ratio compares profile χ² to the Pawley refinement χ²."
+          tone={profileChiAvailable ? 'default' : 'warning'}
+          help="DASH profile χ² of the best iteration. Profile χ² optimisation and ratio to Pawley are DASH-only; GSAS-II runs display a static profile extracted from the input .gpx in the Profile tab."
         />
         <StatTile
           label="Best iteration"
@@ -437,7 +445,7 @@ export function ResultsScreen({ runId }: { runId: string }) {
           ...item,
           title:
             item.id === 'profile' && !profileAvailable
-              ? `Profile plots are available for DASH data only (this run used ${run.program}).`
+              ? `Profile views are available for DASH data and GSAS-II projects (this run used ${run.program}).`
               : undefined,
         }))}
       />
@@ -1359,15 +1367,16 @@ function ProfileTab({
   onSelectIndex: (index: number) => void;
   cache: Map<number, ProfileSeries>;
 }) {
+  const profileProgram = run.program === 'DASH' || run.program === 'GSAS-II';
   const initialCached =
-    run.program === 'DASH' && selectedIndex != null ? cache.get(selectedIndex) ?? null : null;
+    profileProgram && selectedIndex != null ? cache.get(selectedIndex) ?? null : null;
   const [data, setData] = useState<ProfileSeries | null>(initialCached);
   const [dataIndex, setDataIndex] = useState<number | null>(initialCached ? selectedIndex : null);
-  const [loading, setLoading] = useState(Boolean(selectedIndex != null && !initialCached));
+  const [loading, setLoading] = useState(Boolean(profileProgram && selectedIndex != null && !initialCached));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (run.program !== 'DASH' || selectedIndex == null) return;
+    if (!profileProgram || selectedIndex == null) return;
     const cached = cache.get(selectedIndex);
     if (cached) {
       setData(cached);
@@ -1396,9 +1405,9 @@ function ProfileTab({
     return () => {
       cancelled = true;
     };
-  }, [run.id, run.program, selectedIndex, cache]);
+  }, [run.id, profileProgram, selectedIndex, cache]);
 
-  if (run.program !== 'DASH' && run.program !== 'GSAS-II') {
+  if (!profileProgram) {
     return (
       <Card title="Profile">
         <EmptyState icon="chart" title="Profile plots are unavailable for this program">
@@ -1480,27 +1489,49 @@ function ProfileTab({
               {error}
             </Banner>
           )}
-          <div className="mini-stats">
-            <StatTile
-              label="χ² intensity"
-              value={formatChi(data.stats.chisqd_int)}
-              sub="with H included in reference stats"
-              help="Intensity χ² of the best particle with hydrogens included, matching current app statistics."
-            />
-            <StatTile
-              label="χ² profile"
-              value={data.stats.profile_chisqd != null ? formatNumber(data.stats.profile_chisqd, 2) : '—'}
-              sub="rescaled observed vs calculated profile"
-              help="Rescaled DASH profile χ² for the best particle."
-            />
-            <StatTile
-              label="Ratio to Pawley"
-              value={data.stats.ratio != null ? formatNumber(data.stats.ratio, 2) : '—'}
-              sub={`Pawley χ² ${data.stats.pawley_chisqd != null ? formatNumber(data.stats.pawley_chisqd, 2) : '—'}`}
-              help="χ² profile divided by the Pawley refinement χ² from the input .sdi."
-            />
-            <StatTile label="Points" value={data.x.length.toLocaleString()} sub="full profile plotted" />
-          </div>
+          {run.program === 'GSAS-II' ? (
+            <div className="mini-stats">
+              <StatTile
+                label="Profile source"
+                value="GSAS-II .gpx"
+                sub="static observed/calculated profile"
+                help="Extracted from the input GSAS-II project file. GSAS-II runs optimise integrated intensities and do not compute profile χ² or a Pawley ratio."
+              />
+              <StatTile label="Points" value={data.x.length.toLocaleString()} sub="full profile plotted" />
+              <StatTile
+                label="2θ range"
+                value={
+                  data.x.length
+                    ? `${formatNumber(data.x[0], 3)}–${formatNumber(data.x[data.x.length - 1], 3)}`
+                    : '—'
+                }
+                unit="°"
+              />
+              <StatTile label="Residual" value="ΔI/σ" sub="normalised observed − calculated" />
+            </div>
+          ) : (
+            <div className="mini-stats">
+              <StatTile
+                label="χ² intensity"
+                value={formatChi(data.stats.chisqd_int)}
+                sub="with H included in reference stats"
+                help="Intensity χ² of the best particle with all hydrogens included in the reference calculation."
+              />
+              <StatTile
+                label="χ² profile"
+                value={data.stats.profile_chisqd != null ? formatNumber(data.stats.profile_chisqd, 2) : '—'}
+                sub="rescaled observed vs calculated profile"
+                help="Rescaled DASH profile χ² for the best particle."
+              />
+              <StatTile
+                label="Ratio to Pawley"
+                value={data.stats.ratio != null ? formatNumber(data.stats.ratio, 2) : '—'}
+                sub={`Pawley χ² ${data.stats.pawley_chisqd != null ? formatNumber(data.stats.pawley_chisqd, 2) : '—'}`}
+                help="χ² profile divided by the Pawley refinement χ² from the input .sdi."
+              />
+              <StatTile label="Points" value={data.x.length.toLocaleString()} sub="full profile plotted" />
+            </div>
+          )}
           <ProfileChart
             data={data}
             height={400}

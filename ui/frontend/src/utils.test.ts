@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import type { Draft, FileRef } from './types';
 import {
+  applyOutOfMemoryReductions,
   changedSettingsPaths,
   formatBytes,
   formatDuration,
   formatSpaceGroupSetting,
   getPath,
+  gsasPickleAckToken,
+  gsasPickleAckTokens,
+  isEditableTarget,
+  isGsasPickleAcknowledged,
   issueStepForField,
+  launchOptionChanges,
+  mergeLaunchOptions,
   mergeSelectedPaths,
+  pruneGsasPickleAcknowledgements,
+  setGsasPickleAcknowledgement,
   setPath,
   valuesEqual,
 } from './utils';
@@ -83,5 +93,123 @@ describe('formatting and issue routing', () => {
     expect(issueStepForField({ severity: 'warning', code: 'x', message: '', path: 'launch.save_trajectories' })).toBe(
       'review',
     );
+  });
+});
+
+function file(overrides: Partial<FileRef>): FileRef {
+  return {
+    file_id: 'f1',
+    original_name: 'data.gpx',
+    role: 'primary',
+    size: 10,
+    sha256: 'abc123',
+    kind: 'gsas_gpx_pickle',
+    source: 'upload',
+    ...overrides,
+  };
+}
+
+describe('GSAS-II pickle acknowledgements', () => {
+  it('binds acknowledgements to each gpx file hash', () => {
+    const files = [file({ file_id: 'f1', sha256: 'hash-one' })];
+    expect(gsasPickleAckTokens(files)).toEqual(['gsas_pickle:hash-one']);
+    expect(isGsasPickleAcknowledged([], files)).toBe(false);
+    expect(isGsasPickleAcknowledged(['gsas_pickle'], files)).toBe(false);
+    const acknowledged = setGsasPickleAcknowledgement([], files, true);
+    expect(acknowledged).toEqual(['gsas_pickle:hash-one']);
+    expect(isGsasPickleAcknowledged(acknowledged, files)).toBe(true);
+    expect(setGsasPickleAcknowledgement(acknowledged, files, false)).toEqual([]);
+  });
+
+  it('handles multiple gpx files and replacement/pruning', () => {
+    const files = [
+      file({ file_id: 'f1', sha256: 'hash-one' }),
+      file({ file_id: 'f2', original_name: 'second.gpx', sha256: 'hash-two' }),
+    ];
+    expect(gsasPickleAckTokens(files)).toEqual(['gsas_pickle:hash-one', 'gsas_pickle:hash-two']);
+    expect(isGsasPickleAcknowledged([gsasPickleAckToken('hash-one')], files)).toBe(false);
+    const acknowledged = setGsasPickleAcknowledgement(['gsas_pickle'], files, true);
+    expect(acknowledged).toEqual(['gsas_pickle:hash-one', 'gsas_pickle:hash-two']);
+    expect(isGsasPickleAcknowledged(acknowledged, files)).toBe(true);
+
+    const replaced = [file({ file_id: 'f1', sha256: 'hash-new' })];
+    const pruned = pruneGsasPickleAcknowledgements(acknowledged, replaced);
+    expect(pruned).toEqual([]);
+    expect(isGsasPickleAcknowledged(pruned, replaced)).toBe(false);
+  });
+});
+
+describe('preset and launch option merging', () => {
+  const defaults = {
+    structure_name: '',
+    profile: false,
+    step: 1,
+    save_trajectories: false,
+    memory_opt: false,
+  };
+  const current = {
+    ...defaults,
+    structure_name: 'Typed structure name',
+  };
+
+  it('preserves the structure name when a preset leaves it at the default', () => {
+    const presetLaunch = { ...defaults, profile: true, step: 2, memory_opt: true };
+    expect(launchOptionChanges(presetLaunch, defaults)).toEqual(['profile', 'step', 'memory_opt']);
+    const merged = mergeLaunchOptions(current, presetLaunch, defaults);
+    expect(merged.structure_name).toBe('Typed structure name');
+    expect(merged.profile).toBe(true);
+    expect(merged.step).toBe(2);
+    expect(merged.memory_opt).toBe(true);
+  });
+
+  it('applies an explicit non-empty preset structure name', () => {
+    const merged = mergeLaunchOptions(current, { ...defaults, structure_name: 'Preset name' }, defaults);
+    expect(merged.structure_name).toBe('Preset name');
+  });
+});
+
+describe('out-of-memory reduced load', () => {
+  it('halves particles and reflections, caps reflections at 50% and enables warm-up', () => {
+    const draft = {
+      source: 'upload',
+      example_id: null,
+      program: 'DASH',
+      files: [],
+      settings: {
+        pso: { swarm_size: 1000 },
+        calculation: { reflection_percentage: 25 },
+      },
+      launch: {
+        structure_name: '',
+        profile: false,
+        step: 1,
+        save_trajectories: false,
+        memory_opt: false,
+      },
+      h_torsion_choice: null,
+      acknowledgements: [],
+      preset_id: null,
+    } as unknown as Draft;
+    applyOutOfMemoryReductions(draft);
+    expect(draft.settings.pso.swarm_size).toBe(500);
+    expect(draft.settings.calculation.reflection_percentage).toBe(12.5);
+    expect(draft.launch.memory_opt).toBe(true);
+
+    const high = {
+      ...draft,
+      settings: { pso: { swarm_size: 1 }, calculation: { reflection_percentage: 100 } },
+      launch: { ...draft.launch, memory_opt: false },
+    } as unknown as Draft;
+    applyOutOfMemoryReductions(high);
+    expect(high.settings.pso.swarm_size).toBe(1);
+    expect(high.settings.calculation.reflection_percentage).toBe(50);
+    expect(high.launch.memory_opt).toBe(true);
+  });
+
+  it('detects editable keyboard targets', () => {
+    expect(isEditableTarget({ tagName: 'INPUT' } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: 'TEXTAREA' } as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget({ tagName: 'BUTTON' } as unknown as EventTarget)).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
   });
 });
