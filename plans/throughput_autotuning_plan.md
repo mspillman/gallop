@@ -1,0 +1,305 @@
+# Throughput and Triton Auto-Tuning Plan
+
+**Status:** planned next work item; not started.
+**Scope:** planning only — no production code changes yet.
+**Related work:** `plans/TODO.md`, `plans/local_optimiser_benchmark_plan.md`,
+`plans/HANDOVER.md`.
+
+This document covers two related but separate performance-tuning features:
+
+1. **Particle-count / batch-size throughput tuning** for a given structure,
+   settings and GPU.
+2. **Triton kernel block-size auto-tuning** for the fused geometry, restraint,
+   ZM and intensity kernels.
+
+They share probe, caching, provenance and UI patterns, but should be evaluated
+and shipped as separate opt-in stages so timing effects are not confounded.
+
+---
+
+## Part 1 — Particle-count throughput auto-tuning
+
+### 1.1 Goal
+
+Provide an opt-in way to measure and choose the particle count / batch size
+that maximises throughput for the current structure, run configuration and
+device, instead of requiring users to benchmark particle counts manually.
+
+Example motivating observation:
+
+- 10k particles: ~4 s per iteration ≈ 2,500 particles/s
+- 20k particles: ~6.5 s per iteration ≈ 3,080 particles/s
+
+The larger batch is more efficient per particle because GPU utilisation
+improves and fixed per-step overhead is amortised. The optimum depends on the
+structure, reflections, profile data, restraints, settings, backend and
+available memory — not just the GPU model.
+
+### 1.2 Two distinct knobs
+
+Do not conflate these:
+
+1. **Internal local-optimisation batch size** — how many particles are
+   evaluated in one forward/backward pass. This is an execution detail and the
+   safest automatic-tuning target.
+2. **Total PSO population size** — `n_swarms × swarm_size`. Changing this
+   changes search behaviour, convergence and work per iteration, not merely
+   speed.
+
+Recommended default: tune the **execution batch size** first. Enable automatic
+**population** selection only as an explicit opt-in mode, and show the
+predicted per-iteration time and iteration-time/quality trade-off before
+launch.
+
+### 1.3 Why automatic measurement is feasible
+
+For a fixed configuration, iteration time is approximately:
+
+```text
+T_iteration(N) ≈ n_LO_iters × T_LO_step(N) + T_PSO(N) + fixed overhead
+```
+
+At small `N`, fixed per-step overhead and GPU under-utilisation dominate.
+Throughput `N / T_step(N)` rises with `N` until occupancy/memory saturates.
+The calibration must therefore use the actual validated structure and settings:
+
+- parsed structure, atoms, fragments, DoF, reflection set and profile data;
+- restraints and any settings that change kernel shape/topology;
+- resolved device/backend, dtype, compile mode and `triton_block_s`;
+- loss, preferred-orientation/Debye–Waller/profile settings, H handling,
+  reflection subset and `Z_prime`;
+- realistic memory state on the target device.
+
+### 1.4 Calibration algorithm
+
+1. **Resolve execution context before probing.**
+   - Resolve device, backend tier and fallback/compile state.
+   - Warm up compilation, kernel loading and allocator before timing.
+   - Record the exact settings and structure/shape fingerprint used for the
+     probe.
+
+2. **Establish a memory ceiling.**
+   - Measure incremental GPU memory as a function of `N` using PyTorch memory
+     stats/free-memory queries.
+   - Keep a safety margin for PSO state, host/device copies, CIF output,
+     allocator fragmentation and background processes.
+   - If a candidate OOMs, discard it and reduce the candidate; do not fail the
+     calibration.
+   - Respect an optional user-provided `max_particles` cap.
+
+3. **Probe a small adaptive candidate set.**
+   - Start with log-spaced candidates such as `1k, 2k, 4k, 8k, 16k, 32k, ...`
+     up to the memory/user cap, including the currently configured count and
+     nearby multiples of `n_swarms`.
+   - For each candidate: warm up, time several local-optimiser steps with
+     explicit device synchronisation, take medians, and record peak memory.
+   - Measure PSO update/host overhead separately so the prediction can model a
+     full iteration rather than only one local step.
+   - Stop when throughput has plateaued (e.g. <3–5% gain over the previous
+     candidate), the memory cap is reached, or a probe time budget expires.
+
+4. **Choose a conservative plateau point.**
+   - Prefer the smallest candidate within a small tolerance of maximum
+     throughput, e.g. smallest `N` with throughput within 5% of max observed.
+   - Avoid choosing the absolute fastest point at the memory edge for a
+     marginal gain.
+   - Optionally support a per-iteration time-budget mode: choose the largest
+     `N` whose predicted full-iteration time fits the budget.
+   - Return the full measured curve plus the selected count, predicted
+     iteration time, particles/s and memory estimate.
+
+5. **Runtime application.**
+   - For a **batch-size** result larger than the configured population, keep
+     the requested PSO population and use internal chunking only after verifying
+     mathematical equivalence for the active loss/restraint configuration.
+   - For an **auto-population** result, derive `swarm_size` as a multiple of
+     `n_swarms` (keeping `n_swarms` fixed unless explicitly designed otherwise)
+     and report the concrete resolved count.
+   - Freeze the resolved count and probe metadata in the run snapshot; tuning
+     time must be a visible preparation phase, not counted as optimisation
+     time.
+
+### 1.5 Chunking caveat
+
+Chunking local optimisation across particle blocks is **not** automatically
+equivalent for every loss/restraint configuration:
+
+- global reductions such as `log_sum` / `log_mean` couple particles through a
+  shared denominator;
+- restraint weighting via `min_chisqd` depends on the global best particle;
+- optimiser state and learning-rate schedule must remain per-particle and
+  step-consistent;
+- PSO updates still require all particles' final χ² values.
+
+Therefore, keep automatic **population** selection separate from internal
+batch chunking. Any chunking implementation must prove particle separability
+or implement explicit global-reduction passes and add equivalence tests
+against the unchunked path.
+
+### 1.6 Configuration and UI/API surface
+
+Proposed opt-in settings (names to be finalised before implementation):
+
+- `pso.particle_count_mode: "manual" | "auto_throughput"`
+- optional `pso.max_particles`
+- optional `pso.throughput_memory_fraction`
+- optional `pso.throughput_probe_seconds`
+- optional selection objective: maximum throughput or fit an iteration-time
+  budget
+
+UI:
+
+- Setup → Run settings / Hardware card: “Auto-tune particle count for this GPU
+  and structure”.
+- An “Estimate throughput” action that runs/stores the probe without launching
+  a run and displays the curve, recommendation, predicted per-iteration time,
+  memory estimate and cache/probe provenance.
+- Review & Launch shows resolved particles and whether the value came from
+  manual input, cache or a fresh probe.
+- Manual override always wins; “Recompute” invalidates the cache.
+
+API/library:
+
+- Expose a tuning function/endpoint accepting validated structure/run
+  configuration and returning the probe curve and recommendation.
+- Resolve auto particle settings before writing the immutable run snapshot so
+  `settings.json`/`manifest.json` record the concrete particle count and
+  provenance.
+- Report a distinct tuning/preparation phase in progress events/logs.
+
+### 1.7 Cache and provenance
+
+Cache probe results under the workspace/user library with a schema version and
+timestamp. Key on:
+
+- Gallop version;
+- GPU name, compute capability and relevant runtime/driver identifiers;
+- PyTorch/Triton/CUDA versions;
+- resolved backend, compile mode and kernel block settings;
+- structure fingerprint: atoms, fragments, DoF, reflections, profile length,
+  restraints;
+- all performance-relevant settings (dtype, device, loss, profile/PO/DW,
+  H-removal, reflection subset, torsion shadowing, PSO representation/flags,
+  etc.).
+
+Invalidate when hardware, runtime, structure or settings change; allow forced
+recomputation and report cache age. Record requested mode, resolved particle
+count, probe timings, memory estimate, cache key/fresh marker and fallback
+reason in run provenance. The timing itself is hardware-dependent; the
+resolved particle count must be frozen in the snapshot for reproducibility.
+
+### 1.8 Validation plan
+
+1. **Standalone probe tool** under `tests/tools/` using repo-owned
+   Famotidine/Verapamil examples on the RTX 2060: reproduce the 10k/20k
+   throughput observation, compare predicted vs measured full-iteration time,
+   and map the memory ceiling.
+2. **Quality validation:** compare fixed 5k/10k/20k/40k populations against
+   auto-selected counts on repo-owned examples and local-only benchmark
+   datasets; measure time to relative χ² milestones, solve rate and final χ²,
+   not only particles/s. Maximum throughput does not automatically mean
+   fastest time-to-solution.
+3. **Tests:** synthetic throughput/memory curves for plateau and time-budget
+   selection; cache-key invalidation; OOM reduction/fallback; CPU/no-GPU
+   fallback; manual mode remains bit-for-bit unchanged; GPU timing tests are
+   optional and tolerance-based, never asserting exact timings.
+4. **Staged rollout:** probe/characterisation → cache + selection API + UI
+   estimate → opt-in auto population → optional chunking only after
+   separability/global-reduction validation → decide whether any mode becomes
+   default.
+
+### 1.9 Open decisions
+
+- Objective: maximise particles/s, fit a per-iteration time budget, or
+  minimise time-to-quality target?
+- Does auto mode change only an internal batch or also PSO population?
+  (Recommended: batch first; population explicit opt-in.)
+- Default memory safety fraction and maximum-particle policy.
+- Whether probing runs automatically on launch or only from an explicit
+  “Estimate throughput” action (recommended: explicit preflight with cache).
+- Multi-GPU handling: postpone until single-device calibration is validated;
+  then tune per device and validate `particle_division`.
+- Relationship to Triton block-size auto-tuning: keep separate initially; both
+  affect throughput and joint tuning expands the search space and noise.
+
+---
+
+## Part 2 — Triton kernel block-size auto-tuning
+
+### 2.1 Current behaviour
+
+- **Fused geometry/restraint/ZM kernels:** `RunSettings.backend.triton_block_s`
+  controls the sample block size (default 128). It can be set through
+  `GALLOP_TRITON_BLOCK_S`, the UI’s Expert → Backend section, or settings JSON.
+- **Intensity Triton kernels:** these use hardcoded block constants in
+  `src/gallop/core/backends/intensities_triton.py` (`BLOCK_S_FB`,
+  `BLOCK_R_FB`, etc.). `configure_kernel_options()` exists only for
+  benchmark/test scripts in a process and is not automatically invoked by a
+  run.
+- `compile_mode` only selects `default` or `reduce-overhead` for
+  `torch.compile`; it does not tune the custom Triton block sizes and is not
+  `max-autotune`.
+- `triton_block_s` is applied to geometry/restraint/ZM kernels, but the
+  intensity kernel block sizes are separate and currently fixed for
+  fast-trig versus accurate-trig paths.
+
+So on new hardware, users currently have to benchmark and set
+`triton_block_s` manually, and the intensity tile sizes would still need code
+changes if they want to tune them.
+
+### 2.2 Candidate approaches if auto-tuning is added
+
+The cleanest approaches to evaluate:
+
+1. Use Triton `@triton.autotune` on the custom kernels with a small config
+   space for the relevant block dimensions, keyed by shape/topology and GPU
+   compute capability.
+2. First-run tuning cache: benchmark a few candidate block sizes once per
+   `(GPU name, compute capability, Triton version, kernel shape bucket)`,
+   cache the winner under the workspace, and reuse it for subsequent runs.
+3. Expose an **Auto** option in `backend.triton_block_s` / intensity blocks,
+   with an explicit override for users who want a fixed value. If tuning fails
+   or times out, fall back to the tested defaults.
+4. Keep tuning out of timed runs, or perform it during run preparation with a
+   clear log message; otherwise the first run on a new GPU looks much slower.
+
+`torch.compile(mode="max-autotune")` could also be explored for the compiled
+paths, but that tunes Inductor-generated kernels, not the hand-written Triton
+kernels.
+
+### 2.3 Proposed implementation outline
+
+1. **Inventory and parametrise kernels:** identify the block dimensions in
+   geometry, restraint, ZM and intensity kernels (fast-trig and accurate-trig
+   paths) and make them explicit kernel parameters while preserving the
+   default constants.
+2. **Probe grid and key:** small candidate grid per kernel family; cache key
+   includes GPU name/compute capability, Triton/Torch versions, kernel
+   identity/version, shape/topology bucket and dtype/fast-trig mode.
+3. **Warm-up and timing protocol:** compile/warm candidate configs outside
+   timed steps, use synchronisation and medians, handle compilation timeouts
+   or failures, and fall back to validated defaults.
+4. **Configuration/UI:** `Auto` option plus manual override in backend
+   settings; show resolved per-kernel block sizes, source (default/cached/
+   probed) and timing/provenance in diagnostics/manifest.
+5. **Validation:** kernel-level accuracy gates remain unchanged (reference-vs-
+   fused tolerances and weighted gradients); GPU timing tests are
+   tolerance-based/optional; keep CPU/reference path unaffected.
+6. **Interaction with compile:** treat custom Triton tuner separately from
+   `torch.compile`; only evaluate `max-autotune` as a separate experiment for
+   Inductor paths after the custom Triton tuner is measured.
+
+---
+
+## Relationship between the two tuning layers
+
+- Both need a safe probe protocol, a persistent cache keyed by hardware/runtime/
+  shape, fallback behaviour and run provenance.
+- Tune them separately first:
+  - particle/batch tuning changes the amount of work per call;
+  - Triton block tuning changes the per-call kernel schedule.
+- After both are characterised independently, evaluate joint tuning only if
+  measurements show a material interaction worth the extra probe cost.
+- Neither should be included in timed optimisation iterations or silently
+  alter scientific settings; auto modes remain opt-in until quality and
+  performance evidence justify a default change.

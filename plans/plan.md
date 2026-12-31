@@ -888,6 +888,10 @@ maintenance surface). The 1.6 probe added 0.5–1 day to Phase 1, and its findin
 the shippable core safety net; stop-or-continue decisions happen there, not
 mid-rename.
 
+### Next scheduled work item — planned, not started
+
+- **Particle-count throughput auto-tuning + Triton kernel auto-tuning — scheduled for the next work session.** Full plan recorded in `plans/throughput_autotuning_plan.md`. Two related opt-in layers: (1) per-structure/config/GPU throughput probe and cache for particle count / internal batch size, with memory caps, plateau selection, population/chunking separation, provenance and validation; (2) Triton kernel block-size auto-tuning for fused geometry/restraint/ZM and intensity kernels, with Auto/override settings, shape/GPU/version cache, warm-up outside timed runs, tested-default fallback and separate `torch.compile(mode="max-autotune")` assessment. No production code written yet; start with standalone probe/benchmark measurements on the RTX 2060.
+
 ### Backlog — explicitly not scheduled (do not start before 1.6 reports)
 
 - **Profile χ² objective ablation — `log(sum(chisqd))` loss.** Observation: minima found when optimising profile χ² appear approximately lognormal rather than normally distributed. Test `log(sum(chisqd))` as a candidate local-minimiser loss/objective and ablate it against `sum`, `sse` and `xlogx` on profile-χ² runs when selecting the profile-χ² objective form. Evaluate convergence quality, solve rate, distribution of minima/tail behaviour and numerical stability near zero χ² (clamped/`xlogy` handling); default remains unchanged pending evidence.
