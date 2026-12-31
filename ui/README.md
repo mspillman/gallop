@@ -184,7 +184,10 @@ focus rings.
   (`pso.particle_count_mode=auto_throughput`) optimises per-local-step
   throughput on a single CUDA device, probes a fixed whole-swarm grid
   independent of the hidden manual `n_swarms`, keeps particles per swarm
-  (`swarm_size`) fixed and selects the number of swarms (`n_swarms`); on CPU,
+  (`swarm_size`) fixed, repeats measurement passes (three alternating-order
+  passes by default, combining timed samples per candidate) and selects the
+  number of swarms (`n_swarms`) with the highest measured per-step throughput
+  (argmax; ties prefer the smaller candidate); on CPU,
   multi-GPU or probe failure it falls back to configured counts, clamped to a
   positive `auto_max_particles` cap when set, with a non-blocking warning. v1
   does not implement internal step chunking or multi-GPU tuning. Auto CUDA kernel blocks

@@ -13,10 +13,12 @@
   (`candidate_particles / median_step_seconds`) through the real local step
   path on a single CUDA device. It probes a fixed whole-swarm grid independent
   of hidden manual `n_swarms`, keeps `swarm_size` fixed and selects the
-  smallest successful candidate within 5% of observed maximum per-step
-  throughput; `n_swarms` is resolved in whole-swarm multiples. Measurements use
-  3 warm-ups, 15 timed samples by default, require at least 3 timed samples, and
-  record sample count, MAD and range. Plateau stopping compares each candidate
+  candidate with the highest combined measured per-step throughput (argmax;
+  equal-throughput ties prefer the smaller candidate); `n_swarms` is resolved
+  in whole-swarm multiples. Measurements use 3 warm-ups, 15 timed steps per
+  candidate, and 3 alternating-order measurement passes by default (45 timed
+  samples combined per candidate), require at least 3 timed samples, and record
+  sample count, MAD and range. Plateau stopping compares each candidate
   with the running best: gains at or below `plateau_gain_threshold` (default
   3%), equal results and regressions count as confirmations, and the sweep
   stops after 3 consecutive confirmations once at least 5 successful candidates
@@ -42,6 +44,13 @@
   provenance records both configurations and the `triton_config_matches_run`
   flag instead of introducing circular re-probing. Internal particle chunking,
   time-budget selection and multi-GPU tuning remain out of scope for v1.
+- **Repeated probing:** after the first plateau-confirmed sweep, the measured
+  candidate sequence is repeated across `probe_repeats` passes (default 3;
+  odd passes reverse candidate order) and all raw timed samples are combined
+  per candidate before argmax selection. Time/memory/OOM/candidate failures
+  during repeats stop the probe with a non-cacheable stop reason. Sub-second
+  estimates remain cheap enough for three passes; `probe_repeats` is part of
+  the particle cache key and the cache payload version was bumped.
 - **Triton block tuning:** `backend.triton_block_mode="auto"` and
   `backend.intensity_triton_blocks="auto"` are the defaults and tune
   geometry/restraint/ZM sample blocks and fast/accurate intensity block tuples

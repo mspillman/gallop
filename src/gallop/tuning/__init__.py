@@ -20,18 +20,16 @@ from gallop.tuning.results import (
     TuningSource,
 )
 from gallop.tuning.selection import (
-    DEFAULT_PLATEAU_TOLERANCE,
     MIN_SELECTION_SAMPLES,
     SELECTION_ALGORITHM_VERSION,
     derive_swarm_count,
     predict_iteration_seconds,
     round_particles_to_swarm_size_multiple,
-    select_plateau_candidate,
+    select_best_candidate,
 )
 
 __all__ = [
     "CandidateMeasurement",
-    "DEFAULT_PLATEAU_TOLERANCE",
     "MIN_SELECTION_SAMPLES",
     "ParticleTuningResult",
     "SELECTION_ALGORITHM_VERSION",
@@ -47,5 +45,5 @@ __all__ = [
     "payload_fingerprint",
     "predict_iteration_seconds",
     "round_particles_to_swarm_size_multiple",
-    "select_plateau_candidate",
+    "select_best_candidate",
 ]

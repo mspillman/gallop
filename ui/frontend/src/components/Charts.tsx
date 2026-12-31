@@ -423,6 +423,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const chartRef = useRef<EChartsType | null>(null);
   const handlersRef = useRef(handlers);
+  const hasSetOptionRef = useRef(false);
   handlersRef.current = handlers;
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -437,6 +438,7 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
       return;
     }
     chartRef.current = chart;
+    hasSetOptionRef.current = false;
     setFailed(false);
     setReady(true);
     for (const name of CHART_EVENTS) {
@@ -511,11 +513,85 @@ function useEChart(option: EChartsCoreOption, handlers: ChartEventHandlers = {})
   useEffect(() => {
     const chart = chartRef.current;
     if (!ready || !chart) return;
+    let previousZoom: Array<{
+      start?: number;
+      end?: number;
+      startValue?: number;
+      endValue?: number;
+    }> = [];
+    // ECharts notMerge resets dataZoom windows when the option refreshes. Capture
+    // the current x/y zoom windows before applying the new option and restore
+    // them immediately after, including exact startValue/endValue ranges so
+    // live data extending an axis does not shift the user's selected region.
+    if (hasSetOptionRef.current) {
+      try {
+        const rawZoom = (chart as any).getOption?.()?.dataZoom;
+        if (Array.isArray(rawZoom)) {
+          previousZoom = rawZoom.map((item: any) => ({
+            start: item?.start,
+            end: item?.end,
+            startValue: item?.startValue,
+            endValue: item?.endValue,
+          }));
+        }
+      } catch {
+        /* ignore restoration read failures */
+      }
+    }
     try {
       chart.setOption(option, { notMerge: true, lazyUpdate: false });
     } catch {
       setFailed(true);
+      return;
     }
+    hasSetOptionRef.current = true;
+    previousZoom.forEach((state, index) => {
+      const action: {
+        type: 'dataZoom';
+        dataZoomIndex: number;
+        start?: number;
+        end?: number;
+        startValue?: number;
+        endValue?: number;
+      } = {
+        type: 'dataZoom',
+        dataZoomIndex: index,
+      };
+      const isFullRange =
+        typeof state.start === 'number' &&
+        Number.isFinite(state.start) &&
+        typeof state.end === 'number' &&
+        Number.isFinite(state.end) &&
+        state.start <= 0.01 &&
+        state.end >= 99.99;
+      if (isFullRange) {
+        action.start = 0;
+        action.end = 100;
+      } else if (
+        typeof state.startValue === 'number' &&
+        Number.isFinite(state.startValue) &&
+        typeof state.endValue === 'number' &&
+        Number.isFinite(state.endValue)
+      ) {
+        action.startValue = state.startValue;
+        action.endValue = state.endValue;
+      } else if (
+        typeof state.start === 'number' &&
+        Number.isFinite(state.start) &&
+        typeof state.end === 'number' &&
+        Number.isFinite(state.end)
+      ) {
+        action.start = state.start;
+        action.end = state.end;
+      } else {
+        return;
+      }
+      try {
+        chart.dispatchAction(action);
+      } catch {
+        /* ignore restoration dispatch failures */
+      }
+    });
   }, [option, ready]);
 
   // Rectangular drag-to-zoom using Pointer Events with capture, so dragging

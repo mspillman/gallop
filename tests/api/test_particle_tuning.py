@@ -6,6 +6,7 @@ import json
 import math
 import random
 import shutil
+import statistics
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from gallop.api.particle_tuning import (
     DEFAULT_PROBE_MIN_SAMPLES,
     DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
     DEFAULT_PROBE_PLATEAU_GAIN,
+    DEFAULT_PROBE_REPEATS,
     DEFAULT_PROBE_TIMED_STEPS,
     DEFAULT_PROBE_WARMUP_STEPS,
     PARTICLE_CACHE_PAYLOAD_VERSION,
@@ -166,11 +168,12 @@ def test_default_probe_constants_are_robust() -> None:
     """Production defaults use robust sampling, confirmed plateaus and versioned payloads."""
     assert DEFAULT_PROBE_WARMUP_STEPS >= 3
     assert DEFAULT_PROBE_TIMED_STEPS >= 15
+    assert DEFAULT_PROBE_REPEATS >= 3
     assert DEFAULT_PROBE_MIN_SAMPLES == 3
     assert DEFAULT_PROBE_PLATEAU_CONFIRMATIONS == 3
     assert DEFAULT_PROBE_MIN_CANDIDATES >= 5
     assert DEFAULT_PROBE_PLATEAU_GAIN == 0.03
-    assert PARTICLE_CACHE_PAYLOAD_VERSION == 4
+    assert PARTICLE_CACHE_PAYLOAD_VERSION == 5
     assert CANDIDATE_GENERATOR_VERSION
 
 
@@ -311,7 +314,7 @@ def test_probe_candidates_small_positive_gains_do_not_stop_before_jump() -> None
     )
     assert calls == [1000, 2000, 4000, 8000, 16000]
     assert stop_reason is ProbeStopReason.COMPLETED
-    selected = tuning_module.select_plateau_candidate(measurements)
+    selected = tuning_module.select_best_candidate(measurements)
     assert selected is not None
     assert selected.candidate == 16000
 
@@ -448,18 +451,18 @@ def test_probe_candidates_replays_recorded_knife_edge_without_early_stop() -> No
     assert calls == list(candidates)
     assert 20000 in calls
     assert stop_reason is ProbeStopReason.COMPLETED
-    selected = tuning_module.select_plateau_candidate(measurements)
+    selected = tuning_module.select_best_candidate(measurements)
     assert selected is not None
     assert selected.candidate == 20000
 
 
 def test_probe_candidates_recorded_cases_keep_expected_selection() -> None:
-    """Recorded run curves still select their expected smallest-within-5% candidate."""
+    """Recorded run curves select the highest-throughput (argmax) candidate."""
     cases = [
         (
             (1000, 2000, 4000, 8000, 16000),
             (463_173.5, 1_039_481.6, 1_425_010.9, 2_074_603.8, 2_099_248.5),
-            8000,
+            16000,
         ),
         (
             (1000, 2000, 4000, 5000, 8000, 10000, 16000),
@@ -472,7 +475,7 @@ def test_probe_candidates_recorded_cases_keep_expected_selection() -> None:
                 614_530.5,
                 622_527.5,
             ),
-            10000,
+            16000,
         ),
         (
             (1000, 2000, 4000, 8000, 16000, 32000),
@@ -493,7 +496,7 @@ def test_probe_candidates_recorded_cases_keep_expected_selection() -> None:
             memory_budget_bytes=None,
             plateau_gain_threshold=DEFAULT_PROBE_PLATEAU_GAIN,
         )
-        selected = tuning_module.select_plateau_candidate(measurements)
+        selected = tuning_module.select_best_candidate(measurements)
         assert selected is not None
         assert selected.candidate == expected
 
@@ -646,7 +649,7 @@ def test_probe_candidates_low_sample_candidate_is_failed_and_not_selected() -> N
     assert measurements[0].failure_reason is not None
     assert "insufficient timed samples" in measurements[0].failure_reason
     assert stop_reason is ProbeStopReason.INSUFFICIENT_SAMPLES
-    assert tuning_module.select_plateau_candidate(measurements) is None
+    assert tuning_module.select_best_candidate(measurements) is None
 
 
 def test_probe_candidates_respects_time_budget_before_and_after_candidates() -> None:
@@ -845,17 +848,17 @@ def test_tune_selects_plateau_and_populates_result(
         n_reflections=16,
         profile=False,
     )
-    assert result.selected_particles == 20000
+    assert result.selected_particles == 80000
     assert result.selected_swarm_size == 1000
-    assert result.n_swarms == 20
-    assert result.selected_measurement == measurements[1]
+    assert result.n_swarms == 80
+    assert result.selected_measurement == measurements[3]
     assert result.measurements == measurements
-    assert result.predicted_iteration_seconds == pytest.approx(0.0516)
-    assert result.predicted_throughput == pytest.approx(3100.0)
+    assert result.predicted_iteration_seconds == pytest.approx(0.2)
+    assert result.predicted_throughput == pytest.approx(3200.0)
     assert result.predicted_throughput == pytest.approx(
         result.selected_measurement.throughput
     )
-    assert result.peak_memory_bytes == 200
+    assert result.peak_memory_bytes == 800
     assert result.provenance.source is TuningSource.PROBE
     assert result.provenance.cache_key is not None
     assert len(result.provenance.cache_key) == 64
@@ -1568,7 +1571,7 @@ def test_cache_key_payload_contains_documented_components(
         candidates=None,
     )
     assert payload["layer"] == "particle_count_swarms"
-    assert payload["payload_version"] == PARTICLE_CACHE_PAYLOAD_VERSION == 4
+    assert payload["payload_version"] == PARTICLE_CACHE_PAYLOAD_VERSION == 5
     assert payload["schema_version"] == 1
     assert payload["gallop_version"]
     assert payload["gpu"]["name"] == "Fake Test GPU"
@@ -1587,6 +1590,92 @@ def test_cache_key_payload_contains_documented_components(
     assert payload["swarm_size"] == 100
     assert "requested_particles" not in payload
     assert "requested_n_swarms" not in payload
+
+
+def test_probe_repeats_run_alternating_passes_and_combine_samples(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeated probe passes alternate order and combine all timed samples per candidate."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    monkeypatch.setattr(tuning_module, "_clear_cuda_cache", lambda: None)
+    monkeypatch.setattr(
+        tuning_module, "_cuda_free_memory", lambda device: 1_000_000_000
+    )
+    calls: list[int] = []
+    samples_by_candidate = {1000: (0.010, 0.012, 0.011), 2000: (0.021, 0.020, 0.022)}
+
+    def fake_measure(
+        structure_arg: Any, settings_arg: Any, candidate: int, **kwargs: Any
+    ) -> _CandidateProbeOutcome:
+        """Record candidate ordering and return raw timed samples."""
+        del structure_arg, settings_arg, kwargs
+        calls.append(candidate)
+        samples = samples_by_candidate[candidate]
+        median_step = sorted(samples)[1]
+        measurement = CandidateMeasurement(
+            candidate=candidate,
+            throughput=float(candidate) / median_step,
+            step_time_seconds=median_step,
+            predicted_iteration_seconds=median_step * 8,
+            peak_memory_bytes=candidate * 10,
+            sample_count=len(samples),
+            step_time_mad_seconds=0.001,
+            step_time_range_seconds=max(samples) - min(samples),
+        )
+        return _CandidateProbeOutcome(measurement, step_times_seconds=samples)
+
+    monkeypatch.setattr(tuning_module, "_measure_real_candidate", fake_measure)
+    result = probe_particle_throughput(
+        structure,
+        _auto_settings(),
+        candidates=(1000, 2000),
+        warmup_steps=1,
+        timed_steps=3,
+        probe_repeats=3,
+        probe_seconds=30.0,
+        min_candidates=2,
+    )
+    assert calls == [1000, 2000, 2000, 1000, 1000, 2000]
+    assert result.stop_reason is ProbeStopReason.COMPLETED
+    assert [item.candidate for item in result.measurements] == [1000, 2000]
+    for item in result.measurements:
+        assert item.sample_count == 9
+        assert item.step_time_seconds == pytest.approx(
+            statistics.median(samples_by_candidate[item.candidate] * 3)
+        )
+        assert item.throughput == pytest.approx(item.candidate / item.step_time_seconds)
+
+
+def test_cache_key_changes_when_probe_repeats_change(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Probe repeat count is part of the cache-key policy."""
+    structure = _famotidine(data_dir)
+    _fake_cuda_context(monkeypatch)
+    kwargs: dict[str, Any] = {
+        "device": torch.device("cuda:0"),
+        "dtype": torch.float32,
+        "n_reflections": None,
+        "profile": False,
+        "step": 1,
+        "learning_rate": None,
+        "probe_seconds": 30.0,
+        "warmup_steps": 1,
+        "timed_steps": 3,
+        "plateau_gain_threshold": DEFAULT_PROBE_PLATEAU_GAIN,
+        "plateau_confirmations": DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
+        "min_candidates": DEFAULT_PROBE_MIN_CANDIDATES,
+        "min_timed_samples": DEFAULT_PROBE_MIN_SAMPLES,
+        "candidates": None,
+    }
+    first = _build_cache_key_payload(
+        structure, _auto_settings(), probe_repeats=1, **kwargs
+    )
+    second = _build_cache_key_payload(
+        structure, _auto_settings(), probe_repeats=3, **kwargs
+    )
+    assert payload_fingerprint(first) != payload_fingerprint(second)
 
 
 def test_measure_real_candidate_runs_real_cpu_step_path(data_dir: Path) -> None:

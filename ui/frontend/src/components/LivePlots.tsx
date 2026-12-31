@@ -265,11 +265,13 @@ function StructurePanel({
   targetIndex,
   bestChisqd,
   theme,
+  viewKey,
 }: {
   state: LoadState<StructureResponse>;
   targetIndex: number | null;
   bestChisqd?: number | null;
   theme: 'light' | 'dark';
+  viewKey: string;
 }) {
   if (targetIndex == null) {
     return (
@@ -324,6 +326,7 @@ function StructurePanel({
         styleMode="sphere-stick"
         height={300}
         theme={theme}
+        viewKey={viewKey}
         ariaLabel={`Live best structure for iteration ${shownIndex + 1}`}
         emptyMessage="Best structure CIF is not available yet."
       />
@@ -526,6 +529,7 @@ export const LivePlots = memo(function LivePlots({
                 targetIndex={bestIndex ?? latestIndex}
                 bestChisqd={bestChisqd}
                 theme={theme}
+                viewKey={`${runId}:structure`}
               />
             )}
           </div>

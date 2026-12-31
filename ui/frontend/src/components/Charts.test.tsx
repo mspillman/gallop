@@ -252,6 +252,40 @@ describe('chart components', () => {
     });
   });
 
+  it('preserves x and y zoom windows when chart data refreshes', () => {
+    const first = [
+      { name: 'Best', color: '#0072b2', points: [{ x: 1, y: 10 }, { x: 2, y: 8 }] },
+    ];
+    const refreshed = [
+      { name: 'Best', color: '#0072b2', points: [{ x: 1, y: 10 }, { x: 2, y: 8 }, { x: 3, y: 6 }] },
+    ];
+    const { rerender } = render(
+      <LineChart series={first} xLabel="Iteration" yLabel="χ²" ariaLabel="Zoom persistence chart" />,
+    );
+    chartMocks.chart.getOption.mockImplementation(() => ({
+      dataZoom: [
+        { start: 20, end: 50, startValue: 2, endValue: 5 },
+        { start: 10, end: 90, startValue: 1, endValue: 9 },
+      ],
+    }));
+    chartMocks.chart.dispatchAction.mockClear();
+    rerender(
+      <LineChart series={refreshed} xLabel="Iteration" yLabel="χ²" ariaLabel="Zoom persistence chart" />,
+    );
+    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
+      type: 'dataZoom',
+      dataZoomIndex: 0,
+      startValue: 2,
+      endValue: 5,
+    });
+    expect(chartMocks.chart.dispatchAction).toHaveBeenCalledWith({
+      type: 'dataZoom',
+      dataZoomIndex: 1,
+      startValue: 1,
+      endValue: 9,
+    });
+  });
+
   it('renders KDE density curves with a working linear/log x-axis toggle', () => {
     render(<SwarmPlot data={swarmData} view="density" height={200} logScale={false} />);
     let option = lastOption();

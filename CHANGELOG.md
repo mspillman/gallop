@@ -87,10 +87,13 @@ adapters are removed rather than aliased. See the migration table in
   `predicted_throughput` equals the selected candidate's per-step
   particles/second. CPU, multi-GPU and unsupported contexts emit a
   non-blocking UI warning and resolve to the configured counts with fallback
-  provenance instead of blocking validation/launch/estimate. The particle cache
-  layer payload version is bumped to 3, selection constants/algorithm and
-  generator versions are included in the key, and schema metadata returns
-  friendly `option_labels` with CUDA-kernel wording for tuning enums.
+  provenance instead of blocking validation/launch/estimate. Particle
+  selection is argmax on combined per-local-step throughput across repeated
+  alternating-order measurement passes (three passes × fifteen timed steps by
+  default, combined per candidate). The particle cache layer payload version
+  is bumped to 5, selection constants/algorithm, probe repeats and generator
+  versions are included in the key, and schema metadata returns friendly
+  `option_labels` with CUDA-kernel wording for tuning enums.
 - **Triton auto defaults:** `backend.triton_block_mode` and
   `backend.intensity_triton_blocks` now default to `"auto"` in `RunSettings`,
   the frozen runtime `Settings`, `Default.json` and UI metadata. Manual/default
@@ -122,6 +125,11 @@ adapters are removed rather than aliased. See the migration table in
   one actual in-bounds candidate. Particle provenance now records stop reason,
   probe elapsed time, sample count/dispersion, and probe versus run CUDA kernel
   block configurations.
+- **Chart and structure-viewer continuity:** live chart refreshes preserve
+  user x/y dataZoom windows (including exact value ranges) until the user
+  clicks Reset zoom; structure viewers preserve rotation/pose/zoom across
+  structure updates and view remounts per view key, resetting only on explicit
+  Reset view.
 - **Browser UI audit hardening:** streaming upload-size enforcement before
   buffering, Host/Origin validation and `nosniff` headers, exception-safe run
   supervision/finalisation, atomic workspace draft/upload index updates,

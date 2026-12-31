@@ -1,4 +1,4 @@
-"""Tests for plateau selection, swarm rounding and iteration-time prediction."""
+"""Tests for argmax selection, swarm rounding and iteration-time prediction."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from gallop.tuning import (
     derive_swarm_count,
     predict_iteration_seconds,
     round_particles_to_swarm_size_multiple,
-    select_plateau_candidate,
+    select_best_candidate,
 )
 
 
@@ -22,37 +22,30 @@ def _success(candidate: int, throughput: float) -> CandidateMeasurement:
     return CandidateMeasurement(candidate=candidate, throughput=throughput)
 
 
-def test_plateau_selects_smallest_candidate_within_default_tolerance() -> None:
-    """The smallest candidate within 5% of peak throughput wins from unsorted input."""
+def test_select_best_picks_highest_throughput_from_unsorted_input() -> None:
+    """Argmax selection picks the highest-throughput candidate."""
     measurements = [
         _success(1000, 2500.0),
         _success(2000, 3000.0),
         _success(4000, 3100.0),
-        _success(8000, 3200.0),
+        _success(8000, 4100.0),
         _success(16000, 350.0),
     ]
-    selected = select_plateau_candidate(measurements)
+    selected = select_best_candidate(measurements)
     assert selected is not None
-    assert selected.candidate == 4000
+    assert selected.candidate == 8000
+    assert selected.throughput == 4100.0
 
 
-def test_plateau_tolerance_is_configurable() -> None:
-    """Tighter and looser tolerances move the selected plateau candidate."""
-    measurements = [
-        _success(1000, 2500.0),
-        _success(2000, 3000.0),
-        _success(4000, 3100.0),
-        _success(8000, 3200.0),
-    ]
-    loose = select_plateau_candidate(measurements, tolerance=0.10)
-    exact = select_plateau_candidate(measurements, tolerance=0.0)
-    broad = select_plateau_candidate(measurements, tolerance=1.0)
-    assert loose is not None and loose.candidate == 2000
-    assert exact is not None and exact.candidate == 8000
-    assert broad is not None and broad.candidate == 1000
+def test_select_best_ties_prefer_smaller_candidate() -> None:
+    """Equal throughput ties prefer the smaller particle count."""
+    measurements = [_success(4000, 1000.0), _success(2000, 1000.0)]
+    selected = select_best_candidate(measurements)
+    assert selected is not None
+    assert selected.candidate == 2000
 
 
-def test_plateau_ignores_failed_candidates() -> None:
+def test_select_best_ignores_failed_candidates() -> None:
     """Failed candidates are ignored even when they record high throughput."""
     failed = CandidateMeasurement(
         candidate=500,
@@ -61,30 +54,22 @@ def test_plateau_ignores_failed_candidates() -> None:
         failure_reason="device memory exhausted",
     )
     measurements = [failed, _success(2000, 1000.0), _success(4000, 1050.0)]
-    selected = select_plateau_candidate(measurements)
+    selected = select_best_candidate(measurements)
     assert selected is not None
-    assert selected.candidate == 2000
+    assert selected.candidate == 4000
 
 
-def test_plateau_returns_none_for_empty_or_all_failed_inputs() -> None:
-    """Empty and all-failed candidate sets have no plateau selection."""
-    assert select_plateau_candidate([]) is None
+def test_select_best_returns_none_for_empty_or_all_failed_inputs() -> None:
+    """Empty and all-failed candidate sets have no selection."""
+    assert select_best_candidate([]) is None
     failed = [
         CandidateMeasurement.failed(1000, "out of memory"),
         CandidateMeasurement.failed(2000, "launch timeout"),
     ]
-    assert select_plateau_candidate(failed) is None
+    assert select_best_candidate(failed) is None
 
 
-def test_plateau_includes_candidate_exactly_at_tolerance_boundary() -> None:
-    """A candidate exactly at the tolerance threshold qualifies and is selected."""
-    measurements = [_success(1000, 950.0), _success(2000, 1000.0)]
-    selected = select_plateau_candidate(measurements, tolerance=0.05)
-    assert selected is not None
-    assert selected.candidate == 1000
-
-
-def test_plateau_ignores_low_sample_successful_candidates() -> None:
+def test_select_best_ignores_low_sample_successful_candidates() -> None:
     """Successful measurements with fewer than the minimum timed samples cannot win."""
     assert MIN_SELECTION_SAMPLES == 3
     low_sample_high = CandidateMeasurement(
@@ -99,32 +84,23 @@ def test_plateau_ignores_low_sample_successful_candidates() -> None:
         sample_count=3,
         succeeded=True,
     )
-    selected = select_plateau_candidate([low_sample_high, eligible])
+    selected = select_best_candidate([low_sample_high, eligible])
     assert selected is eligible
-    assert select_plateau_candidate([low_sample_high]) is None
-    assert SELECTION_ALGORITHM_VERSION
+    assert select_best_candidate([low_sample_high]) is None
+    assert SELECTION_ALGORITHM_VERSION == "argmax-throughput-v2"
 
 
-def test_plateau_duplicate_candidate_prefers_higher_throughput() -> None:
+def test_select_best_duplicate_candidate_prefers_higher_throughput() -> None:
     """Repeated measurements of the same candidate keep the higher-throughput one."""
     measurements = [
         _success(2000, 1000.0),
         _success(2000, 1050.0),
         _success(4000, 1100.0),
     ]
-    selected = select_plateau_candidate(measurements, tolerance=0.05)
+    selected = select_best_candidate(measurements)
     assert selected is not None
-    assert selected.candidate == 2000
-    assert selected.throughput == 1050.0
-
-
-@pytest.mark.parametrize(
-    "tolerance", [-0.01, 1.01, float("nan"), float("inf"), float("-inf")]
-)
-def test_plateau_rejects_invalid_tolerance(tolerance: float) -> None:
-    """Tolerances outside the closed interval [0, 1] or non-finite are rejected."""
-    with pytest.raises(ValueError, match="tolerance"):
-        select_plateau_candidate([_success(1000, 1000.0)], tolerance=tolerance)
+    assert selected.candidate == 4000
+    assert selected.throughput == 1100.0
 
 
 @pytest.mark.parametrize(

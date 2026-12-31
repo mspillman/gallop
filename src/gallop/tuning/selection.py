@@ -12,39 +12,28 @@ from typing import Literal
 
 from gallop.tuning.results import CandidateMeasurement
 
-DEFAULT_PLATEAU_TOLERANCE = 0.05
-SELECTION_ALGORITHM_VERSION = "smallest-within-tolerance-v1"
+SELECTION_ALGORITHM_VERSION = "argmax-throughput-v2"
 MIN_SELECTION_SAMPLES = 3
 
 
-def select_plateau_candidate(
+def select_best_candidate(
     measurements: Sequence[CandidateMeasurement],
-    *,
-    tolerance: float = DEFAULT_PLATEAU_TOLERANCE,
 ) -> CandidateMeasurement | None:
-    """Choose the smallest successful candidate within tolerance of peak throughput.
+    """Choose the successful candidate with the highest measured throughput.
 
     Failed candidates and successful candidates measured with fewer than
-    :data:`MIN_SELECTION_SAMPLES` timed samples are ignored. A successful
-    candidate qualifies when its throughput is at least ``(1 - tolerance)``
-    times the maximum throughput among eligible successful candidates; the
-    qualifying candidate with the smallest candidate value wins, preferring the
-    higher throughput if the same candidate value appears more than once.
+    :data:`MIN_SELECTION_SAMPLES` timed samples are ignored. The candidate
+    with the maximum throughput wins; equal-throughput ties prefer the smaller
+    particle count. When the same candidate value appears more than once, the
+    higher-throughput measurement wins.
 
     Args:
         measurements: Candidate measurements in any order.
-        tolerance: Fractional throughput tolerance in the closed interval
-            ``[0, 1]``; defaults to 5% (``0.05``).
 
     Returns:
-        The smallest qualifying successful measurement, or None when the input
+        The highest-throughput successful measurement, or None when the input
         is empty or contains only failed measurements.
-
-    Raises:
-        ValueError: If ``tolerance`` is not finite or lies outside ``[0, 1]``.
     """
-    if not math.isfinite(tolerance) or tolerance < 0.0 or tolerance > 1.0:
-        raise ValueError("tolerance must be a finite number between 0 and 1")
     successful = [
         measurement
         for measurement in measurements
@@ -56,14 +45,9 @@ def select_plateau_candidate(
     ]
     if not successful:
         return None
-    maximum = max(measurement.throughput for measurement in successful)
-    threshold = maximum * (1.0 - tolerance)
-    qualifying = [
-        measurement for measurement in successful if measurement.throughput >= threshold
-    ]
-    return min(
-        qualifying,
-        key=lambda measurement: (measurement.candidate, -measurement.throughput),
+    return max(
+        successful,
+        key=lambda measurement: (measurement.throughput, -measurement.candidate),
     )
 
 

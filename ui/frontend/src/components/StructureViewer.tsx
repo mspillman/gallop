@@ -51,6 +51,7 @@ interface PreviewModel {
 const LIGHT_BACKGROUND = '#FFFFFF';
 const DARK_BACKGROUND = '#0B1120';
 const PICK_COLORS = ['#f97316', '#0ea5e9', '#22c55e', '#a855f7'];
+const savedCameraViews = new Map<string, number[]>();
 
 function sanitizeCifToken(value: string): string {
   const trimmed = value.trim();
@@ -313,6 +314,7 @@ export function StructureViewer({
   height = 420,
   theme = 'light',
   resetSignal = 0,
+  viewKey,
   ariaLabel = 'Interactive 3D structure viewer',
   emptyMessage = 'Select a completed iteration to view its structure.',
   preview = null,
@@ -333,6 +335,7 @@ export function StructureViewer({
   height?: number;
   theme?: 'light' | 'dark';
   resetSignal?: number;
+  viewKey?: string;
   ariaLabel?: string;
   emptyMessage?: string;
   preview?: StructurePreview | null;
@@ -351,7 +354,7 @@ export function StructureViewer({
   const viewerRef = useRef<any>(null);
   const modelRef = useRef<any>(null);
   const managedLabelsRef = useRef<any[]>([]);
-  const savedViewRef = useRef<any>(null);
+  const savedViewRef = useRef<any>(viewKey ? savedCameraViews.get(viewKey) ?? null : null);
   const hasLoadedRef = useRef(false);
   const resetRequestedRef = useRef(false);
   const lastModelSignatureRef = useRef('');
@@ -359,6 +362,26 @@ export function StructureViewer({
   const onAtomPickRef = useRef(onAtomPick);
   themeRef.current = theme;
   onAtomPickRef.current = onAtomPick;
+
+  const storeCameraView = () => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    try {
+      const view = viewer.getView?.();
+      if (Array.isArray(view) && view.length) {
+        const copy = [...view];
+        savedViewRef.current = copy;
+        if (viewKey) savedCameraViews.set(viewKey, copy);
+      }
+    } catch {
+      /* ignore camera capture failures */
+    }
+  };
+
+  const clearStoredCameraView = () => {
+    savedViewRef.current = null;
+    if (viewKey) savedCameraViews.delete(viewKey);
+  };
 
   const [engineReady, setEngineReady] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [viewerReady, setViewerReady] = useState(false);
@@ -449,14 +472,7 @@ export function StructureViewer({
     if (!viewerReady || !viewer) return;
     if (!modelSignature) {
       if (!modelRef.current && lastModelSignatureRef.current === '') return;
-      if (modelRef.current) {
-        try {
-          const view = viewer.getView?.();
-          if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
-        } catch {
-          /* ignore */
-        }
-      }
+      if (modelRef.current) storeCameraView();
       clearManagedLabels(viewer, managedLabelsRef);
       const previousModel = modelRef.current;
       if (previousModel && typeof viewer.removeUnitCell === 'function') {
@@ -483,14 +499,7 @@ export function StructureViewer({
     }
     if (lastModelSignatureRef.current === modelSignature && modelRef.current) return;
 
-    if (modelRef.current) {
-      try {
-        const view = viewer.getView?.();
-        if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
-      } catch {
-        /* ignore */
-      }
-    }
+    if (modelRef.current) storeCameraView();
     clearManagedLabels(viewer, managedLabelsRef);
     const previousModel = modelRef.current;
     if (previousModel && typeof viewer.removeUnitCell === 'function') {
@@ -553,20 +562,16 @@ export function StructureViewer({
         }
       }
       modelRef.current = model;
-      const shouldZoom = !hasLoadedRef.current || resetRequestedRef.current;
+      const shouldZoom =
+        resetRequestedRef.current || (!hasLoadedRef.current && !savedViewRef.current);
       resetRequestedRef.current = false;
       if (shouldZoom) {
         viewer.zoomTo?.();
-        hasLoadedRef.current = true;
-        try {
-          const view = viewer.getView?.();
-          if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
-        } catch {
-          /* ignore */
-        }
       } else if (savedViewRef.current && typeof viewer.setView === 'function') {
         viewer.setView(savedViewRef.current);
       }
+      hasLoadedRef.current = true;
+      storeCameraView();
       lastModelSignatureRef.current = modelSignature;
       try {
         viewer.render?.();
@@ -771,19 +776,20 @@ export function StructureViewer({
       return;
     }
     try {
+      clearStoredCameraView();
       viewer.zoomTo?.();
-      const view = viewer.getView?.();
-      if (Array.isArray(view) && view.length) savedViewRef.current = [...view];
+      storeCameraView();
       viewer.render?.();
     } catch {
       /* ignore */
     }
-  }, [resetSignal, viewerReady]);
+  }, [resetSignal, viewerReady, viewKey]);
 
   useEffect(
     () => () => {
       const viewer = viewerRef.current;
       if (viewer) {
+        storeCameraView();
         try {
           viewer.clear();
         } catch {
@@ -794,7 +800,7 @@ export function StructureViewer({
       modelRef.current = null;
       managedLabelsRef.current = [];
     },
-    [],
+    [viewKey],
   );
 
   return (

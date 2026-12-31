@@ -766,6 +766,7 @@ function StructureTab({
             height={viewerHeight}
             theme={theme}
             resetSignal={resetSignal}
+            viewKey={`${run.id}:structure`}
             ignoreHydrogens={hydrogensRemoved}
             hideHydrogens={effectiveHideH}
             onHideHydrogensChange={setHideH}

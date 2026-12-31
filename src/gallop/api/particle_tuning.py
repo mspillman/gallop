@@ -76,7 +76,6 @@ from gallop.optim.schedules import update_learning_rate
 from gallop.optim.settings import Settings
 from gallop.optim.swarm import Swarm
 from gallop.tuning import (
-    DEFAULT_PLATEAU_TOLERANCE,
     MIN_SELECTION_SAMPLES,
     SELECTION_ALGORITHM_VERSION,
     TUNING_CACHE_SCHEMA_VERSION,
@@ -90,7 +89,7 @@ from gallop.tuning import (
     derive_swarm_count,
     payload_fingerprint,
     predict_iteration_seconds,
-    select_plateau_candidate,
+    select_best_candidate,
 )
 
 if TYPE_CHECKING:
@@ -100,6 +99,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROBE_WARMUP_STEPS = 3
 DEFAULT_PROBE_TIMED_STEPS = 15
+DEFAULT_PROBE_REPEATS = 3
 DEFAULT_PROBE_MAX_CANDIDATES = 20
 DEFAULT_PROBE_PLATEAU_GAIN = 0.03
 DEFAULT_PROBE_PLATEAU_CONFIRMATIONS = 3
@@ -109,7 +109,7 @@ CANDIDATE_GENERATOR_VERSION = "whole-swarm-grid-v2"
 PROBE_PREDICTION_SCOPE = "local_optimisation_phase"
 
 _CACHE_LAYER = "particle_count_swarms"
-_CACHE_PAYLOAD_VERSION = 4
+_CACHE_PAYLOAD_VERSION = 5
 PARTICLE_CACHE_PAYLOAD_VERSION = _CACHE_PAYLOAD_VERSION
 _TIME_BUDGET_FAILURE = "probe time budget exhausted"
 _MEMORY_BUDGET_FAILURE = "peak memory exceeds configured memory budget"
@@ -182,6 +182,7 @@ class _CandidateProbeOutcome:
     """One candidate measurement produced by the probe measurement callback."""
 
     measurement: CandidateMeasurement
+    step_times_seconds: tuple[float, ...] = ()
 
 
 def validate_particle_tuning_context(
@@ -301,6 +302,7 @@ def probe_particle_throughput(
     learning_rate: float | None = None,
     warmup_steps: int = DEFAULT_PROBE_WARMUP_STEPS,
     timed_steps: int = DEFAULT_PROBE_TIMED_STEPS,
+    probe_repeats: int = DEFAULT_PROBE_REPEATS,
     probe_seconds: float | None = None,
     max_particles: int | None = None,
     memory_fraction: float | None = None,
@@ -337,6 +339,10 @@ def probe_particle_throughput(
             ``settings.lr``.
         warmup_steps: Number of unmeasured warm-up optimiser steps per candidate.
         timed_steps: Maximum number of measured optimiser steps per candidate.
+        probe_repeats: Number of independent measurement passes over the
+            plateau-selected candidate sequence; defaults to 3. Alternate
+            passes run in reverse order and all timed samples are combined
+            per candidate.
         probe_seconds: Total probe time budget; defaults to
             ``settings.auto_probe_seconds``.
         max_particles: Optional user maximum total particle count; defaults to
@@ -378,6 +384,7 @@ def probe_particle_throughput(
     _validate_probe_options(
         warmup_steps=warmup_steps,
         timed_steps=timed_steps,
+        probe_repeats=probe_repeats,
         probe_seconds=effective_probe_seconds,
         memory_fraction=effective_memory_fraction,
         plateau_gain_threshold=plateau_gain_threshold,
@@ -402,9 +409,11 @@ def probe_particle_throughput(
     start = time.monotonic()
     deadline = start + effective_probe_seconds
 
+    outcome_history: dict[int, list[_CandidateProbeOutcome]] = {}
+
     def measure(candidate: int) -> _CandidateProbeOutcome:
         """Run one real candidate measurement on the resolved CUDA device."""
-        return _measure_real_candidate(
+        outcome = _measure_real_candidate(
             structure,
             settings,
             candidate,
@@ -422,6 +431,8 @@ def probe_particle_throughput(
             intensity_block_sizes=probe_intensity_blocks,
             intensity_fast_trig=probe_fast_trig,
         )
+        outcome_history.setdefault(candidate, []).append(outcome)
+        return outcome
 
     with _preserve_rng_state():
         measurements, stop_reason = _probe_candidates(
@@ -436,6 +447,51 @@ def probe_particle_throughput(
             warmup_steps=warmup_steps,
             min_timed_samples=min_timed_samples,
         )
+        if probe_repeats > 1 and _is_cacheable_stop_reason(stop_reason.value):
+            repeat_candidates = tuple(
+                measurement.candidate
+                for measurement in measurements
+                if measurement.succeeded
+            )
+            repeat_failed = False
+            for pass_index in range(1, probe_repeats):
+                order = (
+                    tuple(reversed(repeat_candidates))
+                    if pass_index % 2 == 1
+                    else repeat_candidates
+                )
+                for candidate in order:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        stop_reason = ProbeStopReason.TIME_BUDGET
+                        repeat_failed = True
+                        break
+                    outcome = measure(candidate)
+                    if outcome.measurement.succeeded:
+                        continue
+                    failure_reason = (outcome.measurement.failure_reason or "").lower()
+                    if "out of memory" in failure_reason:
+                        stop_reason = ProbeStopReason.OUT_OF_MEMORY
+                    elif "memory budget" in failure_reason:
+                        stop_reason = ProbeStopReason.MEMORY_BUDGET
+                    elif "time budget" in failure_reason:
+                        stop_reason = ProbeStopReason.TIME_BUDGET
+                    elif _LOW_SAMPLE_FAILURE in failure_reason:
+                        stop_reason = ProbeStopReason.INSUFFICIENT_SAMPLES
+                    else:
+                        stop_reason = ProbeStopReason.CANDIDATE_ERROR
+                    repeat_failed = True
+                    break
+                if repeat_failed:
+                    break
+            if not repeat_failed:
+                measurements = tuple(
+                    _combine_repeat_outcomes(
+                        measurement.candidate,
+                        outcome_history[measurement.candidate],
+                        settings,
+                    )
+                    for measurement in measurements
+                )
     elapsed_seconds = max(0.0, time.monotonic() - start)
     gpu_name: str | None
     try:
@@ -474,6 +530,7 @@ def tune_particle_count(
     force_refresh: bool = False,
     warmup_steps: int = DEFAULT_PROBE_WARMUP_STEPS,
     timed_steps: int = DEFAULT_PROBE_TIMED_STEPS,
+    probe_repeats: int = DEFAULT_PROBE_REPEATS,
     probe_seconds: float | None = None,
     plateau_gain_threshold: float = DEFAULT_PROBE_PLATEAU_GAIN,
     plateau_confirmations: int = DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
@@ -489,9 +546,10 @@ def tune_particle_count(
     the fixed whole-swarm grid, cache key and selection are independent of it.
     The function reads a valid cache entry when available unless
     ``force_refresh`` is true, otherwise probes candidate totals that are whole
-    multiples of the fixed ``settings.swarm_size`` and selects the smallest
-    candidate whose measured per-local-step throughput is within 5% of the
-    maximum observed throughput. Unsupported devices (CPU or multi-GPU) and
+    multiples of the fixed ``settings.swarm_size``, repeats the measured
+    candidate sequence across ``probe_repeats`` passes (alternating order) and
+    selects the candidate with the highest combined measured per-local-step
+    throughput (argmax). Unsupported devices (CPU or multi-GPU) and
     any probe/runtime failure return a bounded manual population with
     :class:`TuningSource.FALLBACK` and a reason instead of raising; fallbacks
     clamp the configured population to the largest whole-swarm multiple at or
@@ -521,6 +579,9 @@ def tune_particle_count(
         force_refresh: Ignore any cached result and recompute from a fresh probe.
         warmup_steps: Number of unmeasured warm-up optimiser steps per candidate.
         timed_steps: Maximum number of measured optimiser steps per candidate.
+        probe_repeats: Number of measurement passes over the candidate sequence;
+            defaults to 3. Alternating passes reverse candidate order and all
+            timed samples are combined per candidate.
         probe_seconds: Total probe time budget; defaults to
             ``settings.auto_probe_seconds``.
         plateau_gain_threshold: Relative throughput gain in ``[0, 1]`` that must
@@ -562,6 +623,7 @@ def tune_particle_count(
     _validate_probe_options(
         warmup_steps=warmup_steps,
         timed_steps=timed_steps,
+        probe_repeats=probe_repeats,
         probe_seconds=effective_probe_seconds,
         memory_fraction=effective_memory_fraction,
         plateau_gain_threshold=plateau_gain_threshold,
@@ -604,6 +666,7 @@ def tune_particle_count(
             probe_seconds=effective_probe_seconds,
             warmup_steps=warmup_steps,
             timed_steps=timed_steps,
+            probe_repeats=probe_repeats,
             plateau_gain_threshold=plateau_gain_threshold,
             plateau_confirmations=plateau_confirmations,
             min_candidates=min_candidates,
@@ -635,6 +698,7 @@ def tune_particle_count(
             learning_rate=learning_rate,
             warmup_steps=warmup_steps,
             timed_steps=timed_steps,
+            probe_repeats=probe_repeats,
             probe_seconds=effective_probe_seconds,
             max_particles=effective_max_particles,
             memory_fraction=effective_memory_fraction,
@@ -677,7 +741,7 @@ def tune_particle_count(
         if effective_max_particles is None
         or measurement.candidate <= effective_max_particles
     )
-    selected = select_plateau_candidate(bounded_measurements)
+    selected = select_best_candidate(bounded_measurements)
     if selected is None:
         reason = _fallback_reason(probe_result)
         return _manual_result(
@@ -825,6 +889,7 @@ def _validate_probe_options(
     *,
     warmup_steps: int,
     timed_steps: int,
+    probe_repeats: int,
     probe_seconds: float,
     memory_fraction: float,
     plateau_gain_threshold: float,
@@ -836,6 +901,7 @@ def _validate_probe_options(
     """Validate probe step, budget, plateau and minimum-sample options."""
     _require_positive_int("warmup_steps", warmup_steps)
     _require_positive_int("timed_steps", timed_steps)
+    _require_positive_int("probe_repeats", probe_repeats)
     _require_positive_int("n_LO_iters", n_local_iterations)
     _require_positive_int("plateau_confirmations", plateau_confirmations)
     _require_positive_int("min_candidates", min_candidates)
@@ -1288,7 +1354,8 @@ def _measure_real_candidate(
                     step_time_mad_seconds=mad_seconds,
                     step_time_range_seconds=range_seconds,
                     succeeded=True,
-                )
+                ),
+                step_times_seconds=tuple(step_times),
             )
     except (torch.cuda.OutOfMemoryError, MemoryError) as exc:
         peak_memory_bytes = _peak_memory_incremental(device, baseline_allocated)
@@ -1328,6 +1395,93 @@ def _measure_real_candidate(
     finally:
         prepared = None
         _safe_cleanup_device(device)
+
+
+def _combine_repeat_outcomes(
+    candidate: int,
+    outcomes: Sequence[_CandidateProbeOutcome],
+    settings: Settings,
+) -> CandidateMeasurement:
+    """Combine repeated measurement passes for one candidate into one measurement."""
+    if not outcomes:
+        return CandidateMeasurement.failed(candidate, "candidate was not measured")
+    successful = [outcome for outcome in outcomes if outcome.measurement.succeeded]
+    if not successful:
+        return outcomes[0].measurement
+    raw_samples = [
+        sample
+        for outcome in successful
+        for sample in outcome.step_times_seconds
+        if math.isfinite(sample) and sample > 0.0
+    ]
+    peak_values = [
+        outcome.measurement.peak_memory_bytes
+        for outcome in successful
+        if outcome.measurement.peak_memory_bytes is not None
+    ]
+    peak_memory = max(peak_values) if peak_values else None
+    if raw_samples:
+        median_step = float(statistics.median(raw_samples))
+        mad = float(
+            statistics.median([abs(value - median_step) for value in raw_samples])
+        )
+        range_seconds: float | None = float(max(raw_samples) - min(raw_samples))
+        sample_count: int | None = len(raw_samples)
+    else:
+        step_values = [
+            value
+            for outcome in successful
+            if outcome.measurement.step_time_seconds is not None
+            and math.isfinite(outcome.measurement.step_time_seconds)
+            and outcome.measurement.step_time_seconds > 0.0
+            for value in [float(outcome.measurement.step_time_seconds)]
+        ]
+        if step_values:
+            median_step = float(statistics.median(step_values))
+        else:
+            ordered = sorted(
+                successful, key=lambda outcome: outcome.measurement.throughput
+            )
+            chosen = ordered[len(ordered) // 2].measurement
+            if chosen.throughput > 0.0:
+                median_step = float(candidate) / chosen.throughput
+            elif chosen.step_time_seconds is not None:
+                median_step = float(chosen.step_time_seconds)
+            else:
+                return chosen
+        sample_counts = [
+            outcome.measurement.sample_count
+            for outcome in successful
+            if outcome.measurement.sample_count is not None
+        ]
+        sample_count = sum(sample_counts) if sample_counts else None
+        mads = [
+            outcome.measurement.step_time_mad_seconds
+            for outcome in successful
+            if outcome.measurement.step_time_mad_seconds is not None
+        ]
+        mad = max(mads) if mads else 0.0
+        ranges = [
+            outcome.measurement.step_time_range_seconds
+            for outcome in successful
+            if outcome.measurement.step_time_range_seconds is not None
+        ]
+        range_seconds = max(ranges) if ranges else None
+    predicted_iteration_seconds = predict_iteration_seconds(
+        median_step,
+        int(settings.n_LO_iters),
+    )
+    return CandidateMeasurement(
+        candidate=int(candidate),
+        throughput=float(candidate) / median_step,
+        step_time_seconds=median_step,
+        predicted_iteration_seconds=predicted_iteration_seconds,
+        peak_memory_bytes=peak_memory,
+        sample_count=sample_count,
+        step_time_mad_seconds=mad,
+        step_time_range_seconds=range_seconds,
+        succeeded=True,
+    )
 
 
 def _probe_candidates(
@@ -1795,6 +1949,7 @@ def _settings_fingerprint_payload(
     probe_seconds: float,
     warmup_steps: int,
     timed_steps: int,
+    probe_repeats: int,
     plateau_gain_threshold: float,
     plateau_confirmations: int,
     min_candidates: int,
@@ -1862,11 +2017,11 @@ def _settings_fingerprint_payload(
         "step": step,
         "warmup_steps": warmup_steps,
         "timed_steps": timed_steps,
+        "probe_repeats": probe_repeats,
         "plateau_gain_threshold": plateau_gain_threshold,
         "plateau_confirmations": plateau_confirmations,
         "min_candidates": min_candidates,
         "min_timed_samples": min_timed_samples,
-        "plateau_tolerance": DEFAULT_PLATEAU_TOLERANCE,
         "selection_algorithm_version": SELECTION_ALGORITHM_VERSION,
         "candidate_generator_version": CANDIDATE_GENERATOR_VERSION,
         "prediction_scope": PROBE_PREDICTION_SCOPE,
@@ -1887,11 +2042,12 @@ def _build_cache_key_payload(
     probe_seconds: float,
     warmup_steps: int,
     timed_steps: int,
-    plateau_gain_threshold: float,
-    plateau_confirmations: int,
-    min_candidates: int,
-    min_timed_samples: int,
-    candidates: Sequence[int] | None,
+    probe_repeats: int = DEFAULT_PROBE_REPEATS,
+    plateau_gain_threshold: float = DEFAULT_PROBE_PLATEAU_GAIN,
+    plateau_confirmations: int = DEFAULT_PROBE_PLATEAU_CONFIRMATIONS,
+    min_candidates: int = DEFAULT_PROBE_MIN_CANDIDATES,
+    min_timed_samples: int = DEFAULT_PROBE_MIN_SAMPLES,
+    candidates: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Build the canonical cache-key payload for one particle tuning context.
 
@@ -1924,6 +2080,7 @@ def _build_cache_key_payload(
             probe_seconds=probe_seconds,
             warmup_steps=warmup_steps,
             timed_steps=timed_steps,
+            probe_repeats=probe_repeats,
             plateau_gain_threshold=plateau_gain_threshold,
             plateau_confirmations=plateau_confirmations,
             min_candidates=min_candidates,
@@ -2105,7 +2262,7 @@ def _result_from_cache_entry(
     selected_candidate = payload.get("selected_candidate")
     if isinstance(selected_candidate, bool) or not isinstance(selected_candidate, int):
         return None
-    derived = select_plateau_candidate(measurements)
+    derived = select_best_candidate(measurements)
     if derived is None or derived.candidate != selected_candidate:
         return None
     if selected_candidate % swarm_size != 0:

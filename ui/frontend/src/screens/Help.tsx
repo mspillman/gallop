@@ -438,8 +438,10 @@ function ResultsHelp() {
           </li>
           <li>
             <strong>Auto particle count</strong> measures throughput per local-optimiser step (particles evaluated per
-            second by local-optimisation steps) across a whole-swarm candidate grid on a single CUDA device, then
-            selects a conservative plateau. Predicted iteration time is specifically the local-optimisation phase
+            second by local-optimisation steps) across a whole-swarm candidate grid on a single CUDA device, repeats
+            the measured candidate sequence across several alternating-order passes (three by default, combining timed
+            samples per candidate) and selects the candidate with the highest measured combined per-step throughput
+            (argmax; ties prefer the smaller candidate). Predicted iteration time is specifically the local-optimisation phase
             estimate (local-optimisation steps × median local step; <code>n_LO_iters</code>), labelled as such; any total run estimate covers
             that phase only and excludes learning-rate search and PSO overhead. Auto does not add internal local-step
             chunking and does not tune multi-GPU particle splits.

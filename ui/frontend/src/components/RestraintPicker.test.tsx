@@ -494,4 +494,30 @@ describe('StructureViewer lifecycle', () => {
     await waitFor(() => expect(mockViewer.zoomTo).toHaveBeenCalledTimes(2));
     expect(window.$3Dmol!.createViewer).toHaveBeenCalledTimes(1);
   });
+
+  it('preserves the user camera pose across CIF updates and viewer remounts with viewKey', async () => {
+    const { rerender, unmount } = render(
+      <StructureViewer cif="data_one" showCell={false} viewKey="run:1:structure" />,
+    );
+    await waitFor(() => expect(mockViewer.addModel).toHaveBeenCalledTimes(1));
+    mockViewer.zoomTo.mockClear();
+    mockViewer.setView.mockClear();
+    const userPose = [7, 8, 9, 0.5, 0.1, 0.2, 0.3, 0.9];
+    mockViewer.getView.mockImplementation(() => userPose);
+
+    rerender(<StructureViewer cif="data_two" showCell={false} viewKey="run:1:structure" />);
+    await waitFor(() => expect(mockViewer.setView).toHaveBeenCalledWith(userPose));
+    expect(mockViewer.zoomTo).not.toHaveBeenCalled();
+
+    const remountPose = [1, 2, 3, 0.9, 0.4, 0.5, 0.6, 0.7];
+    mockViewer.getView.mockImplementation(() => remountPose);
+    unmount();
+    mockViewer.addModel.mockClear();
+    mockViewer.setView.mockClear();
+    mockViewer.zoomTo.mockClear();
+
+    render(<StructureViewer cif="data_three" showCell={false} viewKey="run:1:structure" />);
+    await waitFor(() => expect(mockViewer.setView).toHaveBeenCalledWith(remountPose));
+    expect(mockViewer.zoomTo).not.toHaveBeenCalled();
+  });
 });

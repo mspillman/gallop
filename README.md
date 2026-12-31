@@ -149,8 +149,10 @@ re-enable all Auto or turn all off. Manual/default overrides always win.
   (`candidate_particles / median_step_seconds`) for the current structure,
   settings and single CUDA device. It probes a fixed whole-swarm grid
   independent of the hidden manual `n_swarms`, keeps particles per swarm
-  (`swarm_size`) fixed and selects the smallest candidate within 5% of the
-  observed maximum per-step throughput. In Auto mode the manual `n_swarms`
+  (`swarm_size`) fixed, repeats the measured candidate sequence across three
+  alternating-order passes by default (combining timed samples per candidate)
+  and selects the candidate with the highest combined per-local-step throughput
+  (argmax; equal-throughput ties prefer the smaller candidate). In Auto mode the manual `n_swarms`
   field is hidden and ignored for candidates, cache keys and selection; Plan,
   the readiness rail and Review display the effective population as
   `total particles (n swarms × particles per swarm)` (or `Auto — pending
