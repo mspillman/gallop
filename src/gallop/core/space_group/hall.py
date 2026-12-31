@@ -8,9 +8,9 @@ from functools import lru_cache
 from typing import Any
 
 import numpy as np
+import spglib
 from pymatgen.core.operations import SymmOp
 from pymatgen.symmetry.groups import SpaceGroup
-from spglib.spglib import get_spacegroup_type, get_symmetry_from_database
 
 from gallop.core.space_group.operations import (
     _normalise_hall_symbol,
@@ -20,6 +20,9 @@ from gallop.core.space_group.operations import (
     operation_keys,
     same_symmetry_operations,
 )
+
+get_spacegroup_type = spglib.get_spacegroup_type  # type: ignore[attr-defined]
+get_symmetry_from_database = spglib.get_symmetry_from_database  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True, slots=True)
