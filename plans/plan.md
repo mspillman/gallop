@@ -888,9 +888,9 @@ maintenance surface). The 1.6 probe added 0.5–1 day to Phase 1, and its findin
 the shippable core safety net; stop-or-continue decisions happen there, not
 mid-rename.
 
-### Next scheduled work item — planned, not started
+### Completed work item — throughput and Triton auto-tuning
 
-- **Particle-count throughput auto-tuning + Triton kernel auto-tuning — scheduled for the next work session.** Full plan recorded in `plans/throughput_autotuning_plan.md`. Two related opt-in layers: (1) per-structure/config/GPU throughput probe and cache for particle count / internal batch size, with memory caps, plateau selection, population/chunking separation, provenance and validation; (2) Triton kernel block-size auto-tuning for fused geometry/restraint/ZM and intensity kernels, with Auto/override settings, shape/GPU/version cache, warm-up outside timed runs, tested-default fallback and separate `torch.compile(mode="max-autotune")` assessment. No production code written yet; start with standalone probe/benchmark measurements on the RTX 2060.
+- **Particle-count throughput auto-tuning + Triton kernel auto-tuning — DONE.** Plan, implementation summary and tools are recorded in `plans/throughput_autotuning_plan.md`. Added opt-in auto population (`pso.particle_count_mode="auto_throughput"`) with real local-step probe, cache, plateau selection, memory/time/OOM fallback and fixed-swarm rounding (single-CUDA v1; no chunking/multi-GPU); Triton block auto-tuning (`backend.triton_block_mode="auto"`, `backend.intensity_triton_blocks="auto"`) with persistent hardware/runtime/shape-keyed cache, tested-default fallback and resolved block flow through local loop/intensity dispatch; Runner/preflight/UI integration with tuning phase, Estimate/Recompute panel and snapshot/manifest provenance; standalone probe/benchmark tools and CPU/GPU validation. `torch.compile(mode="max-autotune")` remains deferred as a separate spike.
 
 ### Backlog — explicitly not scheduled (do not start before 1.6 reports)
 

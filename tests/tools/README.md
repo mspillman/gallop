@@ -57,6 +57,7 @@ the fused/GPU checks are marked `triton` and run with `uv run pytest -m triton`.
 | `fast_trig_bench.py` | Intensity-stage timing for fast vs accurate trig. |
 | `fast_trig_blocks.py` | Block-size sweep for the fused intensity kernels (defaults to repo-owned Verapamil; external cases skipped when absent). |
 | `fast_trig_matrix.py` | Controlled four-configuration fast-trig/block matrix on available datasets; writes local-only `fast_trig_matrix_results.json` (gitignored). |
+| `throughput_probe.py` | Real local-step particle-count throughput probe and auto-population recommendation on repo-owned Famotidine/Verapamil; prints summary JSON/table, writes no timing artifacts unless a cache directory is supplied. |
 | `triton_block_bench.py` | Candidate-grid block-size benchmark on repo-owned Famotidine/Verapamil for geometry, restraint and fast/accurate intensity families; prints a summary table or JSON and writes no timing artifacts. |
 | `profile_bench.py` | Profile χ² identity timing. |
 | `profile_selex_bench.py` | Selexipag profile identity timing (external data). |

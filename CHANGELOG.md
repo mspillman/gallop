@@ -24,6 +24,13 @@ adapters are removed rather than aliased. See the migration table in
 - **Default settings document:** the packaged `Default.json` stores
   `launch_options` instead of `ui_state`; legacy documents remain importable
   through the browser UI settings importer.
+- **Browser UI API contracts:** the unused `queue` preference is removed from
+  launch/rerun requests (runs queue automatically when active); `/api/v1/system`
+  reports `app.version` (UI version) and `app.gallop_version` (GALLOP version)
+  instead of `ui_version`; and `.gpx` trust acknowledgements are content-bound
+  tokens (`gsas_pickle:<sha256>`). The browser UI audit fixes also remove the
+  unreachable Library route and expose previously hidden expert optimiser
+  settings.
 
 ### Dependencies and tooling
 
@@ -39,6 +46,38 @@ adapters are removed rather than aliased. See the migration table in
 - Added separate CI jobs for frontend typecheck/tests/build and the live browser
   UI smoke test, and updated packaging checks for the UI package data and
   `gallop-ui` entry point.
+
+### Added
+
+- **Particle-count throughput auto-tuning:** opt-in `pso.particle_count_mode
+  = "auto_throughput"` probes the real local-optimisation path for a
+  single CUDA device, selects the smallest candidate within the throughput
+  plateau, rounds to a multiple of the fixed `n_swarms`, and records
+  cache/fallback provenance. It includes memory/time/OOM handling,
+  `auto_max_particles`, `auto_memory_fraction`, `auto_probe_seconds`,
+  workspace tuning cache, and a standalone `tests/tools/throughput_probe.py`.
+- **Triton kernel block auto-tuning:** opt-in `backend.triton_block_mode =
+  "auto"` and `backend.intensity_triton_blocks = "auto"` tune fused
+  geometry/restraint/ZM and intensity block sizes (fast- and accurate-trig
+  paths), with a persistent hardware/runtime/shape-keyed cache, tested-default
+  fallback, and `tests/tools/triton_block_bench.py`. Resolved intensity blocks
+  flow through the local loop into the fused intensity dispatcher while manual
+  and default modes remain unchanged.
+- **Browser UI tuning workflow:** Setup gains an Estimate throughput / Recompute
+  panel showing candidate measurements, recommendations and provenance; Review
+  and launch show auto-tuning status; Run Monitor and manifests/snapshots record
+  the tuning phase, resolved values, cache/fallback provenance and warnings
+  through the typed `/tuning/estimate` endpoint and `tuning.resolved` SSE event.
+
+### Fixed
+
+- **Browser UI audit hardening:** streaming upload-size enforcement before
+  buffering, Host/Origin validation and `nosniff` headers, exception-safe run
+  supervision/finalisation, atomic workspace draft/upload index updates,
+  restart finalisation for interrupted runs, bounded Compare requests,
+  content-bound `.gpx` trust tokens, corrupt-snapshot degradation, CSV quoting,
+  disabled-queue cleanup, accessibility/focus fixes, GSAS-II profile loading,
+  workspace-switch/save race guards, and refreshed Help/README/UI copy.
 
 ## [0.2.0] - 2026-12-17
 

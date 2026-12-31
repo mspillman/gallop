@@ -1,9 +1,36 @@
 # Throughput and Triton Auto-Tuning Plan
 
-**Status:** planned next work item; not started.
-**Scope:** planning only — no production code changes yet.
+**Status:** implemented and verified (v1 opt-in release).
 **Related work:** `plans/TODO.md`, `plans/local_optimiser_benchmark_plan.md`,
 `plans/HANDOVER.md`.
+
+### Implementation summary
+
+- **Particle auto population:** `pso.particle_count_mode="auto_throughput"`
+  (`auto_max_particles`, `auto_memory_fraction`, `auto_probe_seconds`) uses the
+  real local step path on a single CUDA device, selects the smallest candidate
+  within the throughput plateau, keeps `n_swarms` fixed, derives `swarm_size`,
+  persists cache/provenance, and falls back to configured particles on probe
+  failure. Internal particle chunking, time-budget selection and multi-GPU
+  tuning remain out of scope for v1.
+- **Triton block tuning:** `backend.triton_block_mode="auto"` and
+  `backend.intensity_triton_blocks="auto"` tune geometry/restraint/ZM sample
+  blocks and fast/accurate intensity block tuples with a persistent
+  hardware/runtime/shape-keyed cache and tested-default fallback. Manual block
+  values and defaults remain unchanged; `torch.compile(mode="max-autotune")`
+  remains a separate future spike (Inductor kernels, not hand-written Triton).
+- **Runtime/UI integration:** `gallop.tuning` provides shared records, plateau
+  selection, fingerprinting and atomic cache; `gallop.api.particle_tuning` and
+  `gallop.core.backends.triton_tuning` provide probing/tuning;
+  `gallop.api.run_tuning` resolves both in `Runner`/preflight; the browser UI
+  exposes Estimate/Recompute, tuning phase/provenance and resolved summaries in
+  snapshots and manifests.
+- **Tools/tests:** `tests/tools/throughput_probe.py`,
+  `tests/tools/triton_block_bench.py`, CPU/GPU-focused tests, and CI/audit gates
+  cover manual/default equivalence, fallbacks, cache invalidation, JSON
+  provenance and UI workflows.
+
+**Original plan (kept below for reference).**
 
 This document covers two related but separate performance-tuning features:
 
