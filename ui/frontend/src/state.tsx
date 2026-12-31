@@ -688,7 +688,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const switchSeq = workspaceSwitchSeq.current + 1;
       workspaceSwitchSeq.current = switchSeq;
       activeRunSeq.current += 1;
-      setActiveRun(null);
       cancelTuningEstimate();
       setTuningEstimate(null);
       setTuningEstimateError(null);
@@ -732,7 +731,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const created = await api.createWorkspace(name);
       if (workspaceSwitchSeq.current !== switchSeq) return created;
       activeRunSeq.current += 1;
-      setActiveRun(null);
       try {
         await flushSave();
       } catch {

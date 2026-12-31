@@ -456,6 +456,12 @@ describe('TuningEstimatePanel (Performance check)', () => {
     expect(screen.getAllByText('20,000 particles (20 swarms × 1,000 per swarm)').length).toBeGreaterThan(0);
     expect(screen.queryByText(/No performance estimate has been computed/)).toBeNull();
     expect(screen.getByText(/Performance-relevant settings changed after this estimate/)).toBeTruthy();
+
+    app?.updateDraft((next) => {
+      next.settings.pso.auto_probe_seconds = 60;
+    });
+    expect(await screen.findByText(/currently 1m 00s/)).toBeTruthy();
+    expect(screen.queryByText(/currently 30s/)).toBeNull();
   });
 
   it('disables Estimate and Recompute and warns while a queued run exists in another workspace', async () => {

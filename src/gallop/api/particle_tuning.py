@@ -2083,8 +2083,8 @@ def _result_from_cache_entry(
 
     Selection is re-derived from the stored measurements with the current
     selection algorithm and must match the stored selected candidate. Stale,
-    inconsistent or truncated (time-budget/insufficient-sample/candidate-error)
-    entries are treated as cache misses.
+    inconsistent or truncated (time-budget, insufficient-sample, candidate-error,
+    memory-budget or out-of-memory) entries are treated as cache misses.
     """
     payload = entry.payload
     if payload.get("layer") != _CACHE_LAYER:

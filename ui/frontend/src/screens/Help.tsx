@@ -471,7 +471,9 @@ function ResultsHelp() {
             only stops waiting for the estimate in this panel: a server-side probe already in flight may finish and fill
             the tuning cache, and a later estimate may wait behind it. Both actions are disabled while blocking
             validation issues remain or while a run is active or queued anywhere on this host (the server also returns
-            a structured 409 if a run becomes active before the request starts). The summary shows effective particles,
+            a structured 409 if a run becomes active before the request starts). Launching or rerunning while an
+            estimate probe is in flight is rejected with a structured 409 <code>estimate_in_progress</code> until the
+            probe finishes. The summary shows effective particles,
             throughput per local step,
             estimated local-optimisation time per iteration, total estimated local-optimisation time (with the
             local-phase caveat), peak memory, source/cache age, stopping reason, sample count/dispersion (MAD/range) and

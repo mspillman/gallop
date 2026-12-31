@@ -175,7 +175,9 @@ focus rings.
   run poll on workspace switches, and disables probing while a run is active or
   queued anywhere on the host; the server guard for that race returns a
   structured 409 (`code: gpu_run_active`, `path: run.device`), which the panel
-  surfaces as a non-destructive warning. Manual overrides always win; particle-count auto-tuning and CUDA
+  surfaces as a non-destructive warning. Launch/rerun requests racing an
+  in-flight estimate receive a structured 409 (`code: estimate_in_progress`)
+  until the server probe finishes. Manual overrides always win; particle-count auto-tuning and CUDA
   kernel block auto-tuning are both default and are controlled together by the
   Standard-level Performance tuning master switch (individual overrides under
   Advanced/Expert). Auto particle count

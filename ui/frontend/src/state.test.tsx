@@ -553,7 +553,7 @@ describe('workspace and validation guards', () => {
     mocks.api.getDraft.mockResolvedValue({ draft: defaultDraft(), version: 1, updated_at: '2026-05-02T00:00:00Z' });
     mocks.api.putDraft.mockResolvedValue({ draft: defaultDraft(), version: 2, updated_at: '2026-05-02T00:00:00Z' });
     act(() => state.setWorkspaceId('ws-2'));
-    expect(app?.activeRun).toBeNull();
+    expect(app?.activeRun?.id).toBe('run-ws-1');
 
     await waitFor(() => expect(mocks.api.listRuns).toHaveBeenCalledTimes(2));
     await act(async () => {

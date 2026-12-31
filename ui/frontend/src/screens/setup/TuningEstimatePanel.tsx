@@ -480,7 +480,7 @@ export function TuningEstimatePanel({
     subtitle ??
     `Resolves automatic particle count and CUDA kernel block sizes for this structure and device. ${probeBudgetDescription(
       settings,
-      response,
+      stale ? null : response,
     )} It does not launch a run or change the draft.`;
   const resolution = response?.resolution ?? null;
   const warnings = Array.from(

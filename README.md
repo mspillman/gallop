@@ -184,7 +184,9 @@ estimate in this panel: a server-side probe already in flight may finish and
 fill the tuning cache, and a later estimate may wait behind it. Both actions are
 disabled while blocking validation issues remain or while a run is active or
 queued anywhere on this host (the server also rejects a racing estimate with a
-structured 409). The summary shows effective particles, throughput per local step,
+structured 409). Launching or rerunning while an estimate probe is in flight is
+rejected with a structured 409 (`code: estimate_in_progress`) until the probe
+finishes. The summary shows effective particles, throughput per local step,
 estimated local-optimisation time per iteration (`n_LO_iters × median local
 step`), total estimated local-optimisation time with the local-phase caveat,
 peak memory, source/cache age, stopping reason, sample count/dispersion
