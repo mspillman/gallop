@@ -119,6 +119,10 @@ GALLOP_results/
 viz.html
 src/gallop/user_settings/multiGPU.json
 
+# Frontend dependencies/build caches
+node_modules/
+ui/frontend/.vite/
+
 # Pi
 .pi/
 

@@ -39,11 +39,11 @@ jobs:
         with:
           enable-cache: true
       - name: Install CPU and UI dependencies
-        run: uv sync --frozen --extra ui
+        run: uv sync --frozen --extra ui --extra viz
       - name: Type check with UI dependencies
-        run: uv run --frozen --extra ui mypy
+        run: uv run --frozen --extra ui --extra viz mypy
       - name: Combined CPU and UI coverage suite
-        run: uv run --frozen --extra ui pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
+        run: uv run --frozen --extra ui --extra viz pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
 
   packaging:
     runs-on: ubuntu-latest
@@ -70,8 +70,9 @@ jobs:
 
           required_wheel = {
               "gallop/py.typed",
-              "gallop/app/streamlit/main.py",
-              "gallop/app/streamlit/launcher.py",
+              "gallop/ui/server.py",
+              "gallop/ui/static/index.html",
+              "gallop/ui/static/vendor/3Dmol-min.js",
               "gallop/user_settings/Default.json",
               "gallop/example_data/Famotidine.sdi",
               "gallop/example_data/FOGVIG03_1.zmatrix",
@@ -83,8 +84,9 @@ jobs:
           }
           required_sdist = {
               "src/gallop/py.typed",
-              "src/gallop/app/streamlit/main.py",
-              "src/gallop/app/streamlit/launcher.py",
+              "src/gallop/ui/server.py",
+              "src/gallop/ui/static/index.html",
+              "src/gallop/ui/static/vendor/3Dmol-min.js",
               "src/gallop/user_settings/Default.json",
               "src/gallop/example_data/Famotidine.sdi",
               "src/gallop/example_data/FOGVIG03_1.zmatrix",
@@ -163,8 +165,9 @@ jobs:
           package = files("gallop")
           for relative in (
               "py.typed",
-              "app/streamlit/main.py",
-              "app/streamlit/launcher.py",
+              "ui/server.py",
+              "ui/static/index.html",
+              "ui/static/vendor/3Dmol-min.js",
               "user_settings/Default.json",
               "example_data/Famotidine.sdi",
               "example_data/FOGVIG03_1.zmatrix",
@@ -173,7 +176,7 @@ jobs:
           entry_points = importlib.metadata.entry_points(group="console_scripts")
           assert any(
               point.name == "gallop-ui"
-              and point.value == "gallop.app.streamlit.launcher:main"
+              and point.value == "gallop.ui.server:main"
               for point in entry_points
           ), list(entry_points)
           print(
@@ -204,15 +207,37 @@ jobs:
         with:
           enable-cache: true
       - name: Install CPU and UI dependencies
-        run: uv sync --frozen --extra ui
-      - name: UI test suite
-        run: uv run --frozen --extra ui pytest tests/app -m "ui and not slow"
+        run: uv sync --frozen --extra ui --extra viz
+      - name: UI backend test suite
+        run: uv run --frozen --extra ui --extra viz pytest tests/ui -m "ui and not slow"
       - name: Animation UI test suite
-        run: uv run --frozen --extra ui pytest tests/report/test_viz.py -m ui
+        run: uv run --frozen --extra ui --extra viz pytest tests/report/test_viz.py -m ui
 
-  ui-slow:
+  frontend:
     runs-on: ubuntu-latest
-    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: ui/frontend
+        run: npm ci
+      - name: Type check frontend
+        working-directory: ui/frontend
+        run: npm run typecheck
+      - name: Frontend unit tests
+        working-directory: ui/frontend
+        run: npm test
+      - name: Build frontend assets
+        working-directory: ui/frontend
+        run: npm run build
+
+  ui-smoke:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Set up uv
@@ -221,5 +246,5 @@ jobs:
           enable-cache: true
       - name: Install CPU and UI dependencies
         run: uv sync --frozen --extra ui
-      - name: Slow UI example run
-        run: uv run --frozen --extra ui pytest tests/app -m "slow and ui"
+      - name: Live browser UI smoke test
+        run: uv run --frozen --extra ui python tests/tools/ui_smoke.py

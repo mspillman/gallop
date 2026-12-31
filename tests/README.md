@@ -2,8 +2,8 @@
 
 Pytest is the test framework. Tests mirror the source tree:
 `src/gallop/<area>/<module>.py` is tested by `tests/<area>/test_<module>.py`.
-Package-root modules (`__init__.py`) get top-level tests; the Streamlit app
-launcher is tested at `tests/app/test_launcher.py`. Shared infrastructure is deliberately **not** mirrored:
+Package-root modules (`__init__.py`) get top-level tests; the browser UI backend
+contract tests live under `tests/ui/`. Shared infrastructure is deliberately **not** mirrored:
 `tests/data/` (synthetic inputs), `tests/fixtures/` (golden `.npz` arrays),
 `tests/baselines/` (golden metadata JSON) and `tests/tools/` (harness scripts).
 
@@ -15,12 +15,12 @@ The canonical local/CI CPU command is:
 uv run pytest -m "not cuda and not slow"
 ```
 
-The combined CPU+UI coverage run used by CI installs the `ui` extra and
-measures the whole `src/gallop` package, including the Streamlit app and
-`report/viz`:
+The combined CPU+UI coverage run used by CI installs the `ui` and `viz` extras
+and measures the whole `src/gallop` package, including the browser UI backend
+and `report/viz`:
 
 ```bash
-uv run --extra ui pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
+uv run --extra ui --extra viz pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
 ```
 
 `pyproject.toml` enforces a package-level 80% coverage floor
@@ -48,7 +48,7 @@ All markers are registered in `pyproject.toml` and enforced with
 | `slow` | More than a couple of seconds, or large counts | Not auto-skipped; excluded by the canonical command |
 | `characterisation` | Pins current behaviour, including known quirks | No |
 | `xfail_bug` | Descriptive tag for a suspected-defect pin | No — pair with `@pytest.mark.xfail(..., strict=True)` |
-| `ui` | Drives the Streamlit app via `AppTest` or widget stubs | Skipped if Streamlit is absent |
+| `ui` | Browser UI backend/API tests requiring the optional UI dependencies | Skipped if FastAPI is absent |
 
 Use `triton` for fused-path tests. A test marked `triton` is also treated as
 `cuda` so `-m "not cuda"` excludes all GPU-bound tests on CPU-only runs. Prefer
@@ -90,7 +90,6 @@ backend/dataset/flag modes instead of loops.
 | `test_data_dir` / `TEST_DATA_DIR` constant | session | Synthetic inputs under `tests/data/` (CIFs, parser fixtures) |
 | `fixtures_dir` / `FIXTURES_DIR` constant | session | Golden `.npz` arrays under `tests/fixtures/` |
 | `baselines_dir` / `BASELINES_DIR` constant | session | Golden metadata under `tests/baselines/` |
-| `app_cwd` | function | `tmp_path` + `monkeypatch.chdir` guard for UI tests (uploads, zips, plots, settings JSON land in CWD) |
 
 **Data policy: repo-owned data only.** Committed tests, fixtures and baselines
 may use only data already in this repository: the original Verapamil (SG 2) /
@@ -132,8 +131,8 @@ Do not silently widen a tolerance gate.
 
 * Never share a mutable `Crystal` across tests (random exploration and
   `minimise` mutate it in place).
-* Any test touching CIF-output helpers or any UI code must use `app_cwd` (or
-  `monkeypatch.chdir(tmp_path)`) because those paths write/delete in the CWD.
+* Any test touching CIF-output helper paths must use `monkeypatch.chdir(tmp_path)`
+  because those paths write/delete in the CWD.
 * Any test of the DASH `.sdi` reader must pass an absolute path or chdir to the
   data directory (the reader joins relative paths with the CWD).
 

@@ -22,9 +22,6 @@ from gallop.config import (
     RunSummary,
     StructureSettings,
     TorsionRestraint,
-    UIState,
-    load_settings_document,
-    save_settings_document,
 )
 from gallop.core.backends.selector import Backend
 
@@ -294,28 +291,15 @@ def test_restraint_union_discriminates_distance_angle_and_torsion() -> None:
         )
 
 
-def test_default_settings_document_round_trip_and_ui_state(tmp_path: Path) -> None:
-    """The shipped document validates separate run settings and UI state and saves back identically."""
+def test_default_settings_document_matches_run_settings_defaults() -> None:
+    """The shipped document contains canonical run settings and launch options."""
     from gallop.config import packaged_default_settings_path
 
     default_path = packaged_default_settings_path()
-    run_settings, ui_state = load_settings_document(default_path)
-    assert run_settings.run.device == "auto"
-    assert run_settings.run.n_GALLOP_iters == 100
-    assert ui_state.distance_restraints is None
-    assert ui_state.animate_structure is False
-    output = tmp_path / "saved.json"
-    save_settings_document(output, run_settings, ui_state)
-    assert load_settings_document(output) == (run_settings, ui_state)
-    raw = json.loads(output.read_text(encoding="utf-8"))
-    assert set(raw) == {"run_settings", "ui_state"}
-    raw["extra"] = 1
-    bad_document = tmp_path / "bad-document.json"
-    bad_document.write_text(json.dumps(raw), encoding="utf-8")
-    with pytest.raises(ValueError, match="exactly"):
-        load_settings_document(bad_document)
-    with pytest.raises(ValidationError):
-        UIState(extra_field=True)
+    raw = json.loads(default_path.read_text(encoding="utf-8"))
+    assert raw["run_settings"] == RunSettings().model_dump(mode="json")
+    assert raw["launch_options"]["save_trajectories"] is False
+    assert raw["launch_options"]["memory_opt"] is False
 
 
 def test_run_request_and_summary_contract_validation() -> None:
@@ -423,14 +407,6 @@ def test_one_cycle_rejects_cooldown_violating_contract(
                 "learning_rate_schedule": "1cycle",
             }
         )
-
-
-def test_save_settings_document_revalidates_mutated_models(tmp_path: Path) -> None:
-    """Saving a settings document rejects invalid cross-section state."""
-    settings = RunSettings(optimiser={"n_LO_iters": 10, "n_cooldown": 4})
-    settings.optimiser.n_cooldown = 10
-    with pytest.raises(ValidationError):
-        save_settings_document(tmp_path / "invalid.json", settings, UIState())
 
 
 def test_legacy_pydantic_settings_env_names_are_ignored(

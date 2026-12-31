@@ -51,6 +51,7 @@ CORE_MODULES = [
     "gallop.optim.schedules",
     "gallop.optim.seeding",
     "gallop.optim.swarm",
+    "gallop.ui",
 ]
 
 
@@ -93,8 +94,8 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
         from importlib.abc import MetaPathFinder
 
         BLOCKED = {
-            "altair", "matplotlib", "mpld3", "pandas", "py3Dmol",
-            "streamlit", "triton", "triton_windows",
+            "fastapi", "uvicorn", "python_multipart", "multipart",
+            "triton", "triton_windows",
         }
 
         class BlockOptionalDependencies(MetaPathFinder):
@@ -131,41 +132,38 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_import_gallop_app_streamlit_is_headless_and_lazy(repo_root: Path) -> None:
-    """Importing the Streamlit package and launcher needs no UI packages."""
+def test_import_gallop_ui_is_headless_and_requires_ui_extra(repo_root: Path) -> None:
+    """The UI package is lazy and its server reports the optional extra when absent."""
     script = textwrap.dedent(
         """
         import sys
         from importlib.abc import MetaPathFinder
 
-        BLOCKED = {
-            "altair", "matplotlib", "mpld3", "pandas", "py3Dmol", "streamlit",
-        }
+        BLOCKED = {"fastapi", "uvicorn", "python_multipart", "multipart"}
 
         class BlockUIDependencies(MetaPathFinder):
             def find_spec(self, fullname, path=None, target=None):
                 if fullname.split(".")[0] in BLOCKED:
                     raise ModuleNotFoundError(
-                        f"blocked optional UI dependency: {fullname}"
+                        f"blocked optional UI dependency: {fullname}",
+                        name=fullname,
                     )
                 return None
 
         sys.meta_path.insert(0, BlockUIDependencies())
         sys.path.insert(0, "src")
-        import gallop.app.streamlit as su
-        from gallop.app.streamlit import launcher
+        import gallop
 
-        assert callable(launcher.main)
-        assert {"results", "text", "sidebar", "sidebar_ui"} <= set(su.__all__)
-        assert set(su.__all__) <= set(dir(su))
-        assert "gallop.app.streamlit.sidebar_ui" not in sys.modules
+        assert not any(name.startswith("gallop.") for name in sys.modules)
+        import gallop.ui
+
         assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
         try:
-            su.sidebar
-        except ModuleNotFoundError:
-            pass
+            import gallop.ui.server
+        except SystemExit as exc:
+            assert "gallop[ui]" in str(exc)
         else:
-            raise AssertionError("sidebar export should require Streamlit")
+            raise AssertionError("server import should require the ui extra")
         """
     )
     result = subprocess.run(

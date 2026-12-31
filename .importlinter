@@ -9,7 +9,7 @@ allow_indirect_imports = True
 source_modules =
     gallop
 forbidden_modules =
-    gallop.app
+    gallop.ui
 
 [importlinter:contract:pydantic-boundary]
 name = Numerical, optimiser and report modules do not import pydantic or configuration
@@ -41,16 +41,6 @@ forbidden_modules =
     pydantic
     pydantic_settings
 
-[importlinter:contract:app-pydantic-boundary]
-name = Application modules do not import pydantic directly
-type = forbidden
-allow_indirect_imports = True
-source_modules =
-    gallop.app
-forbidden_modules =
-    pydantic
-    pydantic_settings
-
 [importlinter:contract:io-boundary]
 name = IO modules may use pydantic but not settings or configuration
 type = forbidden
@@ -73,16 +63,6 @@ forbidden_modules =
     pydantic_settings
 ignore_imports =
     gallop.config.settings -> pydantic_settings
-
-[importlinter:contract:streamlit-boundary]
-name = Numerical and optimiser modules do not import Streamlit
-type = forbidden
-allow_indirect_imports = False
-source_modules =
-    gallop.core
-    gallop.optim
-forbidden_modules =
-    streamlit
 
 [importlinter:contract:triton-boundary]
 name = Triton imports confined to the Triton backend modules
@@ -109,7 +89,7 @@ allow_indirect_imports = True
 source_modules =
     gallop.optim
 forbidden_modules =
-    gallop.app
+    gallop.ui
     gallop.core.backends.intensities_triton
     gallop.core.backends.intensities_triton_kernels
     gallop.core.backends.restraints_triton
@@ -129,7 +109,7 @@ source_modules =
 forbidden_modules =
     gallop.config
     gallop.io
-    gallop.app
+    gallop.ui
     gallop.report
 ignore_imports =
     gallop.core.crystal -> gallop.io.registry

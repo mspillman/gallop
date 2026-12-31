@@ -4,7 +4,7 @@ setlocal
 REM =================================================================
 REM  Gallop Application Launcher
 REM  This script activates the virtual environment and starts the
-REM  Gallop Streamlit user interface.
+REM  Gallop browser user interface.
 REM =================================================================
 
 REM Get the directory where this script is located

@@ -1,7 +1,0 @@
-# Prototype-local backend runtime packages (installed into prototype/ui/backend/.deps).
-# Core scientific dependencies (torch, pydantic, gemmi, ...) come from the shared venv.
-fastapi>=0.115,<1
-uvicorn>=0.30,<1
-python-multipart>=0.0.9
-# Test-only client (optional for runtime)
-httpx>=0.27,<1

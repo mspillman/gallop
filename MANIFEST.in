@@ -3,3 +3,8 @@
 prune tests
 prune triton_kernels
 recursive-include src/gallop/data *.json
+recursive-include src/gallop/ui/static *
+recursive-include ui/frontend/src *.ts *.tsx *.css
+recursive-include ui/frontend/public *
+include ui/frontend/index.html ui/frontend/package.json ui/frontend/package-lock.json ui/frontend/tsconfig.json ui/frontend/vite.config.ts
+include ui/README.md

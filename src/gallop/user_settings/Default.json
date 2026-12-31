@@ -1,4 +1,6 @@
 {
+    "schema_version": 2,
+    "name": "Default.json",
     "run_settings": {
         "run": {
             "n_GALLOP_runs": 1,
@@ -72,18 +74,11 @@
             "compile_mode": "default"
         }
     },
-    "ui_state": {
-        "animate_structure": false,
+    "launch_options": {
         "structure_name": "",
-        "memory_opt": false,
-        "use_distance_restraints": false,
-        "n_distance_restraints": 0,
-        "distance_restraints": null,
-        "use_angle_restraints": false,
-        "n_angle_restraints": 0,
-        "angle_restraints": null,
-        "use_torsion_restraints": false,
-        "n_torsion_restraints": 0,
-        "torsion_restraints": null
+        "profile": false,
+        "step": 1,
+        "save_trajectories": false,
+        "memory_opt": false
     }
 }

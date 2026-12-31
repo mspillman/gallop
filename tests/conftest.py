@@ -61,7 +61,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:
 
 
 _TRITON_PRESENT = importlib.util.find_spec("triton") is not None
-_STREAMLIT_PRESENT = importlib.util.find_spec("streamlit") is not None
+_UI_PRESENT = importlib.util.find_spec("fastapi") is not None
 
 
 def _cuda_available() -> bool:
@@ -91,7 +91,7 @@ def pytest_collection_modifyitems(
         reason="requires CUDA device (Triton backend test)"
     )
     skip_ui_missing = pytest.mark.skip(
-        reason="requires streamlit package (not installed)"
+        reason="requires UI dependencies (fastapi is not installed)"
     )
 
     for item in items:
@@ -111,7 +111,7 @@ def pytest_collection_modifyitems(
         elif "cuda" in names and not cuda_available:
             item.add_marker(skip_cuda)
 
-        if "ui" in names and not _STREAMLIT_PRESENT:
+        if "ui" in names and not _UI_PRESENT:
             item.add_marker(skip_ui_missing)
 
 
@@ -176,10 +176,3 @@ def _isolate_backend_dispatch_state() -> Iterator[None]:
 
     with isolated_backend_state():
         yield
-
-
-@pytest.fixture
-def app_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Run a test in an empty temporary CWD (uploads, zips, plots, settings)."""
-    monkeypatch.chdir(tmp_path)
-    return tmp_path

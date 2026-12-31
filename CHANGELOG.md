@@ -5,6 +5,27 @@ hard-break release: old module paths, settings, result objects and parser
 adapters are removed rather than aliased. See the migration table in
 [README.md](README.md#migration-from-01x-to-020) for old-to-new names.
 
+## [Unreleased]
+
+### Breaking changes
+
+- **Browser UI replaced Streamlit:** the prototype browser interface is now the
+  primary UI under `gallop.ui` (backend) and `ui/frontend/` (React/TypeScript
+  source), with built assets packaged under `gallop/ui/static/`. The
+  `gallop-ui` console entry point now starts `gallop.ui.server`; the
+  `gallop.app.streamlit` package, its tests, `UIState`,
+  `load_settings_document`, `save_settings_document` and the Streamlit-only
+  dependencies are removed. Legacy `run_settings + ui_state` settings documents
+  are migrated by the workspace importer.
+- **Optional extras:** the `ui` extra now installs only the FastAPI/Uvicorn
+  backend (`fastapi`, `uvicorn`, `python-multipart`); `matplotlib` and
+  `py3dmol` moved to a separate `viz` extra for optional plotting and standalone
+  animation HTML export. Streamlit, Altair, mpld3 and pandas leave the UI
+  dependency stack.
+- **Default settings document:** the packaged `Default.json` stores
+  `launch_options` instead of `ui_state`; legacy documents remain importable
+  through the browser UI settings importer.
+
 ## [0.2.0] - 2026-12-17
 
 ### Breaking changes

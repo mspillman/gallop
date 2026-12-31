@@ -383,9 +383,9 @@ configuration using the tables below.
 | `gallop.multiGPU` | `gallop.api.multigpu` | `MultiGpuBackend`; the old module-level `multiGPU`/`minimise` functions were removed. |
 | `gallop.files.dash`, `gsas`, `topas`, `shelx` | `gallop.io.dash`, `gsas`, `topas`, `shelx` | Parser classes and registry live in `gallop.io.registry`; old `get_data_from_*` and `get_shelx_data` wrappers were removed. |
 | `gallop.files` (`get_CIF_atomic_coords_and_species`, `DASHCifWriter`, result/trajectory/animation helpers) | `gallop.io.cif` (`get_cif_atomic_coords_and_species`), `gallop.io.cif_writer`, `gallop.io.results`, `gallop.report.viz` | `save_CIF_of_best_result` becomes `gallop.io.results.write_best_result_cif`; `get_multiple_CIFs_from_trajectory` becomes `gallop.io.results.trajectory_cif_frames`; `save_animation_from_trajectory` moves to `gallop.report.viz`. |
-| `gallop.gallop_streamlit` | `gallop.app.streamlit.main` | Streamlit app entry point. |
-| `gallop.streamlit_utils.*` | `gallop.app.streamlit.*` | Package initialisers are re-export interfaces only; helpers live in named modules. |
-| `gallop.cli` | `gallop.app.streamlit.launcher` | The `gallop-ui` console entry point remains; `python -m gallop.cli` is removed. |
+| `gallop.gallop_streamlit` | `gallop.ui.server` | The Streamlit interface was replaced by the FastAPI/React browser UI; `gallop-ui` starts the server. |
+| `gallop.streamlit_utils.*` | `gallop.ui.*` | Browser UI backend lives in `gallop.ui`; frontend source is in `ui/frontend/`. |
+| `gallop.cli` | `gallop.ui.server` | The `gallop-ui` console entry point starts the browser UI server; `python -m gallop.cli` is removed. |
 | `CrystalData` | `PxrdData` | Pydantic IO model; parse files through `gallop.io.registry.parse_pxrd_data`; raw-dict parser adapters were removed. |
 | `Structure` / `Z_matrix` type names | `Crystal` / `Fragment` | All public signatures use the new names. |
 | `gallop/` source layout | `src/gallop/` source layout | Install/import from the packaged `gallop` package; there is no top-level source `gallop/` directory. |
@@ -440,7 +440,7 @@ On linux or mac (not tested) environments, it should be possible to install gall
 git clone https://github.com/mspillman/gallop.git && cd gallop && pip install ".[ui]"
 ```
 
-The `ui` extra installs Streamlit and the plotting packages used by the browser interface; install the `cuda` extra for the optional Triton kernels.
+The `ui` extra installs the FastAPI/Uvicorn backend for the browser interface; install the `cuda` extra for the optional Triton kernels. The prebuilt frontend assets are included in the package, so Node is not needed at runtime.
 
 Regardless of platform, if C++ build tools are not available, attempting installation is likely to result in an error.
 
@@ -467,7 +467,7 @@ _GALLOP_ makes use of a number of libraries, without which its development would
 
 - [PyTorch](https://pytorch.org/) - the original code that eventually became _GALLOP_ was originally written using numpy. PyTorch served as a near drop-in replacement that allowed automatic differentiation and running on GPUs/TPUs.
 
-- [Streamlit](https://streamlit.io/) - this allowed the browser-based GUI to be written entirely in python, which made it easier to integrate with the existing code.
+- [FastAPI](https://fastapi.tiangolo.com/) and [React](https://react.dev/) - the browser UI backend uses typed FastAPI contracts and a React/Vite frontend served locally by Uvicorn.
 
 ### **Free and cheap GPU/TPU Resources**
 - [Kaggle](https://www.kaggle.com/) - free access to GPUs and TPUs, run time capped at 30 hours / week. GPUs = Nvidia Tesla P100 (better than most of the free tier on colab)
