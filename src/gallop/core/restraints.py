@@ -409,11 +409,15 @@ def get_restraint_penalties(
         asymmetric_frac_coords, coords_sample_major=coords_sample_major
     )
     explicit_backend = backends.parse_backend(backend)
-    if explicit_backend is None and backend_state.fused_disabled(
-        BackendDomain.RESTRAINTS
-    ):
-        reason = reason or "fused kernels disabled after an earlier failure"
-    resolved = backends.resolve_restraint_backend(backend, reason)
+    triton_installed = backends.triton_available()
+    if explicit_backend is None:
+        if not triton_installed:
+            reason = reason or backends.TRITON_UNAVAILABLE_REASON
+        elif backend_state.fused_disabled(BackendDomain.RESTRAINTS):
+            reason = reason or "fused kernels disabled after an earlier failure"
+    resolved = backends.resolve_restraint_backend(
+        backend, reason, fused_available=triton_installed
+    )
     if resolved is backends.Backend.FUSED:
         executed, fused_out = backend_state.execute_fused_tier(
             BackendDomain.RESTRAINTS,

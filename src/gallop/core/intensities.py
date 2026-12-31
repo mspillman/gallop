@@ -230,6 +230,7 @@ def calculate_intensities(
         )
     requested_backend = backends.parse_backend(backend)
     is_cuda_input = backends.is_cuda_tensor(asymmetric_frac_coords)
+    triton_installed = backends.triton_available()
     fused_reason = backends.intensities_unavailable_reason(
         asymmetric_frac_coords,
         hkl,
@@ -238,15 +239,21 @@ def calculate_intensities(
         coords_sample_major=coords_sample_major,
     )
     compile_reason = backends.compile_unavailable_reason(allow_compile=allow_compile)
-    if requested_backend is None and backend_state.fused_disabled(
-        BackendDomain.INTENSITIES
-    ):
-        fused_reason = fused_reason or "fused kernels disabled after an earlier failure"
+    if requested_backend is None:
+        if not triton_installed:
+            fused_reason = fused_reason or backends.TRITON_UNAVAILABLE_REASON
+        elif backend_state.fused_disabled(BackendDomain.INTENSITIES):
+            fused_reason = (
+                fused_reason or "fused kernels disabled after an earlier failure"
+            )
+    if is_cuda_input and not triton_installed and compile_reason is None:
+        compile_reason = backends.TRITON_UNAVAILABLE_REASON
     compile_state = backend_state.compiled_intensities_state()
     resolved = backends.resolve_intensity_backend(
         backend,
         fused_reason,
         compile_reason,
+        fused_available=triton_installed,
         compile_available=not compile_state.disabled,
         is_cuda=is_cuda_input,
     )

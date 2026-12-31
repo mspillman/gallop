@@ -1031,6 +1031,34 @@ def test_restraint_selector_capability_and_resolution(
     )
 
 
+def test_auto_restraint_dispatch_skips_fused_without_triton(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic restraint dispatch goes directly to reference when Triton is absent."""
+    monkeypatch.setattr(selector, "_is_cuda", lambda tensor: True)
+    monkeypatch.setattr(backends, "triton_available", lambda: False)
+    monkeypatch.delattr(backends, "restraints_triton", raising=False)
+    calls: list[str] = []
+    sentinel = torch.full((4,), 5.0)
+
+    def fake_reference(*args: object, **kwargs: object) -> torch.Tensor:
+        """Record reference calls and return a sentinel."""
+        del args, kwargs
+        calls.append("reference")
+        return sentinel
+
+    monkeypatch.setattr(restraints, "_reference_restraint_penalties", fake_reference)
+    coords = _mixed_coordinates(torch.device("cpu"), n_samples=4)
+    inputs = _mixed_inputs(torch.device("cpu"))
+    assert restraints.get_restraint_penalties(coords, inputs) is sentinel
+    assert calls == ["reference"]
+    assert not restraints.fused_disabled()
+    with pytest.raises(
+        backends.BackendUnavailableError, match="Triton kernels are not available"
+    ):
+        restraints.get_restraint_penalties(coords, inputs, backend="fused")
+
+
 def test_auto_restraint_dispatch_falls_back_when_fused_module_unavailable(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

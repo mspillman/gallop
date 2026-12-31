@@ -173,6 +173,8 @@ def _resolve_intensity_tier(
     else:
         fused_reason = None
     compile_reason = compile_unavailable_reason(allow_compile=allow_compile)
+    if is_cuda and not triton_available and compile_reason is None:
+        compile_reason = TRITON_UNAVAILABLE_REASON
     if intensities_fused_disabled:
         fused_reason = fused_reason or FUSED_DISABLED_REASON
     if not strict:
@@ -230,9 +232,9 @@ def _backend_metadata_from_state(
     geometry_explicit = parse_backend(geometry_request)
     intensity_explicit = parse_backend(intensity_request)
     fused_available = is_cuda and triton_available
-    compile_available = (
-        compile_unavailable_reason(allow_compile=settings.allow_compile) is None
-    )
+    compile_available = compile_unavailable_reason(
+        allow_compile=settings.allow_compile
+    ) is None and not (is_cuda and not triton_available)
     notes: list[str] = []
     if (
         fused_available

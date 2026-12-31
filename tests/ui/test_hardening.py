@@ -435,6 +435,30 @@ def test_backend_issue_discriminator_and_preview() -> None:
     assert capabilities.backend_issues(other_device)[0].code == "device_unavailable"
 
 
+def test_backend_preview_without_triton_uses_reference_on_cuda(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A CUDA preview without Triton resolves to reference rather than compile."""
+    monkeypatch.setattr(capabilities, "_triton_available", lambda: False)
+    settings = RunSettings.model_validate({"run": {"device": "auto"}})
+    devices = [
+        {
+            "index": 0,
+            "name": "NVIDIA GPU",
+            "available": True,
+            "capability": "sm_75",
+            "total_memory_bytes": 6_000_000_000,
+        }
+    ]
+    preview = capabilities.preview_backend(settings, devices)
+    assert preview.device == "cuda:0"
+    assert preview.resolved == "reference"
+    assert preview.geometry_backend == "reference"
+    assert preview.intensities_backend == "reference"
+    assert preview.compile_available is False
+    assert any("Auto fell back to reference" in note for note in preview.notes)
+
+
 def test_defaults_are_cached_but_detached_and_find_run_dir_scans_directly(
     tmp_path: Path,
 ) -> None:

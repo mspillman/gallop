@@ -245,6 +245,71 @@ def test_auto_dispatch_falls_back_after_mid_run_fused_failure(
         )
 
 
+def test_intensity_dispatch_without_triton_skips_fused_and_compile(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CUDA auto intensity selection goes straight to eager reference without Triton."""
+    _structure, zm, intt = _cpu_problem(data_dir)
+    coords = geometry.asymmetric_coords(
+        _geometry_inputs(zm), backend="reference"
+    ).detach()
+    calls: list[str] = []
+    reference_sentinel = torch.full((1,), 31.0)
+
+    def fake_reference(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Record and return an eager reference sentinel."""
+        del args, kwargs
+        calls.append("reference")
+        return reference_sentinel
+
+    def forbidden_compile(*args: Any, **kwargs: Any) -> Any:
+        """Fail if the compile tier is attempted without Triton."""
+        del args, kwargs
+        calls.append("compile")
+        raise AssertionError("compile tier must not be attempted without Triton")
+
+    def forbidden_fused(*args: Any, **kwargs: Any) -> torch.Tensor:
+        """Fail if a fused module is attempted without Triton."""
+        del args, kwargs
+        calls.append("fused")
+        raise AssertionError("fused tier must not be attempted without Triton")
+
+    monkeypatch.setattr(backends, "_is_cuda", _always_cuda)
+    monkeypatch.setattr(backends, "triton_available", lambda: False)
+    monkeypatch.setattr(intensities.torch, "compile", forbidden_compile)
+    monkeypatch.setattr(
+        intensities, "_intensities_from_symmetry_expansion", fake_reference
+    )
+    monkeypatch.setattr(
+        "gallop.core.backends.intensities_triton",
+        SimpleNamespace(
+            calculate_intensities=forbidden_fused, Unsupported=RuntimeError
+        ),
+        raising=False,
+    )
+
+    out = intensities.calculate_intensities(
+        _intensity_inputs(intt), coords, allow_compile=True
+    )
+    assert out is reference_sentinel
+    assert calls == ["reference"]
+    assert not backend_state.fused_disabled(BackendDomain.INTENSITIES)
+    assert not backend_state.compilation_disabled()
+
+    with pytest.raises(
+        backends.BackendUnavailableError, match="Triton kernels are not available"
+    ):
+        intensities.calculate_intensities(
+            _intensity_inputs(intt), coords, backend="compile"
+        )
+    with pytest.raises(
+        backends.BackendUnavailableError, match="Triton kernels are not available"
+    ):
+        intensities.calculate_intensities(
+            _intensity_inputs(intt), coords, backend="fused"
+        )
+
+
 def test_explicit_fused_errors_name_the_unmet_conditions(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -309,7 +309,7 @@ def test_resolved_backend_metadata_suppresses_fused_notes_on_cpu() -> None:
 
 
 def test_resolved_backend_metadata_suppresses_fused_notes_without_triton() -> None:
-    """Process-wide fused disable flags emit no fused notes when Triton is unavailable."""
+    """Without Triton, CUDA auto resolution uses reference instead of compile."""
     settings = Settings(
         backend="auto", allow_compile=True, restraints=(dict(_RESTRAINT),)
     )
@@ -325,9 +325,33 @@ def test_resolved_backend_metadata_suppresses_fused_notes_without_triton() -> No
         },
     )
     assert metadata["geometry_backend"] == "reference"
-    assert metadata["intensities_backend"] == "compile"
-    assert metadata["resolved_backend"] == "reference+compile"
+    assert metadata["intensities_backend"] == "reference"
+    assert metadata["resolved_backend"] == "reference"
     assert "fallback_note" not in metadata
+
+
+def test_resolved_backend_metadata_no_triton_rejects_explicit_compile() -> None:
+    """An explicit CUDA compile request fails clearly without Triton."""
+    settings = Settings(
+        backend=Backend.REFERENCE,
+        intensities_backend=Backend.COMPILE,
+        allow_compile=True,
+    )
+    fallback = resolved_backend_metadata(
+        settings,
+        is_cuda=True,
+        triton_available=False,
+        strict=False,
+    )
+    assert fallback["intensities_backend"] == "reference"
+    assert fallback["resolved_backend"] == "reference"
+    with pytest.raises(BackendUnavailableError, match="Triton kernels"):
+        resolved_backend_metadata(
+            settings,
+            is_cuda=True,
+            triton_available=False,
+            strict=True,
+        )
 
 
 def test_resolved_backend_metadata_omits_compile_note_when_allow_compile_is_false() -> (

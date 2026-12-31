@@ -25,6 +25,7 @@ import gallop
 from gallop.config import RunSettings
 from gallop.core import intensities as intensities_core
 from gallop.core.backends import (
+    TRITON_UNAVAILABLE_REASON,
     BackendUnavailableError,
     compile_unavailable_reason,
     resolve_chain_backend,
@@ -168,6 +169,15 @@ def preview_backend(
         fused_reason = "fused CUDA kernels are not available"
     else:
         fused_reason = None
+    if (
+        device_str.startswith("cuda")
+        and not triton_available
+        and compile_reason is None
+    ):
+        compile_reason = TRITON_UNAVAILABLE_REASON
+    compile_available = (
+        compile_reason is None and not intensities_core.compilation_disabled()
+    )
     geometry_request: str | None = settings.backend.geometry_backend
     if geometry_request is None:
         geometry_request = str(settings.backend.backend)
