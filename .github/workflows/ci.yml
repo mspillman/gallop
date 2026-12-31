@@ -39,11 +39,11 @@ jobs:
         with:
           enable-cache: true
       - name: Install CPU and UI dependencies
-        run: uv sync --frozen --extra ui --extra viz
+        run: uv sync --frozen
       - name: Type check with UI dependencies
-        run: uv run --frozen --extra ui --extra viz mypy
+        run: uv run --frozen mypy
       - name: Combined CPU and UI coverage suite
-        run: uv run --frozen --extra ui --extra viz pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
+        run: uv run --frozen pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
 
   packaging:
     runs-on: ubuntu-latest
@@ -207,11 +207,11 @@ jobs:
         with:
           enable-cache: true
       - name: Install CPU and UI dependencies
-        run: uv sync --frozen --extra ui --extra viz
+        run: uv sync --frozen
       - name: UI backend test suite
-        run: uv run --frozen --extra ui --extra viz pytest tests/ui -m "ui and not slow"
+        run: uv run --frozen pytest tests/ui -m "ui and not slow"
       - name: Animation UI test suite
-        run: uv run --frozen --extra ui --extra viz pytest tests/report/test_viz.py -m ui
+        run: uv run --frozen pytest tests/report/test_viz.py -m ui
 
   frontend:
     runs-on: ubuntu-latest
@@ -247,4 +247,4 @@ jobs:
       - name: Install CPU and UI dependencies
         run: uv sync --frozen --extra ui
       - name: Live browser UI smoke test
-        run: uv run --frozen --extra ui python tests/tools/ui_smoke.py
+        run: uv run --frozen python tests/tools/ui_smoke.py

@@ -39,11 +39,11 @@ tests/tools/ui_smoke.py # Live-server end-to-end smoke test
 
 ## Install and run
 
-The UI backend dependencies are the optional `ui` extra declared in
-`pyproject.toml`; no separate requirements file is needed.
+The UI backend and visualization dependencies are part of the base package
+install declared in `pyproject.toml`; no separate requirements file is needed.
 
 ```bash
-pip install -e ".[ui]"
+pip install -e .
 gallop-ui
 # or: python -m gallop.ui.server --port 8765
 ```
@@ -75,15 +75,6 @@ cd ui/frontend
 npm run build   # writes src/gallop/ui/static/
 ```
 
-### Optional visualization extra
-
-`py3dmol` and `matplotlib` are only needed for the standalone trajectory
-animation HTML writer and the `find_learning_rate(plot=True)` matplotlib plot:
-
-```bash
-pip install -e ".[viz]"
-```
-
 ### Remote server over SSH tunnel
 
 ```bash
@@ -100,7 +91,7 @@ remote binding is not implemented; use an SSH tunnel or a trusted network only.
 ## Tests and smoke
 
 ```bash
-# Backend contract + real tiny CPU run tests (requires the ui extra)
+# Backend contract + real tiny CPU run tests
 PYTHONPATH=src python -m pytest tests/ui -q
 
 # Optional visualization tests

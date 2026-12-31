@@ -437,10 +437,10 @@ The simplest way to get started with _GALLOP_ is to use the [uv package manageme
 On linux or mac (not tested) environments, it should be possible to install gallop into an environment of your choice by running:
 
 ```
-git clone https://github.com/mspillman/gallop.git && cd gallop && pip install ".[ui]"
+git clone https://github.com/mspillman/gallop.git && cd gallop && pip install .
 ```
 
-The `ui` extra installs the FastAPI/Uvicorn backend for the browser interface; install the `cuda` extra for the optional Triton kernels. The prebuilt frontend assets are included in the package, so Node is not needed at runtime.
+The base install includes the FastAPI/Uvicorn browser backend and visualization dependencies; install the `cuda` extra for the optional Triton kernels. The prebuilt frontend assets are included in the package, so Node is not needed at runtime.
 
 Regardless of platform, if C++ build tools are not available, attempting installation is likely to result in an error.
 

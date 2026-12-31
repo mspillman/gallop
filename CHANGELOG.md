@@ -17,11 +17,10 @@ adapters are removed rather than aliased. See the migration table in
   `load_settings_document`, `save_settings_document` and the Streamlit-only
   dependencies are removed. Legacy `run_settings + ui_state` settings documents
   are migrated by the workspace importer.
-- **Optional extras:** the `ui` extra now installs only the FastAPI/Uvicorn
-  backend (`fastapi`, `uvicorn`, `python-multipart`); `matplotlib` and
-  `py3dmol` moved to a separate `viz` extra for optional plotting and standalone
-  animation HTML export. Streamlit, Altair, mpld3 and pandas leave the UI
-  dependency stack.
+- **Base dependencies:** the FastAPI/Uvicorn browser backend (`fastapi`,
+  `uvicorn`, `python-multipart`) and visualization packages (`matplotlib`,
+  `py3dmol`) are part of the base install; only the optional `cuda` extra
+  remains. Streamlit, Altair, mpld3 and pandas leave the UI dependency stack.
 - **Default settings document:** the packaged `Default.json` stores
   `launch_options` instead of `ui_state`; legacy documents remain importable
   through the browser UI settings importer.

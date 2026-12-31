@@ -15,12 +15,16 @@ authors = [
 ]
 urls = {"Homepage" = "https://github.com/mspillman/gallop"}
 dependencies = [
+    "fastapi>=0.170.8",
     "gemmi>=0.7.5",
+    "matplotlib>=3.11.2",
     "monty>=2026.10.21",
     "numpy>=2.4.6",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pymatgen>=2026.10.24",
+    "py3dmol>=3.0.0",
+    "python-multipart>=0.0.37",
     "scipy>=1.17.1",
     "spglib>=2.8.0",
     # Validated GPU stack: torch 2.7.1 with triton 3.3.x (see the cuda extra).
@@ -29,21 +33,13 @@ dependencies = [
     "torch==2.7.1",
     "torch-optimizer>=0.3.0",
     "tqdm>=4.70.2",
+    "uvicorn>=0.58.0",
 ]
 
 [project.optional-dependencies]
 cuda = [
     "triton==3.3.*; sys_platform != 'win32'",
     "triton-windows==3.3.*; sys_platform == 'win32'",
-]
-ui = [
-    "fastapi>=0.170.8",
-    "python-multipart>=0.0.37",
-    "uvicorn>=0.58.0",
-]
-viz = [
-    "matplotlib>=3.11.2",
-    "py3dmol>=3.0.0",
 ]
 
 

@@ -1,6 +1,6 @@
 """FastAPI application and launcher for the GALLOP browser UI.
 
-Run with the console entry point (installed by the ``ui`` extra):
+Run with the console entry point:
 
     gallop-ui --port 8765
 
@@ -22,23 +22,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-try:
-    from fastapi import Body, FastAPI, File, Form, Query, Request, UploadFile
-    from fastapi.exceptions import RequestValidationError
-    from fastapi.responses import (
-        FileResponse,
-        HTMLResponse,
-        JSONResponse,
-        PlainTextResponse,
-        StreamingResponse,
-    )
-except ModuleNotFoundError as exc:  # pragma: no cover - setup guidance
-    if exc.name != "fastapi":
-        raise
-    raise SystemExit(
-        "The GALLOP browser UI requires its optional backend dependencies. "
-        "Install them with: pip install 'gallop[ui]'"
-    ) from exc
+from fastapi import Body, FastAPI, File, Form, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    StreamingResponse,
+)
 
 from .capabilities import gather_resource_stats, gather_system
 from .models import (

@@ -15,12 +15,11 @@ The canonical local/CI CPU command is:
 uv run pytest -m "not cuda and not slow"
 ```
 
-The combined CPU+UI coverage run used by CI installs the `ui` and `viz` extras
-and measures the whole `src/gallop` package, including the browser UI backend
-and `report/viz`:
+The combined CPU+UI coverage run used by CI measures the whole `src/gallop`
+package, including the browser UI backend and `report/viz`:
 
 ```bash
-uv run --extra ui --extra viz pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
+uv run pytest -m "not cuda and not slow" --cov=src/gallop --cov-report=term-missing
 ```
 
 `pyproject.toml` enforces a package-level 80% coverage floor

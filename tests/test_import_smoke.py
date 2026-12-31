@@ -132,38 +132,22 @@ def test_import_gallop_is_headless_and_lazy(repo_root: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_import_gallop_ui_is_headless_and_requires_ui_extra(repo_root: Path) -> None:
-    """The UI package is lazy and its server reports the optional extra when absent."""
+def test_import_gallop_ui_is_lazy_and_server_is_available(repo_root: Path) -> None:
+    """Importing gallop stays UI-free, while the browser UI server imports as base functionality."""
     script = textwrap.dedent(
         """
         import sys
-        from importlib.abc import MetaPathFinder
-
-        BLOCKED = {"fastapi", "uvicorn", "python_multipart", "multipart"}
-
-        class BlockUIDependencies(MetaPathFinder):
-            def find_spec(self, fullname, path=None, target=None):
-                if fullname.split(".")[0] in BLOCKED:
-                    raise ModuleNotFoundError(
-                        f"blocked optional UI dependency: {fullname}",
-                        name=fullname,
-                    )
-                return None
-
-        sys.meta_path.insert(0, BlockUIDependencies())
         sys.path.insert(0, "src")
         import gallop
 
         assert not any(name.startswith("gallop.") for name in sys.modules)
         import gallop.ui
 
-        assert not any(name.split(".")[0] in BLOCKED for name in sys.modules)
-        try:
-            import gallop.ui.server
-        except SystemExit as exc:
-            assert "gallop[ui]" in str(exc)
-        else:
-            raise AssertionError("server import should require the ui extra")
+        assert "fastapi" not in sys.modules
+        from gallop.ui import server
+
+        assert callable(server.main)
+        assert callable(server.create_app)
         """
     )
     result = subprocess.run(
