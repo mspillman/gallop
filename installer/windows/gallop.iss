@@ -67,9 +67,9 @@ Type: files; Name: "{app}\runtime.json"
 
 [Code]
 var
-  ProfilePage: TInputOptionPage;
+  ProfilePage: TInputOptionWizardPage;
   ProfileChoice: Integer;
-  RuntimeProgressPage: TOutputProgressPage;
+  RuntimeProgressPage: TOutputProgressWizardPage;
 
 function HasCommandLineSwitch(const Switch: String): Boolean;
 var
