@@ -220,23 +220,29 @@ def test_select_profile_gpu_matrix(
         assert selection.status == "ok"
 
 
-def test_select_profile_turing_latest_policy_is_explicit() -> None:
-    """Turing only uses the latest stack when explicitly enabled after validation."""
+def test_select_profile_turing_latest_policy_is_validated_for_cuda132() -> None:
+    """Turing defaults to the validated CUDA 13.2 stack and keeps CUDA 12.x conservative."""
     turing = _observation("NVIDIA GeForce RTX 2060", (7, 5), (13, 2))
-    conservative = DETECTOR.select_profile(turing)
-    assert conservative.profile.profile_id == "gpu-legacy-cu126"
-    latest = DETECTOR.select_profile(turing, allow_latest_turing=True)
+    latest = DETECTOR.select_profile(turing)
     assert latest.profile.profile_id == "gpu-latest-cu132"
+    assert latest.profile.torch_version == "2.16.0"
+    assert latest.profile.triton_version == "3.9.0"
+    conservative = DETECTOR.select_profile(turing, allow_latest_turing=False)
+    assert conservative.profile.profile_id == "gpu-legacy-cu126"
 
-    turing_126 = DETECTOR.select_profile(turing, allow_latest_turing=True)
-    assert turing_126.profile.profile_id == "gpu-latest-cu132"
     turing_126_driver = _observation("NVIDIA GeForce RTX 2060", (7, 5), (12, 6))
+    assert (
+        DETECTOR.select_profile(turing_126_driver).profile.profile_id
+        == "gpu-legacy-cu126"
+    )
     assert (
         DETECTOR.select_profile(
             turing_126_driver, allow_latest_turing=True
         ).profile.profile_id
-        == "gpu-latest-cu126"
+        == "gpu-legacy-cu126"
     )
+    volta = _observation("NVIDIA Tesla V100", (7, 0), (13, 2))
+    assert DETECTOR.select_profile(volta).profile.profile_id == "gpu-latest-cu132"
 
 
 def test_select_profile_uses_most_capable_device_and_keeps_details() -> None:
@@ -266,24 +272,26 @@ def test_selection_output_is_single_line_key_value_and_json() -> None:
     selection = DETECTOR.select_profile(observation)
     lines = DETECTOR.format_lines(selection).splitlines()
     parsed = dict(line.split("=", 1) for line in lines)
-    assert parsed["profile"] == "gpu-legacy-cu126"
-    assert parsed["torch_version"] == "2.6.0"
-    assert parsed["torch_index_url"] == "https://download.pytorch.org/whl/cu126"
-    assert parsed["triton_version"] == "3.2.0"
-    assert parsed["triton_windows_version"] == "3.2.0.post21"
+    assert parsed["profile"] == "gpu-latest-cu132"
+    assert parsed["torch_version"] == "2.16.0"
+    assert parsed["torch_index_url"] == "https://download.pytorch.org/whl/cu132"
+    assert parsed["triton_version"] == "3.9.0"
+    assert parsed["triton_windows_version"] == "3.9.0.post30"
     assert parsed["backend"] == "auto"
     assert parsed["compute_capability"] == "7.5"
     assert parsed["driver_cuda_version"] == "13.2"
     assert parsed["needs_manual_override"] == "false"
     payload = json.loads(DETECTOR.selection_json(selection))
-    assert payload["profile"] == "gpu-legacy-cu126"
-    assert payload["profile_details"]["torch_version"] == "2.6.0"
+    assert payload["profile"] == "gpu-latest-cu132"
+    assert payload["profile_details"]["torch_version"] == "2.16.0"
 
 
-def test_cli_main_supports_lines_and_json(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_cli_main_supports_lines_json_conservative_and_output_file(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    """The CLI emits the selected profile without printing diagnostics to stdout."""
+    """The CLI emits the selected profile in the requested format and destination."""
     observation = _observation("NVIDIA GeForce RTX 4090", (8, 9), (13, 2))
     monkeypatch.setattr(DETECTOR, "detect_hardware", lambda: observation)
     assert DETECTOR.main(["--format", "lines"]) == 0
@@ -295,3 +303,11 @@ def test_cli_main_supports_lines_and_json(
     payload = json.loads(capsys.readouterr().out)
     assert payload["profile"] == "gpu-latest-cu132"
     assert payload["triton_windows_version"] == "3.9.0.post30"
+
+    turing = _observation("NVIDIA GeForce RTX 2060", (7, 5), (13, 2))
+    monkeypatch.setattr(DETECTOR, "detect_hardware", lambda: turing)
+    output_file = tmp_path / "detect.txt"
+    assert DETECTOR.main(["--conservative-turing", "--output", str(output_file)]) == 0
+    text = output_file.read_text(encoding="utf-8")
+    assert "profile=gpu-legacy-cu126" in text
+    assert capsys.readouterr().out == ""

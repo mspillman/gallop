@@ -192,6 +192,19 @@ LEGACY_REFERENCE_CU118_PROFILE = InstallProfile(
     backend="reference",
 )
 
+PROFILES: dict[str, InstallProfile] = {
+    profile.profile_id: profile
+    for profile in (
+        CPU_PROFILE,
+        LATEST_CU132_PROFILE,
+        LATEST_CU126_PROFILE,
+        LEGACY_CU126_PROFILE,
+        LEGACY_CU124_PROFILE,
+        LEGACY_CU118_PROFILE,
+        LEGACY_REFERENCE_CU118_PROFILE,
+    )
+}
+
 _CUDA_VERSION_PATTERN = re.compile(r"CUDA Version:\s*(\d+)\.(\d+)")
 _COMPUTE_CAP_PATTERN = re.compile(r"^\s*(\d+)\s*[.,]\s*(\d+)\s*$")
 _NVIDIA_NAME_PATTERN = re.compile(r"nvidia|geforce|quadro|tesla|rtx|gtx|titan", re.I)
@@ -707,16 +720,22 @@ def _choose_gpu_profile(
     driver_cuda: tuple[int, int],
     allow_latest_turing: bool,
 ) -> InstallProfile | None:
-    """Choose a modern or officially supported stack for a capable GPU."""
+    """Choose a validated modern or officially supported stack for a capable GPU."""
     modern_arch = capability >= TURING_ARCH_THRESHOLD
-    latest_allowed = modern_arch or (
-        capability >= OFFICIAL_TRITON_ARCH_THRESHOLD and allow_latest_turing
-    )
-    if latest_allowed:
+    if modern_arch:
         if driver_cuda >= CUDA_13_2:
             return LATEST_CU132_PROFILE
         if driver_cuda >= CUDA_12_6:
             return LATEST_CU126_PROFILE
+    elif (
+        capability >= OFFICIAL_TRITON_ARCH_THRESHOLD
+        and allow_latest_turing
+        and driver_cuda >= CUDA_13_2
+    ):
+        # The latest CUDA 13.2 stack has been validated on Turing (sm_75).
+        # For older CUDA 12.x drivers keep the officially supported Triton 3.2
+        # stack because Torch 2.14/Triton 3.8 has not been Turing-validated.
+        return LATEST_CU132_PROFILE
     if driver_cuda >= CUDA_12_6:
         return LEGACY_CU126_PROFILE
     if driver_cuda >= CUDA_12_4:
@@ -729,15 +748,16 @@ def _choose_gpu_profile(
 def select_profile(
     observation: ProbeObservation,
     *,
-    allow_latest_turing: bool = False,
+    allow_latest_turing: bool = True,
 ) -> ProfileSelection:
     """Select an installation profile from a hardware probe observation.
 
     Args:
         observation: Devices and driver CUDA version returned by a probe.
-        allow_latest_turing: Whether Turing/Volta devices may use the latest
-            stack. This stays false until the latest Torch/Triton combination
-            is validated on real Turing hardware.
+        allow_latest_turing: Whether Turing/Volta devices with a CUDA 13.2+
+            driver may use the latest stack. This was validated on an RTX 2060;
+            set false to force the officially supported Torch 2.6/Triton 3.2
+            stack for all Turing installations.
     """
     if not observation.devices:
         return _cpu_selection(
@@ -908,9 +928,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format for the Inno Setup script or diagnostics.",
     )
     parser.add_argument(
-        "--allow-latest-turing",
+        "--conservative-turing",
         action="store_true",
-        help="Allow Turing GPUs to use the latest stack when validated.",
+        help="Force the official Torch 2.6/Triton 3.2 stack for Turing GPUs.",
+    )
+    parser.add_argument(
+        "--output",
+        help="Write the output to this file instead of stdout (for Inno Setup).",
     )
     return parser
 
@@ -921,12 +945,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     observation = detect_hardware()
     selection = select_profile(
         observation,
-        allow_latest_turing=bool(args.allow_latest_turing),
+        allow_latest_turing=not bool(args.conservative_turing),
     )
     if args.format == "json":
-        sys.stdout.write(selection_json(selection) + "\n")
+        text = selection_json(selection) + "\n"
     else:
-        sys.stdout.write(format_lines(selection) + "\n")
+        text = format_lines(selection) + "\n"
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
     return 0
 
 
