@@ -83,10 +83,10 @@ var
   RuntimeLastLogLine: Integer;
   RuntimeUpdating: Boolean;
   RuntimeTimerId: UINT_PTR;
-  RuntimeTimerCallback: NativeInt;
+  RuntimeTimerCallback: INT_PTR;
   LastDiskWarningApprovedMB: Int64;
 
-function SetTimer(hWnd: HWND; nIDEvent: UINT_PTR; uElapse: UINT; lpTimerFunc: NativeInt): UINT_PTR;
+function SetTimer(hWnd: HWND; nIDEvent: UINT_PTR; uElapse: UINT; lpTimerFunc: INT_PTR): UINT_PTR;
   external 'SetTimer@user32.dll stdcall';
 function KillTimer(hWnd: HWND; uIDEvent: UINT_PTR): BOOL;
   external 'KillTimer@user32.dll stdcall';
