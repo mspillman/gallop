@@ -81,6 +81,12 @@ class InstallProfile:
         """Return the PyTorch package index URL for this profile."""
         return PYTORCH_INDEX_URLS[self.torch_index]
 
+    @property
+    def torch_requirement(self) -> str:
+        """Return the exact local-version Torch requirement for this profile."""
+        suffix = "cpu" if self.torch_index == "cpu" else self.torch_index
+        return f"torch=={self.torch_version}+{suffix}"
+
 
 @dataclass(frozen=True)
 class ProfileSelection:

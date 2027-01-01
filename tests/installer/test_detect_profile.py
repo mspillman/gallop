@@ -262,6 +262,28 @@ def test_select_profile_uses_most_capable_device_and_keeps_details() -> None:
     assert selection.gpu.name == "NVIDIA GeForce RTX 4090"
 
 
+@pytest.mark.parametrize(
+    ("profile_id", "expected_suffix"),
+    [
+        ("cpu", "cpu"),
+        ("gpu-latest-cu132", "cu132"),
+        ("gpu-latest-cu126", "cu126"),
+        ("gpu-legacy-cu126", "cu126"),
+        ("gpu-legacy-cu124", "cu124"),
+        ("gpu-legacy-cu118", "cu118"),
+        ("gpu-legacy-reference-cu118", "cu118"),
+    ],
+)
+def test_profile_torch_requirement_matches_wheel_index(
+    profile_id: str, expected_suffix: str
+) -> None:
+    """Each profile pins the local-version Torch wheel hosted on its index."""
+    profile = DETECTOR.PROFILES[profile_id]
+    assert (
+        profile.torch_requirement == f"torch=={profile.torch_version}+{expected_suffix}"
+    )
+
+
 def test_selection_output_is_single_line_key_value_and_json() -> None:
     """Output serialisation is easy for Inno Setup to parse and preserves pins."""
     observation = _observation(

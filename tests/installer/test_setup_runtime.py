@@ -57,11 +57,14 @@ def test_build_install_plan_explicit_profiles(tmp_path: Path) -> None:
     )
     assert command[:4] == [str(latest.uv_executable), "pip", "install", "--python"]
     assert "--no-sources" in command
-    assert "--index" in command
+    assert "https://pypi.org/simple" in command
     assert "https://download.pytorch.org/whl/cu132" in command
+    assert command.index("https://pypi.org/simple") < command.index(
+        "https://download.pytorch.org/whl/cu132"
+    )
     assert "--index-strategy" in command
-    assert "unsafe-best-match" in command
-    assert "torch==2.16.0" in command
+    assert "unsafe-first-match" in command
+    assert "torch==2.16.0+cu132" in command
     assert "triton-windows==3.9.0.post30" in command
     assert str(latest.wheel_path) in command
 
@@ -74,7 +77,7 @@ def test_build_install_plan_explicit_profiles(tmp_path: Path) -> None:
     reference_command = SETUP.build_uv_install_command(
         reference, reference.env_dir / "Scripts" / "python.exe"
     )
-    assert "torch==2.6.0" in reference_command
+    assert "torch==2.6.0+cu118" in reference_command
     assert not any(part.startswith("triton") for part in reference_command)
 
     cpu = SETUP.build_install_plan(app_dir, profile_name="cpu")
@@ -82,7 +85,7 @@ def test_build_install_plan_explicit_profiles(tmp_path: Path) -> None:
     cpu_command = SETUP.build_uv_install_command(
         cpu, cpu.env_dir / "Scripts" / "python.exe"
     )
-    assert "torch==2.16.0" in cpu_command
+    assert "torch==2.16.0+cpu" in cpu_command
     assert not any(part.startswith("triton") for part in cpu_command)
 
 
@@ -130,6 +133,74 @@ def test_find_wheel_requires_exactly_one_wheel(tmp_path: Path) -> None:
     (empty_app / "wheel" / "gallop-2.0.0-py3-none-any.whl").write_bytes(b"two")
     with pytest.raises(RuntimeError, match="expected one GALLOP wheel"):
         SETUP.find_wheel(empty_app)
+
+
+def test_uv_environment_sets_resilient_download_settings() -> None:
+    """uv receives generous timeouts, retries and bounded download concurrency."""
+    environment = SETUP.uv_environment({"PATH": "C:\\Windows", "UV_HTTP_TIMEOUT": "1"})
+    assert environment["PATH"] == "C:\\Windows"
+    assert environment["UV_HTTP_TIMEOUT"] == "900"
+    assert environment["UV_HTTP_CONNECT_TIMEOUT"] == "60"
+    assert environment["UV_HTTP_RETRIES"] == "5"
+    assert environment["UV_CONCURRENT_DOWNLOADS"] == "3"
+    assert environment["UV_NO_PROGRESS"] == "1"
+
+
+def test_install_runtime_retries_failed_download_and_writes_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transient uv timeout is retried without recreating the environment."""
+    app_dir = _dummy_app(tmp_path)
+    plan = SETUP.build_install_plan(
+        app_dir,
+        profile_name="cpu",
+        log_path=tmp_path / "install.log",
+    )
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+    sleeps: list[float] = []
+    install_attempts = 0
+
+    def fake_run_logged(
+        command: Any,
+        *,
+        log_path: Path,
+        cwd: Path | None = None,
+        env: Any = None,
+    ) -> None:
+        """Simulate one transient dependency download timeout."""
+        nonlocal install_attempts
+        del log_path, cwd
+        command_list = list(command)
+        calls.append((command_list, env))
+        if len(calls) == 1:
+            return
+        install_attempts += 1
+        if install_attempts == 1:
+            raise RuntimeError("simulated download timeout")
+
+    def fake_sleep(seconds: float) -> None:
+        """Record retry backoff without actually sleeping."""
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(SETUP, "_run_logged", fake_run_logged)
+    monkeypatch.setattr(SETUP.time, "sleep", fake_sleep)
+    SETUP.install_runtime(plan, attempts=3, retry_delay_seconds=2.0)
+
+    assert [command[1] for command, _env in calls] == ["venv", "pip", "pip"]
+    assert sleeps == [2.0]
+    assert calls[0][1] == calls[1][1]
+    assert calls[1][1] is not None
+    assert calls[1][1]["UV_HTTP_TIMEOUT"] == "900"
+    manifest = json.loads((app_dir / "runtime.json").read_text(encoding="utf-8"))
+    assert manifest["profile_id"] == "cpu"
+    assert manifest["uv_http_timeout"] == "900"
+    log_text = plan.log_path.read_text(encoding="utf-8")
+    assert "uv_http_timeout=900" in log_text
+    assert "install_attempts=3" in log_text
+    assert "dependency install attempt 1/3" in log_text
+    assert "simulated download timeout" in log_text
+    assert "retrying after 2 seconds" in log_text
+    assert "installation completed successfully" in log_text
 
 
 def test_dry_run_cli_outputs_plan(
