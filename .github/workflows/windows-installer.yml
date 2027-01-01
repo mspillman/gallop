@@ -1,0 +1,186 @@
+name: Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_prerelease:
+        description: "Publish the installer as a GitHub prerelease for Windows testing"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.13 (bundled runtime source)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: "x64"
+
+      - name: Determine installer version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path src/gallop/__init__.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tagVersion = $env:GITHUB_REF_NAME.TrimStart("v")
+            if ($tagVersion -ne $version) {
+              throw "Tag version $tagVersion does not match package version $version"
+            }
+          }
+          Write-Host "Installer version: $version"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build GALLOP wheel
+        run: uv build --wheel --out-dir dist/windows-installer
+
+      - name: Prepare bundled installer payload
+        shell: pwsh
+        run: |
+          $pythonExe = (Get-Command python).Source
+          $pythonDir = Split-Path -Parent $pythonExe
+          $uvExe = (Get-Command uv).Source
+          $wheel = (Get-ChildItem dist/windows-installer/gallop-*.whl | Select-Object -First 1).FullName
+          if (-not $wheel) { throw "GALLOP wheel was not built" }
+          $payload = Join-Path $PWD "dist/windows-installer/payload"
+          & installer/windows/build_payload.ps1 `
+            -PythonDir $pythonDir `
+            -UvExe $uvExe `
+            -WheelPath $wheel `
+            -PayloadDir $payload
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            throw "Inno Setup compiler not found at $iscc"
+          }
+
+      - name: Compile Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $payload = (Resolve-Path "dist/windows-installer/payload").Path
+          $outdir = (Resolve-Path "dist/windows-installer").Path
+          & $iscc `
+            "/DMyAppVersion=${{ steps.version.outputs.version }}" `
+            "/DPayloadDir=$payload" `
+            "/DOutputDir=$outdir" `
+            "installer/windows/gallop.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem "dist/windows-installer/GALLOP-Setup-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Installer executable was not produced" }
+          $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Set-Content -LiteralPath "$($exe.FullName).sha256" -NoNewline
+          "INSTALLER_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          "INSTALLER_NAME=$($exe.Name)" >> $env:GITHUB_ENV
+          Write-Host "Built $($exe.FullName) sha256=$hash"
+
+      - name: Smoke test silent install and uninstall
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "gallop-install-smoke"
+          if (Test-Path -LiteralPath $installDir) {
+            Remove-Item -LiteralPath $installDir -Recurse -Force
+          }
+          $installLog = Join-Path $env:RUNNER_TEMP "gallop-install-smoke.log"
+          $install = Start-Process -FilePath $env:INSTALLER_EXE -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SKIPRUNTIME=1",
+            "/DIR=`"$installDir`"",
+            "/LOG=`"$installLog`""
+          )
+          if ($install.ExitCode -ne 0) {
+            Get-Content -LiteralPath $installLog -ErrorAction SilentlyContinue
+            throw "Silent install failed with exit code $($install.ExitCode)"
+          }
+          if (-not (Test-Path -LiteralPath "$installDir\python\python.exe")) {
+            throw "Bundled Python missing after install"
+          }
+          if (-not (Test-Path -LiteralPath "$installDir\tools\detect_profile.py")) {
+            throw "Detector helper missing after install"
+          }
+          if (-not (Test-Path -LiteralPath "$installDir\wheel")) {
+            throw "Wheel directory missing after install"
+          }
+          & "$installDir\python\python.exe" -c "import sys; print(sys.version)"
+          if ($LASTEXITCODE -ne 0) { throw "Bundled Python failed to run" }
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          if (-not (Test-Path -LiteralPath $uninstaller)) {
+            throw "Uninstaller missing after install"
+          }
+          $uninstall = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART"
+          )
+          if ($uninstall.ExitCode -ne 0) {
+            throw "Silent uninstall failed with exit code $($uninstall.ExitCode)"
+          }
+          if (Test-Path -LiteralPath $installDir) {
+            throw "Install directory still exists after uninstall"
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-${{ github.sha }}
+          path: |
+            dist/windows-installer/GALLOP-Setup-*.exe
+            dist/windows-installer/GALLOP-Setup-*.exe.sha256
+
+      - name: Publish development prerelease
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "dev-windows-$env:GITHUB_SHA"
+          $asset = $env:INSTALLER_EXE
+          $checksum = "$asset.sha256"
+          $notes = @"
+          Development Windows installer for GALLOP $version, built from commit $env:GITHUB_SHA.
+          This is an unsigned prerelease for testing; Windows SmartScreen may warn.
+          The installer bundles the Python runtime and GALLOP wheel, and downloads the selected Torch/Triton/CUDA stack during installation.
+          "@
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target $env:GITHUB_SHA --prerelease --title "GALLOP $version Windows development installer" --notes $notes $asset $checksum
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release upload $tag $asset $checksum --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Publish stable release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $asset = $env:INSTALLER_EXE
+          $checksum = "$asset.sha256"
+          gh release create $tag --title "GALLOP $tag" --generate-notes $asset $checksum
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
