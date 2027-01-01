@@ -72,6 +72,7 @@ def test_build_install_plan_explicit_profiles(tmp_path: Path) -> None:
     assert "unsafe-first-match" in command
     assert "torch==2.16.0+cu132" in command
     assert "triton-windows==3.9.0.post30" in command
+    assert f"msvc-runtime=={SETUP.MSVC_RUNTIME_VERSION}" in command
     assert str(latest.wheel_path) in command
 
     reference = SETUP.build_install_plan(

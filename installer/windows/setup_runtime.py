@@ -44,6 +44,11 @@ UV_HTTP_RETRIES = 5
 UV_CONCURRENT_DOWNLOADS = 3
 INSTALL_ATTEMPTS = 4
 INSTALL_RETRY_DELAY_SECONDS = 10
+# App-local Microsoft Visual C++ runtime DLLs. PyTorch 2.16 Windows binaries
+# link against msvcp140_atomic_wait.dll, which older/incomplete system VC++
+# redistributables do not provide; this package installs the matching DLLs into
+# the private environment without requiring system-wide elevation.
+MSVC_RUNTIME_VERSION = "14.51.36231"
 
 PROGRESS_FILENAME = "progress.txt"
 _UV_BLOCKED_ENV = frozenset(
@@ -340,6 +345,7 @@ def build_uv_install_command(
         "--index-strategy",
         "unsafe-first-match",
         profile.torch_requirement,
+        f"msvc-runtime=={MSVC_RUNTIME_VERSION}",
     ]
     if profile.triton_windows_version:
         command.append(f"triton-windows=={profile.triton_windows_version}")
