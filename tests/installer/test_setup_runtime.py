@@ -201,7 +201,9 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         calls.append((command_list, env))
         if len(calls) == 1:
             staging = Path(command_list[command_list.index("--python") + 2])
-            staging.mkdir(parents=True, exist_ok=True)
+            (staging / "Scripts").mkdir(parents=True, exist_ok=True)
+            (staging / "Scripts" / "msvcp140_atomic_wait.dll").write_bytes(b"dll")
+            (staging / "Scripts" / "vcruntime140_threads.dll").write_bytes(b"dll")
             return
         install_attempts += 1
         if install_attempts == 1:
@@ -227,6 +229,8 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     assert (app_dir / "env").is_dir()
     assert not (app_dir / "env.new").exists()
     assert not (app_dir / "env.old").exists()
+    assert (app_dir / "python" / "vcruntime140_threads.dll").is_file()
+    assert (app_dir / "python" / "msvcp140_atomic_wait.dll").is_file()
     manifest = json.loads((app_dir / "runtime.json").read_text(encoding="utf-8"))
     assert manifest["profile_id"] == "cpu"
     assert manifest["uv_http_timeout"] == "900"
@@ -234,6 +238,7 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     assert "uv_http_timeout=900" in log_text
     assert "install_attempts=3" in log_text
     assert "env_relocatable=True" in log_text
+    assert "vc_runtime_dlls_copied=2" in log_text
     assert "dependency install attempt 1/3" in log_text
     assert "simulated download timeout" in log_text
     assert "retrying after 2 seconds" in log_text
@@ -244,6 +249,48 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     assert "percent=100" in progress_text
     assert "attempt=2" in progress_text
     assert "max_attempts=3" in progress_text
+
+
+def test_copy_msvc_runtime_dlls_into_bundled_python_directory(tmp_path: Path) -> None:
+    """App-local VC runtime DLLs are copied into the process application dir."""
+    env_dir = tmp_path / "env"
+    scripts = env_dir / "Scripts"
+    bundled_python = tmp_path / "GALLOP" / "python"
+    scripts.mkdir(parents=True)
+    bundled_python.mkdir(parents=True)
+    (scripts / "msvcp140_atomic_wait.dll").write_bytes(b"atomic-wait")
+    (scripts / "vcruntime140_threads.dll").write_bytes(b"threads")
+    (scripts / "vcruntime140.dll").write_bytes(b"vcruntime")
+    (bundled_python / "vcruntime140.dll").write_bytes(b"vcruntime")
+    log_path = tmp_path / "install.log"
+
+    copied = SETUP.copy_msvc_runtime_dlls(env_dir, bundled_python, log_path)
+
+    assert copied == ["msvcp140_atomic_wait.dll", "vcruntime140_threads.dll"]
+    assert (bundled_python / "msvcp140_atomic_wait.dll").read_bytes() == b"atomic-wait"
+    assert (bundled_python / "vcruntime140_threads.dll").read_bytes() == b"threads"
+    log_text = log_path.read_text(encoding="utf-8")
+    assert (
+        "copied VC runtime DLL into bundled Python directory: vcruntime140_threads.dll"
+        in log_text
+    )
+
+
+def test_copy_msvc_runtime_dlls_updates_changed_existing_file(tmp_path: Path) -> None:
+    """A different existing runtime DLL is overwritten from the pinned wheel."""
+    env_dir = tmp_path / "env"
+    scripts = env_dir / "Scripts"
+    bundled_python = tmp_path / "GALLOP" / "python"
+    scripts.mkdir(parents=True)
+    bundled_python.mkdir(parents=True)
+    (scripts / "msvcp140.dll").write_bytes(b"new-version")
+    (bundled_python / "msvcp140.dll").write_bytes(b"old-version")
+    (scripts / "vcruntime140.dll").write_bytes(b"new-vcruntime")
+    (bundled_python / "vcruntime140.dll").write_bytes(b"python-vcruntime")
+    copied = SETUP.copy_msvc_runtime_dlls(env_dir, bundled_python)
+    assert copied == ["msvcp140.dll"]
+    assert (bundled_python / "msvcp140.dll").read_bytes() == b"new-version"
+    assert (bundled_python / "vcruntime140.dll").read_bytes() == b"python-vcruntime"
 
 
 def test_activate_environment_restores_old_environment_on_swap_failure(

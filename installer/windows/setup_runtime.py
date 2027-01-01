@@ -16,6 +16,7 @@ independently.
 from __future__ import annotations
 
 import argparse
+import filecmp
 import json
 import logging
 import os
@@ -50,6 +51,20 @@ INSTALL_RETRY_DELAY_SECONDS = 10
 # redistributables do not provide; this package installs the matching DLLs into
 # the private environment without requiring system-wide elevation.
 MSVC_RUNTIME_VERSION = "14.51.36231"
+MSVC_RUNTIME_DLLS = (
+    "concrt140.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_2.dll",
+    "msvcp140_atomic_wait.dll",
+    "msvcp140_codecvt_ids.dll",
+    "vcamp140.dll",
+    "vccorlib140.dll",
+    "vcomp140.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "vcruntime140_threads.dll",
+)
 VERIFY_TIMEOUT_SECONDS = 600
 
 PROGRESS_FILENAME = "progress.txt"
@@ -430,6 +445,70 @@ def activate_environment(
         ) from exc
 
 
+def copy_msvc_runtime_dlls(
+    env_dir: Path,
+    destination_dir: Path,
+    log_path: Path | None = None,
+) -> list[str]:
+    """Copy app-local MSVC runtime DLLs into the bundled Python directory.
+
+    The relocatable console-script launcher runs the base bundled python.exe, so
+    Windows searches the bundled ``python`` directory for DLL dependencies, not
+    the venv's ``Scripts`` directory. ``msvc-runtime`` installs its DLLs into
+    ``env/Scripts`` (and the env root), so copy the runtime DLLs into the payload
+    application directory to make them discoverable process-wide.
+    """
+    if not destination_dir.is_dir():
+        raise FileNotFoundError(
+            f"bundled Python directory does not exist: {destination_dir}"
+        )
+    sources = (env_dir / "Scripts", env_dir)
+    # These two DLLs are already shipped beside python.exe and loaded by the
+    # running installer helper Python process, so never overwrite them.
+    keep_existing = {"vcruntime140.dll", "vcruntime140_1.dll"}
+    copied: list[str] = []
+    for name in MSVC_RUNTIME_DLLS:
+        source = next(
+            (base / name for base in sources if (base / name).is_file()),
+            None,
+        )
+        if source is None:
+            continue
+        destination = destination_dir / name
+        if destination.is_file():
+            if name in keep_existing:
+                continue
+            try:
+                if destination.stat().st_size == source.stat().st_size and filecmp.cmp(
+                    source, destination, shallow=False
+                ):
+                    continue
+            except OSError:
+                pass
+        try:
+            shutil.copy2(source, destination)
+        except OSError as exc:
+            raise RuntimeError(
+                f"could not install VC runtime DLL {name} into {destination_dir}: {exc}"
+            ) from exc
+        copied.append(name)
+    if log_path is not None:
+        if copied:
+            _log_lines(
+                log_path,
+                [
+                    f"copied VC runtime DLL into bundled Python directory: {name}"
+                    for name in copied
+                ],
+            )
+        else:
+            _log_lines(
+                log_path,
+                ["VC runtime DLLs already present in bundled Python directory"],
+            )
+    return copied
+
+
 def rollback_environment(final_env: Path, backup_env: Path) -> None:
     """Restore the previous environment without deleting a locked new one first.
 
@@ -710,6 +789,15 @@ def install_runtime(
     try:
         activate_environment(plan.env_dir, staging_env, backup_env)
         activated = True
+        copied_runtime_dlls = copy_msvc_runtime_dlls(
+            plan.env_dir,
+            plan.python_executable.parent,
+            plan.log_path,
+        )
+        _log_lines(
+            plan.log_path,
+            [f"vc_runtime_dlls_copied={len(copied_runtime_dlls)}"],
+        )
         # Exercise the installed console-script trampoline from its final path.
         # uv's non-relocatable Windows launchers embed the staging path, so this
         # catches a broken launcher before the old environment is discarded.
