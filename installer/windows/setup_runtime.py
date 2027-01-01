@@ -6,8 +6,11 @@ that bundled Python, resolves the selected hardware profile, creates the
 private environment and downloads/installs the exact pinned Torch, Triton and
 GALLOP packages from the configured indexes.
 
-It is deliberately standard-library-only and Windows-oriented; the profile
-selection and command construction are unit-tested independently.
+Output is streamed line-by-line to ``install.log`` and summarised atomically in
+``progress.txt`` beside the log so the Inno Setup progress window can show live
+status and logs. The script is standard-library-only and Windows-oriented; the
+profile selection, command construction and progress parsing are unit-tested
+independently.
 """
 
 from __future__ import annotations
@@ -16,11 +19,12 @@ import argparse
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -40,6 +44,14 @@ UV_CONCURRENT_DOWNLOADS = 3
 INSTALL_ATTEMPTS = 4
 INSTALL_RETRY_DELAY_SECONDS = 10
 
+PROGRESS_FILENAME = "progress.txt"
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_RESOLVED_PATTERN = re.compile(r"^Resolved\s+(\d+)\s+packages?")
+_DOWNLOADING_PATTERN = re.compile(r"^Downloading\s+(.+)$")
+_DOWNLOADED_PATTERN = re.compile(r"^Downloaded\s+(.+)$")
+_INSTALLING_PATTERN = re.compile(r"^(?:Installing|Prepared)\b")
+_INSTALLED_PATTERN = re.compile(r"^Installed\s+(\d+)\s+packages?")
+
 
 @dataclass(frozen=True)
 class InstallPlan:
@@ -53,6 +65,152 @@ class InstallPlan:
     profile: detect_profile.InstallProfile
     selection: detect_profile.ProfileSelection | None
     log_path: Path
+
+
+class ProgressReporter:
+    """Atomically write simple key=value progress status for the installer UI."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.status = "running"
+        self.phase = "starting"
+        self.percent = 0
+        self.message = ""
+        self.attempt = 0
+        self.max_attempts = INSTALL_ATTEMPTS
+        self.error = ""
+
+    def update(
+        self,
+        *,
+        status: str | None = None,
+        phase: str | None = None,
+        percent: int | None = None,
+        message: str | None = None,
+        attempt: int | None = None,
+        max_attempts: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Update selected fields and atomically rewrite the progress file."""
+        if status is not None:
+            self.status = status
+        if phase is not None:
+            self.phase = phase
+        if percent is not None:
+            self.percent = max(0, min(100, int(percent)))
+        if message is not None:
+            self.message = message
+        if attempt is not None:
+            self.attempt = attempt
+        if max_attempts is not None:
+            self.max_attempts = max_attempts
+        if error is not None:
+            self.error = error
+        payload = "\n".join(
+            [
+                f"status={_progress_value(self.status)}",
+                f"phase={_progress_value(self.phase)}",
+                f"percent={self.percent}",
+                f"message={_progress_value(self.message)}",
+                f"attempt={self.attempt}",
+                f"max_attempts={self.max_attempts}",
+                f"error={_progress_value(self.error)}",
+                f"pid={os.getpid()}",
+            ]
+        )
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = self.path.with_name(self.path.name + ".tmp")
+        temp_path.write_text(payload + "\n", encoding="utf-8")
+        try:
+            os.replace(temp_path, self.path)
+        except OSError:
+            # Inno Setup may briefly hold the file open while polling; fall back
+            # to a direct write so progress still reaches the UI.
+            self.path.write_text(payload + "\n", encoding="utf-8")
+            try:
+                temp_path.unlink()
+            except OSError:
+                pass
+
+
+def _progress_value(value: object) -> str:
+    """Normalise a progress field to one sanitized line."""
+    return " ".join(str(value).splitlines()).strip()
+
+
+def progress_path_for(log_path: Path) -> Path:
+    """Return the progress file path paired with an installer log path."""
+    return log_path.with_name(PROGRESS_FILENAME)
+
+
+class UvProgressHandler:
+    """Translate streamed uv output lines into update events for the UI."""
+
+    def __init__(self, reporter: ProgressReporter) -> None:
+        self.reporter = reporter
+        self.downloaded_count = 0
+
+    def handle_line(self, line: str) -> None:
+        """Update the reporter when a streamed uv line marks a phase change."""
+        clean = _ANSI_ESCAPE.sub("", line).strip()
+        if not clean:
+            return
+        if _RESOLVED_PATTERN.match(clean):
+            self.reporter.update(
+                status="running",
+                phase="resolving",
+                percent=max(self.reporter.percent, 12),
+                message=clean,
+                error="",
+            )
+            return
+        if _DOWNLOADING_PATTERN.match(clean):
+            self.reporter.update(
+                status="running",
+                phase="downloading",
+                percent=max(self.reporter.percent, 15),
+                message=clean,
+                error="",
+            )
+            return
+        downloaded_match = _DOWNLOADED_PATTERN.match(clean)
+        if downloaded_match is not None:
+            self.downloaded_count += 1
+            self.reporter.update(
+                status="running",
+                phase="downloading",
+                percent=min(
+                    75, max(self.reporter.percent, 15 + self.downloaded_count * 3)
+                ),
+                message=f"Downloaded {downloaded_match.group(1).strip()} ({self.downloaded_count} packages)",
+                error="",
+            )
+            return
+        if _INSTALLING_PATTERN.match(clean):
+            self.reporter.update(
+                status="running",
+                phase="installing",
+                percent=max(self.reporter.percent, 80),
+                message=clean,
+                error="",
+            )
+            return
+        if _INSTALLED_PATTERN.match(clean):
+            self.reporter.update(
+                status="running",
+                phase="installing",
+                percent=max(self.reporter.percent, 95),
+                message=clean,
+                error="",
+            )
+            return
+        if clean.lower().startswith(("error:", "failed:", "fatal:")):
+            self.reporter.update(
+                status="running",
+                phase=self.reporter.phase,
+                message=clean[:200],
+                error=clean[:500],
+            )
 
 
 def resolve_profile(
@@ -192,24 +350,57 @@ def _run_logged(
     log_path: Path,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    on_line: Callable[[str], None] | None = None,
 ) -> None:
-    """Run one external command, appending its output to the installer log."""
+    """Run one external command, appending its output to the installer log.
+
+    When ``on_line`` is supplied, stdout/stderr are streamed line-by-line and
+    flushed to the log immediately so the installer can display live progress.
+    """
     _log_lines(log_path, ["$ " + " ".join(str(part) for part in command)])
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    last_lines: list[str] = []
     with log_path.open("a", encoding="utf-8") as handle:
-        completed = subprocess.run(
-            list(command),
-            cwd=str(cwd) if cwd is not None else None,
-            env=dict(env) if env is not None else None,
-            stdout=handle,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-    if completed.returncode != 0:
+        if on_line is None:
+            completed = subprocess.run(
+                list(command),
+                cwd=str(cwd) if cwd is not None else None,
+                env=dict(env) if env is not None else None,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            return_code = completed.returncode
+        else:
+            process = subprocess.Popen(
+                list(command),
+                cwd=str(cwd) if cwd is not None else None,
+                env=dict(env) if env is not None else None,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert process.stdout is not None
+            for line in process.stdout:
+                handle.write(line)
+                handle.flush()
+                clean = line.rstrip("\r\n")
+                if clean:
+                    last_lines.append(clean)
+                    if len(last_lines) > 5:
+                        last_lines.pop(0)
+                    on_line(clean)
+            return_code = process.wait()
+    if return_code != 0:
+        detail = ""
+        if last_lines:
+            detail = "\nlast output:\n" + "\n".join(last_lines[-3:])
         raise RuntimeError(
-            f"command failed with exit code {completed.returncode}: "
+            f"command failed with exit code {return_code}: "
             + " ".join(str(part) for part in command)
+            + detail
         )
 
 
@@ -218,6 +409,7 @@ def install_runtime(
     *,
     attempts: int = INSTALL_ATTEMPTS,
     retry_delay_seconds: float = INSTALL_RETRY_DELAY_SECONDS,
+    reporter: ProgressReporter | None = None,
 ) -> None:
     """Create the managed environment and install the selected pinned stack."""
     for required in (plan.python_executable, plan.uv_executable, plan.wheel_path):
@@ -226,6 +418,16 @@ def install_runtime(
                 f"required installer payload is missing: {required}"
             )
     plan.log_path.parent.mkdir(parents=True, exist_ok=True)
+    progress = reporter or ProgressReporter(progress_path_for(plan.log_path))
+    progress.update(
+        status="running",
+        phase="starting",
+        percent=0,
+        message="Starting runtime installation",
+        attempt=0,
+        max_attempts=attempts,
+        error="",
+    )
     uv_env = uv_environment()
     lines = [
         "GALLOP managed runtime installation",
@@ -245,6 +447,11 @@ def install_runtime(
         f"install_attempts={attempts}",
     ]
     _log_lines(plan.log_path, lines)
+    progress.update(
+        phase="venv",
+        percent=3,
+        message="Creating private Python environment",
+    )
     _run_logged(
         [
             str(plan.uv_executable),
@@ -266,12 +473,23 @@ def install_runtime(
             plan.log_path,
             [f"dependency install attempt {attempt}/{attempts}"],
         )
+        progress.update(
+            status="running",
+            phase="resolving",
+            percent=max(progress.percent, 10),
+            message=f"Resolving packages (attempt {attempt}/{attempts})",
+            attempt=attempt,
+            max_attempts=attempts,
+            error="",
+        )
+        handler = UvProgressHandler(progress)
         try:
             _run_logged(
                 install_command,
                 log_path=plan.log_path,
                 cwd=plan.app_dir,
                 env=uv_env,
+                on_line=handler.handle_line,
             )
             install_error = None
             break
@@ -281,15 +499,41 @@ def install_runtime(
                 plan.log_path,
                 [f"dependency install attempt {attempt} failed: {exc}"],
             )
+            progress.update(
+                phase="retrying",
+                message=f"Attempt {attempt}/{attempts} failed",
+                attempt=attempt,
+                max_attempts=attempts,
+                error=str(exc),
+            )
             if attempt < attempts:
                 delay = max(0.0, retry_delay_seconds) * attempt
                 _log_lines(
                     plan.log_path,
                     [f"retrying after {delay:.0f} seconds"],
                 )
+                progress.update(
+                    phase="retrying",
+                    message=f"Retrying download in {delay:.0f}s (attempt {attempt + 1}/{attempts})",
+                    attempt=attempt + 1,
+                    max_attempts=attempts,
+                    error=str(exc),
+                )
                 time.sleep(delay)
     if install_error is not None:
+        progress.update(
+            status="error",
+            phase="failed",
+            message="Runtime installation failed",
+            error=str(install_error),
+        )
         raise install_error
+    progress.update(
+        phase="finalising",
+        percent=max(progress.percent, 97),
+        message="Writing runtime manifest",
+        error="",
+    )
     manifest = {
         **asdict(plan.profile),
         "profile_id": plan.profile.profile_id,
@@ -305,6 +549,13 @@ def install_runtime(
         encoding="utf-8",
     )
     _log_lines(plan.log_path, ["installation completed successfully"])
+    progress.update(
+        status="success",
+        phase="complete",
+        percent=100,
+        message="Installation complete",
+        error="",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -344,6 +595,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the managed runtime provisioner and return a process exit code."""
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    log_path = args.log or (args.app_dir / "logs" / "install.log")
+    progress = ProgressReporter(progress_path_for(log_path))
     try:
         plan = build_install_plan(
             args.app_dir,
@@ -370,12 +623,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 + "\n"
             )
             return 0
-        install_runtime(plan)
+        progress.update(
+            status="running",
+            phase="starting",
+            percent=0,
+            message="Starting runtime installation",
+            attempt=0,
+            max_attempts=INSTALL_ATTEMPTS,
+            error="",
+        )
+        install_runtime(plan, reporter=progress)
         return 0
     except Exception as exc:
+        progress.update(
+            status="error",
+            phase="failed",
+            message=f"Runtime installation failed: {str(exc)[:180]}",
+            error=str(exc),
+        )
         logging.error("runtime installation failed: %s", exc)
         try:
-            log_path = args.log or (args.app_dir / "logs" / "install.log")
             _log_lines(log_path, [traceback.format_exc()])
         except OSError:
             pass

@@ -69,7 +69,16 @@ Type: files; Name: "{app}\runtime.json"
 var
   ProfilePage: TInputOptionWizardPage;
   ProfileChoice: Integer;
-  RuntimeProgressPage: TOutputProgressWizardPage;
+  RuntimeForm: TSetupForm;
+  RuntimePhaseLabel: TNewStaticText;
+  RuntimeDetailLabel: TNewStaticText;
+  RuntimeProgressBar: TNewProgressBar;
+  RuntimeLogMemo: TNewMemo;
+  RuntimeProgressFile: String;
+  RuntimeLogPath: String;
+  RuntimeStatus: String;
+  RuntimeErrorText: String;
+  RuntimeLastLogLine: Integer;
 
 function HasCommandLineSwitch(const Switch: String): Boolean;
 var
@@ -87,7 +96,7 @@ begin
   end;
 end;
 
-function ParseDetectValue(const Lines: TArrayOfString; const Key: String): String;
+function ParseKeyValue(const Lines: TArrayOfString; const Key: String): String;
 var
   Index: Integer;
   Line: String;
@@ -106,13 +115,287 @@ begin
   end;
 end;
 
+function FreeSpaceMB(const Path: String): Int64;
+var
+  FreeBytes, TotalBytes: Int64;
+  CheckPath: String;
+begin
+  Result := -1;
+  CheckPath := ExtractFileDrive(Path);
+  if CheckPath = '' then
+    CheckPath := Path;
+  if GetSpaceOnDisk64(CheckPath, FreeBytes, TotalBytes) then
+    Result := FreeBytes div 1048576;
+end;
+
+function CountLogLines(const LogPath: String): Integer;
+var
+  Lines: TArrayOfString;
+begin
+  if LoadStringsFromFile(LogPath, Lines) then
+    Result := GetArrayLength(Lines)
+  else
+    Result := 0;
+end;
+
+procedure DiskRequirements(const ProfileId: String; var RecommendedMB, HardMB, CacheMB: Int64);
+begin
+  if ProfileId = 'cpu' then
+  begin
+    RecommendedMB := 2048;
+    HardMB := 1536;
+    CacheMB := 1024;
+  end
+  else if Copy(ProfileId, 1, 10) = 'gpu-legacy' then
+  begin
+    RecommendedMB := 8192;
+    HardMB := 6144;
+    CacheMB := 3072;
+  end
+  else
+  begin
+    RecommendedMB := 10240;
+    HardMB := 8192;
+    CacheMB := 3072;
+  end;
+end;
+
+function ConfirmDiskSpace(const ProfileId: String; const PreInstall: Boolean): Boolean;
+var
+  RecommendedMB, HardMB, CacheMB: Int64;
+  TargetFreeMB, CacheFreeMB: Int64;
+  TargetDrive, CacheDrive: String;
+  TargetLow, CacheLow: Boolean;
+  MessageText: String;
+begin
+  Result := True;
+  DiskRequirements(ProfileId, RecommendedMB, HardMB, CacheMB);
+  TargetFreeMB := FreeSpaceMB(ExpandConstant('{app}'));
+  CacheFreeMB := FreeSpaceMB(ExpandConstant('{localappdata}'));
+  TargetDrive := ExtractFileDrive(ExpandConstant('{app}'));
+  CacheDrive := ExtractFileDrive(ExpandConstant('{localappdata}'));
+
+  if (TargetFreeMB < 0) and (CacheFreeMB < 0) then
+    Exit;
+
+  TargetLow := (TargetFreeMB >= 0) and (TargetFreeMB < RecommendedMB);
+  CacheLow := (CacheFreeMB >= 0) and (TargetDrive <> CacheDrive) and
+    (CacheFreeMB < CacheMB);
+  if not (TargetLow or CacheLow) then
+    Exit;
+
+  MessageText := '';
+  if TargetLow then
+  begin
+    if TargetFreeMB < HardMB then
+      MessageText := 'WARNING: low disk space for the selected GALLOP runtime.'
+    else
+      MessageText := 'Disk space warning for the selected GALLOP runtime.';
+    MessageText := MessageText + #13#10 + #13#10 +
+      'Profile: ' + ProfileId + #13#10 +
+      'Recommended free space: about ' + IntToStr(RecommendedMB div 1024) + ' GB' +
+      ' (' + IntToStr(RecommendedMB) + ' MB)' + #13#10 +
+      'Free space on target drive ' + TargetDrive + ': ' +
+      IntToStr(TargetFreeMB) + ' MB';
+  end;
+  if CacheLow then
+  begin
+    if MessageText <> '' then
+      MessageText := MessageText + #13#10 + #13#10;
+    MessageText := MessageText +
+      'The uv download cache is on ' + CacheDrive + ', which has ' +
+      IntToStr(CacheFreeMB) + ' MB free.' + #13#10 +
+      'Recommended cache free space: at least ' + IntToStr(CacheMB) + ' MB.';
+  end;
+  MessageText := MessageText + #13#10 + #13#10 +
+    'Downloading the CUDA/Torch wheels can take several GB. The installer can ' +
+    'continue anyway, but it may fail if a drive fills up.' + #13#10 + #13#10 +
+    'Continue anyway?';
+
+  if PreInstall then
+    Result := MsgBox(MessageText, mbConfirmation, MB_YESNO) = IDYES
+  else
+    Result := MsgBox(MessageText, mbConfirmation, MB_YESNO) = IDYES;
+end;
+
+function PhaseCaption(const Phase: String): String;
+begin
+  if Phase = 'starting' then
+    Result := 'Starting runtime installation...'
+  else if Phase = 'venv' then
+    Result := 'Creating private Python environment...'
+  else if Phase = 'resolving' then
+    Result := 'Resolving Python packages...'
+  else if Phase = 'downloading' then
+    Result := 'Downloading Torch/Triton/CUDA packages...'
+  else if Phase = 'installing' then
+    Result := 'Installing Python packages...'
+  else if Phase = 'retrying' then
+    Result := 'Download interrupted - retrying...'
+  else if Phase = 'finalising' then
+    Result := 'Finalising installation...'
+  else if Phase = 'complete' then
+    Result := 'Installation complete.'
+  else if Phase = 'failed' then
+    Result := 'Installation failed.'
+  else
+    Result := Phase;
+end;
+
+procedure CreateRuntimeForm;
+var
+  LeftMargin, ContentWidth, LabelTop: Integer;
+begin
+  RuntimeForm := CreateCustomForm(640, 430, False, False);
+  RuntimeForm.Caption := 'Installing GALLOP runtime';
+  RuntimeForm.CenterOnShow := True;
+
+  LeftMargin := ScaleX(16);
+  ContentWidth := RuntimeForm.ClientWidth - ScaleX(32);
+
+  RuntimePhaseLabel := TNewStaticText.Create(RuntimeForm);
+  RuntimePhaseLabel.Left := LeftMargin;
+  RuntimePhaseLabel.Top := ScaleY(14);
+  RuntimePhaseLabel.Width := ContentWidth;
+  RuntimePhaseLabel.AutoSize := False;
+  RuntimePhaseLabel.WordWrap := True;
+  RuntimePhaseLabel.Caption := 'Starting runtime installation...';
+  RuntimePhaseLabel.Parent := RuntimeForm;
+  RuntimePhaseLabel.AdjustHeight;
+
+  LabelTop := RuntimePhaseLabel.Top + RuntimePhaseLabel.Height + ScaleY(6);
+  RuntimeDetailLabel := TNewStaticText.Create(RuntimeForm);
+  RuntimeDetailLabel.Left := LeftMargin;
+  RuntimeDetailLabel.Top := LabelTop;
+  RuntimeDetailLabel.Width := ContentWidth;
+  RuntimeDetailLabel.AutoSize := False;
+  RuntimeDetailLabel.WordWrap := True;
+  RuntimeDetailLabel.Caption := 'Preparing...';
+  RuntimeDetailLabel.Parent := RuntimeForm;
+  RuntimeDetailLabel.AdjustHeight;
+
+  RuntimeProgressBar := TNewProgressBar.Create(RuntimeForm);
+  RuntimeProgressBar.Left := LeftMargin;
+  RuntimeProgressBar.Top := RuntimeDetailLabel.Top + RuntimeDetailLabel.Height + ScaleY(8);
+  RuntimeProgressBar.Width := ContentWidth;
+  RuntimeProgressBar.Height := ScaleY(18);
+  RuntimeProgressBar.Min := 0;
+  RuntimeProgressBar.Max := 100;
+  RuntimeProgressBar.Position := 0;
+  RuntimeProgressBar.State := npbsNormal;
+  RuntimeProgressBar.Parent := RuntimeForm;
+
+  RuntimeLogMemo := TNewMemo.Create(RuntimeForm);
+  RuntimeLogMemo.Left := LeftMargin;
+  RuntimeLogMemo.Top := RuntimeProgressBar.Top + RuntimeProgressBar.Height + ScaleY(8);
+  RuntimeLogMemo.Width := ContentWidth;
+  RuntimeLogMemo.Height := RuntimeForm.ClientHeight - RuntimeLogMemo.Top - ScaleY(16);
+  RuntimeLogMemo.ScrollBars := ssVertical;
+  RuntimeLogMemo.WordWrap := False;
+  RuntimeLogMemo.ReadOnly := True;
+  RuntimeLogMemo.Parent := RuntimeForm;
+
+  RuntimeForm.Show;
+  RuntimeForm.BringToFront;
+  RuntimeForm.Refresh;
+end;
+
+procedure UpdateRuntimeProgress;
+var
+  Lines: TArrayOfString;
+  LogLines: TArrayOfString;
+  Status, Phase, PercentText, MessageText, ErrorText: String;
+  Percent, Index, LogCount: Integer;
+begin
+  if LoadStringsFromFile(RuntimeProgressFile, Lines) then
+  begin
+    Status := ParseKeyValue(Lines, 'status');
+    Phase := ParseKeyValue(Lines, 'phase');
+    PercentText := ParseKeyValue(Lines, 'percent');
+    MessageText := ParseKeyValue(Lines, 'message');
+    ErrorText := ParseKeyValue(Lines, 'error');
+    if Status <> '' then
+      RuntimeStatus := Status;
+    if ErrorText <> '' then
+      RuntimeErrorText := ErrorText;
+    if Phase <> '' then
+      RuntimePhaseLabel.Caption := PhaseCaption(Phase);
+    if MessageText <> '' then
+      RuntimeDetailLabel.Caption := MessageText;
+    Percent := StrToIntDef(PercentText, RuntimeProgressBar.Position);
+    if Percent < 0 then
+      Percent := 0;
+    if Percent > 100 then
+      Percent := 100;
+    RuntimeProgressBar.Position := Percent;
+    if Status = 'error' then
+      RuntimeProgressBar.State := npbsError;
+  end;
+  if LoadStringsFromFile(RuntimeLogPath, LogLines) then
+  begin
+    LogCount := GetArrayLength(LogLines);
+    if LogCount > RuntimeLastLogLine then
+    begin
+      for Index := RuntimeLastLogLine to LogCount - 1 do
+        RuntimeLogMemo.Lines.Add(LogLines[Index]);
+      RuntimeLastLogLine := LogCount;
+      while RuntimeLogMemo.Lines.Count > 700 do
+        RuntimeLogMemo.Lines.Delete(0);
+      RuntimeLogMemo.SelStart := Length(RuntimeLogMemo.Text);
+      RuntimeLogMemo.SelLength := 0;
+    end;
+  end;
+  RuntimeForm.Refresh;
+end;
+
+function WaitForRuntime: Boolean;
+var
+  StartupLoops, TotalLoops: Integer;
+begin
+  StartupLoops := 0;
+  TotalLoops := 0;
+  Result := False;
+  while True do
+  begin
+    Sleep(100);
+    UpdateRuntimeProgress;
+    if RuntimeStatus = 'success' then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if RuntimeStatus = 'error' then
+    begin
+      Result := False;
+      Exit;
+    end;
+    if not FileExists(RuntimeProgressFile) then
+    begin
+      Inc(StartupLoops);
+      if StartupLoops > 600 then
+      begin
+        RuntimeErrorText := 'The runtime installer did not start or did not write progress status.';
+        Result := False;
+        Exit;
+      end;
+    end;
+    Inc(TotalLoops);
+    if TotalLoops > 108000 then
+    begin
+      RuntimeErrorText := 'The runtime installation timed out.';
+      Result := False;
+      Exit;
+    end;
+  end;
+end;
+
 procedure InitializeWizard;
 begin
   ProfilePage := CreateInputOptionPage(
     wpSelectDir,
     'Hardware profile',
     'Choose how GALLOP should select its GPU runtime',
-    'Automatic detection queries the NVIDIA driver directly without requiring nvidia-smi on PATH. CPU-only skips the multi-GB GPU download.',
+    'Automatic detection queries the NVIDIA driver directly without requiring nvidia-smi on PATH. GPU installs typically need around 10 GB free disk space (including the download cache); CPU-only needs around 2 GB.',
     True,
     False
   );
@@ -120,31 +403,36 @@ begin
   ProfilePage.Add('CPU only');
   ProfilePage.Values[0] := True;
   ProfileChoice := 0;
-
-  RuntimeProgressPage := CreateOutputProgressPage(
-    'Installing GALLOP runtime',
-    'Downloading and installing the selected PyTorch, Triton and GALLOP packages. This can take several minutes on a slow connection.'
-  );
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  DiskProfile: String;
 begin
   Result := True;
   if CurPageID = ProfilePage.ID then
+  begin
     ProfileChoice := ProfilePage.SelectedValueIndex;
+    if ProfileChoice = 1 then
+      DiskProfile := 'cpu'
+    else
+      DiskProfile := 'auto';
+    if not ConfirmDiskSpace(DiskProfile, True) then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
-  OutputFile: String;
-  Params: String;
+  OutputFile, Params, DetectedProfile, DisplayName, Reason, NeedsManual: String;
   Lines: TArrayOfString;
-  DetectedProfile: String;
-  DisplayName: String;
-  Reason: String;
-  NeedsManual: String;
   LogPath: String;
+  RecommendedMB, HardMB, CacheMB, TargetFreeMB: Int64;
+  RuntimeSucceeded: Boolean;
 begin
   if CurStep <> ssPostInstall then
     Exit;
@@ -198,10 +486,10 @@ begin
     end
     else
     begin
-      DetectedProfile := ParseDetectValue(Lines, 'profile');
-      DisplayName := ParseDetectValue(Lines, 'display_name');
-      Reason := ParseDetectValue(Lines, 'reason');
-      NeedsManual := ParseDetectValue(Lines, 'needs_manual_override');
+      DetectedProfile := ParseKeyValue(Lines, 'profile');
+      DisplayName := ParseKeyValue(Lines, 'display_name');
+      Reason := ParseKeyValue(Lines, 'reason');
+      NeedsManual := ParseKeyValue(Lines, 'needs_manual_override');
       if (DetectedProfile = '') or (NeedsManual = 'true') then
       begin
         MsgBox(
@@ -216,11 +504,26 @@ begin
     end;
   end;
 
+  DiskRequirements(DetectedProfile, RecommendedMB, HardMB, CacheMB);
+  TargetFreeMB := FreeSpaceMB(ExpandConstant('{app}'));
+  if not ConfirmDiskSpace(DetectedProfile, False) then
+  begin
+    MsgBox(
+      'Installation paused because of the disk-space warning. Free up space and rerun the installer, or choose the CPU-only profile.',
+      mbInformation,
+      MB_OK
+    );
+    Exit;
+  end;
+
   if (ProfileChoice = 0) and (DetectedProfile <> 'cpu') then
   begin
     if MsgBox(
       'Detected GPU profile: ' + DisplayName + #13#10 +
-      'Profile id: ' + DetectedProfile + #13#10 + #13#10 +
+      'Profile id: ' + DetectedProfile + #13#10 +
+      'Recommended free disk space: about ' + IntToStr(RecommendedMB div 1024) + ' GB' +
+      #13#10 + 'Free space on target drive: ' +
+      IntToStr(TargetFreeMB) + ' MB' + #13#10 + #13#10 +
       Reason + #13#10 + #13#10 +
       'GALLOP will download and install this runtime now. Continue?',
       mbConfirmation,
@@ -233,41 +536,60 @@ begin
         MB_OK
       );
       DetectedProfile := 'cpu';
+      DisplayName := 'CPU only';
     end;
   end;
 
   LogPath := ExpandConstant('{app}\logs\install.log');
+  RuntimeLogPath := LogPath;
+  RuntimeProgressFile := ExpandConstant('{app}\logs\progress.txt');
+  ForceDirectories(ExpandConstant('{app}\logs'));
+  DeleteFile(RuntimeProgressFile);
+  RuntimeLastLogLine := CountLogLines(LogPath);
+  RuntimeStatus := 'starting';
+  RuntimeErrorText := '';
+
   Params := '"' + ExpandConstant('{app}\tools\setup_runtime.py') +
     '" --app-dir "' + ExpandConstant('{app}') + '"' +
     ' --profile ' + DetectedProfile +
     ' --log "' + LogPath + '"';
 
-  RuntimeProgressPage.Show;
+  CreateRuntimeForm;
+  RuntimeSucceeded := False;
   try
-    RuntimeProgressPage.SetProgress(0, 1);
     if not Exec(
       ExpandConstant('{app}\python\python.exe'),
       Params,
       ExpandConstant('{app}'),
       SW_HIDE,
-      ewWaitUntilTerminated,
+      ewNoWait,
       ResultCode
-    ) or (ResultCode <> 0) then
+    ) then
     begin
-      MsgBox(
-        'GALLOP could not finish installing its runtime.' + #13#10 + #13#10 +
-        'See the log for details:' + #13#10 + LogPath + #13#10 + #13#10 +
-        'You can rerun the installer to retry; user workspaces are not removed.',
-        mbError,
-        MB_OK
-      );
+      RuntimeErrorText := 'Could not start the runtime installer process.';
+      RuntimeStatus := 'error';
     end
     else
-    begin
-      RuntimeProgressPage.SetProgress(1, 1);
-      Log('GALLOP runtime installed successfully using profile ' + DetectedProfile);
-    end;
+      RuntimeSucceeded := WaitForRuntime;
   finally
-    RuntimeProgressPage.Hide;
+    RuntimeForm.Hide;
+    RuntimeForm.Free;
   end;
+
+  if not RuntimeSucceeded then
+  begin
+    if RuntimeErrorText = '' then
+      RuntimeErrorText := 'Unknown error.';
+    if MsgBox(
+      'GALLOP could not finish installing its runtime.' + #13#10 + #13#10 +
+      RuntimeErrorText + #13#10 + #13#10 +
+      'See the log for details:' + #13#10 + LogPath + #13#10 + #13#10 +
+      'Open the log file now?',
+      mbError,
+      MB_YESNO
+    ) = IDYES then
+      ShellExecAsOriginalUser('open', LogPath, '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+  end
+  else
+    Log('GALLOP runtime installed successfully using profile ' + DetectedProfile);
 end;

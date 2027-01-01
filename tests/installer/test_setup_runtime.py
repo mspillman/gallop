@@ -166,10 +166,11 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         log_path: Path,
         cwd: Path | None = None,
         env: Any = None,
+        on_line: Any = None,
     ) -> None:
         """Simulate one transient dependency download timeout."""
         nonlocal install_attempts
-        del log_path, cwd
+        del log_path, cwd, on_line
         command_list = list(command)
         calls.append((command_list, env))
         if len(calls) == 1:
@@ -201,6 +202,101 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     assert "simulated download timeout" in log_text
     assert "retrying after 2 seconds" in log_text
     assert "installation completed successfully" in log_text
+    progress_text = SETUP.progress_path_for(plan.log_path).read_text(encoding="utf-8")
+    assert "status=success" in progress_text
+    assert "phase=complete" in progress_text
+    assert "percent=100" in progress_text
+    assert "attempt=2" in progress_text
+    assert "max_attempts=3" in progress_text
+
+
+def test_progress_reporter_writes_sanitized_fields(tmp_path: Path) -> None:
+    """Progress updates are written as atomic single-line key/value fields."""
+    progress_path = tmp_path / "logs" / "progress.txt"
+    reporter = SETUP.ProgressReporter(progress_path)
+    reporter.update(
+        status="running",
+        phase="downloading",
+        percent=42,
+        message="Downloading torch\nplease wait",
+        attempt=2,
+        max_attempts=4,
+        error="none\r\n",
+    )
+    lines = dict(
+        line.split("=", 1)
+        for line in progress_path.read_text(encoding="utf-8").splitlines()
+    )
+    assert lines["status"] == "running"
+    assert lines["phase"] == "downloading"
+    assert lines["percent"] == "42"
+    assert lines["message"] == "Downloading torch please wait"
+    assert lines["attempt"] == "2"
+    assert lines["max_attempts"] == "4"
+    assert lines["error"] == "none"
+    assert lines["pid"].isdigit()
+    assert not progress_path.with_name("progress.txt.tmp").exists()
+    reporter.update(percent=150)
+    assert reporter.percent == 100
+
+
+def test_uv_progress_handler_maps_streamed_lines(tmp_path: Path) -> None:
+    """Streamed uv output updates phase labels, percent and error details."""
+    reporter = SETUP.ProgressReporter(tmp_path / "progress.txt")
+    handler = SETUP.UvProgressHandler(reporter)
+    handler.handle_line("\x1b[32mResolved 81 packages in 1.2s\x1b[0m")
+    assert reporter.phase == "resolving"
+    assert reporter.percent == 12
+    handler.handle_line("Downloading nvidia-cublas (371.0MiB)")
+    assert reporter.phase == "downloading"
+    assert reporter.percent == 15
+    assert "nvidia-cublas" in reporter.message
+    handler.handle_line("Downloaded nvidia-cublas")
+    assert reporter.percent == 18
+    assert "1 packages" in reporter.message
+    handler.handle_line("Installing 81 packages")
+    assert reporter.phase == "installing"
+    assert reporter.percent == 80
+    handler.handle_line("Installed 81 packages in 4s")
+    assert reporter.percent == 95
+    handler.handle_line("error: Failed to download nvidia-cublas")
+    assert "Failed to download" in reporter.message
+    assert "Failed to download" in reporter.error
+
+
+def test_install_runtime_reports_error_progress_after_exhausting_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Final failure leaves an error status for the installer UI."""
+    app_dir = _dummy_app(tmp_path)
+    plan = SETUP.build_install_plan(
+        app_dir,
+        profile_name="cpu",
+        log_path=tmp_path / "install.log",
+    )
+
+    def always_fail(
+        command: Any,
+        *,
+        log_path: Path,
+        cwd: Path | None = None,
+        env: Any = None,
+        on_line: Any = None,
+    ) -> None:
+        """Fail every dependency install attempt."""
+        del log_path, cwd, env, on_line
+        if "pip" in command:
+            raise RuntimeError("network still failing")
+
+    monkeypatch.setattr(SETUP, "_run_logged", always_fail)
+    monkeypatch.setattr(SETUP.time, "sleep", lambda _seconds: None)
+    with pytest.raises(RuntimeError, match="network still failing"):
+        SETUP.install_runtime(plan, attempts=2, retry_delay_seconds=0.0)
+    progress_text = SETUP.progress_path_for(plan.log_path).read_text(encoding="utf-8")
+    assert "status=error" in progress_text
+    assert "phase=failed" in progress_text
+    assert "network still failing" in progress_text
+    assert "attempt=2" in progress_text
 
 
 def test_dry_run_cli_outputs_plan(
@@ -229,3 +325,4 @@ def test_dry_run_cli_outputs_plan(
     assert payload["triton_windows_version"] is None
     assert payload["log_path"] == str(log_path)
     assert not (app_dir / "env").exists()
+    assert not SETUP.progress_path_for(log_path).exists()
