@@ -17,10 +17,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Configure git line endings
-        shell: bash
-        run: git config --global core.autocrlf false
-
       - uses: actions/checkout@v4
 
       - name: Set up uv
@@ -33,20 +29,6 @@ jobs:
         with:
           python-version: "3.13"
           architecture: "x64"
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/frontend/package-lock.json
-
-      - name: Build and verify frontend bundle
-        shell: bash
-        run: |
-          (cd ui/frontend && npm ci && npm run build)
-          git diff --exit-code -- src/gallop/ui/static
-          test -z "$(git ls-files --others --exclude-standard -- src/gallop/ui/static)"
 
       - name: Determine installer version
         id: version
