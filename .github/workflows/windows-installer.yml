@@ -123,6 +123,9 @@ jobs:
           if (-not (Test-Path -LiteralPath "$installDir\wheel")) {
             throw "Wheel directory missing after install"
           }
+          if (-not (Test-Path -LiteralPath "$installDir\gallop.ico")) {
+            throw "Shortcut icon missing after install"
+          }
           & "$installDir\python\python.exe" -c "import sys; print(sys.version)"
           if ($LASTEXITCODE -ne 0) { throw "Bundled Python failed to run" }
           $uninstaller = Join-Path $installDir "unins000.exe"

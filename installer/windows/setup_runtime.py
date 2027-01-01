@@ -279,6 +279,13 @@ def environment_python(env_dir: Path) -> Path:
     return env_dir / "bin" / "python"
 
 
+def environment_script(env_dir: Path, name: str) -> Path:
+    """Return an installed console-script path for the current platform."""
+    if os.name == "nt":
+        return env_dir / "Scripts" / f"{name}.exe"
+    return env_dir / "bin" / name
+
+
 def build_install_plan(
     app_dir: Path,
     *,
@@ -382,7 +389,8 @@ def activate_environment(
     """Swap a successfully built staging environment into place.
 
     An existing working environment is moved aside and restored if the final
-    rename fails; it is only removed after the staging environment is active.
+    rename fails. The backup is intentionally retained until the caller has
+    verified the activated environment and committed its manifest.
     """
     if backup_env.exists():
         shutil.rmtree(backup_env)
@@ -402,8 +410,14 @@ def activate_environment(
             f"could not replace runtime environment {final_env}; "
             f"is GALLOP still running? ({exc})"
         ) from exc
+
+
+def rollback_environment(final_env: Path, backup_env: Path) -> None:
+    """Remove a newly activated environment and restore the previous backup."""
+    if final_env.exists():
+        shutil.rmtree(final_env, ignore_errors=True)
     if backup_env.exists():
-        shutil.rmtree(backup_env, ignore_errors=True)
+        os.replace(backup_env, final_env)
 
 
 def _run_logged(
@@ -512,6 +526,7 @@ def install_runtime(
         f"triton_windows_version={plan.profile.triton_windows_version or ''}",
         f"backend={plan.profile.backend}",
         f"wheel={plan.wheel_path.name}",
+        "env_relocatable=True",
         f"source={plan.selection.source if plan.selection else 'manual'}",
         f"reason={plan.selection.reason if plan.selection else 'explicit profile'}",
         f"uv_http_timeout={uv_env['UV_HTTP_TIMEOUT']}",
@@ -533,6 +548,7 @@ def install_runtime(
                 str(plan.uv_executable),
                 "venv",
                 "--no-config",
+                "--relocatable",
                 "--clear",
                 "--python",
                 str(plan.python_executable),
@@ -631,7 +647,40 @@ def install_runtime(
         encoding="utf-8",
     )
     activate_environment(plan.env_dir, staging_env, backup_env)
-    os.replace(manifest_temp, plan.app_dir / "runtime.json")
+    try:
+        # Exercise the installed console-script trampoline from its final path.
+        # uv's non-relocatable Windows launchers embed the staging path, so this
+        # catches a broken launcher before the old environment is discarded.
+        verify_command = [
+            str(environment_script(plan.env_dir, "gallop-ui")),
+            "--help",
+        ]
+        _run_logged(
+            verify_command,
+            log_path=plan.log_path,
+            cwd=plan.app_dir,
+            env=uv_env,
+        )
+        os.replace(manifest_temp, plan.app_dir / "runtime.json")
+    except Exception as exc:
+        try:
+            rollback_environment(plan.env_dir, backup_env)
+        except OSError:
+            pass
+        try:
+            manifest_temp.unlink()
+        except OSError:
+            pass
+        _log_lines(plan.log_path, [f"runtime verification failed: {exc}"])
+        progress.update(
+            status="error",
+            phase="failed",
+            message="Runtime verification failed",
+            error=str(exc),
+        )
+        raise
+    if backup_env.exists():
+        shutil.rmtree(backup_env, ignore_errors=True)
     _log_lines(plan.log_path, ["installation completed successfully"])
     progress.update(
         status="success",

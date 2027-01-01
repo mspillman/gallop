@@ -177,6 +177,7 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         log_path=tmp_path / "install.log",
     )
     calls: list[tuple[list[str], dict[str, str] | None]] = []
+    verifications: list[list[str]] = []
     sleeps: list[float] = []
     install_attempts = 0
 
@@ -192,9 +193,13 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         nonlocal install_attempts
         del log_path, cwd, on_line
         command_list = list(command)
+        if "--help" in command_list:
+            verifications.append(command_list)
+            return
         calls.append((command_list, env))
         if len(calls) == 1:
-            Path(command_list[6]).mkdir(parents=True, exist_ok=True)
+            staging = Path(command_list[command_list.index("--python") + 2])
+            staging.mkdir(parents=True, exist_ok=True)
             return
         install_attempts += 1
         if install_attempts == 1:
@@ -209,18 +214,24 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     SETUP.install_runtime(plan, attempts=3, retry_delay_seconds=2.0)
 
     assert [command[1] for command, _env in calls] == ["venv", "pip", "pip"]
+    assert "--relocatable" in calls[0][0]
+    assert len(verifications) == 1
+    assert verifications[0][0].endswith(("gallop-ui.exe", "gallop-ui"))
+    assert verifications[0][1] == "--help"
     assert sleeps == [2.0]
     assert calls[0][1] == calls[1][1]
     assert calls[1][1] is not None
     assert calls[1][1]["UV_HTTP_TIMEOUT"] == "900"
     assert (app_dir / "env").is_dir()
     assert not (app_dir / "env.new").exists()
+    assert not (app_dir / "env.old").exists()
     manifest = json.loads((app_dir / "runtime.json").read_text(encoding="utf-8"))
     assert manifest["profile_id"] == "cpu"
     assert manifest["uv_http_timeout"] == "900"
     log_text = plan.log_path.read_text(encoding="utf-8")
     assert "uv_http_timeout=900" in log_text
     assert "install_attempts=3" in log_text
+    assert "env_relocatable=True" in log_text
     assert "dependency install attempt 1/3" in log_text
     assert "simulated download timeout" in log_text
     assert "retrying after 2 seconds" in log_text
@@ -344,6 +355,51 @@ def test_uv_progress_handler_maps_streamed_lines(tmp_path: Path) -> None:
     assert "Failed to download" in reporter.error
 
 
+def test_install_runtime_rolls_back_when_console_script_verification_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken final console-script trampoline restores the previous environment."""
+    app_dir = _dummy_app(tmp_path)
+    existing_env = app_dir / "env"
+    existing_env.mkdir()
+    (existing_env / "keep.txt").write_text("old environment", encoding="utf-8")
+    plan = SETUP.build_install_plan(
+        app_dir,
+        profile_name="cpu",
+        log_path=tmp_path / "install.log",
+    )
+
+    def fake_run_logged(
+        command: Any,
+        *,
+        log_path: Path,
+        cwd: Path | None = None,
+        env: Any = None,
+        on_line: Any = None,
+    ) -> None:
+        """Create staging, allow the package install, then fail launcher verification."""
+        del log_path, cwd, env, on_line
+        command_list = list(command)
+        if "venv" in command_list:
+            staging = Path(command_list[command_list.index("--python") + 2])
+            staging.mkdir(parents=True, exist_ok=True)
+            return
+        if "--help" in command_list:
+            raise RuntimeError("uv trampoline failed to canonicalize script path")
+
+    monkeypatch.setattr(SETUP, "_run_logged", fake_run_logged)
+    with pytest.raises(RuntimeError, match="uv trampoline failed"):
+        SETUP.install_runtime(plan, attempts=1, retry_delay_seconds=0.0)
+    assert (existing_env / "keep.txt").read_text(encoding="utf-8") == "old environment"
+    assert not (app_dir / "env.new").exists()
+    assert not (app_dir / "env.old").exists()
+    assert not (app_dir / "runtime.json").exists()
+    progress_text = SETUP.progress_path_for(plan.log_path).read_text(encoding="utf-8")
+    assert "status=error" in progress_text
+    assert "phase=failed" in progress_text
+    assert "runtime verification failed" in plan.log_path.read_text(encoding="utf-8")
+
+
 def test_install_runtime_reports_error_progress_after_exhausting_attempts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -369,7 +425,8 @@ def test_install_runtime_reports_error_progress_after_exhausting_attempts(
         """Fail every dependency install attempt."""
         del log_path, cwd, env, on_line
         if "venv" in command:
-            Path(command[6]).mkdir(parents=True, exist_ok=True)
+            staging = Path(command[command.index("--python") + 2])
+            staging.mkdir(parents=True, exist_ok=True)
             return
         if "pip" in command:
             raise RuntimeError("network still failing")

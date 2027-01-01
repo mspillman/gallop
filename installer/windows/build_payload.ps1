@@ -25,6 +25,10 @@ if (-not (Test-Path -LiteralPath $WheelPath -PathType Leaf)) {
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$iconPath = Join-Path $scriptDir "gallop.ico"
+if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
+    throw "GALLOP icon not found: $iconPath"
+}
 $resolvedPayload = [System.IO.Path]::GetFullPath($PayloadDir)
 if (Test-Path -LiteralPath $resolvedPayload) {
     Remove-Item -LiteralPath $resolvedPayload -Recurse -Force
@@ -38,6 +42,7 @@ Copy-Item -LiteralPath $PythonDir -Destination (Join-Path $resolvedPayload "pyth
 Copy-Item -LiteralPath $UvExe -Destination (Join-Path $resolvedPayload "uv.exe") -Force
 Copy-Item -LiteralPath (Join-Path $scriptDir "detect_profile.py") -Destination (Join-Path $resolvedPayload "tools\detect_profile.py") -Force
 Copy-Item -LiteralPath (Join-Path $scriptDir "setup_runtime.py") -Destination (Join-Path $resolvedPayload "tools\setup_runtime.py") -Force
+Copy-Item -LiteralPath $iconPath -Destination (Join-Path $resolvedPayload "gallop.ico") -Force
 Copy-Item -LiteralPath $WheelPath -Destination (Join-Path $resolvedPayload "wheel\$(Split-Path -Leaf $WheelPath)") -Force
 
 $bundledPython = Join-Path $resolvedPayload "python\python.exe"

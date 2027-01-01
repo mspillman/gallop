@@ -36,8 +36,10 @@ OutputBaseFilename=GALLOP-Setup-{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=gallop.ico
 SetupLogging=yes
 UninstallDisplayName=GALLOP
+UninstallDisplayIcon={app}\gallop.ico
 LicenseFile=..\..\LICENSE
 VersionInfoVersion={#MyAppVersion}
 
@@ -51,8 +53,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__,*.pyc"
 
 [Icons]
-Name: "{autoprograms}\GALLOP"; Filename: "{app}\env\Scripts\gallop-ui.exe"; WorkingDir: "{app}"; Comment: "Launch GALLOP"
-Name: "{autodesktop}\GALLOP"; Filename: "{app}\env\Scripts\gallop-ui.exe"; WorkingDir: "{app}"; Comment: "Launch GALLOP"; Tasks: desktopicon
+Name: "{autoprograms}\GALLOP"; Filename: "{app}\env\Scripts\gallop-ui.exe"; WorkingDir: "{app}"; IconFilename: "{app}\gallop.ico"; Comment: "Launch GALLOP"
+Name: "{autodesktop}\GALLOP"; Filename: "{app}\env\Scripts\gallop-ui.exe"; WorkingDir: "{app}"; IconFilename: "{app}\gallop.ico"; Comment: "Launch GALLOP"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\env\Scripts\gallop-ui.exe"; Description: "Launch GALLOP"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
