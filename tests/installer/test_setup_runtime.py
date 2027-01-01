@@ -1,0 +1,160 @@
+"""Tests for the standalone Windows runtime provisioner helper."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+WINDOWS_DIR = ROOT / "installer" / "windows"
+
+
+def _load_module(name: str, path: Path) -> ModuleType:
+    """Load an installer helper directly from its source path."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+DETECTOR = _load_module("detect_profile", WINDOWS_DIR / "detect_profile.py")
+SETUP = _load_module("gallop_installer_setup_runtime", WINDOWS_DIR / "setup_runtime.py")
+
+
+def _dummy_app(tmp_path: Path) -> Path:
+    """Create a minimal app payload directory with required placeholder files."""
+    app_dir = tmp_path / "GALLOP"
+    (app_dir / "python").mkdir(parents=True)
+    (app_dir / "python" / "python.exe").write_bytes(b"python")
+    (app_dir / "uv.exe").write_bytes(b"uv")
+    (app_dir / "wheel").mkdir()
+    (app_dir / "wheel" / "gallop-0.2.0-py3-none-any.whl").write_bytes(b"wheel")
+    return app_dir
+
+
+def test_build_install_plan_explicit_profiles(tmp_path: Path) -> None:
+    """Explicit profile selection resolves payload paths and package pins."""
+    app_dir = _dummy_app(tmp_path)
+    latest = SETUP.build_install_plan(
+        app_dir,
+        profile_name="gpu-latest-cu132",
+        log_path=tmp_path / "install.log",
+    )
+    assert latest.profile.profile_id == "gpu-latest-cu132"
+    assert latest.selection is None
+    assert latest.env_dir == app_dir.resolve() / "env"
+    assert latest.log_path == tmp_path / "install.log"
+    command = SETUP.build_uv_install_command(
+        latest, latest.env_dir / "Scripts" / "python.exe"
+    )
+    assert command[:4] == [str(latest.uv_executable), "pip", "install", "--python"]
+    assert "--no-sources" in command
+    assert "--index" in command
+    assert "https://download.pytorch.org/whl/cu132" in command
+    assert "--index-strategy" in command
+    assert "unsafe-best-match" in command
+    assert "torch==2.16.0" in command
+    assert "triton-windows==3.9.0.post30" in command
+    assert str(latest.wheel_path) in command
+
+    reference = SETUP.build_install_plan(
+        app_dir, profile_name="gpu-legacy-reference-cu118"
+    )
+    assert reference.profile.triton_version is None
+    assert reference.profile.triton_windows_version is None
+    assert reference.profile.backend == "reference"
+    reference_command = SETUP.build_uv_install_command(
+        reference, reference.env_dir / "Scripts" / "python.exe"
+    )
+    assert "torch==2.6.0" in reference_command
+    assert not any(part.startswith("triton") for part in reference_command)
+
+    cpu = SETUP.build_install_plan(app_dir, profile_name="cpu")
+    assert cpu.profile.torch_index_url == "https://download.pytorch.org/whl/cpu"
+    cpu_command = SETUP.build_uv_install_command(
+        cpu, cpu.env_dir / "Scripts" / "python.exe"
+    )
+    assert "torch==2.16.0" in cpu_command
+    assert not any(part.startswith("triton") for part in cpu_command)
+
+
+def test_resolve_profile_auto_uses_detector_and_rejects_manual_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic selection uses detector output and surfaces manual fallbacks."""
+    observation = DETECTOR.ProbeObservation(
+        devices=(DETECTOR.GpuDevice("NVIDIA GeForce RTX 2060", (7, 5)),),
+        driver_version="595.71.05",
+        cuda_driver_version=(13, 2),
+        source="test",
+    )
+    monkeypatch.setattr(SETUP.detect_profile, "detect_hardware", lambda: observation)
+    profile, selection = SETUP.resolve_profile("auto")
+    assert profile.profile_id == "gpu-latest-cu132"
+    assert selection is not None
+    assert selection.gpu is not None
+    assert selection.gpu.name == "NVIDIA GeForce RTX 2060"
+
+    conservative, _selection = SETUP.resolve_profile("auto", conservative_turing=True)
+    assert conservative.profile_id == "gpu-legacy-cu126"
+
+    manual = DETECTOR.ProbeObservation(
+        devices=(DETECTOR.GpuDevice("NVIDIA GPU", None),), source="test"
+    )
+    monkeypatch.setattr(SETUP.detect_profile, "detect_hardware", lambda: manual)
+    with pytest.raises(RuntimeError, match="compute capability"):
+        SETUP.resolve_profile("auto")
+
+
+def test_resolve_profile_rejects_unknown_profile() -> None:
+    """Unknown explicit profile ids fail with the available choices."""
+    with pytest.raises(ValueError, match="unknown profile"):
+        SETUP.resolve_profile("does-not-exist")
+
+
+def test_find_wheel_requires_exactly_one_wheel(tmp_path: Path) -> None:
+    """The payload must contain exactly one GALLOP wheel."""
+    empty_app = tmp_path / "empty"
+    (empty_app / "wheel").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="no GALLOP wheel"):
+        SETUP.find_wheel(empty_app)
+    (empty_app / "wheel" / "gallop-1.0.0-py3-none-any.whl").write_bytes(b"one")
+    (empty_app / "wheel" / "gallop-2.0.0-py3-none-any.whl").write_bytes(b"two")
+    with pytest.raises(RuntimeError, match="expected one GALLOP wheel"):
+        SETUP.find_wheel(empty_app)
+
+
+def test_dry_run_cli_outputs_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The dry-run CLI prints a JSON plan without creating an environment."""
+    app_dir = _dummy_app(tmp_path)
+    log_path = tmp_path / "dry-run.log"
+    assert (
+        SETUP.main(
+            [
+                "--app-dir",
+                str(app_dir),
+                "--profile",
+                "cpu",
+                "--log",
+                str(log_path),
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    payload: dict[str, Any] = json.loads(capsys.readouterr().out)
+    assert payload["profile"] == "cpu"
+    assert payload["torch_version"] == "2.16.0"
+    assert payload["triton_windows_version"] is None
+    assert payload["log_path"] == str(log_path)
+    assert not (app_dir / "env").exists()
