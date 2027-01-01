@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from collections.abc import Callable, Mapping, Sequence
@@ -49,6 +50,7 @@ INSTALL_RETRY_DELAY_SECONDS = 10
 # redistributables do not provide; this package installs the matching DLLs into
 # the private environment without requiring system-wide elevation.
 MSVC_RUNTIME_VERSION = "14.51.36231"
+VERIFY_TIMEOUT_SECONDS = 600
 
 PROGRESS_FILENAME = "progress.txt"
 _UV_BLOCKED_ENV = frozenset(
@@ -145,15 +147,21 @@ class ProgressReporter:
                 f"pid={os.getpid()}",
             ]
         )
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = self.path.with_name(self.path.name + ".tmp")
-        temp_path.write_text(payload + "\n", encoding="utf-8")
         try:
-            os.replace(temp_path, self.path)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path.write_text(payload + "\n", encoding="utf-8")
+            try:
+                os.replace(temp_path, self.path)
+            except OSError:
+                # Inno Setup may briefly hold the file open while polling; fall
+                # back to a direct write so progress still reaches the UI.
+                self.path.write_text(payload + "\n", encoding="utf-8")
         except OSError:
-            # Inno Setup may briefly hold the file open while polling; fall back
-            # to a direct write so progress still reaches the UI.
-            self.path.write_text(payload + "\n", encoding="utf-8")
+            # Progress is display-only; a transient write failure must not abort
+            # a healthy package installation.
+            pass
+        finally:
             try:
                 temp_path.unlink()
             except OSError:
@@ -399,7 +407,11 @@ def activate_environment(
     verified the activated environment and committed its manifest.
     """
     if backup_env.exists():
-        shutil.rmtree(backup_env)
+        raise RuntimeError(
+            f"previous runtime backup {backup_env} still exists; refusing to "
+            "overwrite it. Ensure GALLOP is not running, then remove or rename "
+            "the backup directory before retrying."
+        )
     moved_old = False
     try:
         if final_env.exists():
@@ -419,11 +431,20 @@ def activate_environment(
 
 
 def rollback_environment(final_env: Path, backup_env: Path) -> None:
-    """Remove a newly activated environment and restore the previous backup."""
+    """Restore the previous environment without deleting a locked new one first.
+
+    Renaming the failed environment aside works even while Defender or an indexer
+    holds files inside it; deleting first can fail and strand the working backup.
+    """
+    failed_env = final_env.with_name(final_env.name + ".new")
     if final_env.exists():
-        shutil.rmtree(final_env, ignore_errors=True)
+        if failed_env.exists():
+            shutil.rmtree(failed_env, ignore_errors=True)
+        os.replace(final_env, failed_env)
     if backup_env.exists():
         os.replace(backup_env, final_env)
+    if failed_env.exists():
+        shutil.rmtree(failed_env, ignore_errors=True)
 
 
 def _run_logged(
@@ -433,26 +454,35 @@ def _run_logged(
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     on_line: Callable[[str], None] | None = None,
+    timeout: float | None = None,
 ) -> None:
     """Run one external command, appending its output to the installer log.
 
     When ``on_line`` is supplied, stdout/stderr are streamed line-by-line and
     flushed to the log immediately so the installer can display live progress.
+    ``timeout`` kills the child and raises after the given number of seconds.
     """
     _log_lines(log_path, ["$ " + " ".join(str(part) for part in command)])
     log_path.parent.mkdir(parents=True, exist_ok=True)
     last_lines: list[str] = []
     with log_path.open("a", encoding="utf-8") as handle:
         if on_line is None:
-            completed = subprocess.run(
-                list(command),
-                cwd=str(cwd) if cwd is not None else None,
-                env=dict(env) if env is not None else None,
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
+            try:
+                completed = subprocess.run(
+                    list(command),
+                    cwd=str(cwd) if cwd is not None else None,
+                    env=dict(env) if env is not None else None,
+                    stdout=handle,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    check=False,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"command timed out after {timeout:g} seconds: "
+                    + " ".join(str(part) for part in command)
+                ) from exc
             return_code = completed.returncode
         else:
             process = subprocess.Popen(
@@ -465,6 +495,23 @@ def _run_logged(
                 bufsize=1,
             )
             assert process.stdout is not None
+            timed_out = False
+
+            def _kill_timed_out() -> None:
+                nonlocal timed_out
+                timed_out = True
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+
+            timer = (
+                threading.Timer(timeout, _kill_timed_out)
+                if timeout is not None
+                else None
+            )
+            if timer is not None:
+                timer.start()
             try:
                 try:
                     for line in process.stdout:
@@ -485,7 +532,14 @@ def _run_logged(
                     raise
                 return_code = process.wait()
             finally:
+                if timer is not None:
+                    timer.cancel()
                 process.stdout.close()
+            if timed_out:
+                raise RuntimeError(
+                    f"command timed out after {timeout:g} seconds: "
+                    + " ".join(str(part) for part in command)
+                )
     if return_code != 0:
         detail = ""
         if last_lines:
@@ -652,8 +706,10 @@ def install_runtime(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    activate_environment(plan.env_dir, staging_env, backup_env)
+    activated = False
     try:
+        activate_environment(plan.env_dir, staging_env, backup_env)
+        activated = True
         # Exercise the installed console-script trampoline from its final path.
         # uv's non-relocatable Windows launchers embed the staging path, so this
         # catches a broken launcher before the old environment is discarded.
@@ -666,24 +722,35 @@ def install_runtime(
             log_path=plan.log_path,
             cwd=plan.app_dir,
             env=uv_env,
+            timeout=VERIFY_TIMEOUT_SECONDS,
         )
         os.replace(manifest_temp, plan.app_dir / "runtime.json")
     except Exception as exc:
-        try:
-            rollback_environment(plan.env_dir, backup_env)
-        except OSError:
-            pass
+        rollback_error: OSError | None = None
+        if activated:
+            try:
+                rollback_environment(plan.env_dir, backup_env)
+            except OSError as rollback_exc:
+                rollback_error = rollback_exc
         try:
             manifest_temp.unlink()
         except OSError:
             pass
-        _log_lines(plan.log_path, [f"runtime verification failed: {exc}"])
+        error_message = str(exc)
+        if rollback_error is not None:
+            error_message += (
+                f" (rollback failed: {rollback_error}; previous environment "
+                f"preserved at {backup_env})"
+            )
+        _log_lines(plan.log_path, [f"runtime verification failed: {error_message}"])
         progress.update(
             status="error",
             phase="failed",
             message="Runtime verification failed",
-            error=str(exc),
+            error=error_message,
         )
+        if rollback_error is not None:
+            raise RuntimeError(error_message) from exc
         raise
     if backup_env.exists():
         shutil.rmtree(backup_env, ignore_errors=True)

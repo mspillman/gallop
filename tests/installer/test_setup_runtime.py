@@ -189,10 +189,11 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         cwd: Path | None = None,
         env: Any = None,
         on_line: Any = None,
+        timeout: float | None = None,
     ) -> None:
         """Simulate one transient dependency download timeout."""
         nonlocal install_attempts
-        del log_path, cwd, on_line
+        del log_path, cwd, on_line, timeout
         command_list = list(command)
         if "--help" in command_list:
             verifications.append(command_list)
@@ -356,6 +357,100 @@ def test_uv_progress_handler_maps_streamed_lines(tmp_path: Path) -> None:
     assert "Failed to download" in reporter.error
 
 
+def test_activate_environment_refuses_to_overwrite_existing_backup(
+    tmp_path: Path,
+) -> None:
+    """A leftover backup is preserved instead of being silently deleted."""
+    final_env = tmp_path / "env"
+    staging_env = tmp_path / "env.new"
+    backup_env = tmp_path / "env.old"
+    final_env.mkdir()
+    staging_env.mkdir()
+    backup_env.mkdir()
+    (backup_env / "old.txt").write_text("only working copy", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="previous runtime backup"):
+        SETUP.activate_environment(final_env, staging_env, backup_env)
+    assert (backup_env / "old.txt").read_text(encoding="utf-8") == "only working copy"
+    assert final_env.is_dir()
+    assert staging_env.is_dir()
+
+
+def test_install_runtime_reports_failed_rollback_and_preserves_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked new environment cannot silently destroy the previous environment."""
+    app_dir = _dummy_app(tmp_path)
+    existing_env = app_dir / "env"
+    existing_env.mkdir()
+    (existing_env / "keep.txt").write_text("old environment", encoding="utf-8")
+    plan = SETUP.build_install_plan(
+        app_dir,
+        profile_name="cpu",
+        log_path=tmp_path / "install.log",
+    )
+
+    def fake_run_logged(
+        command: Any,
+        *,
+        log_path: Path,
+        cwd: Path | None = None,
+        env: Any = None,
+        on_line: Any = None,
+        timeout: float | None = None,
+    ) -> None:
+        """Create staging and fail launcher verification."""
+        del log_path, cwd, env, on_line, timeout
+        command_list = list(command)
+        if "venv" in command_list:
+            staging = Path(command_list[command_list.index("--python") + 2])
+            staging.mkdir(parents=True, exist_ok=True)
+            return
+        if "--help" in command_list:
+            raise RuntimeError("uv trampoline failed")
+
+    real_replace = SETUP.os.replace
+
+    def fail_rollback_rename(source: Any, target: Any) -> None:
+        """Block only the rollback rename from env to env.new."""
+        if Path(source) == app_dir / "env" and Path(target) == app_dir / "env.new":
+            raise OSError("simulated open file handle")
+        real_replace(source, target)
+
+    monkeypatch.setattr(SETUP, "_run_logged", fake_run_logged)
+    monkeypatch.setattr(SETUP.os, "replace", fail_rollback_rename)
+    with pytest.raises(RuntimeError, match="rollback failed") as exc_info:
+        SETUP.install_runtime(plan, attempts=1, retry_delay_seconds=0.0)
+    assert "previous environment preserved at" in str(exc_info.value)
+    assert (app_dir / "env.old" / "keep.txt").read_text(
+        encoding="utf-8"
+    ) == "old environment"
+    assert (app_dir / "env").is_dir()
+    assert not (app_dir / "runtime.json").exists()
+    progress_text = SETUP.progress_path_for(plan.log_path).read_text(encoding="utf-8")
+    assert "rollback failed" in progress_text
+    assert "previous environment preserved at" in progress_text
+
+
+def test_run_logged_timeout_kills_and_reports(tmp_path: Path) -> None:
+    """A hanging command is killed and reported as a timeout."""
+    log_path = tmp_path / "install.log"
+    with pytest.raises(RuntimeError, match="timed out after"):
+        SETUP._run_logged(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            log_path=log_path,
+            timeout=0.1,
+        )
+
+
+def test_progress_reporter_write_failure_does_not_raise(tmp_path: Path) -> None:
+    """Progress is display-only and must not abort a package install."""
+    blocked_path = tmp_path / "blocked-progress"
+    blocked_path.mkdir()
+    reporter = SETUP.ProgressReporter(blocked_path)
+    reporter.update(status="running", phase="downloading", percent=50)
+    assert reporter.phase == "downloading"
+
+
 def test_install_runtime_rolls_back_when_console_script_verification_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -377,9 +472,10 @@ def test_install_runtime_rolls_back_when_console_script_verification_fails(
         cwd: Path | None = None,
         env: Any = None,
         on_line: Any = None,
+        timeout: float | None = None,
     ) -> None:
         """Create staging, allow the package install, then fail launcher verification."""
-        del log_path, cwd, env, on_line
+        del log_path, cwd, env, on_line, timeout
         command_list = list(command)
         if "venv" in command_list:
             staging = Path(command_list[command_list.index("--python") + 2])
@@ -422,9 +518,10 @@ def test_install_runtime_reports_error_progress_after_exhausting_attempts(
         cwd: Path | None = None,
         env: Any = None,
         on_line: Any = None,
+        timeout: float | None = None,
     ) -> None:
         """Fail every dependency install attempt."""
-        del log_path, cwd, env, on_line
+        del log_path, cwd, env, on_line, timeout
         if "venv" in command:
             staging = Path(command[command.index("--python") + 2])
             staging.mkdir(parents=True, exist_ok=True)

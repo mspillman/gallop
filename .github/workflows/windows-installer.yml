@@ -128,6 +128,28 @@ jobs:
           }
           & "$installDir\python\python.exe" -c "import sys; print(sys.version)"
           if ($LASTEXITCODE -ne 0) { throw "Bundled Python failed to run" }
+
+          $msvcVersion = (Select-String -Path installer/windows/setup_runtime.py -Pattern 'MSVC_RUNTIME_VERSION\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $runtimeTestRoot = Join-Path $env:RUNNER_TEMP "gallop-runtime-smoke"
+          if (Test-Path -LiteralPath $runtimeTestRoot) {
+            Remove-Item -LiteralPath $runtimeTestRoot -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $runtimeTestRoot | Out-Null
+          $runtimeStaging = Join-Path $runtimeTestRoot "env.new"
+          $runtimeFinal = Join-Path $runtimeTestRoot "env"
+          & "$installDir\uv.exe" venv --no-config --relocatable --python "$installDir\python\python.exe" $runtimeStaging
+          if ($LASTEXITCODE -ne 0) { throw "Relocatable smoke venv creation failed" }
+          & "$installDir\uv.exe" pip install --no-config --python "$runtimeStaging\Scripts\python.exe" --no-sources --index https://pypi.org/simple "msvc-runtime==$msvcVersion"
+          if ($LASTEXITCODE -ne 0) { throw "msvc-runtime install failed" }
+          if (-not (Test-Path -LiteralPath "$runtimeStaging\Scripts\msvcp140_atomic_wait.dll")) {
+            throw "msvcp140_atomic_wait.dll missing from staging venv Scripts"
+          }
+          Rename-Item -LiteralPath $runtimeStaging -NewName "env"
+          if (-not (Test-Path -LiteralPath "$runtimeFinal\Scripts\msvcp140_atomic_wait.dll")) {
+            throw "msvcp140_atomic_wait.dll missing after relocatable environment rename"
+          }
+          Remove-Item -LiteralPath $runtimeTestRoot -Recurse -Force
+
           $uninstaller = Join-Path $installDir "unins000.exe"
           if (-not (Test-Path -LiteralPath $uninstaller)) {
             throw "Uninstaller missing after install"

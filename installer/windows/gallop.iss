@@ -68,6 +68,7 @@ Type: filesandordirs; Name: "{app}\logs"
 Type: filesandordirs; Name: "{app}\python"
 Type: files; Name: "{app}\uv.exe"
 Type: files; Name: "{app}\runtime.json"
+Type: files; Name: "{app}\runtime.json.tmp"
 
 [Code]
 var
