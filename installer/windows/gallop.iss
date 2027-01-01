@@ -204,15 +204,14 @@ begin
       NeedsManual := ParseDetectValue(Lines, 'needs_manual_override');
       if (DetectedProfile = '') or (NeedsManual = 'true') then
       begin
-        if not InputQuery(
-          'Manual profile selection',
+        MsgBox(
           Reason + #13#10 + #13#10 +
-          'Enter a profile id (for example cpu, gpu-latest-cu132, or gpu-legacy-cu126):',
-          DetectedProfile
-        ) then
-          DetectedProfile := 'cpu';
-        if DetectedProfile = '' then
-          DetectedProfile := 'cpu';
+          'The CPU-only profile will be used. Update the NVIDIA driver and rerun the installer to enable GPU acceleration.',
+          mbError,
+          MB_OK
+        );
+        DetectedProfile := 'cpu';
+        DisplayName := 'CPU only';
       end;
     end;
   end;
@@ -228,14 +227,12 @@ begin
       MB_YESNO
     ) = IDNO then
     begin
-      if not InputQuery(
-        'Profile override',
-        'Enter an alternate profile id (or cpu):',
-        DetectedProfile
-      ) then
-        DetectedProfile := 'cpu';
-      if DetectedProfile = '' then
-        DetectedProfile := 'cpu';
+      MsgBox(
+        'GPU profile installation was cancelled; the CPU-only profile will be used instead.',
+        mbInformation,
+        MB_OK
+      );
+      DetectedProfile := 'cpu';
     end;
   end;
 
