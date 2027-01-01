@@ -174,6 +174,7 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         command_list = list(command)
         calls.append((command_list, env))
         if len(calls) == 1:
+            Path(command_list[5]).mkdir(parents=True, exist_ok=True)
             return
         install_attempts += 1
         if install_attempts == 1:
@@ -192,6 +193,8 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     assert calls[0][1] == calls[1][1]
     assert calls[1][1] is not None
     assert calls[1][1]["UV_HTTP_TIMEOUT"] == "900"
+    assert (app_dir / "env").is_dir()
+    assert not (app_dir / "env.new").exists()
     manifest = json.loads((app_dir / "runtime.json").read_text(encoding="utf-8"))
     assert manifest["profile_id"] == "cpu"
     assert manifest["uv_http_timeout"] == "900"
@@ -267,8 +270,11 @@ def test_uv_progress_handler_maps_streamed_lines(tmp_path: Path) -> None:
 def test_install_runtime_reports_error_progress_after_exhausting_attempts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Final failure leaves an error status for the installer UI."""
+    """Final failure leaves the old environment usable and reports error progress."""
     app_dir = _dummy_app(tmp_path)
+    existing_env = app_dir / "env"
+    existing_env.mkdir()
+    (existing_env / "keep.txt").write_text("old environment", encoding="utf-8")
     plan = SETUP.build_install_plan(
         app_dir,
         profile_name="cpu",
@@ -285,6 +291,9 @@ def test_install_runtime_reports_error_progress_after_exhausting_attempts(
     ) -> None:
         """Fail every dependency install attempt."""
         del log_path, cwd, env, on_line
+        if "venv" in command:
+            Path(command[5]).mkdir(parents=True, exist_ok=True)
+            return
         if "pip" in command:
             raise RuntimeError("network still failing")
 
@@ -297,6 +306,9 @@ def test_install_runtime_reports_error_progress_after_exhausting_attempts(
     assert "phase=failed" in progress_text
     assert "network still failing" in progress_text
     assert "attempt=2" in progress_text
+    assert (existing_env / "keep.txt").read_text(encoding="utf-8") == "old environment"
+    assert not (app_dir / "env.new").exists()
+    assert not (app_dir / "runtime.json").exists()
 
 
 def test_dry_run_cli_outputs_plan(

@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -344,6 +345,38 @@ def uv_environment(
     return environment
 
 
+def activate_environment(
+    final_env: Path,
+    staging_env: Path,
+    backup_env: Path,
+) -> None:
+    """Swap a successfully built staging environment into place.
+
+    An existing working environment is moved aside and restored if the final
+    rename fails; it is only removed after the staging environment is active.
+    """
+    if backup_env.exists():
+        shutil.rmtree(backup_env)
+    moved_old = False
+    try:
+        if final_env.exists():
+            os.replace(final_env, backup_env)
+            moved_old = True
+        os.replace(staging_env, final_env)
+    except OSError as exc:
+        if moved_old and not final_env.exists() and backup_env.exists():
+            try:
+                os.replace(backup_env, final_env)
+            except OSError:
+                pass
+        raise RuntimeError(
+            f"could not replace runtime environment {final_env}; "
+            f"is GALLOP still running? ({exc})"
+        ) from exc
+    if backup_env.exists():
+        shutil.rmtree(backup_env, ignore_errors=True)
+
+
 def _run_logged(
     command: Sequence[str],
     *,
@@ -447,6 +480,8 @@ def install_runtime(
         f"install_attempts={attempts}",
     ]
     _log_lines(plan.log_path, lines)
+    staging_env = plan.env_dir.with_name(plan.env_dir.name + ".new")
+    backup_env = plan.env_dir.with_name(plan.env_dir.name + ".old")
     progress.update(
         phase="venv",
         percent=3,
@@ -459,13 +494,13 @@ def install_runtime(
             "--clear",
             "--python",
             str(plan.python_executable),
-            str(plan.env_dir),
+            str(staging_env),
         ],
         log_path=plan.log_path,
         cwd=plan.app_dir,
         env=uv_env,
     )
-    env_python = environment_python(plan.env_dir)
+    env_python = environment_python(staging_env)
     install_command = build_uv_install_command(plan, env_python)
     install_error: Exception | None = None
     for attempt in range(1, attempts + 1):
@@ -521,6 +556,7 @@ def install_runtime(
                 )
                 time.sleep(delay)
     if install_error is not None:
+        shutil.rmtree(staging_env, ignore_errors=True)
         progress.update(
             status="error",
             phase="failed",
@@ -544,10 +580,13 @@ def install_runtime(
         "uv_http_retries": uv_env["UV_HTTP_RETRIES"],
         "uv_concurrent_downloads": uv_env["UV_CONCURRENT_DOWNLOADS"],
     }
-    (plan.app_dir / "runtime.json").write_text(
+    manifest_temp = plan.app_dir / "runtime.json.tmp"
+    manifest_temp.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    activate_environment(plan.env_dir, staging_env, backup_env)
+    os.replace(manifest_temp, plan.app_dir / "runtime.json")
     _log_lines(plan.log_path, ["installation completed successfully"])
     progress.update(
         status="success",

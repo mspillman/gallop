@@ -59,6 +59,8 @@ Filename: "{app}\env\Scripts\gallop-ui.exe"; Description: "Launch GALLOP"; Worki
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\env"
+Type: filesandordirs; Name: "{app}\env.new"
+Type: filesandordirs; Name: "{app}\env.old"
 Type: filesandordirs; Name: "{app}\wheel"
 Type: filesandordirs; Name: "{app}\logs"
 Type: filesandordirs; Name: "{app}\python"
@@ -79,6 +81,15 @@ var
   RuntimeStatus: String;
   RuntimeErrorText: String;
   RuntimeLastLogLine: Integer;
+  RuntimeUpdating: Boolean;
+  RuntimeTimerId: UINT_PTR;
+  RuntimeTimerCallback: NativeInt;
+  LastDiskWarningApprovedMB: Int64;
+
+function SetTimer(hWnd: HWND; nIDEvent: UINT_PTR; uElapse: UINT; lpTimerFunc: NativeInt): UINT_PTR;
+  external 'SetTimer@user32.dll stdcall';
+function KillTimer(hWnd: HWND; uIDEvent: UINT_PTR): BOOL;
+  external 'KillTimer@user32.dll stdcall';
 
 function HasCommandLineSwitch(const Switch: String): Boolean;
 var
@@ -124,6 +135,8 @@ begin
   CheckPath := ExtractFileDrive(Path);
   if CheckPath = '' then
     CheckPath := Path;
+  if (Length(CheckPath) = 2) and (Copy(CheckPath, 2, 1) = ':') then
+    CheckPath := CheckPath + '\';
   if GetSpaceOnDisk64(CheckPath, FreeBytes, TotalBytes) then
     Result := FreeBytes div 1048576;
 end;
@@ -160,16 +173,21 @@ begin
   end;
 end;
 
-function ConfirmDiskSpace(const ProfileId: String; const PreInstall: Boolean): Boolean;
+function ConfirmDiskSpace(const ProfileId: String): Boolean;
 var
   RecommendedMB, HardMB, CacheMB: Int64;
   TargetFreeMB, CacheFreeMB: Int64;
   TargetDrive, CacheDrive: String;
   TargetLow, CacheLow: Boolean;
   MessageText: String;
+  TargetFreeText: String;
 begin
   Result := True;
   DiskRequirements(ProfileId, RecommendedMB, HardMB, CacheMB);
+  if (LastDiskWarningApprovedMB > 0) and
+     (LastDiskWarningApprovedMB >= RecommendedMB) then
+    Exit;
+
   TargetFreeMB := FreeSpaceMB(ExpandConstant('{app}'));
   CacheFreeMB := FreeSpaceMB(ExpandConstant('{localappdata}'));
   TargetDrive := ExtractFileDrive(ExpandConstant('{app}'));
@@ -191,12 +209,15 @@ begin
       MessageText := 'WARNING: low disk space for the selected GALLOP runtime.'
     else
       MessageText := 'Disk space warning for the selected GALLOP runtime.';
+    if TargetFreeMB >= 0 then
+      TargetFreeText := IntToStr(TargetFreeMB) + ' MB'
+    else
+      TargetFreeText := 'unknown';
     MessageText := MessageText + #13#10 + #13#10 +
       'Profile: ' + ProfileId + #13#10 +
       'Recommended free space: about ' + IntToStr(RecommendedMB div 1024) + ' GB' +
       ' (' + IntToStr(RecommendedMB) + ' MB)' + #13#10 +
-      'Free space on target drive ' + TargetDrive + ': ' +
-      IntToStr(TargetFreeMB) + ' MB';
+      'Free space on target drive ' + TargetDrive + ': ' + TargetFreeText;
   end;
   if CacheLow then
   begin
@@ -212,10 +233,9 @@ begin
     'continue anyway, but it may fail if a drive fills up.' + #13#10 + #13#10 +
     'Continue anyway?';
 
-  if PreInstall then
-    Result := MsgBox(MessageText, mbConfirmation, MB_YESNO) = IDYES
-  else
-    Result := MsgBox(MessageText, mbConfirmation, MB_YESNO) = IDYES;
+  Result := MsgBox(MessageText, mbConfirmation, MB_YESNO) = IDYES;
+  if Result then
+    LastDiskWarningApprovedMB := RecommendedMB;
 end;
 
 function PhaseCaption(const Phase: String): String;
@@ -242,6 +262,11 @@ begin
     Result := Phase;
 end;
 
+procedure RuntimeFormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := False;
+end;
+
 procedure CreateRuntimeForm;
 var
   LeftMargin, ContentWidth, LabelTop: Integer;
@@ -249,6 +274,7 @@ begin
   RuntimeForm := CreateCustomForm(640, 430, False, False);
   RuntimeForm.Caption := 'Installing GALLOP runtime';
   RuntimeForm.CenterOnShow := True;
+  RuntimeForm.OnCloseQuery := @RuntimeFormCloseQuery;
 
   LeftMargin := ScaleX(16);
   ContentWidth := RuntimeForm.ClientWidth - ScaleX(32);
@@ -270,9 +296,9 @@ begin
   RuntimeDetailLabel.Width := ContentWidth;
   RuntimeDetailLabel.AutoSize := False;
   RuntimeDetailLabel.WordWrap := True;
+  RuntimeDetailLabel.Height := ScaleY(34);
   RuntimeDetailLabel.Caption := 'Preparing...';
   RuntimeDetailLabel.Parent := RuntimeForm;
-  RuntimeDetailLabel.AdjustHeight;
 
   RuntimeProgressBar := TNewProgressBar.Create(RuntimeForm);
   RuntimeProgressBar.Left := LeftMargin;
@@ -321,7 +347,7 @@ begin
     if Phase <> '' then
       RuntimePhaseLabel.Caption := PhaseCaption(Phase);
     if MessageText <> '' then
-      RuntimeDetailLabel.Caption := MessageText;
+      RuntimeDetailLabel.Caption := Copy(MessageText, 1, 160);
     Percent := StrToIntDef(PercentText, RuntimeProgressBar.Position);
     if Percent < 0 then
       Percent := 0;
@@ -348,45 +374,10 @@ begin
   RuntimeForm.Refresh;
 end;
 
-function WaitForRuntime: Boolean;
-var
-  StartupLoops, TotalLoops: Integer;
+procedure RuntimeTimerProc(Arg1: HWND; Arg2: UINT; Arg3: UINT_PTR; Arg4: DWORD);
 begin
-  StartupLoops := 0;
-  TotalLoops := 0;
-  Result := False;
-  while True do
-  begin
-    Sleep(100);
+  if RuntimeUpdating then
     UpdateRuntimeProgress;
-    if RuntimeStatus = 'success' then
-    begin
-      Result := True;
-      Exit;
-    end;
-    if RuntimeStatus = 'error' then
-    begin
-      Result := False;
-      Exit;
-    end;
-    if not FileExists(RuntimeProgressFile) then
-    begin
-      Inc(StartupLoops);
-      if StartupLoops > 600 then
-      begin
-        RuntimeErrorText := 'The runtime installer did not start or did not write progress status.';
-        Result := False;
-        Exit;
-      end;
-    end;
-    Inc(TotalLoops);
-    if TotalLoops > 108000 then
-    begin
-      RuntimeErrorText := 'The runtime installation timed out.';
-      Result := False;
-      Exit;
-    end;
-  end;
 end;
 
 procedure InitializeWizard;
@@ -413,11 +404,12 @@ begin
   if CurPageID = ProfilePage.ID then
   begin
     ProfileChoice := ProfilePage.SelectedValueIndex;
+    LastDiskWarningApprovedMB := 0;
     if ProfileChoice = 1 then
       DiskProfile := 'cpu'
     else
       DiskProfile := 'auto';
-    if not ConfirmDiskSpace(DiskProfile, True) then
+    if not ConfirmDiskSpace(DiskProfile) then
     begin
       Result := False;
       Exit;
@@ -432,7 +424,7 @@ var
   Lines: TArrayOfString;
   LogPath: String;
   RecommendedMB, HardMB, CacheMB, TargetFreeMB: Int64;
-  RuntimeSucceeded: Boolean;
+  RuntimeSucceeded, ExecOK: Boolean;
 begin
   if CurStep <> ssPostInstall then
     Exit;
@@ -506,24 +498,16 @@ begin
 
   DiskRequirements(DetectedProfile, RecommendedMB, HardMB, CacheMB);
   TargetFreeMB := FreeSpaceMB(ExpandConstant('{app}'));
-  if not ConfirmDiskSpace(DetectedProfile, False) then
-  begin
-    MsgBox(
-      'Installation paused because of the disk-space warning. Free up space and rerun the installer, or choose the CPU-only profile.',
-      mbInformation,
-      MB_OK
-    );
-    Exit;
-  end;
+  if not ConfirmDiskSpace(DetectedProfile) then
+    RaiseException('GALLOP installation paused because of low disk space. Free up space and rerun the installer.');
 
   if (ProfileChoice = 0) and (DetectedProfile <> 'cpu') then
   begin
     if MsgBox(
       'Detected GPU profile: ' + DisplayName + #13#10 +
       'Profile id: ' + DetectedProfile + #13#10 +
-      'Recommended free disk space: about ' + IntToStr(RecommendedMB div 1024) + ' GB' +
-      #13#10 + 'Free space on target drive: ' +
-      IntToStr(TargetFreeMB) + ' MB' + #13#10 + #13#10 +
+      'Recommended free disk space: about ' + IntToStr(RecommendedMB div 1024) + ' GB' + #13#10 +
+      'Free space on target drive: ' + IntToStr(TargetFreeMB) + ' MB' + #13#10 + #13#10 +
       Reason + #13#10 + #13#10 +
       'GALLOP will download and install this runtime now. Continue?',
       mbConfirmation,
@@ -555,23 +539,43 @@ begin
     ' --log "' + LogPath + '"';
 
   CreateRuntimeForm;
+  RuntimeUpdating := False;
   RuntimeSucceeded := False;
+  ExecOK := False;
+  ResultCode := -1;
+  RuntimeTimerId := 0;
   try
-    if not Exec(
-      ExpandConstant('{app}\python\python.exe'),
-      Params,
-      ExpandConstant('{app}'),
-      SW_HIDE,
-      ewNoWait,
-      ResultCode
-    ) then
-    begin
-      RuntimeErrorText := 'Could not start the runtime installer process.';
+    RuntimeTimerCallback := CreateCallback(@RuntimeTimerProc);
+    RuntimeTimerId := SetTimer(0, 0, 200, RuntimeTimerCallback);
+    RuntimeUpdating := True;
+    RuntimeForm.Refresh;
+    try
+      ExecOK := Exec(
+        ExpandConstant('{app}\python\python.exe'),
+        Params,
+        ExpandConstant('{app}'),
+        SW_HIDE,
+        ewWaitUntilTerminated,
+        ResultCode
+      );
+      if not ExecOK then
+        RuntimeErrorText := 'Could not start or wait for the runtime installer process.';
+    finally
+      RuntimeUpdating := False;
+      if RuntimeTimerId <> 0 then
+      begin
+        KillTimer(0, RuntimeTimerId);
+        RuntimeTimerId := 0;
+      end;
+    end;
+    UpdateRuntimeProgress;
+    if not ExecOK then
       RuntimeStatus := 'error';
-    end
-    else
-      RuntimeSucceeded := WaitForRuntime;
+    RuntimeSucceeded := ExecOK and (ResultCode = 0) and (RuntimeStatus = 'success');
+    if (not RuntimeSucceeded) and (RuntimeErrorText = '') then
+      RuntimeErrorText := 'Runtime installer exited with code ' + IntToStr(ResultCode) + '.';
   finally
+    RuntimeUpdating := False;
     RuntimeForm.Hide;
     RuntimeForm.Free;
   end;
@@ -589,6 +593,7 @@ begin
       MB_YESNO
     ) = IDYES then
       ShellExecAsOriginalUser('open', LogPath, '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+    RaiseException('GALLOP runtime installation failed. See log: ' + LogPath);
   end
   else
     Log('GALLOP runtime installed successfully using profile ' + DetectedProfile);
