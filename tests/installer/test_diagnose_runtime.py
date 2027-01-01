@@ -171,6 +171,18 @@ def test_analyze_pe_dependencies_reports_missing_and_unsearched(
     assert statuses["missing_dependency.dll"] == "missing"
 
 
+def test_loader_probe_reports_platform_guard(tmp_path: Path) -> None:
+    """Loader probe returns JSON even when run outside Windows."""
+    output = tmp_path / "loader.json"
+    assert DIAG._loader_probe_main(output) == 0
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    if sys.platform == "win32":
+        assert payload["ok"] is True
+    else:
+        assert payload["ok"] is False
+        assert "only runs on Windows" in payload["error"]
+
+
 def test_probe_records_import_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

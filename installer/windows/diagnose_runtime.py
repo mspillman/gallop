@@ -457,6 +457,185 @@ def _probe_main(output_path: Path | None) -> int:
     return 0
 
 
+def _import_test_main(prepend_dirs: Sequence[str]) -> int:
+    """Try importing torch in a fresh process, optionally adding DLL dirs."""
+    handles: list[Any] = []
+    add_directory = getattr(os, "add_dll_directory", None)
+    for raw in prepend_dirs:
+        if not raw or add_directory is None:
+            continue
+        try:
+            handles.append(add_directory(raw))
+        except OSError as exc:
+            sys.stdout.write(f"add_dll_directory failed for {raw}: {exc}\n")
+    try:
+        import torch
+
+        sys.stdout.write(
+            "IMPORT_OK torch="
+            + str(getattr(torch, "__version__", ""))
+            + " torch_file="
+            + str(getattr(torch, "__file__", ""))
+            + "\n"
+        )
+        return 0
+    except BaseException:
+        sys.stdout.write(traceback.format_exc())
+        return 1
+
+
+def _loader_probe_main(output_path: Path | None) -> int:
+    """Load Torch/NVIDIA/VC DLLs directly to capture Windows loader errors."""
+    payload: dict[str, Any] = {
+        "ok": False,
+        "platform": sys.platform,
+        "executable": sys.executable,
+        "process_executable": _process_executable_path(),
+        "added_directories": [],
+        "add_directory_errors": [],
+        "load_results": [],
+        "failed_loads": [],
+    }
+    if os.name != "nt":
+        payload["error"] = "loader probe only runs on Windows"
+    else:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        load_library = kernel32.LoadLibraryExW
+        load_library.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32]
+        load_library.restype = ctypes.c_void_p
+        flags = 0x00001100  # DLL_LOAD_DIR | DEFAULT_DIRS
+
+        def try_load(path: Path) -> dict[str, Any]:
+            """Load one DLL/pyd by absolute path and capture Win32 errors."""
+            handle = load_library(str(path), None, flags)
+            if handle:
+                return {
+                    "path": str(path),
+                    "ok": True,
+                    "error_code": 0,
+                    "error": "",
+                }
+            code = int(ctypes.get_last_error())
+            try:
+                formatter = getattr(ctypes, "FormatError", None)
+                message = (
+                    formatter(code) if formatter is not None else os.strerror(code)
+                )
+            except Exception:  # noqa: BLE001
+                message = str(code)
+            return {
+                "path": str(path),
+                "ok": False,
+                "error_code": code,
+                "error": str(message),
+            }
+
+        env_dir = Path(sys.prefix)
+        site = env_dir / "Lib" / "site-packages"
+        torch_lib = site / "torch" / "lib"
+        nvidia_cuda_bin = site / "nvidia" / "cu13" / "bin" / "x86_64"
+        nvidia_cudnn_bin = site / "nvidia" / "cudnn" / "bin"
+        for directory in (torch_lib, nvidia_cuda_bin, nvidia_cudnn_bin):
+            if not directory.is_dir():
+                continue
+            try:
+                add_directory = getattr(os, "add_dll_directory", None)
+                if add_directory is not None:
+                    add_directory(str(directory))
+                payload["added_directories"].append(str(directory))
+            except OSError as exc:
+                payload["add_directory_errors"].append(
+                    {"path": str(directory), "error": repr(exc)}
+                )
+
+        targets: list[Path] = []
+        nvidia_dir = site / "nvidia"
+        if nvidia_dir.is_dir():
+            targets.extend(sorted(nvidia_dir.glob("**/*.dll")))
+        if torch_lib.is_dir():
+            targets.extend(sorted(torch_lib.glob("*.dll")))
+        if (site / "torch").is_dir():
+            targets.extend(sorted((site / "torch").glob("_C*.pyd")))
+        for path in targets:
+            result = try_load(path)
+            payload["load_results"].append(result)
+            if not result["ok"]:
+                payload["failed_loads"].append(result)
+
+        system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        vc_results: list[dict[str, Any]] = []
+        for name in KEY_VC_DLLS:
+            for base in (system_root / "System32", env_dir / "Scripts", env_dir):
+                candidate = base / name
+                if candidate.is_file():
+                    vc_results.append(try_load(candidate))
+        payload["vc_load_results"] = vc_results
+        payload["ok"] = True
+        for result in vc_results:
+            if not result["ok"]:
+                payload["failed_loads"].append(result)
+
+    text = json.dumps(payload, indent=2, sort_keys=True)
+    if output_path is not None:
+        output_path.write_text(text + "\n", encoding="utf-8")
+    else:
+        sys.stdout.write(text + "\n")
+    return 0
+
+
+def _run_import_experiments(
+    env_dir: Path, app_dir: Path, env_python: Path
+) -> dict[str, Any]:
+    """Test import outcomes under targeted environment/DLL-path variations."""
+    script = str(Path(__file__).resolve())
+    base_command = [str(env_python), script, "--import-test"]
+    results: dict[str, Any] = {}
+
+    def run_experiment(
+        name: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        prepend_dir: Path | None = None,
+    ) -> None:
+        """Run one fresh-process import test and record its output."""
+        command = list(base_command)
+        if prepend_dir is not None:
+            command.extend(["--prepend-dll-dir", str(prepend_dir)])
+        result = _run_capture(
+            command,
+            cwd=app_dir,
+            env=env,
+            timeout=300,
+        )
+        output = str(result.get("output", ""))
+        if len(output) > 20000:
+            output = output[-20000:]
+        result["output"] = output
+        results[name] = result
+
+    run_experiment("baseline")
+    run_experiment("add_env_scripts", prepend_dir=env_dir / "Scripts")
+
+    stripped_env = dict(os.environ)
+    for key in list(stripped_env):
+        upper = key.upper()
+        if upper.startswith(("CUDA_PATH", "NVTOOLSEXT_PATH")):
+            stripped_env.pop(key, None)
+    path_entries = []
+    for entry in stripped_env.get("PATH", "").split(os.pathsep):
+        upper = entry.upper()
+        if entry and "CUDA" not in upper and "NVIDIA" not in upper:
+            path_entries.append(entry)
+    stripped_env["PATH"] = os.pathsep.join(path_entries)
+    run_experiment("strip_cuda_nvidia_path", env=stripped_env)
+    run_experiment(
+        "add_env_scripts_strip_cuda_nvidia_path",
+        env=stripped_env,
+        prepend_dir=env_dir / "Scripts",
+    )
+    return results
+
+
 def _load_installer_helpers(app_dir: Path) -> tuple[Any, Any]:
     """Import detect_profile/setup_runtime from the installed payload."""
     candidates = [
@@ -817,6 +996,9 @@ def _write_report(
     pyvenv_cfg: str,
     probe_output: Mapping[str, Any],
     probe_process: Mapping[str, Any],
+    loader_probe: Mapping[str, Any],
+    loader_process: Mapping[str, Any],
+    import_experiments: Mapping[str, Any],
     console_result: Mapping[str, Any],
     runtime_files: Mapping[str, Any],
     pe_report: Mapping[str, Any],
@@ -840,6 +1022,16 @@ def _write_report(
         "env_versions": env_versions,
         "probe_imports": summary_probe_imports,
         "probe_warnings": probe_output.get("warnings", []),
+        "loader_failed_loads": loader_probe.get("failed_loads", []),
+        "import_experiments": {
+            name: {
+                "exit_code": result.get("exit_code"),
+                "ok": result.get("exit_code") == 0,
+                "last_output": str(result.get("output", "")).strip().splitlines()[-3:],
+            }
+            for name, result in import_experiments.items()
+            if isinstance(result, Mapping)
+        },
         "console_exit_code": console_result.get("exit_code"),
         "pe_missing": pe_report.get("missing", []),
         "pe_not_on_search_path": pe_report.get("not_on_search_path", []),
@@ -880,6 +1072,13 @@ def _write_report(
         ),
         _format_command_output(probe_process),
         json.dumps(probe_output, indent=2, sort_keys=True),
+        "",
+        "=== Direct DLL loader probe ===",
+        _format_command_output(loader_process),
+        json.dumps(loader_probe, indent=2, sort_keys=True),
+        "",
+        "=== Import experiments ===",
+        json.dumps(import_experiments, indent=2, sort_keys=True),
         "",
         "=== gallop-ui.exe --help ===",
         _format_command_output(console_result),
@@ -929,10 +1128,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Delete/recreate the diagnostic environment even if it exists.",
     )
     parser.add_argument("--probe", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--loader-probe", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--import-test", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--prepend-dll-dir", action="append", default=[], help=argparse.SUPPRESS
+    )
     parser.add_argument(
         "--probe-output", type=Path, default=None, help=argparse.SUPPRESS
     )
     args = parser.parse_args(argv)
+    if args.import_test:
+        return _import_test_main(args.prepend_dll_dir)
+    if args.loader_probe:
+        return _loader_probe_main(args.probe_output)
     if args.probe:
         return _probe_main(args.probe_output)
 
@@ -974,6 +1182,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         "duration_seconds": 0.0,
         "output": f"probe skipped: python missing at {env_python}",
     }
+    loader_probe: dict[str, Any] = {}
+    loader_process: dict[str, Any] = {
+        "command": [
+            str(env_python),
+            str(Path(__file__).resolve()),
+            "--loader-probe",
+        ],
+        "exit_code": None,
+        "timed_out": False,
+        "duration_seconds": 0.0,
+        "output": f"loader probe skipped: python missing at {env_python}",
+    }
+    import_experiments: dict[str, Any] = {}
     if env_python.is_file():
         with tempfile.TemporaryDirectory(prefix="gallop-diagnose-") as temp_dir:
             probe_json_path = Path(temp_dir) / "probe.json"
@@ -996,6 +1217,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                 except (OSError, json.JSONDecodeError) as exc:
                     probe_output = {"ok": False, "load_error": repr(exc)}
 
+            loader_json_path = Path(temp_dir) / "loader.json"
+            loader_process = _run_capture(
+                [
+                    str(env_python),
+                    str(Path(__file__).resolve()),
+                    "--loader-probe",
+                    "--probe-output",
+                    str(loader_json_path),
+                ],
+                cwd=app_dir,
+                timeout=600,
+            )
+            if loader_json_path.is_file():
+                try:
+                    loader_probe = json.loads(
+                        loader_json_path.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError) as exc:
+                    loader_probe = {"ok": False, "load_error": repr(exc)}
+        import_experiments = _run_import_experiments(env_dir, app_dir, env_python)
+
     console_result = _run_console_script_check(env_dir, app_dir)
     runtime_files = _collect_runtime_files(env_dir, app_dir, probe_output)
     pe_report = analyze_pe_dependencies(env_dir, app_dir, probe_output)
@@ -1014,6 +1256,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         pyvenv_cfg=pyvenv_cfg,
         probe_output=probe_output,
         probe_process=probe_process,
+        loader_probe=loader_probe,
+        loader_process=loader_process,
+        import_experiments=import_experiments,
         console_result=console_result,
         runtime_files=runtime_files,
         pe_report=pe_report,
