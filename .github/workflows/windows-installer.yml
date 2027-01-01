@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           (cd ui/frontend && npm ci && npm run build)
-          git diff --exit-code -- src/gallop/ui/static
+          git diff --exit-code --ignore-cr-at-eol -- src/gallop/ui/static
           test -z "$(git ls-files --others --exclude-standard -- src/gallop/ui/static)"
 
       - name: Determine installer version
