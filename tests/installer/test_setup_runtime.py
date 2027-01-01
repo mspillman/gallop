@@ -55,7 +55,13 @@ def test_build_install_plan_explicit_profiles(tmp_path: Path) -> None:
     command = SETUP.build_uv_install_command(
         latest, latest.env_dir / "Scripts" / "python.exe"
     )
-    assert command[:4] == [str(latest.uv_executable), "pip", "install", "--python"]
+    assert command[:4] == [
+        str(latest.uv_executable),
+        "pip",
+        "install",
+        "--no-config",
+    ]
+    assert "--python" in command
     assert "--no-sources" in command
     assert "https://pypi.org/simple" in command
     assert "https://download.pytorch.org/whl/cu132" in command
@@ -136,14 +142,28 @@ def test_find_wheel_requires_exactly_one_wheel(tmp_path: Path) -> None:
 
 
 def test_uv_environment_sets_resilient_download_settings() -> None:
-    """uv receives generous timeouts, retries and bounded download concurrency."""
-    environment = SETUP.uv_environment({"PATH": "C:\\Windows", "UV_HTTP_TIMEOUT": "1"})
+    """uv receives sanitized config, deterministic cache and resilient network settings."""
+    environment = SETUP.uv_environment(
+        {
+            "PATH": "C:\\Windows",
+            "LOCALAPPDATA": "/tmp/localappdata",
+            "UV_HTTP_TIMEOUT": "1",
+            "UV_INDEX": "https://evil.example/simple",
+            "UV_EXTRA_INDEX_URL": "https://evil.example/simple",
+            "UV_OFFLINE": "1",
+            "UV_CACHE_DIR": "/tmp/elsewhere",
+        }
+    )
     assert environment["PATH"] == "C:\\Windows"
     assert environment["UV_HTTP_TIMEOUT"] == "900"
     assert environment["UV_HTTP_CONNECT_TIMEOUT"] == "60"
     assert environment["UV_HTTP_RETRIES"] == "5"
     assert environment["UV_CONCURRENT_DOWNLOADS"] == "3"
     assert environment["UV_NO_PROGRESS"] == "1"
+    assert environment["UV_CACHE_DIR"] == "/tmp/localappdata/uv/cache"
+    assert "UV_INDEX" not in environment
+    assert "UV_EXTRA_INDEX_URL" not in environment
+    assert "UV_OFFLINE" not in environment
 
 
 def test_install_runtime_retries_failed_download_and_writes_manifest(
@@ -174,7 +194,7 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
         command_list = list(command)
         calls.append((command_list, env))
         if len(calls) == 1:
-            Path(command_list[5]).mkdir(parents=True, exist_ok=True)
+            Path(command_list[6]).mkdir(parents=True, exist_ok=True)
             return
         install_attempts += 1
         if install_attempts == 1:
@@ -211,6 +231,63 @@ def test_install_runtime_retries_failed_download_and_writes_manifest(
     assert "percent=100" in progress_text
     assert "attempt=2" in progress_text
     assert "max_attempts=3" in progress_text
+
+
+def test_activate_environment_restores_old_environment_on_swap_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed staging rename restores the previous working environment."""
+    final_env = tmp_path / "env"
+    staging_env = tmp_path / "env.new"
+    backup_env = tmp_path / "env.old"
+    final_env.mkdir()
+    staging_env.mkdir()
+    (final_env / "old.txt").write_text("old", encoding="utf-8")
+    (staging_env / "new.txt").write_text("new", encoding="utf-8")
+    original_replace = SETUP.os.replace
+
+    def fail_staging_rename(source: Any, target: Any) -> None:
+        """Fail only the rename of the staging environment into place."""
+        if Path(source) == staging_env and Path(target) == final_env:
+            raise OSError("simulated lock")
+        original_replace(source, target)
+
+    monkeypatch.setattr(SETUP.os, "replace", fail_staging_rename)
+    with pytest.raises(RuntimeError, match="still running"):
+        SETUP.activate_environment(final_env, staging_env, backup_env)
+    assert (final_env / "old.txt").read_text(encoding="utf-8") == "old"
+    assert staging_env.is_dir()
+    assert not backup_env.exists()
+
+
+def test_run_logged_streams_lines_and_reports_failure_tail(tmp_path: Path) -> None:
+    """Streamed commands forward lines live and include the failure tail."""
+    log_path = tmp_path / "install.log"
+    seen: list[str] = []
+
+    def collect(line: str) -> None:
+        """Record a streamed line."""
+        seen.append(line)
+
+    SETUP._run_logged(
+        [
+            sys.executable,
+            "-c",
+            "print('Resolved 2 packages'); print('Downloaded torch')",
+        ],
+        log_path=log_path,
+        on_line=collect,
+    )
+    assert seen == ["Resolved 2 packages", "Downloaded torch"]
+    with pytest.raises(RuntimeError, match="error: boom") as exc_info:
+        SETUP._run_logged(
+            [sys.executable, "-c", "print('error: boom'); raise SystemExit(3)"],
+            log_path=log_path,
+            on_line=collect,
+        )
+    assert "exit code 3" in str(exc_info.value)
+    log_text = log_path.read_text(encoding="utf-8")
+    assert "error: boom" in log_text
 
 
 def test_progress_reporter_writes_sanitized_fields(tmp_path: Path) -> None:
@@ -292,7 +369,7 @@ def test_install_runtime_reports_error_progress_after_exhausting_attempts(
         """Fail every dependency install attempt."""
         del log_path, cwd, env, on_line
         if "venv" in command:
-            Path(command[5]).mkdir(parents=True, exist_ok=True)
+            Path(command[6]).mkdir(parents=True, exist_ok=True)
             return
         if "pip" in command:
             raise RuntimeError("network still failing")

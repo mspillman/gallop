@@ -333,7 +333,7 @@ var
   Status, Phase, PercentText, MessageText, ErrorText: String;
   Percent, Index, LogCount: Integer;
 begin
-  if LoadStringsFromFile(RuntimeProgressFile, Lines) then
+  if LoadStringsFromLockedFile(RuntimeProgressFile, Lines) then
   begin
     Status := ParseKeyValue(Lines, 'status');
     Phase := ParseKeyValue(Lines, 'phase');
@@ -357,7 +357,7 @@ begin
     if Status = 'error' then
       RuntimeProgressBar.State := npbsError;
   end;
-  if LoadStringsFromFile(RuntimeLogPath, LogLines) then
+  if LoadStringsFromLockedFile(RuntimeLogPath, LogLines) then
   begin
     LogCount := GetArrayLength(LogLines);
     if LogCount > RuntimeLastLogLine then
@@ -586,7 +586,7 @@ begin
       RuntimeErrorText := 'Unknown error.';
     if MsgBox(
       'GALLOP could not finish installing its runtime.' + #13#10 + #13#10 +
-      RuntimeErrorText + #13#10 + #13#10 +
+      Copy(RuntimeErrorText, 1, 600) + #13#10 + #13#10 +
       'See the log for details:' + #13#10 + LogPath + #13#10 + #13#10 +
       'Open the log file now?',
       mbError,

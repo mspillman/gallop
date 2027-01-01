@@ -46,6 +46,27 @@ INSTALL_ATTEMPTS = 4
 INSTALL_RETRY_DELAY_SECONDS = 10
 
 PROGRESS_FILENAME = "progress.txt"
+_UV_BLOCKED_ENV = frozenset(
+    {
+        "UV_INDEX",
+        "UV_DEFAULT_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_NO_INDEX",
+        "UV_CONFIG_FILE",
+        "UV_NO_CONFIG",
+        "UV_NO_CACHE",
+        "UV_OFFLINE",
+        "UV_NO_BINARY",
+        "UV_NO_BINARY_PACKAGE",
+        "UV_NO_BUILD_PACKAGE",
+        "UV_NO_SOURCES_PACKAGE",
+        "UV_NO_EDITABLE",
+        "UV_PYTHON_PREFERENCE",
+        "UV_MANAGED_PYTHON",
+    }
+)
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _RESOLVED_PATTERN = re.compile(r"^Resolved\s+(\d+)\s+packages?")
 _DOWNLOADING_PATTERN = re.compile(r"^Downloading\s+(.+)$")
@@ -301,6 +322,7 @@ def build_uv_install_command(
         str(plan.uv_executable),
         "pip",
         "install",
+        "--no-config",
         "--python",
         str(env_python),
         "--no-sources",
@@ -330,10 +352,17 @@ def _log_lines(log_path: Path, lines: Sequence[str]) -> None:
 def uv_environment(
     base: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Return the environment used for uv downloads with robust network settings."""
+    """Return a deterministic uv environment with robust network settings."""
     environment = dict(os.environ if base is None else base)
+    for key in list(environment):
+        if key in _UV_BLOCKED_ENV:
+            del environment[key]
+    local_appdata = (
+        environment.get("LOCALAPPDATA") or environment.get("HOME") or str(Path.home())
+    )
     environment.update(
         {
+            "UV_CACHE_DIR": str(Path(local_appdata) / "uv" / "cache"),
             "UV_HTTP_TIMEOUT": str(UV_HTTP_TIMEOUT_SECONDS),
             "UV_HTTP_CONNECT_TIMEOUT": str(UV_HTTP_CONNECT_TIMEOUT_SECONDS),
             "UV_HTTP_RETRIES": str(UV_HTTP_RETRIES),
@@ -416,16 +445,27 @@ def _run_logged(
                 bufsize=1,
             )
             assert process.stdout is not None
-            for line in process.stdout:
-                handle.write(line)
-                handle.flush()
-                clean = line.rstrip("\r\n")
-                if clean:
-                    last_lines.append(clean)
-                    if len(last_lines) > 5:
-                        last_lines.pop(0)
-                    on_line(clean)
-            return_code = process.wait()
+            try:
+                try:
+                    for line in process.stdout:
+                        handle.write(line)
+                        handle.flush()
+                        clean = line.rstrip("\r\n")
+                        if clean:
+                            last_lines.append(clean)
+                            if len(last_lines) > 5:
+                                last_lines.pop(0)
+                            on_line(clean)
+                except BaseException:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+                    process.wait()
+                    raise
+                return_code = process.wait()
+            finally:
+                process.stdout.close()
     if return_code != 0:
         detail = ""
         if last_lines:
@@ -487,19 +527,24 @@ def install_runtime(
         percent=3,
         message="Creating private Python environment",
     )
-    _run_logged(
-        [
-            str(plan.uv_executable),
-            "venv",
-            "--clear",
-            "--python",
-            str(plan.python_executable),
-            str(staging_env),
-        ],
-        log_path=plan.log_path,
-        cwd=plan.app_dir,
-        env=uv_env,
-    )
+    try:
+        _run_logged(
+            [
+                str(plan.uv_executable),
+                "venv",
+                "--no-config",
+                "--clear",
+                "--python",
+                str(plan.python_executable),
+                str(staging_env),
+            ],
+            log_path=plan.log_path,
+            cwd=plan.app_dir,
+            env=uv_env,
+        )
+    except Exception:
+        shutil.rmtree(staging_env, ignore_errors=True)
+        raise
     env_python = environment_python(staging_env)
     install_command = build_uv_install_command(plan, env_python)
     install_error: Exception | None = None
